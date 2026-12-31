@@ -72,7 +72,7 @@ pub fn wrap(
     program: &Path,
     args: &[String],
 ) -> Result<(PathBuf, Vec<String>), SandboxError> {
-    if !policy.ports.is_empty() && !ports::SUPPORTED {
+    if (!policy.ports.is_empty() || policy.mark.is_some()) && !ports::SUPPORTED {
         return Err(SandboxError::Policy(
             "this system can't open single ports for a command".into(),
         ));

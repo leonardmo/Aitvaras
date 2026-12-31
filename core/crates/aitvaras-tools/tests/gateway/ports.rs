@@ -209,7 +209,7 @@ async fn ports_of_others_are_never_given() {
         theirs.push(TcpListener::bind(address).unwrap());
     }
     let address =
-        aitvaras_model::model_server::ServerAddress::parse("http://192.168.1.7:8123").unwrap();
+        aitvaras_model::model_server::ServerAddress::parse("http://127.0.0.1:8123").unwrap();
     s.store
         .write(move |ctx| aitvaras_store::model_servers::add(ctx, "Box", &address))
         .await
@@ -370,4 +370,156 @@ async fn each_mode_decides_as_for_any_command() {
         assert_eq!(refused.is_error, Some(true));
     }
     assert!(!s.workdir.path().join("ran").exists());
+}
+
+/// Not a test: a program that isn't Apple's, which macOS keeps apart from the
+/// one that started it. `LISTEN` says how it listens on `PORT`.
+#[tokio::test]
+async fn a_program_of_ones_own() {
+    let Ok(how) = std::env::var("LISTEN") else {
+        return;
+    };
+    let port: u16 = std::env::var("PORT").unwrap().parse().unwrap();
+    let start = |how: &str| {
+        let env = [("LISTEN", how), ("PORT", &port.to_string())];
+        aitvaras_sandbox::spawn::Command {
+            program: std::env::current_exe().unwrap(),
+            args: std::env::args().skip(1).collect(),
+            cwd: "/".into(),
+            env: env.map(|(k, v)| (k.to_owned(), v.to_owned())).to_vec(),
+        }
+    };
+    match how.as_str() {
+        // In its own group and answering for itself; the first one leaves.
+        "away" | "away-open" => {
+            let how = if how == "away" { "stay" } else { "open" };
+            let child = aitvaras_sandbox::spawn::spawn(&start(how)).unwrap();
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            std::mem::forget(child);
+            std::process::exit(0);
+        }
+        // One after another, each only for a moment.
+        "often" => {
+            for _ in 0..40 {
+                let command = start("moment");
+                let mut child = std::process::Command::new(command.program);
+                child.args(command.args).envs(command.env);
+                assert!(child.status().unwrap().success());
+            }
+        }
+        "moment" => {
+            let _open = TcpListener::bind(("127.0.0.1", port)).unwrap();
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        how => {
+            let address = if how == "open" {
+                "0.0.0.0"
+            } else {
+                "127.0.0.1"
+            };
+            let _open = TcpListener::bind((address, port)).unwrap();
+            std::thread::sleep(Duration::from_secs(60));
+        }
+    }
+}
+
+fn own_program(how: &str) -> String {
+    let exe = std::env::current_exe().unwrap();
+    let exe = exe.display();
+    format!("LISTEN={how} '{exe}' --exact ports::a_program_of_ones_own --nocapture")
+}
+
+/// A server that isn't Apple's, as Node and Python are, is its command's.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_program_not_from_apple_serves_too() {
+    let s = setup().await;
+    let agent = full(&s).await;
+    let port = free_port();
+    let input = json!({ "ports": [port], "server": true });
+    let said = text(&call(&agent.client, RUN, command(&own_program("stay"), input)).await);
+    assert!(
+        said.contains(&format!("listens on 127.0.0.1:{port}")),
+        "{said}"
+    );
+    drop(agent);
+    eventually("it ends with the launch", || !reachable(port)).await;
+}
+
+/// Attack: a server that left its group and answers for itself, so that
+/// nothing leads from it to its command any more, ends with it all the same.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_got_away_ends_with_its_command() {
+    let s = setup().await;
+    let agent = full(&s).await;
+    for how in ["away", "away-open"] {
+        let port = free_port();
+        let input = json!({ "ports": [port] });
+        call(&agent.client, RUN, command(&own_program(how), input)).await;
+        assert!(!reachable(port), "{how}");
+        // While its command goes on, it is seen, and ends with the launch.
+        let goes_on = format!("{}; sleep 60", own_program(how));
+        let input = json!({ "ports": [port], "server": true });
+        let said = text(&call(&agent.client, RUN, command(&goes_on, input)).await);
+        match how {
+            "away" => assert!(said.contains("listens on 127.0.0.1"), "{said}"),
+            _ => assert!(said.contains("more than 127.0.0.1"), "{said}"),
+        }
+    }
+    let port = agent.registration.as_ref().unwrap().servers()[0].ports[0];
+    assert!(reachable(port));
+    drop(agent);
+    eventually("it ends with the launch", || !reachable(port)).await;
+}
+
+/// Tests that start and end servers all the time aren't another program.
+#[tokio::test(flavor = "multi_thread")]
+async fn listeners_that_come_and_go_are_the_commands_own() {
+    let s = setup().await;
+    let agent = full(&s).await;
+    let input = json!({ "ports": [free_port()] });
+    let said = text(&call(&agent.client, RUN, command(&own_program("often"), input)).await);
+    assert!(said.starts_with("exit code 0"), "{said}");
+}
+
+/// While a client still runs, its server is stopped and started again: the
+/// client goes on, and the new server may listen.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_starts_again_under_a_running_client() {
+    let s = setup().await;
+    let agent = full(&s).await;
+    let port = free_port();
+    serve(&agent, port).await;
+    let script = "sleep 5; nc -z -w 2 127.0.0.1 $PORT && echo REACHED";
+    let client = spawn_call(
+        &agent.client,
+        RUN,
+        command(script, json!({ "ports": [port] })),
+    );
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    for id in 1..=3 {
+        call(&agent.client, SERVERS, json!({ "id": id, "stop": true })).await;
+        serve(&agent, port).await;
+    }
+    let said = text(&client.await.unwrap());
+    assert!(
+        said.starts_with("exit code 0") && said.contains("REACHED"),
+        "{said}"
+    );
+    let stops = s
+        .entries()
+        .iter()
+        .filter(|e| e.tool == "network.stop_server")
+        .count();
+    assert_eq!(stops, 3);
+}
+
+/// The proxy leads to no port of this device, so tools don't ask it for one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_that_knows_the_proxy_reaches_the_server() {
+    let s = setup().await;
+    let agent = full(&s).await;
+    let script = "(printf 'HTTP/1.0 200 OK\\r\\n\\r\\nhello' | nc -l 127.0.0.1 $PORT >/dev/null) & \
+         sleep 1; curl -sS -m 3 http://localhost:$PORT/";
+    let said = text(&call(&agent.client, RUN, command(script, json!({}))).await);
+    assert!(said.contains("hello"), "{said}");
 }

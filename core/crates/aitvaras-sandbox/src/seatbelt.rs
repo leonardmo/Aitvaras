@@ -13,6 +13,12 @@ use crate::policy::{LocalPort, Network, Policy};
 /// The system's Seatbelt launcher. Only this absolute path is used.
 pub const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 
+/// Services that don't exist. Only the sandbox with this mark allows the
+/// first and denies the second.
+pub(crate) fn mark_names(mark: &str) -> [String; 2] {
+    ["yes", "no"].map(|which| format!("aitvaras.mark.{mark}.{which}"))
+}
+
 const BASE: &str = include_str!("base.sbpl");
 
 /// The program and arguments that run `program` inside the sandbox.
@@ -240,6 +246,16 @@ pub fn profile(policy: &Policy) -> Result<(String, Vec<(String, String)>), Sandb
             ));
         }
     }
+    if let Some(mark) = &policy.mark {
+        if mark.is_empty() || !mark.bytes().all(|b| b.is_ascii_alphanumeric()) {
+            return Err(SandboxError::Policy("a mark is letters and digits".into()));
+        }
+        let [yes, no] = mark_names(mark);
+        text.push_str(&format!(
+            "(allow mach-lookup (global-name \"{yes}\"))\n\
+             (deny mach-lookup (global-name \"{no}\"))\n"
+        ));
+    }
     if policy.gpu {
         // What Metal needs to compute: the GPU itself and the compiler for
         // its programs.
@@ -351,6 +367,22 @@ mod tests {
         assert!(!text.contains("remote tcp"));
         assert!(text.contains("(deny default)"));
         assert!(!text.contains("network-bind") && !text.contains("AGXDevice"));
+    }
+
+    #[test]
+    fn a_mark_adds_no_rule_of_its_own() {
+        let mut policy = Policy::new();
+        for bad in ["", "a\"))(allow network*)(deny x (y \"", "a b"] {
+            policy.mark = Some(bad.into());
+            assert!(profile(&policy).is_err(), "{bad}");
+        }
+        policy.mark = Some("abc1".into());
+        assert!(
+            profile(&policy)
+                .unwrap()
+                .0
+                .contains("aitvaras.mark.abc1.no")
+        );
     }
 
     #[test]

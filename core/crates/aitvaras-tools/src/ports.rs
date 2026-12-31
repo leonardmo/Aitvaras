@@ -92,8 +92,7 @@ const KNOWN: &[u16] = &[
 /// command started can still be found and ended. If this process is gone, its
 /// input closes and the group dies.
 ///
-/// It is outside the sandbox itself: the command could kill it otherwise, and
-/// a server that got away would keep its port.
+/// It is outside the sandbox itself: the command could kill it otherwise.
 const WATCHED: &str = r#"exec 3<&0 4>&2 2>/dev/null
 { /bin/cat <&3 >/dev/null; kill -9 0; } >/dev/null 4>&- &
 exec 3<&-
@@ -105,27 +104,55 @@ wait"#;
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Taken(Arc<Mutex<HashSet<u16>>>);
 
-/// Ports that belong to one command, and to those that connect to it. Free
-/// again when the last of them ended.
+/// A port of one launch, for as long as one of its commands has it.
 #[derive(Debug)]
 struct Lease {
-    ports: Vec<u16>,
-    /// The process that may listen there, with everything it starts.
-    root: Mutex<Option<u32>>,
+    port: u16,
+    /// The mark ([`aitvaras_sandbox::Policy::mark`]) of the command that may
+    /// listen there. `None` once that ended and others still connect.
+    server: Mutex<Option<String>>,
     taken: Taken,
 }
 
 impl Drop for Lease {
     fn drop(&mut self) {
-        lock(&self.taken.0).retain(|port| !self.ports.contains(port));
+        lock(&self.taken.0).remove(&self.port);
     }
 }
 
 impl Lease {
-    /// Whether the command that has these ports, or something it started, is
-    /// the listener.
+    /// Whether the command that may listen there does.
     fn owns(&self, listener: &Listener) -> bool {
-        lock(&self.root).is_some_and(|root| spawn::started_by(root, listener.pid))
+        lock(&self.server)
+            .as_ref()
+            .is_some_and(|mark| spawn::is_marked(mark, listener.pid))
+    }
+}
+
+/// A command's hold on a port.
+#[derive(Debug)]
+struct Held {
+    lease: Arc<Lease>,
+    /// It may listen there: no other command may meanwhile.
+    serves: bool,
+}
+
+impl Held {
+    /// To listen if nobody else does, else to connect.
+    fn new(lease: Arc<Lease>, mark: &str) -> Self {
+        let mut server = lock(&lease.server);
+        let serves = server.is_none();
+        server.get_or_insert_with(|| mark.to_owned());
+        drop(server);
+        Self { lease, serves }
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        if self.serves {
+            lock(&self.lease.server).take();
+        }
     }
 }
 
@@ -178,7 +205,8 @@ pub(crate) struct Run {
     /// It goes on after the call: a server.
     server: bool,
     started_ms: u64,
-    leases: Mutex<Vec<Arc<Lease>>>,
+    held: Mutex<Vec<Held>>,
+    mark: String,
     state: watch::Sender<State>,
     out: Mutex<Tail>,
     err: Mutex<Tail>,
@@ -266,13 +294,15 @@ pub(crate) struct Runs {
 }
 
 impl Runs {
-    /// The ports of the running command that has `port` open.
+    /// `port`, if a running command of this launch has it.
     fn lease(&self, port: u16) -> Option<Arc<Lease>> {
         lock(&self.runs)
             .iter()
-            .filter(|run| !run.ended())
-            .flat_map(|run| lock(&run.leases).clone())
-            .find(|lease| lease.ports.contains(&port))
+            .flat_map(|run| {
+                let held = lock(&run.held);
+                held.iter().map(|h| h.lease.clone()).collect::<Vec<_>>()
+            })
+            .find(|lease| lease.port == port)
     }
 
     fn get(&self, id: u64) -> Option<Arc<Run>> {
@@ -352,41 +382,57 @@ impl Ports {
             .then(|| format!("Port {port} is for the user's own databases and model servers."))
     }
 
-    /// Reserves `fixed` and `free` new ports, if nobody listens there.
-    fn reserve(&self, fixed: &[u16], free: usize) -> Result<Arc<Lease>, String> {
-        let mut lease = Lease {
-            ports: Vec::new(),
-            root: Mutex::new(None),
-            taken: self.taken.clone(),
-        };
-        for &port in fixed {
-            if !lock(&self.taken.0).insert(port) {
-                return Err(format!(
-                    "Port {port} belongs to another chat's command now. Take another one."
-                ));
-            }
-            lease.ports.push(port);
-        }
+    /// The named ports, and `free` new ones: each either to listen on, with
+    /// nobody there, or of a running command of the launch, to connect to.
+    fn hold(&self, fixed: &[u16], free: usize, mark: &str) -> Result<Vec<Held>, String> {
         let used = |port: u16| {
             ports::in_use(port).map_err(|e| format!("Aitvaras couldn't see if a port is free: {e}"))
         };
-        for port in fixed {
-            if used(*port)? {
+        let take = |port: u16| {
+            lock(&self.taken.0).insert(port).then(|| {
+                Arc::new(Lease {
+                    port,
+                    server: Mutex::new(None),
+                    taken: self.taken.clone(),
+                })
+            })
+        };
+        let mut held = Vec::new();
+        for &port in fixed {
+            let lease = match self.runs.lease(port) {
+                Some(lease) => lease,
+                None => {
+                    if let Some(why) = self.never(port) {
+                        return Err(why);
+                    }
+                    take(port).ok_or_else(|| {
+                        format!(
+                            "Port {port} belongs to another chat's command now. Take another one."
+                        )
+                    })?
+                }
+            };
+            let one = Held::new(lease, mark);
+            if one.serves && used(port)? {
                 return Err(format!(
                     "Port {port} is in use by another program on this computer. Take another \
                      one, or a free one with `free_ports`."
                 ));
             }
+            held.push(one);
         }
         for _ in 0..1000 {
-            if lease.ports.len() == fixed.len() + free {
-                return Ok(Arc::new(lease));
+            if held.len() == fixed.len() + free {
+                return Ok(held);
             }
             let mut bytes = [0; 2];
             getrandom::fill(&mut bytes).map_err(|e| e.to_string())?;
             let port = FREE.start + u16::from_ne_bytes(bytes) % FREE.len() as u16;
-            if self.never(port).is_none() && !used(port)? && lock(&self.taken.0).insert(port) {
-                lease.ports.push(port);
+            if self.never(port).is_none()
+                && !used(port)?
+                && let Some(lease) = take(port)
+            {
+                held.push(Held::new(lease, mark));
             }
         }
         Err("Aitvaras found no free port.".into())
@@ -573,42 +619,20 @@ impl RunWithPorts {
 
     /// Reserves the ports and starts the command.
     async fn start(&self) -> Result<Arc<Run>, String> {
-        let mut leases: Vec<Arc<Lease>> = Vec::new();
-        let mut new = Vec::new();
-        for &port in &self.fixed {
-            match self.place.runs.lease(port) {
-                Some(lease) => leases.push(lease),
-                None => match self.place.never(port) {
-                    None => new.push(port),
-                    Some(why) => return Err(why),
-                },
-            }
-        }
-        let own = if new.is_empty() && self.free == 0 {
-            None
-        } else {
-            Some(self.place.reserve(&new, self.free)?)
-        };
-        let mut ports: Vec<LocalPort> = (self.fixed.iter())
-            .map(|&port| LocalPort {
-                port,
-                serve: new.contains(&port),
-            })
-            .collect();
-        if let Some(own) = &own {
-            ports.extend(
-                own.ports[new.len()..]
-                    .iter()
-                    .map(|&port| LocalPort { port, serve: true }),
-            );
-            leases.push(own.clone());
-        }
-
         let mut word = [0; 16];
         getrandom::fill(&mut word).map_err(|e| e.to_string())?;
         let word: String = word.iter().map(|byte| format!("{byte:02x}")).collect();
+        let held = self.place.hold(&self.fixed, self.free, &word)?;
+        let ports: Vec<LocalPort> = (held.iter())
+            .map(|held| LocalPort {
+                port: held.lease.port,
+                serve: held.serves,
+            })
+            .collect();
+
         let mut sandbox = self.commands.sandbox.clone();
         sandbox.policy.ports.clone_from(&ports);
+        sandbox.policy.mark = Some(word.clone());
         let mut env = self.commands.env.clone();
         env.retain(|(key, _)| key != "PORT" && !key.starts_with("PORT_"));
         for (at, port) in ports.iter().enumerate() {
@@ -649,7 +673,8 @@ impl RunWithPorts {
             ports,
             server: self.server,
             started_ms: self.place.store.now_ms(),
-            leases: Mutex::new(leases),
+            held: Mutex::new(held),
+            mark: word,
             state: watch::Sender::default(),
             out: Mutex::default(),
             err: Mutex::default(),
@@ -664,17 +689,8 @@ impl RunWithPorts {
                 return Err(format!("couldn't start the command: {error}"));
             }
         };
-        if let Some(own) = &own {
-            *lock(&own.root) = Some(child.id());
-        }
         self.place.announce();
-        tokio::spawn(watch_over(
-            run.clone(),
-            child,
-            prepared,
-            word,
-            self.place.clone(),
-        ));
+        tokio::spawn(watch_over(run.clone(), child, prepared, self.place.clone()));
         Ok(run)
     }
 }
@@ -689,7 +705,7 @@ impl Ports {
 
 fn finish(run: &Run, end: End) {
     // First: whoever sees the end finds the ports free.
-    lock(&run.leases).clear();
+    lock(&run.held).clear();
     run.state.send_modify(|state| {
         state.listening.clear();
         state.end.get_or_insert(end);
@@ -697,22 +713,18 @@ fn finish(run: &Run, end: End) {
 }
 
 /// Keeps `run` until it ends, or has to.
-async fn watch_over(
-    run: Arc<Run>,
-    mut child: Child,
-    prepared: Prepared,
-    word: String,
-    place: Ports,
-) {
+async fn watch_over(run: Arc<Run>, mut child: Child, prepared: Prepared, place: Ports) {
+    let marked = KillMarked(run.mark.clone());
     // Open for as long as this process lives ([`WATCHED`]).
     let _alive = child.stdin.take();
     let (said, mut exit) = watch::channel(None);
     let mut out = tokio::spawn(read(child.stdout.take(), run.clone(), None));
-    let mut err = tokio::spawn(read(child.stderr.take(), run.clone(), Some((word, said))));
-    let leases = lock(&run.leases).clone();
+    let mut err = tokio::spawn(read(
+        child.stderr.take(),
+        run.clone(),
+        Some((run.mark.clone(), said)),
+    ));
     let started = Instant::now();
-    // Who listened, for a command that kills its own shell to be forgotten.
-    let mut listened: HashSet<u32> = HashSet::new();
     let mut unseen = 0;
     let end = loop {
         let pause = if started.elapsed() < SETTLED {
@@ -734,21 +746,16 @@ async fn watch_over(
             _ = child.wait() => break End::Lost,
             () = tokio::time::sleep(pause) => {}
         }
-        match ports::listeners().await {
-            Ok(all) => {
+        match look(&run).await {
+            Ok(Ok(own)) => {
                 unseen = 0;
-                match look(&run, &leases, &all) {
-                    Ok(own) => {
-                        listened.extend(own.iter().map(|l| l.pid));
-                        run.state.send_if_modified(|state| {
-                            let changed = state.listening != own;
-                            state.listening = own;
-                            changed
-                        });
-                    }
-                    Err(why) => break End::Stopped(why),
-                }
+                run.state.send_if_modified(|state| {
+                    let changed = state.listening != own;
+                    state.listening = own;
+                    changed
+                });
             }
+            Ok(Err(why)) => break End::Stopped(why),
             Err(_) if unseen < 3 => unseen += 1,
             Err(_) => {
                 break End::Stopped("Aitvaras couldn't see any more who uses its ports.".into());
@@ -756,19 +763,14 @@ async fn watch_over(
         }
     };
     let _ = child.kill().await;
-    if end == End::Lost
-        && let Ok(all) = ports::listeners().await
-    {
-        for left in all.iter().filter(|l| {
-            run.ports
-                .iter()
-                .any(|port| port.serve && port.port == l.port)
-        }) {
-            if listened.contains(&left.pid) {
-                spawn::kill_one(left.pid);
-            }
+    // Whatever left its group. Until it is really gone, so are its ports.
+    let gone = async {
+        while spawn::kill_marked(&run.mark) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
         }
-    }
+    };
+    let _ = tokio::time::timeout(Duration::from_secs(5), gone).await;
+    drop(marked);
     let _ = tokio::time::timeout(Duration::from_secs(1), async {
         let _ = tokio::join!(&mut out, &mut err);
     })
@@ -776,38 +778,67 @@ async fn watch_over(
     out.abort();
     err.abort();
     drop(prepared);
-    drop(leases);
     finish(&run, end);
     place.announce();
 }
 
+/// Ends everything in a command's sandbox, also when Aitvaras stops watching
+/// it because it quits.
+struct KillMarked(String);
+
+impl Drop for KillMarked {
+    fn drop(&mut self) {
+        for _ in 0..50 {
+            if !spawn::kill_marked(&self.0) {
+                break;
+            }
+        }
+    }
+}
+
 /// The run's own listeners on its ports, or why it has to stop.
-fn look(run: &Run, leases: &[Arc<Lease>], all: &[Listener]) -> Result<Vec<Listener>, String> {
-    let mut own = Vec::new();
-    for port in &run.ports {
-        for listener in all.iter().filter(|l| l.port == port.port) {
-            let lease = leases.iter().find(|l| l.ports.contains(&port.port));
-            if !lease.is_some_and(|lease| lease.owns(listener)) {
-                return Err(format!(
-                    "another program on this computer took port {}.",
-                    port.port
-                ));
+async fn look(run: &Run) -> std::io::Result<Result<Vec<Listener>, String>> {
+    let all = ports::listeners().await?;
+    let mut foreign = judge(run, &all).1;
+    if !foreign.is_empty() {
+        // One of its own that ended since the list was made is nobody's now.
+        // Another program is still there.
+        let again = ports::listeners().await?;
+        let still = judge(run, &again).1;
+        foreign.retain(|listener| still.contains(listener));
+    }
+    if let Some(listener) = foreign.first() {
+        return Ok(Err(format!(
+            "another program on this computer took port {}.",
+            listener.port
+        )));
+    }
+    let own = judge(run, &all).0;
+    if let Some(open) = own.iter().find(|listener| !listener.is_loopback()) {
+        return Ok(Err(format!(
+            "it listened on port {} on more than 127.0.0.1, where other devices in the network \
+             reach it. Start it with that address, such as --host 127.0.0.1.",
+            open.port
+        )));
+    }
+    Ok(Ok(own))
+}
+
+/// Who listens on the run's ports: itself, and others that may not. A server
+/// it only connects to is neither.
+fn judge(run: &Run, all: &[Listener]) -> (Vec<Listener>, Vec<Listener>) {
+    let (mut own, mut foreign) = (Vec::new(), Vec::new());
+    for held in lock(&run.held).iter() {
+        for listener in all.iter().filter(|l| l.port == held.lease.port) {
+            if !held.lease.owns(listener) {
+                foreign.push(listener.clone());
+            } else if held.serves {
+                own.push(listener.clone());
             }
-            if !port.serve {
-                continue;
-            }
-            if !listener.is_loopback() {
-                return Err(format!(
-                    "it listened on port {} on more than 127.0.0.1, where other devices in the \
-                     network reach it. Start it with that address, such as --host 127.0.0.1.",
-                    port.port
-                ));
-            }
-            own.push(listener.clone());
         }
     }
     own.sort_by_key(|l| (l.port, l.address, l.pid));
-    Ok(own)
+    (own, foreign)
 }
 
 /// Keeps the end of a stream. `exit`: the word after which [`WATCHED`] says
@@ -833,13 +864,13 @@ async fn read(
             .kept
             .windows(line.len())
             .rposition(|w| w == line.as_bytes());
+        // Something it left behind may have written more since.
         if let Some(at) = at
-            && tail.kept.ends_with(b"\n")
-            && let Ok(code) = String::from_utf8_lossy(&tail.kept[at + line.len()..])
-                .trim()
-                .parse()
+            && let from = at + line.len()
+            && let Some(length) = tail.kept[from..].iter().position(|b| *b == b'\n')
+            && let Ok(code) = String::from_utf8_lossy(&tail.kept[from..from + length]).parse()
         {
-            tail.kept.truncate(at);
+            tail.kept.drain(at..from + length);
             let _ = said.send(Some(code));
         }
     }
@@ -945,7 +976,7 @@ impl Tool for RunWithPorts {
 }
 
 /// `running_servers`: the launch's own servers, for its agent.
-pub(crate) async fn answer(
+pub(crate) fn answer(
     runs: &Runs,
     arguments: Option<&Map<String, Value>>,
 ) -> Result<String, String> {
@@ -966,9 +997,56 @@ pub(crate) async fn answer(
     let run = runs
         .get(id)
         .ok_or_else(|| format!("You have no server {id}."))?;
-    if stop && !run.ended() {
-        run.stop("you stopped it.");
-        run.until(|state| state.end.is_some()).await;
-    }
     Ok(run.report())
+}
+
+/// The agent ends one of its own servers. Nobody is asked, and the activity
+/// log has it.
+#[derive(Debug)]
+pub(crate) struct StopServer {
+    definition: ToolDefinition,
+    run: Arc<Run>,
+}
+
+impl StopServer {
+    /// `None` when `arguments` don't ask to stop a server that runs.
+    pub(crate) fn new(runs: &Runs, arguments: Option<&Map<String, Value>>) -> Option<Self> {
+        let arguments = arguments?;
+        if arguments.get("stop") != Some(&Value::Bool(true)) {
+            return None;
+        }
+        let run = runs.get(arguments.get("id")?.as_u64()?)?;
+        (!run.ended()).then(|| Self {
+            definition: ToolDefinition {
+                name: "network.stop_server".into(),
+                title: format!("Stop the server on port {}", list(&run.numbers())),
+                description: String::new(),
+                risk: Risk::ReversibleWrite,
+                input_schema: json!({}),
+                annotations: None,
+                always_asks: false,
+            },
+            run,
+        })
+    }
+}
+
+#[async_trait]
+impl Tool for StopServer {
+    fn definition(&self) -> &ToolDefinition {
+        &self.definition
+    }
+
+    fn describe(&self, _input: &Value) -> String {
+        format!("{}: `{}`", self.definition.title, shown(&self.run.command))
+    }
+
+    async fn run(&self, _input: Value) -> Result<ToolOutput, ToolError> {
+        self.run.stop("you stopped it.");
+        self.run.until(|state| state.end.is_some()).await;
+        Ok(ToolOutput {
+            summary: self.definition.title.clone(),
+            detail: None,
+        })
+    }
 }

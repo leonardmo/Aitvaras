@@ -745,6 +745,36 @@ impl Inner {
         }
     }
 
+    /// The agent ends one of its own servers (D31).
+    pub(crate) async fn stop_server(
+        &self,
+        launch: &Launch,
+        stop: crate::ports::StopServer,
+    ) -> Result<(), String> {
+        let state = launch.context.state.borrow().clone();
+        let call = ToolCall {
+            tool: stop.definition().name.clone(),
+            input: Value::Null,
+            project: launch.context.project,
+            provenance: Provenance {
+                chat: launch.context.chat,
+                agent: Some(launch.context.agent.clone()),
+                input: state.turn,
+                device: None,
+                trigger: Trigger::Agent,
+            },
+            chat_mode: true,
+            mode: state.mode,
+        };
+        let id = InvocationId::new(self.store.ids().as_ref());
+        let stop = Arc::new(stop);
+        match self.engine.invoke_scoped_write(id, stop, call).await {
+            Ok(CallResult::Succeeded(_)) => Ok(()),
+            Ok(other) => Err(other.message_for_agent()),
+            Err(error) => Err(error.to_string()),
+        }
+    }
+
     pub(crate) async fn set_title(
         &self,
         launch: &Launch,

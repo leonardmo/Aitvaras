@@ -152,8 +152,10 @@ Every agent process starts through one place (`ProcessSpec` in
   that names the port of a running command of the same launch gets it only to
   connect. Aitvaras looks with `lsof` who listens there while it runs (every
   0.3 seconds at first, later every 5), as `netstat` answers an app nothing.
-  The shell that watches the command is outside the sandbox, so the command
-  can't end it and get away with the port. Servers end when the agent's process
+  Each command's sandbox has a mark of its own (`Policy::mark`), which
+  nothing started in it can lose: by that Aitvaras knows the command's
+  listeners and ends all of its processes, detached ones too. The shell that
+  watches the command is outside the sandbox, so the command can't end it. Servers end when the agent's process
   does: with the chat, a change that starts the agent anew, or Aitvaras.
 - **One command with another host:** the gateway tool `run_with_hosts` (D31,
   `aitvaras-tools/src/network.rs`) runs one `/bin/sh -c` command in the

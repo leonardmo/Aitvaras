@@ -103,6 +103,11 @@ pub struct Policy {
     /// macOS only: elsewhere [`crate::wrap`] refuses them.
     #[serde(default)]
     pub ports: Vec<LocalPort>,
+    /// macOS only, like the ports: a word nobody else knows, by which
+    /// [`crate::spawn::is_marked`] finds what runs in this sandbox. Letters
+    /// and digits.
+    #[serde(default)]
+    pub mark: Option<String>,
     /// It may compute on the GPU (macOS: Metal). It never opens a window.
     #[serde(default)]
     pub gpu: bool,
@@ -175,6 +180,7 @@ impl Policy {
             on_the_way: Vec::new(),
             network: Network::Off,
             ports: Vec::new(),
+            mark: None,
             gpu: false,
         }
     }

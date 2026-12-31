@@ -405,9 +405,15 @@ impl ServerHandler for Session {
                     .await
             }
             RUNNING_SERVERS_TOOL => {
-                let runs = &self.launch.runs;
-                match ports::answer(runs, request.arguments.as_ref()).await {
-                    Ok(text) => CallToolResult::success(vec![ContentBlock::text(text)]),
+                let (runs, arguments) = (&self.launch.runs, request.arguments.as_ref());
+                if let Some(stop) = ports::StopServer::new(runs, arguments)
+                    && let Err(text) = self.gateway.stop_server(&self.launch, stop).await
+                {
+                    return Ok(CallToolResult::error(vec![ContentBlock::text(text)]).into());
+                }
+                match ports::answer(runs, arguments) {
+                    // What a server printed may be anyone's words (D19).
+                    Ok(text) => with_note(CallToolResult::success(vec![ContentBlock::text(text)])),
                     Err(text) => CallToolResult::error(vec![ContentBlock::text(text)]),
                 }
             }

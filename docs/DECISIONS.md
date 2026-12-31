@@ -725,7 +725,8 @@ command comes with something they can judge.
       listens on more as soon as it sees it, so for up to some seconds it
       can be reached from there. Aitvaras sees only the user's own programs
       once the command runs, so another user's program that takes the port in
-      between isn't noticed.
+      between isn't noticed. If Aitvaras itself crashes, a server that
+      detached itself from its command goes on.
     - Postgres doesn't run in the sandbox on macOS: its shared memory could
       only be opened for all of the user's programs at once.
     - The tool is on macOS only; Linux follows.
