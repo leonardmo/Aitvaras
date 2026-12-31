@@ -11,6 +11,14 @@ import AppKit
 final class TranscriptScrollView: NSScrollView {
     /// What was too little to move a pixel.
     private var rest: CGFloat = 0
+    /// Goes around every change of the view's size, which it makes by calling
+    /// the closure: AppKit moves the list then, without the user.
+    var resizing: ((() -> Void) -> Void)?
+
+    override func setFrameSize(_ size: NSSize) {
+        guard let resizing else { return super.setFrameSize(size) }
+        resizing { super.setFrameSize(size) }
+    }
 
     override class var isCompatibleWithResponsiveScrolling: Bool { false }
 

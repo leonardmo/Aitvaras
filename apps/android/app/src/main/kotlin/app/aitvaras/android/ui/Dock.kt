@@ -271,7 +271,7 @@ val Place.symbol
         Place.Chats -> R.drawable.sym_chat_bubble
         Place.Memory -> R.drawable.sym_menu_book
         Place.Activity -> R.drawable.sym_vital_signs
-        Place.Settings -> R.drawable.sym_tune
+        Place.Settings -> R.drawable.sym_settings
     }
 
 /** The four places, without labels: a long press shows the name, TalkBack reads it. */

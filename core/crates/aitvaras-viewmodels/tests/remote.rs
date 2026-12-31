@@ -425,6 +425,68 @@ async fn wait_on(rx: &mut mpsc::UnboundedReceiver<()>, mut done: impl FnMut() ->
     }
 }
 
+/// The server finds the picture, but the Mac can't open the server's files:
+/// it says where the picture is, and names no path of another device (#490).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_picture_of_a_chat_elsewhere_says_where_it_is() {
+    use aitvaras_viewmodels::TranscriptItem;
+    use aitvaras_viewmodels::markdown::{ImageSource, MdBlockKind};
+    let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x03\0\0\0\x02".to_vec();
+    png.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
+    std::fs::write(folder.path().join("a.png"), png).unwrap();
+    let path = folder.path().to_string_lossy().into_owned();
+    server
+        .core
+        .set_project_folder(&general(), Some(path))
+        .await
+        .unwrap();
+    let chat = remote
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Hello")
+        .await
+        .unwrap();
+    let agent = server.launcher.latest().await;
+    let over_mesh = TranscriptMirror::new();
+    let _remote = remote.subscribe_transcript(&chat, TAIL, over_mesh.clone());
+    agent.emit(message("m1", "![a](a.png)\n\n![b](b.png)\n\n`a.png`"));
+    let answer = || {
+        over_mesh
+            .window()
+            .rows
+            .iter()
+            .find_map(|row| match &row.item {
+                TranscriptItem::Assistant { answer, .. } => Some(answer.clone()),
+                _ => None,
+            })
+    };
+    over_mesh.deliveries.until(|| answer().is_some()).await;
+    let answer = answer().unwrap();
+    let notes: Vec<_> = answer
+        .blocks
+        .iter()
+        .filter_map(|block| match &block.kind {
+            MdBlockKind::Image {
+                source: ImageSource::Unavailable { note, .. },
+                ..
+            } => Some(note.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        notes,
+        [
+            "is on the device that runs this chat",
+            "isn't in this chat's folder"
+        ]
+    );
+    assert!(matches!(
+        &answer.blocks[2].kind,
+        MdBlockKind::Paragraph { spans } if spans[0].file.is_none()
+    ));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_servers_chats_show_on_the_mac_like_local_ones() {
     let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
