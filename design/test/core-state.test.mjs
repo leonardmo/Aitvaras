@@ -119,7 +119,7 @@ const check = (baseline, by = read) => compare(gaps(by), by, fields, baseline);
 test('a gap without an entry fails and names the field and what to do', () => {
   const { problems } = check({ android: { 'Turn.stuck': '#12', 'Stop.after': '#12' } });
   assert.equal(problems.length, 1);
-  assert.match(problems[0], /Android never reads Stop\.reason.*"#123"/);
+  assert.match(problems[0], /Android never reads Stop\.reason.*the reason it doesn.t apply there/);
 });
 
 test('an entry needs an issue or a reason', () => {
