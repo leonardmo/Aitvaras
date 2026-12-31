@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 use crate::core::{Core, RemoteDevice, unexpected};
 use crate::error::CoreError;
 use crate::files::short;
-use crate::markdown::{MAX_IMAGE_FILE, is_picture};
+use crate::markdown::{MAX_IMAGE_FILE, SMALL_IMAGE_FILE, is_picture};
 use crate::remote::attachments::{Audited, TRANSFER_TIMEOUT, audited, hash_hex, on_disk};
 use crate::remote::wire::{Action, Reply};
 use crate::transcript::picture_in_row;
@@ -62,13 +62,15 @@ impl Core {
 
 impl RemoteDevice {
     /// Brings a picture of a chat there to this device and returns where it
-    /// is. `reference` and `version` are those of its `ImageSource`.
+    /// is. `reference` and `version` are those of its `ImageSource`. `asked`:
+    /// the user wants it now, so it may be large.
     pub async fn open_picture(
         &self,
         chat: &str,
         seq: u64,
         reference: &str,
         version: &str,
+        asked: bool,
     ) -> Result<String, CoreError> {
         let core = self.local()?;
         let id = chat_id(chat)?;
@@ -79,6 +81,7 @@ impl RemoteDevice {
         let kept = core.chats().attachments().root().join("cache/pictures");
         let folder = kept.join(hash_hex(&Sha256::digest(key.to_string())));
         let file = folder.join(&name);
+        let _turn = self.client.picture_turn(from).await;
         // It got there whole, or not at all.
         if tokio::fs::try_exists(&file).await.unwrap_or(false) {
             return Ok(file.to_string_lossy().into_owned());
@@ -91,6 +94,12 @@ impl RemoteDevice {
         let Reply::ProjectFile { lease, info } = self.act(ask).await? else {
             return Err(unexpected());
         };
+        // The file may have grown since the row was made.
+        if !asked && info.bytes > SMALL_IMAGE_FILE {
+            return Err(CoreError::Invalid {
+                message: "The picture is larger now.".into(),
+            });
+        }
         let what = Audited {
             name: VIEW_PICTURE_TOOL,
             title: format!("Show a picture of a chat on {}", core.device_name(&from)),

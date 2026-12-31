@@ -27,13 +27,16 @@ class Pictures(private val main: CoroutineScope) {
 
     operator fun get(key: PictureKey): PictureState? = states[key]
 
-    /** Brings it here unless it is here or on its way; it goes on when its row is gone. */
-    fun bring(key: PictureKey, fetch: suspend () -> String) {
-        if (states[key].let { it is PictureState.Loading || it is PictureState.Here }) return
+    /**
+     * Brings it here unless it is here or on its way; it goes on when its row is
+     * gone. One that didn't come waits until the user [asked] again.
+     */
+    fun bring(key: PictureKey, asked: Boolean, fetch: suspend (asked: Boolean) -> String) {
+        if (states[key].let { it is PictureState.Loading || it is PictureState.Here || it != null && !asked }) return
         states[key] = PictureState.Loading
         main.launch {
             try {
-                states[key] = PictureState.Here(fetch())
+                states[key] = PictureState.Here(fetch(asked))
             } catch (error: kotlinx.coroutines.CancellationException) {
                 states.remove(key)
                 throw error
@@ -51,11 +54,11 @@ class Pictures(private val main: CoroutineScope) {
 
 /** What a row can do about a picture that is on the device that runs the chat. */
 class PictureOffer(
-    private val pictures: Pictures, private val key: PictureKey, private val fetch: suspend () -> String,
+    private val pictures: Pictures, private val key: PictureKey, private val fetch: suspend (asked: Boolean) -> String,
     /** Opens the one that is here, given its path. */
     val open: (String) -> Unit,
 ) {
     val state get() = pictures[key]
-    fun bring() = pictures.bring(key, fetch)
+    fun bring(asked: Boolean) = pictures.bring(key, asked, fetch)
     fun unreadable() = pictures.unreadable(key)
 }

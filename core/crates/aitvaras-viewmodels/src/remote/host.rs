@@ -592,11 +592,15 @@ impl ScreenHost {
                 chat,
                 window,
                 commands,
+                pictures,
                 ..
-            } => match core.subscribe_served_transcript(&chat, commands, window, forward) {
-                Ok(w) => Handle::Window(w),
-                Err(error) => return failed(error),
-            },
+            } => {
+                match core.subscribe_served_transcript(&chat, (commands, pictures), window, forward)
+                {
+                    Ok(w) => Handle::Window(w),
+                    Err(error) => return failed(error),
+                }
+            }
             ScreenSpec::Waiting => {
                 let told = Mutex::default();
                 Handle::Plain(

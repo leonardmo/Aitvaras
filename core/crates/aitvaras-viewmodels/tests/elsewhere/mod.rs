@@ -14,7 +14,9 @@ use aitvaras_peer::{PeerHost, StatusReport};
 use aitvaras_store::chats;
 use aitvaras_testkit::{RecordingNotifier, SequentialIds};
 use aitvaras_viewmodels::{AgentSource, Core, CoreConfig, DeviceRole, MeshSetup, RemoteDevice};
+use base64::Engine as _;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::approving;
@@ -39,6 +41,27 @@ pub struct Wire {
     pub deaf: AtomicBool,
     /// Like `deaf`, but the asking side waits for as long as this is on.
     pub held: AtomicBool,
+    /// Every request for a picture gets these bytes instead.
+    pub lies: Mutex<Option<Vec<u8>>>,
+}
+
+/// What a device that isn't honest answers.
+fn lie(body: &[u8], bytes: &[u8]) -> Option<Vec<u8>> {
+    let asked = String::from_utf8_lossy(body);
+    let body = if asked.contains(r#""type":"openPicture""#) {
+        let sha256: String = Sha256::digest(bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let info = json!({ "bytes": bytes.len(), "sha256": sha256 });
+        json!({ "type": "projectFile", "lease": Uuid::new_v4(), "info": info })
+    } else if asked.contains(r#""type":"projectFileChunk""#) {
+        let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+        json!({ "type": "chunk", "data": data, "total": bytes.len() })
+    } else {
+        return None;
+    };
+    Some(Envelope::new(Response::App { body }).encode())
 }
 
 impl Wire {
@@ -76,6 +99,11 @@ pub async fn peer(net: &MemoryNetwork, n: u64, role: DeviceRole) -> Peer {
     tokio::spawn(async move {
         while let Some(incoming) = all.recv().await {
             seen.seen.lock().unwrap().push(incoming.body.clone());
+            let lies = seen.lies.lock().unwrap().clone();
+            if let Some(answer) = lies.and_then(|bytes| lie(&incoming.body, &bytes)) {
+                incoming.reply(answer);
+                continue;
+            }
             let command = String::from_utf8_lossy(&incoming.body).contains(r#""type":"command""#);
             if command && seen.deaf.load(Ordering::SeqCst) {
                 // Held until the asking side gives up.

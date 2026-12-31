@@ -2281,7 +2281,7 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_open_attachment(`ptr`: Long,`chatId`: RustBuffer.ByValue,`seq`: Long,`attachmentId`: RustBuffer.ByValue,
     ): Long
-    external fun uniffi_aitvaras_ffi_fn_method_remotecore_open_picture(`ptr`: Long,`chatId`: RustBuffer.ByValue,`seq`: Long,`reference`: RustBuffer.ByValue,`version`: RustBuffer.ByValue,
+    external fun uniffi_aitvaras_ffi_fn_method_remotecore_open_picture(`ptr`: Long,`chatId`: RustBuffer.ByValue,`seq`: Long,`reference`: RustBuffer.ByValue,`version`: RustBuffer.ByValue,`asked`: Byte,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_open_project_file(`ptr`: Long,`projectId`: RustBuffer.ByValue,`path`: RustBuffer.ByValue,
     ): Long
@@ -3267,7 +3267,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_open_attachment() and 0xFFFF) != 15474) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_open_picture() and 0xFFFF) != 21482) {
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_open_picture() and 0xFFFF) != 50146) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_open_project_file() and 0xFFFF) != 41752) {
@@ -12530,9 +12530,9 @@ public interface RemoteCoreInterface {
     
     /**
      * Brings a picture of a chat there to this device (`ImageSource`'s
-     * `Elsewhere`). Returns where it is here.
+     * `Elsewhere`). Returns where it is here. `asked`: the user tapped it.
      */
-    suspend fun `openPicture`(`chatId`: kotlin.String, `seq`: kotlin.ULong, `reference`: kotlin.String, `version`: kotlin.String): kotlin.String
+    suspend fun `openPicture`(`chatId`: kotlin.String, `seq`: kotlin.ULong, `reference`: kotlin.String, `version`: kotlin.String, `asked`: kotlin.Boolean): kotlin.String
     
     /**
      * Gets a read-only copy of one of the project's files there, to show
@@ -13788,11 +13788,11 @@ open class RemoteCore: Disposable, AutoCloseable, RemoteCoreInterface
     
     /**
      * Brings a picture of a chat there to this device (`ImageSource`'s
-     * `Elsewhere`). Returns where it is here.
+     * `Elsewhere`). Returns where it is here. `asked`: the user tapped it.
      */
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
-    override suspend fun `openPicture`(`chatId`: kotlin.String, `seq`: kotlin.ULong, `reference`: kotlin.String, `version`: kotlin.String) : kotlin.String {
+    override suspend fun `openPicture`(`chatId`: kotlin.String, `seq`: kotlin.ULong, `reference`: kotlin.String, `version`: kotlin.String, `asked`: kotlin.Boolean) : kotlin.String {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_aitvaras_ffi_fn_method_remotecore_open_picture(
@@ -13802,6 +13802,7 @@ open class RemoteCore: Disposable, AutoCloseable, RemoteCoreInterface
         FfiConverterULong.lower(`seq`),
         FfiConverterString.lower(`reference`),
         FfiConverterString.lower(`version`),
+        FfiConverterBoolean.lower(`asked`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },

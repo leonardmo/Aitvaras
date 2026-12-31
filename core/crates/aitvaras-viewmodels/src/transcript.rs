@@ -784,6 +784,8 @@ pub(crate) struct TranscriptScreen {
     pub(crate) local: bool,
     /// The user can run suggested commands from this screen (D39).
     pub(crate) runs: bool,
+    /// The app is on another device and can ask for the pictures.
+    pub(crate) pictures: bool,
     pub(crate) service: Arc<ChatService>,
     pub(crate) listener: Arc<dyn TranscriptListener>,
     pub(crate) metrics: Arc<Metrics>,
@@ -1602,8 +1604,10 @@ impl Screen for TranscriptScreen {
             let mut places = Places::new(folder);
             if self.mirror {
                 places = places.elsewhere();
-            } else if !self.local {
+            } else if self.pictures {
                 places = places.over_mesh();
+            } else if !self.local {
+                places = places.elsewhere();
             }
             let range = request.range(total);
             self.turns = {

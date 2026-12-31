@@ -3863,20 +3863,20 @@ async move {
         window: WindowRequest,
         listener: Arc<dyn TranscriptListener>,
     ) -> Result<WindowSubscription, CoreError> {
-        self.transcript(chat, (false, true, true), window, listener)
+        self.transcript(chat, (false, true, true, false), window, listener)
     }
 
     /// The transcript served to another device (`ScreenHost`): the same
     /// screen, without this device's file paths. `runs`: that device can run
-    /// suggested commands here (D43).
+    /// suggested commands here (D43); `pictures`: it can ask for pictures.
     pub(crate) fn subscribe_served_transcript(
         &self,
         chat: &str,
-        runs: bool,
+        (runs, pictures): (bool, bool),
         window: WindowRequest,
         listener: Arc<dyn TranscriptListener>,
     ) -> Result<WindowSubscription, CoreError> {
-        self.transcript(chat, (false, false, runs), window, listener)
+        self.transcript(chat, (false, false, runs, pictures), window, listener)
     }
 
     /// The transcript of another device's chat as mirrored here:
@@ -3887,7 +3887,7 @@ async move {
         window: WindowRequest,
         listener: Arc<dyn TranscriptListener>,
     ) -> Result<WindowSubscription, CoreError> {
-        self.transcript(chat, (true, true, false), window, listener)
+        self.transcript(chat, (true, true, false, false), window, listener)
     }
 
     /// Other devices' chats mirrored here.
@@ -4016,7 +4016,7 @@ async move {
     fn transcript(
         &self,
         chat: &str,
-        (mirror, local, runs): (bool, bool, bool),
+        (mirror, local, runs, pictures): (bool, bool, bool, bool),
         window: WindowRequest,
         listener: Arc<dyn TranscriptListener>,
     ) -> Result<WindowSubscription, CoreError> {
@@ -4029,6 +4029,7 @@ async move {
                 mirror,
                 local,
                 runs,
+                pictures,
                 service: self.chats.clone(),
                 listener,
                 metrics: self.metrics.clone(),
@@ -5785,6 +5786,7 @@ impl RemoteDevice {
             conversations: true,
             commands: true,
             handed: true,
+            pictures: true,
             chat: chat.to_owned(),
             window,
         };

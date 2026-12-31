@@ -531,6 +531,10 @@ pub enum ScreenSpec {
         /// (`TranscriptItem::Handed`); an older one gets them as text.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         handed: bool,
+        /// Whether the app can ask for a picture there
+        /// (`ImageSource::Elsewhere`); an older one can't even read that.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pictures: bool,
         chat: String,
         window: WindowRequest,
     },

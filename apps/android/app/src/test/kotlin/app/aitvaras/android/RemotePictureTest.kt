@@ -62,6 +62,7 @@ class RemotePictureTest {
 
     private val pictures = Pictures(CoroutineScope(Dispatchers.Unconfined))
     private var asked = 0
+    private var tapped = 0
     private var answer = CompletableDeferred<String>()
     private val opened = mutableListOf<String>()
 
@@ -82,8 +83,9 @@ class RemotePictureTest {
     private fun source(small: Boolean = true, width: Int = 800, height: Int = 400) =
         ImageSource.Elsewhere("out/a.png", width.toUInt(), height.toUInt(), 3_200_000uL, "1", small)
 
-    private fun offer(source: ImageSource.Elsewhere) = PictureOffer(pictures, PictureKey("c", 1uL, source), {
+    private fun offer(source: ImageSource.Elsewhere) = PictureOffer(pictures, PictureKey("c", 1uL, source), { tap ->
         asked++
+        if (tap) tapped++
         answer.await()
     }) { opened += it }
 
@@ -148,10 +150,15 @@ class RemotePictureTest {
         show(source())
         val failed = says("The chart. Home server can't be reached. Try Again")
         failed.assertExists()
+        compose.runOnIdle {
+            // Its row comes back on the screen: it still says so, and asks nobody.
+            offer(source()).bring(asked = false)
+            assertEquals(1 to 0, asked to tapped)
+        }
         answer = CompletableDeferred(picture())
         failed.performClick()
         says("The chart").assertExists()
-        compose.runOnIdle { assertEquals(2, asked) }
+        compose.runOnIdle { assertEquals(2 to 1, asked to tapped) }
     }
 
     /** The cache made room for others: it can be brought again. */
@@ -176,6 +183,15 @@ class RemotePictureTest {
         metered(true)
         show(source(width = 60, height = 30))
         says("The chart. Show Picture (3.2 MB)").assertWidthIsEqualTo(60.dp).assertHeightIsEqualTo(30.dp)
+    }
+
+    /** Only a broken device says that; the chat stays usable. */
+    @Test
+    fun aPictureWithoutASizeStillHasAPlace() {
+        metered(true)
+        val none = source(width = 0, height = 0)
+        show(none)
+        says("The chart. Show Picture (3.2 MB)").assertWidthIsEqualTo(1.dp).assertHeightIsEqualTo(1.dp)
     }
 
     @Test

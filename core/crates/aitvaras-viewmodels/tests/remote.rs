@@ -425,6 +425,80 @@ async fn wait_on(rx: &mut mpsc::UnboundedReceiver<()>, mut done: impl FnMut() ->
     }
 }
 
+/// An app from before pictures came over the mesh can't read
+/// `ImageSource::Elsewhere`: it would lose the whole chat (D9).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_older_app_gets_words_in_a_pictures_place() {
+    use aitvaras_agents::{AgentEvent, RequestId, RequestKind};
+    let (net, window) = (MemoryNetwork::new(), Duration::from_secs(60));
+    let server = peer(&net, 1, true, None, window).await;
+    let came = Arc::new(Mutex::new(Vec::new()));
+    let info = Arc::new(Info("mac"));
+    let record = Intercept::Record(came.clone());
+    let mac = peer_with(&net, 2, false, None, window, info, Vec::new(), record).await;
+    let link = server.mesh.open_pairing().encode();
+    mac.core.pair(&link).await.unwrap();
+    approving::may_use_each_other(&[&server.core, &mac.core]).await;
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::write(folder.path().join("a.png"), common::chat::png(3, 2)).unwrap();
+    let path = folder.path().to_string_lossy().into_owned();
+    server
+        .core
+        .set_project_folder(&general(), Some(path))
+        .await
+        .unwrap();
+    let chat = mac
+        .core
+        .on(&device(1).to_hex())
+        .unwrap()
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Hello")
+        .await
+        .unwrap();
+    let agent = server.launcher.latest().await;
+    let screen = serde_json::json!({
+        "type": "transcript", "conversations": true, "handed": true, "chat": chat,
+        "window": TAIL,
+    });
+    // The Mac's core knows nothing of these subscriptions and ends each one, so
+    // every look is a new one.
+    let batch = async |word: &str| {
+        for sub in 9000..9400 {
+            let body = serde_json::json!({ "type": "subscribe", "sub": sub, "screen": screen });
+            let ask = Envelope::new(Request::App { body }).encode();
+            mac.mesh.request(device(1), ask, window).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            let came = std::mem::take(&mut *came.lock().unwrap());
+            let mut texts = came.iter().map(|body| String::from_utf8_lossy(body));
+            if let Some(text) = texts.find(|text| text.contains(word)) {
+                return text.into_owned();
+            }
+        }
+        panic!("{word} never came");
+    };
+    let picture = |word: &str| format!("![{word}](a.png)\n\nAnd more.\n\n");
+    agent.emit(AgentEvent::TextDelta {
+        item: None,
+        text: picture("streamed-word"),
+    });
+    let streamed = batch("streamed-word").await;
+    agent.emit(message("m1", &picture("answer-word")));
+    let answer = batch("answer-word").await;
+    agent.emit(AgentEvent::Request {
+        id: RequestId("plan-1".into()),
+        call: None,
+        kind: RequestKind::Plan {
+            text: picture("plan-word"),
+        },
+    });
+    for text in [streamed, answer, batch("plan-word").await] {
+        assert!(!text.contains("\"elsewhere\""), "{text}");
+        assert!(
+            text.contains("is on the device that runs this chat"),
+            "{text}"
+        );
+    }
+}
+
 /// The server finds the picture, and the Mac can ask for it. It learns no path
 /// of another device (#490, #698).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

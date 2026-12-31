@@ -424,10 +424,10 @@ enum ChatTarget: @unchecked Sendable {
     }
 
     /// Brings a picture of a chat on another device to this Mac.
-    func openPicture(chat: String, seq: UInt64, _ picture: RemotePicture) async throws -> String {
+    func openPicture(chat: String, seq: UInt64, _ picture: RemotePicture, asked: Bool) async throws -> String {
         guard case .device(let r) = self else { throw CoreError.NotFound(message: "The picture isn't there.") }
         return try await r.openPicture(
-            chatId: chat, seq: seq, reference: picture.reference, version: picture.version)
+            chatId: chat, seq: seq, reference: picture.reference, version: picture.version, asked: asked)
     }
 
     func allowProposalAgain(id: String, revision: UInt32) async throws {

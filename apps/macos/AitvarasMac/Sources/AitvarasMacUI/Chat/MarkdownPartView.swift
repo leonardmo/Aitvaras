@@ -368,8 +368,12 @@ final class ImageBlockView: NSView {
         if let offer = file.offer {
             if let path = offer.shelf.path(offer) {
                 show(path)
-            } else if offer.shelf.isComing(offer) || offer.loadsItself {
-                load()
+            } else if offer.shelf.isComing(offer) {
+                load(asked: false)
+            } else if let why = offer.shelf.failure(offer) {
+                wait(.failed(why))
+            } else if offer.loadsItself {
+                load(asked: false)
             } else {
                 wait(.asks)
             }
@@ -390,19 +394,18 @@ final class ImageBlockView: NSView {
         // The cache may have made room for others since.
         if image == nil, let offer = file.offer {
             path = nil
-            offer.shelf.forget(offer)
-            wait(.failed("The picture couldn't be read."))
+            wait(.failed(offer.shelf.unreadable(offer)))
         }
         needsDisplay = true
     }
 
     /// Brings the picture here. It goes on when this view is gone.
-    func load() {
+    func load(asked: Bool) {
         guard let offer = file.offer, waiting != .loading else { return }
         wait(.loading)
         Task { [weak self] in
             do {
-                let path = try await offer.shelf.bring(offer)
+                let path = try await offer.shelf.bring(offer, asked: asked)
                 self?.show(path)
             } catch {
                 self?.wait(.failed(AppSession.describe(error)))
@@ -440,7 +443,7 @@ final class ImageBlockView: NSView {
 
     override func accessibilityPerformPress() -> Bool {
         guard waiting != nil, waiting != .loading else { return false }
-        load()
+        load(asked: true)
         return true
     }
 
@@ -507,7 +510,7 @@ final class ImageBlockView: NSView {
         guard imageView.frame.contains(convert(event.locationInWindow, from: nil))
         else { return super.mouseUp(with: event) }
         if let waiting {
-            if waiting != .loading { load() }
+            if waiting != .loading { load(asked: true) }
         } else if let link = file.link {
             open(link)
         } else if let path, let offer = file.offer {

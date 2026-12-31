@@ -737,6 +737,10 @@ that of the project used last.
       within the limits before the app decodes it. The agent chose its name,
       so the copy always ends like a picture (`setup.apk.png`), and nothing
       opens it as a program.
+    - At most three come from one device at a time; the others wait.
+    - An app from before this can't read a row with such a picture. So an app
+      says when it can, and one that doesn't gets the words "is on the device
+      that runs this chat" in the picture's place (D9).
     - It is kept as a read-only copy in a cache of at most 256 MB, the oldest
       go first, and the next start empties it.
   - A code block has a Copy button and shows at most 64 KB.

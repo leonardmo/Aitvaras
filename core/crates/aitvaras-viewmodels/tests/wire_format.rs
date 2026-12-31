@@ -350,6 +350,7 @@ fn remote_messages_as_json() {
                 conversations: false,
                 commands: false,
                 handed: false,
+                pictures: false,
                 chat: "c".into(),
                 window: WindowRequest::Tail { rows: 50 },
             },

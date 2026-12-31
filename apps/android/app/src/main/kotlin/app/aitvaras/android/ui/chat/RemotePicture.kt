@@ -75,7 +75,7 @@ internal fun RemotePicture(alt: String, source: ImageSource.Elsewhere, link: Str
     val uris = LocalUriHandler.current
     val state = offer?.state
     LaunchedEffect(offer == null, source) {
-        if (offer != null && source.small && !metered(context)) offer.bring()
+        if (offer != null && source.small && !metered(context)) offer.bring(asked = false)
     }
     val path = (state as? PictureState.Here)?.path
     var drawn by remember(path) { mutableStateOf<ImageBitmap?>(null) }
@@ -90,15 +90,17 @@ internal fun RemotePicture(alt: String, source: ImageSource.Elsewhere, link: Str
     val says = if (offer == null || path != null) name else "$name. $before$action$after"
     val press: (() -> Unit)? = when {
         offer == null || state == PictureState.Loading -> null
-        path == null -> offer::bring
+        path == null -> ({ offer.bring(asked = true) })
         link != null -> ({ runCatching { uris.openUri(link) } })
         else -> ({ offer.open(path) })
     }
     val room = Modifier.layout { measurable, constraints ->
-        val scale = minOf(1f, MAX_HEIGHT / source.height.toFloat())
-        val wide = minOf((source.width.toFloat() * scale).dp.toPx(), constraints.maxWidth.toFloat())
+        // The other device says how large it is, so it can be anything.
+        val (across, down) = maxOf(source.width.toFloat(), 1f) to maxOf(source.height.toFloat(), 1f)
+        val scale = minOf(1f, MAX_HEIGHT / down)
+        val wide = minOf((across * scale).dp.toPx(), constraints.maxWidth.toFloat())
         val width = wide.roundToInt().coerceAtLeast(1)
-        val height = (wide * source.height.toFloat() / source.width.toFloat()).roundToInt().coerceAtLeast(1)
+        val height = (wide * down / across).roundToInt().coerceAtLeast(1)
         val placed = measurable.measure(Constraints.fixed(width, height))
         // Not `placed`'s size: asked how high it wants to be, that is the content's.
         layout(width, height) { placed.place(0, 0) }

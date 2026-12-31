@@ -1460,7 +1460,7 @@ public final class AppSession {
                 guard let self, let id = chat ?? openChat?.id else { return nil }
                 return PictureOffer(
                     picture: picture, chat: id, seq: seq, shelf: pictures,
-                    fetch: { try await target.openPicture(chat: id, seq: seq, picture) },
+                    fetch: { try await target.openPicture(chat: id, seq: seq, picture, asked: $0) },
                     show: { [weak self] in self?.attachmentPreview = URL(filePath: $0) })
             })
     }

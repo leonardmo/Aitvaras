@@ -1636,7 +1636,7 @@ uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_open_attachment(uint64_t ptr, 
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_OPEN_PICTURE
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_OPEN_PICTURE
-uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_open_picture(uint64_t ptr, RustBuffer chat_id, uint64_t seq, RustBuffer reference, RustBuffer version
+uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_open_picture(uint64_t ptr, RustBuffer chat_id, uint64_t seq, RustBuffer reference, RustBuffer version, int8_t asked
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_OPEN_PROJECT_FILE

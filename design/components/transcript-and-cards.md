@@ -396,6 +396,10 @@ Until then a quiet field of that size stands in its place, with these words:
   every size on a metered connection (mobile data, a phone's hotspot, Low Data
   Mode), it loads after a click on the field, so nobody pays for a picture they
   didn't ask for. A picture that is already here shows without one.
+- One that didn't come stays that way until the user clicks **Try Again**, also
+  when its row is drawn anew. A file that has grown past 2 MB since the answer
+  was drawn doesn't come by itself either: "The picture is larger now."
+- A connection the app doesn't know yet, right after it starts, counts as metered.
 - The whole field takes the click. One too small for the words has a symbol:
   a picture, or an arrow in a circle for Try Again. Screen readers and the Mac's
   tooltip have the words.

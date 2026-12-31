@@ -473,7 +473,7 @@ internal class Actions(private val session: Session, private val chat: String, p
 
     override fun picture(seq: ULong, source: ImageSource.Elsewhere) = device?.let { on ->
         PictureOffer(
-            on.pictures, PictureKey(chat, seq, source), { on.core.openPicture(chat, seq, source.reference, source.version) },
+            on.pictures, PictureKey(chat, seq, source), { asked -> on.core.openPicture(chat, seq, source.reference, source.version, asked) },
         ) { path ->
             // The core names the copy, always like a picture.
             val name = path.substringAfterLast('/')

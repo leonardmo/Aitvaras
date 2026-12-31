@@ -296,7 +296,7 @@ final class ServerPairingTests: XCTestCase {
 
         let view = ImageBlockView(alt: alt, file: file)
         // The machine that runs this may be on a metered connection.
-        if view.waiting == .asks { view.load() }
+        if view.waiting == .asks { view.load(asked: true) }
         try await until("the picture") { view.imageView.image != nil }
         let copy = try XCTUnwrap(file.offer.flatMap { $0.shelf.path($0) })
         XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: copy)), bytes)

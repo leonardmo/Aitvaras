@@ -8,6 +8,7 @@ import XCTest
 @MainActor
 final class RemotePictureTests: XCTestCase {
     private var asked = 0
+    private var clicked = 0
     private var opened: [String] = []
     private let shelf = PictureShelf()
     private var answer: Result<String, any Error> = .failure(CoreError.Invalid(message: "It isn't there any more."))
@@ -20,10 +21,11 @@ final class RemotePictureTests: XCTestCase {
         PictureOffer(
             picture: RemotePicture(reference: "a.png", version: "1", bytes: 3_200_000, small: small),
             chat: "c", seq: seq, shelf: shelf,
-            fetch: { [weak self] in
+            fetch: { [weak self] click in
                 await Task.yield()
                 guard let self else { throw CancellationError() }
                 asked += 1
+                if click { clicked += 1 }
                 return try answer.get()
             },
             show: { [weak self] in self?.opened.append($0) })
@@ -93,10 +95,19 @@ final class RemotePictureTests: XCTestCase {
         let view = view(offer())
         try await until { view.waiting != .loading }
         XCTAssertEqual(view.accessibilityLabel(), "It isn't there any more. Try Again")
+        // Drawn anew it says the same, and asks nobody.
+        XCTAssertEqual(self.view(offer()).waiting, view.waiting)
+        XCTAssertEqual([asked, clicked], [1, 0])
         answer = .success(try picture())
         XCTAssertTrue(view.accessibilityPerformPress())
         try await until { view.imageView.image != nil }
-        XCTAssertEqual(asked, 2)
+        XCTAssertEqual([asked, clicked], [2, 1])
+        XCTAssertNil(self.view(offer()).waiting)
+    }
+
+    /// The first chat after a start can be there before the Mac knows.
+    func testAConnectionItDoesNotKnowYetCountsAsMetered() {
+        XCTAssertTrue(PictureShelf().isMetered())
     }
 
     /// The cache made room for others: it is asked for again.

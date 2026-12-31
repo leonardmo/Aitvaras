@@ -893,7 +893,7 @@ fn column_alignment(alignment: Alignment) -> ColumnAlignment {
 pub(crate) const MAX_IMAGE_FILE: u64 = 64 * 1024 * 1024;
 
 /// Up to here a picture on another device comes without being asked for.
-const SMALL_IMAGE_FILE: u64 = 2 * 1024 * 1024;
+pub(crate) const SMALL_IMAGE_FILE: u64 = 2 * 1024 * 1024;
 
 /// Most pixels a picture may have to be shown (a 6K screen is 20 million).
 /// A small file can claim far more and decode to gigabytes.
@@ -1027,8 +1027,8 @@ impl Places {
         let Some(root) = self.root.as_deref() else {
             return Err(match (&self.folder, self.shown) {
                 (Some(_), _) => NO_FOLDER,
-                (None, Shown::Here) => MISSING,
-                (None, _) => ELSEWHERE,
+                (None, Shown::Nowhere) => ELSEWHERE,
+                (None, _) => MISSING,
             });
         };
         let reference = reference.strip_prefix("file://").unwrap_or(reference);

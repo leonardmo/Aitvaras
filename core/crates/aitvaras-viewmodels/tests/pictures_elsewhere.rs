@@ -110,11 +110,13 @@ async fn a_picture_comes_over_and_stays() {
         assert_eq!(((*width, *height), *small), (size, is_small));
         let remote = s.remote();
         let path = remote
-            .open_picture(&s.chat, 1, reference, version)
+            .open_picture(&s.chat, 1, reference, version, !*small)
             .await
             .unwrap();
         // The same again is the same copy.
-        let again = remote.open_picture(&s.chat, 1, reference, version).await;
+        let again = remote
+            .open_picture(&s.chat, 1, reference, version, !*small)
+            .await;
         assert_eq!(again.unwrap(), path);
         got.push(path);
     }
@@ -134,7 +136,7 @@ async fn a_picture_comes_over_and_stays() {
     };
     assert_eq!(*width, 20);
     let remote = s.remote();
-    let path = remote.open_picture(&s.chat, 1, "out/a.png", version);
+    let path = remote.open_picture(&s.chat, 1, "out/a.png", version, false);
     assert_eq!(std::fs::read(path.await.unwrap()).unwrap(), png(20, 10));
 }
 
@@ -189,7 +191,10 @@ async fn only_a_picture_the_row_shows_is_given_out() {
         let answer = raw(&s.mac, &s.server, open(&chat, seq, &reference)).await;
         assert!(!gives(&answer), "{seq} {reference}: {answer:?}");
         assert!(!format!("{answer:?}").contains(&*s.server.dir.path().to_string_lossy()));
-        let opened = s.remote().open_picture(&chat, seq, &reference, "1").await;
+        let opened = s
+            .remote()
+            .open_picture(&chat, seq, &reference, "1", true)
+            .await;
         assert!(opened.is_err(), "{seq} {reference}: {opened:?}");
     }
     assert_eq!(logged(&s.server, "chat.picture.share"), 1);
@@ -250,14 +255,17 @@ async fn a_replaced_file_is_not_given_out() {
 async fn a_picture_named_like_a_program_arrives_as_a_picture() {
     let s = setup(&["![a](setup.apk)"]).await;
     std::fs::write(site(&s).join("setup.apk"), png(4, 4)).unwrap();
-    let path = s.remote().open_picture(&s.chat, 1, "setup.apk", "1").await;
+    let path = s
+        .remote()
+        .open_picture(&s.chat, 1, "setup.apk", "1", false)
+        .await;
     assert!(path.unwrap().ends_with("/setup.apk.png"));
 }
 
-/// A chat with more pictures than there are leases loads them all.
+/// Everything a chat shows asks at once; there are more than leases.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn many_pictures_all_come() {
-    let names: Vec<String> = (0..80).map(|n| format!("{n}.png")).collect();
+    let names: Vec<String> = (0..100).map(|n| format!("{n}.png")).collect();
     let text: String = names
         .iter()
         .map(|name| format!("![p]({name})\n\n"))
@@ -266,12 +274,72 @@ async fn many_pictures_all_come() {
     for name in &names {
         std::fs::write(site(&s).join(name), png(4, 4)).unwrap();
     }
-    for name in &names {
-        let path = s
-            .remote()
-            .open_picture(&s.chat, 1, name, "1")
-            .await
-            .unwrap();
-        assert!(path.ends_with(name.as_str()));
+    let mut coming = tokio::task::JoinSet::new();
+    for name in names {
+        let (remote, chat) = (s.remote(), s.chat.clone());
+        coming.spawn(async move {
+            let path = remote.open_picture(&chat, 1, &name, "1", false).await;
+            assert!(path.unwrap().ends_with(&format!("/{name}")));
+        });
     }
+    while let Some(came) = coming.join_next().await {
+        came.unwrap();
+    }
+}
+
+/// A device that sends something else doesn't get it onto this one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_arrives_has_to_be_a_picture() {
+    let s = setup(&["![a](a.png)"]).await;
+    let mut huge = png(60_000, 60_000);
+    huge.resize(1000, 0);
+    for bytes in [b"#!/bin/sh\necho hi\n".to_vec(), huge] {
+        *s.server.wire.lies.lock().unwrap() = Some(bytes);
+        let got = s
+            .remote()
+            .open_picture(&s.chat, 1, "a.png", "1", true)
+            .await;
+        assert!(got.is_err(), "{got:?}");
+    }
+    // The same way in, with a picture.
+    *s.server.wire.lies.lock().unwrap() = Some(png(4, 4));
+    let got = s
+        .remote()
+        .open_picture(&s.chat, 1, "a.png", "1", true)
+        .await;
+    assert_eq!(std::fs::read(got.unwrap()).unwrap(), png(4, 4));
+}
+
+/// The file grew after the row was made: it costs nothing until the user asks.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_picture_that_grew_waits_for_the_user() {
+    let s = setup(&["![a](a.png)"]).await;
+    let mut big = png(3000, 2000);
+    big.resize(3 * 1024 * 1024, 7);
+    std::fs::write(site(&s).join("a.png"), &big).unwrap();
+    let remote = s.remote();
+    let got = remote.open_picture(&s.chat, 1, "a.png", "1", false).await;
+    assert_eq!(got.unwrap_err().to_string(), "The picture is larger now.");
+    assert_eq!(s.server.wire.with("projectFileChunk").len(), 0);
+    let got = remote.open_picture(&s.chat, 1, "a.png", "1", true).await;
+    assert_eq!(std::fs::read(got.unwrap()).unwrap(), big);
+}
+
+/// What came before makes room once there is too much.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_kept_pictures_stay_within_their_room() {
+    let s = setup(&["![a](a.png) ![b](b.png)"]).await;
+    std::fs::write(site(&s).join("a.png"), png(4, 4)).unwrap();
+    std::fs::write(site(&s).join("b.png"), png(4, 4)).unwrap();
+    let remote = s.remote();
+    let first = remote.open_picture(&s.chat, 1, "a.png", "1", false).await;
+    let first = PathBuf::from(first.unwrap());
+    let old = first.parent().unwrap().with_file_name("old");
+    std::fs::create_dir(&old).unwrap();
+    let file = std::fs::File::create(old.join("a.png")).unwrap();
+    // It takes no real room.
+    file.set_len(300 * 1024 * 1024).unwrap();
+    let second = remote.open_picture(&s.chat, 1, "b.png", "1", false).await;
+    assert!(PathBuf::from(second.unwrap()).exists());
+    assert!(!old.exists());
 }
