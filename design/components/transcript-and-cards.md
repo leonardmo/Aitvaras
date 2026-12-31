@@ -211,7 +211,8 @@ A chat that needs the user can be answered without leaving the open one (#700).
   goes the same way.
 - **Nothing is answered by accident.** A card that appears, or whose content
   changes, takes no answer for 0.8 seconds: its buttons look and act disabled.
-  Each card takes one answer. What the user entered in it stays, as in its chat, also
+  Each card takes one answer. Only an accepted configuration change whose servers
+  need more steps takes one per step. What the user entered in it stays, as in its chat, also
   when it is skipped or closed. Only keys typed into it are not kept then.
 - **Nothing takes the keyboard.** The bar and the card never get the focus by
   themselves, and no button is the default one, so Return and Space in the composer

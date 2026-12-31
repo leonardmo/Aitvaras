@@ -103,7 +103,7 @@ final class ConnectTests: XCTestCase {
             let proposal = ProposalView(
                 id: "p", revision: 1, status: "approved", mayRepeat: false, changes: [], fields: [], servers: [server])
             let host = NSHostingView(
-                rootView: ConfigurationProposalCard(proposal: proposal, target: nil) { nil }.frame(width: 600))
+                rootView: ConfigurationProposalCard(proposal: proposal, target: nil, kept: nil) { nil }.frame(width: 600))
             return host.fittingSize.height
         }
         XCTAssertEqual(height(1000), height(9))

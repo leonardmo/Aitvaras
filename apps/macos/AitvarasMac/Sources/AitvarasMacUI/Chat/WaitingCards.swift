@@ -115,7 +115,7 @@ struct ChatCards: View {
                             device: device, count: count)
                     } else {
                         ConfigurationProposalCard(
-                            proposal: proposal, target: chat.target, settings: session.settings, device: device,
+                            proposal: proposal, target: chat.target, kept: nil, settings: session.settings, device: device,
                             count: count)
                     }
                 }

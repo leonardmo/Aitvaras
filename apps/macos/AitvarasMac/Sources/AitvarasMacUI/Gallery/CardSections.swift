@@ -31,7 +31,7 @@ struct CardsSection: View {
                 let (content, inputs) = GallerySample.cards[index]
                 AskCard(content: content, inputs: inputs)
             }
-            ConfigurationProposalCard(proposal: GallerySample.proposal, target: nil) { "11 of 11" }
+            ConfigurationProposalCard(proposal: GallerySample.proposal, target: nil, kept: nil) { "11 of 11" }
             ForEach(GallerySample.outdated, id: \.version) { OutdatedAgentCard(card: $0) { _ in } }
         }
     }

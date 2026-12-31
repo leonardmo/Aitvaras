@@ -52,7 +52,7 @@ final class SharedSamplesTests: XCTestCase {
             all["cards-\(name)"] = (AnyView(AskCard(content: cards[index].0, inputs: cards[index].1)), 760)
         }
         all["cards-proposal"] = (
-            AnyView(ConfigurationProposalCard(proposal: GallerySample.proposal, target: nil) { nil }), 760)
+            AnyView(ConfigurationProposalCard(proposal: GallerySample.proposal, target: nil, kept: nil) { nil }), 760)
         all["cards-handover"] = (AnyView(ComposerSection.card(blocked: nil, summarizing: false)), 760)
         for (name, model) in ["list": GallerySample.sidebar, "subchats": GallerySample.subchatSidebar] {
             all["chats-\(name)"] = (

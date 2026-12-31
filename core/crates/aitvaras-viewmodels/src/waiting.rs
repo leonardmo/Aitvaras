@@ -10,7 +10,8 @@
 //!   [`ARM_MS`]. So a click or tap meant for what was there before, or the
 //!   second half of a double one, answers nothing.
 //! - Each appearance has a number of its own ([`WaitingShown::turn`]). An
-//!   answer names it, and counts once.
+//!   answer names it, and counts once; on an accepted proposal, whose servers
+//!   are finished in steps, once per step.
 
 use std::collections::HashSet;
 

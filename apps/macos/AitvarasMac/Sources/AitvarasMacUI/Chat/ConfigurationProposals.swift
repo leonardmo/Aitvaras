@@ -158,6 +158,9 @@ struct ConfigurationProposalCard: View {
     let proposal: ProposalView
     /// Neither is there in the gallery.
     let target: ChatTarget?
+    /// Holds the marks of a server's tools where they outlive this view.
+    /// Without a default, so nobody forgets to pass it on.
+    let kept: CardInputs?
     var settings: SettingsModel?
     var device = "the other device"
     var count: @MainActor () -> String? = { nil }
@@ -183,7 +186,8 @@ struct ConfigurationProposalCard: View {
                 }
                 ForEach(proposal.servers, id: \.id) { server in
                     ConfigurationServerReview(
-                        proposal: proposal.id, server: server, target: target, settings: settings, device: device)
+                        proposal: proposal.id, server: server, target: target, kept: kept, settings: settings,
+                        device: device)
                 }
                 if pending {
                     ForEach(proposal.fields, id: \.self) { field in
@@ -261,10 +265,10 @@ struct ConfigurationServerReview: View {
     let server: ProposalServerView
     /// Neither is there in the gallery.
     let target: ChatTarget?
+    let kept: CardInputs?
     let settings: SettingsModel?
     let device: String
     @Environment(\.cardTakesAnswer) private var takesAnswer
-    @Environment(\.cardInputs) private var kept
     @State private var own = CardInputs()
     @State private var showsAll = false
     @State private var error: String?
