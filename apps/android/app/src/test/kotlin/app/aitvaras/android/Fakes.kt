@@ -120,8 +120,10 @@ internal class SilentRemote : RemoteCore(NoHandle) {
     val cancelled = mutableListOf<String>()
     val agents = mutableListOf<String>()
     var loginProblem: Exception? = null
+    var loginWait: CompletableDeferred<Unit>? = null
     override suspend fun startLogin(cli: SignInCli, account: String?): LoginRequest {
         logins += cli to account
+        loginWait?.await()
         loginProblem?.let { throw it }
         return LoginRequest("new", "card")
     }

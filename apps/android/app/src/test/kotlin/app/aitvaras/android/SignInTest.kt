@@ -173,6 +173,23 @@ class SignInTest {
         compose.onNodeWithText("Allow once").assertExists()
     }
 
+    /** Taps while the device still answers: one sign-in per account, and another account isn't held up. */
+    @Test
+    fun oneSignInPerAccountAtATime() {
+        val signIns = session.devices.single().signIns(session)
+        val work = SignInSpot(SignInCli.CLAUDE_CODE, "work")
+        phone.remote.loginWait = kotlinx.coroutines.CompletableDeferred()
+        repeat(3) { signIns.start(spot, "claude") }
+        assertTrue(signIns.isStarting(spot))
+        assertFalse(signIns.isStarting(work))
+        signIns.start(work, "work")
+        assertEquals(listOf<String?>("claude", "work"), phone.remote.logins.map { it.second })
+        phone.remote.loginWait!!.complete(Unit)
+        assertFalse(signIns.isStarting(spot))
+        signIns.start(spot, "claude")
+        assertEquals(3, phone.remote.logins.size)
+    }
+
     @Test
     fun anAddedAgentSignsInRightAway() = runBlocking {
         says(SignInState.UNKNOWN)
