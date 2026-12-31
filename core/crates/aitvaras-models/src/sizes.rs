@@ -19,6 +19,10 @@ pub(crate) const AT_ONCE: usize = 8;
 /// When a model that didn't say is asked again.
 const AGAIN: Duration = Duration::from_secs(60);
 
+/// How long a model whose size loading didn't tell either isn't loaded for it
+/// again.
+const SILENT: Duration = Duration::from_secs(60 * 60);
+
 /// Which models are asked for a missing size.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Ask<'a> {
@@ -50,11 +54,32 @@ struct Kept {
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct Sizes(Mutex<HashMap<Which, Kept>>);
+pub(crate) struct Sizes {
+    kept: Mutex<HashMap<Which, Kept>>,
+    /// Models that were loaded and still didn't say, until then.
+    silent: Mutex<HashMap<(SocketAddr, String), Instant>>,
+}
 
 impl Sizes {
     fn lock(&self) -> MutexGuard<'_, HashMap<Which, Kept>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.kept.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn lock_silent(&self) -> MutexGuard<'_, HashMap<(SocketAddr, String), Instant>> {
+        self.silent.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Loading `model` didn't tell its size.
+    pub(crate) fn told_nothing(&self, at: SocketAddr, model: &str) {
+        let mut silent = self.lock_silent();
+        silent.retain(|_, until| Instant::now() < *until);
+        silent.insert((at, model.to_owned()), Instant::now() + SILENT);
+    }
+
+    pub(crate) fn is_silent(&self, at: SocketAddr, model: &str) -> bool {
+        self.lock_silent()
+            .get(&(at, model.to_owned()))
+            .is_some_and(|until| Instant::now() < *until)
     }
 
     /// `None` when it has to be asked; `Some(None)` when it was, not long

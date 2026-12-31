@@ -452,6 +452,42 @@ async fn a_model_without_a_size_is_loaded_and_checked() {
     );
 }
 
+/// A server that lists names only: it is loaded for its size once, not with
+/// every message, and its row says so then.
+#[tokio::test]
+async fn a_model_that_never_tells_its_size_is_loaded_once() {
+    let device = Device::new().await;
+    let server = &device.server;
+    for path in ["/api/tags", "/api/ps", "/api/version"] {
+        server.answer(path, 404, "");
+    }
+    server.plain(&[SMALL]);
+    server.answer_json("/v1/chat/completions", &json!({"choices": []}));
+    let loads = || {
+        let asked = server.asked();
+        asked.iter().filter(|one| one.contains("/chat/")).count()
+    };
+    let silent = async || {
+        let listed = device.servers.list().await.unwrap();
+        listed[0]
+            .state
+            .as_ref()
+            .unwrap()
+            .found
+            .as_ref()
+            .unwrap()
+            .models[0]
+            .silent
+    };
+    for _ in 0..3 {
+        let route = device.route(SMALL).await;
+        assert!(matches!(route, Err(NoModel::UnknownContext)), "{route:?}");
+    }
+    assert_eq!(loads(), 1);
+    device.servers.refresh(true).await.unwrap();
+    assert!(silent().await);
+}
+
 /// Loading one that runs elsewhere would only cost the user money.
 #[tokio::test]
 async fn a_model_elsewhere_without_a_size_is_never_loaded_to_learn_it() {

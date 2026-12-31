@@ -289,7 +289,7 @@ async fn running(
             Some(runs) => !runs,
             None => round == 0,
         };
-        if now.context().is_some() || !helps || now.model.elsewhere() {
+        if now.context().is_some() || !helps || now.model.elsewhere() || now.model.silent {
             break;
         }
         now.load().await?;
@@ -300,7 +300,14 @@ async fn running(
         None if now.model.running == Some(false) && !now.model.elsewhere() => {
             Err(NoModel::PushedOut)
         }
-        None => Err(NoModel::UnknownContext),
+        None => {
+            // Neither its list nor loading says: every message would load it
+            // again for nothing.
+            if now.model.running.is_none() && !now.model.elsewhere() && !now.model.silent {
+                servers.sizes().told_nothing(now.reached.at, &now.model.id);
+            }
+            Err(NoModel::UnknownContext)
+        }
     }
 }
 

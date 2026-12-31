@@ -609,6 +609,11 @@ class Session(
         for ((setting, value) in Choices.values(agent, model, effort, mode.takeUnless { agent == ChatAgent.PI }, account)) core.rememberChatChoice(project, setting, value)
     }
 
+    /** What the user picked for a chat that runs. What a subchat runs on is for its own task, as on the Mac. */
+    suspend fun remember(row: ChatSummary, agent: ChatAgent? = null, model: String? = null, effort: String? = null, account: String? = null) {
+        if (row.parent == null) remember(row.projectId, agent, model, effort, account = account)
+    }
+
     /** Full access without a limit is for one chat: the next new one starts in the mode chosen before. */
     suspend fun forgetFullAccess(project: String) = core.rememberChatChoice(project, "chats.mode", "")
 

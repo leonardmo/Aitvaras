@@ -232,6 +232,7 @@ async fn llama_cpp_with_one_model_and_as_a_router() {
         tools: Some(true),
         running: Some(true),
         remote: false,
+        silent: false,
     };
     assert_eq!(models(&listed), [expected]);
     assert_eq!(local(&listed), [("a.gguf".to_owned(), true)]);

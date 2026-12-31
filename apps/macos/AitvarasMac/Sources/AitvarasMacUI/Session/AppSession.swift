@@ -903,8 +903,15 @@ public final class AppSession {
 
     /// The user picked this for a chat on another device, which remembers it
     /// for its own; the project's next new chat here starts with it too.
-    func remember(_ choice: ModelChoice, in project: String, on place: Place) async {
+    /// `row`: the chat as it was. With the same model only its effort was
+    /// chosen, not the version it may have been kept on (#637).
+    func remember(_ choice: ModelChoice, in project: String, on place: Place, instead row: ChatSummary? = nil) async {
         guard place != .mac else { return }
+        if let row, row.agent == choice.agent, row.model == choice.model,
+           choice.backend == row.account ?? choice.agent.backend {
+            try? await core.rememberChatChoice(projectId: project, settingId: "chats.effort", value: choice.effort)
+            return
+        }
         // Only for later: the chat has it already.
         try? await core.rememberChatChoice(projectId: project, settingId: "chats.agent", value: choice.backend)
         try? await core.rememberChatChoice(projectId: project, settingId: "chats.model", value: choice.model)
@@ -914,13 +921,14 @@ public final class AppSession {
     /// The agent, model and effort from the chat's next turn; another
     /// agent there catches up on what it missed (#282).
     func setModel(_ choice: ModelChoice, for chat: OpenChat) async {
+        let row = summary(of: chat.id, on: chat.place)
         do {
             try await chat.target.setAgent(
                 chat: chat.id, agent: choice.agent, model: choice.model, effort: choice.effort,
                 account: choice.account)
             // What a subchat runs on is for its own task.
-            if let row = summary(of: chat.id, on: chat.place), row.parent == nil {
-                await remember(choice, in: row.projectId, on: chat.place)
+            if let row, row.parent == nil {
+                await remember(choice, in: row.projectId, on: chat.place, instead: row)
             }
         } catch {
             lastError = Self.describe(error)

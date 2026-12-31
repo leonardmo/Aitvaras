@@ -93,6 +93,28 @@ final class SessionTests: XCTestCase {
         XCTAssertNotEqual(session.newChatDefault(for: project.id)?.account, "claude@work")
     }
 
+    /// A chat kept on a version doesn't make that version the project's.
+    func testOnlyTheEffortOfAChatElsewhereIsRemembered() async throws {
+        let project = try await session.core.createProject(name: "Garden")
+        try await session.core.addAgent(agent: .claudeCode, name: "")
+        try await until("the agent") { session.accounts(on: .mac)?.count == 1 }
+        let server = Place.device("server")
+        await session.remember(ModelChoice(agent: .claudeCode, model: "opus", effort: "high"), in: project.id, on: server)
+        var row = GallerySample.chat("c", "Kept", "chat", .seen).chat
+        row.agent = .claudeCode
+        row.model = "opus-old"
+        let picked = ModelChoice(agent: .claudeCode, model: "opus-old", effort: "low")
+        await session.remember(picked, in: project.id, on: server, instead: row)
+        await session.loadNewChatDefault(for: project.id)
+        let next = session.newChatDefault(for: project.id)
+        XCTAssertEqual([next?.model, next?.effort], ["opus", "low"])
+        // Another model is a choice of its own.
+        row.model = "sonnet"
+        await session.remember(picked, in: project.id, on: server, instead: row)
+        await session.loadNewChatDefault(for: project.id)
+        XCTAssertEqual(session.newChatDefault(for: project.id)?.model, "opus-old")
+    }
+
     func testProjectDeletionConfirmationCountsOnlyMemoriesGoingToTrash() async throws {
         let project = try await session.core.createProject(name: "Garden")
         let scope = MemoryScopeInput.project(projectId: project.id)

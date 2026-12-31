@@ -159,6 +159,21 @@ class NewChatChoiceTest {
         assertEquals(DockFace.Write(session.chat!!), DockFace.of(session))
     }
 
+    /** What a subchat runs on is for its own task; a chat's own pick is the project's next one too. */
+    @Test
+    fun aSubchatsModelIsNoChoiceForLater() {
+        val session = session(listOf(account("claude")), emptyList())
+        fun chat(id: String, parent: String?) = ChatSummary(
+            id = id, projectId = "other", title = id, glyph = "chat", archived = false, agentTitle = "", state = ChatState.SEEN, unseen = false, updatedMs = 1uL,
+            mode = ChatMode.ASK, sandboxed = true, continuedFrom = null, continuedAs = emptyList(), worktree = null,
+        ).copy(agent = ChatAgent.CLAUDE_CODE, parent = parent)
+        fun picks(row: ChatSummary) = runBlocking { session.remember(row, ChatAgent.CLAUDE_CODE, "opus", "low", "claude@b2") }
+        picks(chat("sub", "own"))
+        assertEquals(emptyList<Pair<String, String>>(), phone.remembered)
+        picks(chat("own", null))
+        assertEquals(mapOf("chats.agent" to "claude@b2", "chats.model" to "opus", "chats.effort" to "low"), phone.remembered.toMap())
+    }
+
     @Test
     fun theDevicesOnlyAccountIsNamed() {
         phone.defaults = NewChatDefaultsView("pi", null, "", "", ChatMode.ASK)

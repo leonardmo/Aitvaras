@@ -27,8 +27,8 @@ pub fn unusable(server: Uuid, model: &Model) -> Option<&'static str> {
     match model.coding() {
         Coding::NoTools => Some("No tools"),
         Coding::TooSmall => Some("Context too small"),
-        // Loading it tells nothing: it runs elsewhere.
-        Coding::Unknown if model.elsewhere() => Some("Size unknown"),
+        // Loading it tells nothing: it runs elsewhere, or was loaded already.
+        Coding::Unknown if model.elsewhere() || model.silent => Some("Size unknown"),
         Coding::Yes | Coding::WhenRunning | Coding::Unknown => {
             // A chat's launch passes it on as an argument.
             (!safe_value(&model_choice(server, &model.id))).then_some("Name not supported")
@@ -63,7 +63,9 @@ pub fn note(server: Uuid, model: &Model) -> Option<String> {
             ),
         },
         Coding::Unknown if why.is_none() => "Couldn't read its size. Load and check".into(),
-        Coding::Unknown if model.elsewhere() => "Couldn't read its size. Pick another model".into(),
+        Coding::Unknown if model.elsewhere() || model.silent => {
+            "Couldn't read its size. Pick another model".into()
+        }
         _ => {
             why?;
             "Its name has characters that can't be used. Rename it in its server".into()
@@ -298,6 +300,7 @@ mod tests {
             tools,
             running: None,
             remote: false,
+            silent: false,
         };
         let says = |model: Model| note(Uuid::nil(), &model).unwrap_or_default();
         assert_eq!(says(model("a", None, Some(262_144), None)), "");
@@ -308,6 +311,13 @@ mod tests {
             ),
             (
                 model("a:cloud", None, None, None),
+                "Couldn't read its size. Pick another model",
+            ),
+            (
+                Model {
+                    silent: true,
+                    ..model("a", None, None, None)
+                },
                 "Couldn't read its size. Pick another model",
             ),
             (

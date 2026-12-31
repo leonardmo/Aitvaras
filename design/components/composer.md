@@ -244,7 +244,8 @@ chip says what they are); arrow keys and Return work in them.
     of context, a chat needs 32k. Pick another model", "Runs with 4k of context,
     a chat needs 32k. Give it more in its server", "Can't use tools, which a
     chat needs. Pick another model". A model that runs elsewhere isn't loaded to
-    find out: without a size it is greyed too.
+    find out, and one that was loaded and still didn't say isn't loaded again
+    for an hour: without a size they are greyed too.
   - A server without an answer keeps its heading, with one quiet line below:
     "Checking…", "Can't be reached", or "No models". The reason is the tooltip.
   - No server at all: "No local models found" and **Add Server…**, which opens

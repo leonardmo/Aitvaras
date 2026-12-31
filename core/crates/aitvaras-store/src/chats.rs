@@ -415,7 +415,7 @@ pub(crate) fn record(row: &rusqlite::Row<'_>) -> Result<ChatRecord, StoreError> 
 }
 
 /// Whether this version offers the agent of a backend name, which may be an
-/// added account's (`claude@1f3a`).
+/// added account's (`claude@example`).
 pub fn offered(backend: &str) -> bool {
     crate::accounts::split(backend)
         .is_some_and(|(kind, _)| aitvaras_model::settings::AGENTS.contains(&kind))

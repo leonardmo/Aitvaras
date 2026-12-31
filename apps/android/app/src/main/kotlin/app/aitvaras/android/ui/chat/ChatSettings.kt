@@ -286,21 +286,21 @@ fun runSettings(session: Session, chat: OpenChat): RunSettings? {
         {
             session.act {
                 core.setChatAgent(chat.id, it, "", "")
-                session.remember(row.projectId, agent = it, model = "", effort = "")
+                session.remember(row, agent = it, model = "", effort = "")
             }
         },
         {
             session.act {
                 val effort = if (row.effort in it.efforts) row.effort else ""
                 core.setChatModel(chat.id, it.id, effort)
-                session.remember(row.projectId, row.agent, it.id, effort, account = row.account)
+                session.remember(row, row.agent, it.id, effort, account = row.account)
             }
         },
         {
             session.act {
                 core.setChatModel(chat.id, row.model, it)
                 // Only the effort: the chat's model wasn't chosen again, and may be a version it was kept on (#637).
-                session.remember(row.projectId, effort = it)
+                session.remember(row, effort = it)
             }
         },
         {
@@ -326,7 +326,7 @@ fun runSettings(session: Session, chat: OpenChat): RunSettings? {
         setLocal = {
             session.act {
                 core.setChatAgent(chat.id, ChatAgent.PI, it, "")
-                session.remember(row.projectId, ChatAgent.PI, it, "")
+                session.remember(row, ChatAgent.PI, it, "")
             }
         },
         local = LocalModels.of(device, row.agent, row.model),
@@ -339,7 +339,7 @@ fun runSettings(session: Session, chat: OpenChat): RunSettings? {
         accounts = AccountChoice.of(device, row.agent, row.account, chat.transcript.live, runs = true) { agent, account ->
             session.act {
                 core.setChatAgent(chat.id, agent, "", "", account)
-                session.remember(row.projectId, agent = agent, model = "", effort = "", account = account)
+                session.remember(row, agent = agent, model = "", effort = "", account = account)
             }
         },
     )

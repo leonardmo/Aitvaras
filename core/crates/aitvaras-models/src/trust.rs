@@ -132,6 +132,7 @@ mod tests {
             tools: None,
             running: None,
             remote: false,
+            silent: false,
         }
     }
 

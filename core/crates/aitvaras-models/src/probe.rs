@@ -91,6 +91,8 @@ pub struct Model {
     pub running: Option<bool>,
     /// The server says that it runs somewhere else.
     pub remote: bool,
+    /// Loading it didn't tell its size either.
+    pub silent: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -204,6 +206,19 @@ impl<T> Answer<T> {
 /// Asks the server which models it has. `sizes` says which are asked for a
 /// size their list leaves out.
 pub(crate) async fn probe(
+    address: &ServerAddress,
+    reached: &Reached,
+    sizes: Ask<'_>,
+) -> Result<Found, ProbeError> {
+    let mut found = listed(address, reached, sizes).await?;
+    for model in &mut found.models {
+        let kept = sizes.sizes(&model.id);
+        model.silent = kept.is_some_and(|sizes| sizes.is_silent(reached.at, &model.id));
+    }
+    Ok(found)
+}
+
+async fn listed(
     address: &ServerAddress,
     reached: &Reached,
     sizes: Ask<'_>,
@@ -380,6 +395,7 @@ async fn ollama(
             tools: can("tools"),
             running: process.map(|process| process.is_some()),
             remote: model.runs_elsewhere(),
+            silent: false,
             id: model.name,
         })
     });
@@ -537,6 +553,7 @@ async fn llama_cpp(ask: &Asker<'_>) -> Option<Found> {
                     .is_none_or(|status| matches!(status.value.as_str(), "loaded" | "sleeping")),
             ),
             remote: false,
+            silent: false,
             id: model.id,
         })
     });
@@ -616,6 +633,7 @@ async fn lm_studio(ask: &Asker<'_>) -> Option<Found> {
                     .and_then(|can| can.trained_for_tool_use),
                 running: Some(!model.loaded_instances.is_empty()),
                 remote: false,
+                silent: false,
                 id: model.key,
             })
             .collect(),
@@ -633,6 +651,7 @@ async fn lm_studio(ask: &Asker<'_>) -> Option<Found> {
                 tools: None,
                 running: Some(model.state == "loaded"),
                 remote: false,
+                silent: false,
                 id: model.id,
             })
             .collect(),
@@ -666,6 +685,7 @@ impl PlainModel {
             tools: None,
             running: None,
             remote: false,
+            silent: false,
         }
     }
 }
