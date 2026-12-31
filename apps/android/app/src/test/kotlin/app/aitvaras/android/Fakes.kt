@@ -25,6 +25,8 @@ import uniffi.aitvaras_viewmodels.DraftPick
 import uniffi.aitvaras_viewmodels.DraftPlace
 import uniffi.aitvaras_viewmodels.GroupListener
 import uniffi.aitvaras_viewmodels.McpServersListener
+import uniffi.aitvaras_viewmodels.SignInCli
+import uniffi.aitvaras_viewmodels.LoginRequest
 import uniffi.aitvaras_viewmodels.MemoryFilter
 import uniffi.aitvaras_viewmodels.MemoryListener
 import uniffi.aitvaras_viewmodels.MirrorsListener
@@ -109,6 +111,28 @@ internal class SilentRemote : RemoteCore(NoHandle) {
     var looks = 0
     override suspend fun updateAgent(agent: ChatAgent, to: UpdateTo) = "card".also { updates += agent to to }
     override suspend fun agentCopies(look: Boolean): List<AgentCopy> = emptyList<AgentCopy>().also { if (look) looks++ }
+    /** Sign-ins asked for, codes brought back and sign-ins cancelled, unless [loginProblem] says why not. */
+    val logins = mutableListOf<Pair<SignInCli, String?>>()
+    val codes = mutableListOf<String>()
+    val cancelled = mutableListOf<String>()
+    val agents = mutableListOf<String>()
+    var loginProblem: Exception? = null
+    override suspend fun startLogin(cli: SignInCli, account: String?): LoginRequest {
+        logins += cli to account
+        loginProblem?.let { throw it }
+        return LoginRequest("new", "card")
+    }
+    override suspend fun pasteLoginCode(login: String, code: String) {
+        loginProblem?.let { throw it }
+        codes += code
+    }
+    override suspend fun cancelLogin(login: String) {
+        loginProblem?.let { throw it }
+        cancelled += login
+    }
+    override suspend fun addAgent(agent: ChatAgent, name: String) {
+        agents += name
+    }
     override fun subscribeChats(listener: ChatsListener) = SilentSubscription().also { chats = listener }
     override fun subscribeDevice(listener: DeviceListener) = SilentSubscription().also { details = listener }
     override fun subscribeProjects(listener: ProjectsListener) = SilentSubscription().also { projects = listener }

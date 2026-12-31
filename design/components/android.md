@@ -398,8 +398,9 @@ The one entry for everything the user wants done.
 - **Permissions** shows allowed commands as on the Mac, each with Remove. Adding
   one is left to the Mac: an entry belongs to a folder there.
 - **Signing in an agent:** the page opens in the phone's browser. The phone
-  passes the browser's answer to the device; when it can't, the card offers the
-  code instead.
+  passes the browser's answer to the device; when it can't, the account's row
+  offers the code instead. Everything about it is in that row, as on the Mac, with
+  the buttons below each other and as wide as the row.
 - **Access:** pairing alone only syncs and gives copies. "This phone" on a
   device's page is the switch to use it (D35); the chat, the new chat and the
   copy lead there with **Allow…**. Asking, the card and its words are

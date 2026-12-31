@@ -7,7 +7,6 @@ import app.aitvaras.android.session.SavedPlace
 import app.aitvaras.android.session.Session
 import app.aitvaras.android.ui.chat.AccountChoice
 import app.aitvaras.android.ui.chat.holding
-import app.aitvaras.android.ui.settings.checksAgain
 import java.io.File
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -561,14 +560,5 @@ class NewChatChoiceTest {
         assertEquals(emptyList<ChatModel>(), AccountChoice(listOf(first, work), "codex@work").models)
         assertEquals("a removed account", emptyList<ChatModel>(), AccountChoice(listOf(work), "codex").models)
         assertNull("the device named no accounts", AccountChoice(emptyList(), "codex").models)
-    }
-
-    /** Try Again shows where the CLI couldn't answer, and a failed list says nothing about one that isn't signed in. */
-    @Test
-    fun `a list that could not be read can be tried again`() {
-        val failed = account("codex", ChatAgent.CODEX).copy(modelsProblem = "Its models couldn't be read: no answer.")
-        assertTrue(failed.checksAgain)
-        assertFalse(failed.copy(modelsProblem = null).checksAgain)
-        assertFalse(failed.copy(state = SignInState.SIGNED_OUT).checksAgain)
     }
 }
