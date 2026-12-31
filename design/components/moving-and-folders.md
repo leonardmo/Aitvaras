@@ -22,6 +22,10 @@ behind. Catching up on messages is the same kind of note.
 A copy looks like its chat with the copy mark in the sidebar, dimmed while its
 device is offline; its composer says whose copy it is (`composer.md`).
 
+The line in the composer's place says whose copy it is and why the live chat
+isn't here: that device is offline, connecting, doesn't allow this one, or one
+side needs an update. A subchat's note and the sidebar use the same words.
+
 ## Folder picker
 
 A sheet for a folder **on another device** (this Mac uses the system's Open

@@ -33,6 +33,10 @@ final class MirrorRowsTests: XCTestCase {
         XCTAssertTrue(canMove(.running))
         XCTAssertFalse(canMove(.needsYou))
         XCTAssertFalse(canMove(.moving))
+        var moving = chat("a")
+        XCTAssertTrue(moving.takesMessages)
+        moving.state = .moving
+        XCTAssertFalse(moving.takesMessages, "a dropped file would land in a draft nobody sees")
     }
 
     // MARK: A device that took its permission back (#464)

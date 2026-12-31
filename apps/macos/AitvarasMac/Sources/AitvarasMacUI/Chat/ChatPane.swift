@@ -19,7 +19,7 @@ struct ChatPane: View {
     @State private var changes: ChangesModel?
 
     /// Files can be dropped while the composer is there.
-    private var takesFiles: Bool { openMirror == nil && !projectUnavailable && summary?.archived != true }
+    private var takesFiles: Bool { openMirror == nil && !projectUnavailable && summary?.takesMessages != false }
 
     private var projectUnavailable: Bool {
         guard session.projects.hasLoaded, let summary else { return false }
@@ -388,11 +388,9 @@ private struct MirrorBar: View {
     private var reach: DeviceReach { session.reach(owner: mirror.owner) }
     private var online: Bool { reach == .current }
     private var status: String {
-        switch reach {
-        case .current: "A copy. \(owner) runs this chat."
-        case .notAllowed: "A copy. \(owner) doesn't allow this Mac."
-        case .offline: "A copy. \(owner) is offline."
-        }
+        guard let row = session.device(mirror.owner)?.row else { return "A copy. \(owner) is offline." }
+        // An offline device's row may only know its ID.
+        return row.named(owner).copyNote(reach)
     }
 
     var body: some View {

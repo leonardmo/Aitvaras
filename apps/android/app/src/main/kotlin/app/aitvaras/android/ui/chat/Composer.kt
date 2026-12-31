@@ -344,7 +344,7 @@ private fun InsteadLine(session: Session, chat: OpenChat, why: DockFace.Instead.
     val name = copy.ownerName.ifEmpty { owner?.row?.name ?: "Another device" }
     Symbol(R.drawable.sym_content_copy, tint = T.Color.Text.secondary(), size = 18.dp)
     Text(
-        if (owner?.row?.link == DeviceLink.UPDATE_NEEDED) "A copy. ${if (owner.row.newer) "This phone" else name} needs an update."
+        if (owner?.row?.link == DeviceLink.UPDATE_NEEDED) "A copy. ${owner.awayWords}."
         else when (owner?.reach) {
             // Its list says a moment after the connection whether it still has the chat.
             Reach.CURRENT -> if (owner.chats.hasLoaded) "A copy. $name runs this chat." else "A copy. Getting the chat from $name…"

@@ -82,18 +82,18 @@ fun RenameChat(session: Session, device: PairedDevice, chat: ChatSummary, close:
     }
 
 /** What the menu changes on the chat's device. */
-enum class ChatChange { Subchat, Rename, Glyph, Move, Archive, Delete }
+enum class ChatChange { Subchat, Rename, Glyph, Move, CloudModels, Archive, Delete }
 
 /** When [change] can be done again, or null when it can be now. The device refuses the same ones (devices-and-sync.md, "Moving a chat"). */
 fun ChatSummary.waitsWith(change: ChatChange): String? = when (state) {
     ChatState.MOVING -> "Once it has moved"
     ChatState.NEEDS_YOU -> when (change) {
         ChatChange.Move -> "Once its card is answered"
-        ChatChange.Archive, ChatChange.Delete -> TURN_ENDED
+        ChatChange.CloudModels, ChatChange.Archive, ChatChange.Delete -> TURN_ENDED
         else -> null
     }
     // A move waits for the turn by itself.
-    ChatState.RUNNING -> TURN_ENDED.takeIf { change == ChatChange.Archive || change == ChatChange.Delete }
+    ChatState.RUNNING -> TURN_ENDED.takeIf { change == ChatChange.CloudModels || change == ChatChange.Archive || change == ChatChange.Delete }
     else -> null
 }
 
@@ -120,7 +120,7 @@ private fun Menu(session: Session, device: PairedDevice, chat: ChatSummary, clos
     Entry("Rename", R.drawable.sym_edit, ChatChange.Rename) { ask(Asking.Name) }
     Entry("Choose glyph", R.drawable.sym_auto_awesome, ChatChange.Glyph) { ask(Asking.Glyph) }
     if (!chat.archived && session.moveTargets(device).isNotEmpty()) Entry("Move to…", R.drawable.sym_swap_horiz, ChatChange.Move) { ask(Asking.Move) }
-    if (chat.restricted) MenuRow("Allow cloud models…", R.drawable.sym_lock, enabled = device.isCurrent) { ask(Asking.CloudModels) }
+    if (chat.restricted) Entry("Allow cloud models…", R.drawable.sym_lock, ChatChange.CloudModels) { ask(Asking.CloudModels) }
     Entry(if (chat.archived) "Unarchive" else "Archive", R.drawable.sym_archive, ChatChange.Archive) {
         close()
         session.act { device.core.setChatArchived(chat.id, !chat.archived) }

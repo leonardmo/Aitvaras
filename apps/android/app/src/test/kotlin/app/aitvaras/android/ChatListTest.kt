@@ -296,9 +296,13 @@ class ChatListTest {
         actions.create(draft)
         actions.closeNew()
         phone.projectWait!!.complete(Unit)
-        // Its row never comes here, so the app stops waiting for it by itself.
-        compose.waitUntil(5_000) { actions.startNew(); actions.draft !== draft }
+        // Its row never comes here, so the app stops waiting for it after a second.
+        compose.mainClock.autoAdvance = true
+        val end = System.currentTimeMillis() + 2_000
+        compose.waitUntil(5_000) { session.newChat != null || System.currentTimeMillis() > end }
         assertNull(session.newChat)
+        actions.startNew()
+        assertNotSame("the next project starts empty", draft, actions.draft)
         assertTrue("a second tap on Create makes no second project", draft.creating)
         assertEquals(1, phone.created)
     }

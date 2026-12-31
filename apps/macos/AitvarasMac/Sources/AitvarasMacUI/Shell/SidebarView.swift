@@ -771,4 +771,7 @@ extension ChatSummary {
     /// During a turn too: the move then waits until it has ended. A card
     /// has to be answered first.
     var canMove: Bool { state != .needsYou && state != .moving }
+
+    /// Has a composer, so files can be dropped too.
+    var takesMessages: Bool { !archived && state != .moving }
 }

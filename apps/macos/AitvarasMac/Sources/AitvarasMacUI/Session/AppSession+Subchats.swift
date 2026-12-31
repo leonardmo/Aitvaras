@@ -29,11 +29,7 @@ extension AppSession {
     /// "Home server is offline".
     private func awayNote(_ place: Place) -> String? {
         guard let device = place.deviceId.flatMap({ device($0) }) else { return nil }
-        return switch device.reach {
-        case .current: nil
-        case .offline: "\(device.name) is offline"
-        case .notAllowed: "\(device.name) doesn't allow this Mac"
-        }
+        return device.row.awayNote(device.reach)
     }
 
     func isAway(_ place: Place) -> Bool {

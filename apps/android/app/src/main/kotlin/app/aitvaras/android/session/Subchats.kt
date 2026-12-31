@@ -81,11 +81,7 @@ class Subchats(private val parent: String?, private val main: CoroutineScope) {
     }
 
     companion object {
-        private fun away(device: PairedDevice) = when (device.reach) {
-            Reach.CURRENT -> null
-            Reach.OFFLINE -> "${device.row.name} is offline"
-            Reach.NOT_ALLOWED -> "${device.row.name} doesn't allow this phone"
-        }
+        private fun away(device: PairedDevice) = device.awayWords.takeUnless { device.isCurrent }
 
         /**
          * The most urgent first, also between devices; then in the order they were started, which their ids are in. While a
