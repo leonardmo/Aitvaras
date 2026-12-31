@@ -13,8 +13,9 @@
 # stays in the user's cache (AITVARAS_DICTATE_CACHE moves it), the build in
 # <file>.build.
 # --source <json> before the rest names another pin (for tests).
-set -Eeuo pipefail
-# No command ends the script without a word.
+set -euo pipefail
+# No command ends the script without a word. Without set -E: the Mac's bash 3.2
+# would then also report failures in $( ) that are handled.
 trap 'echo "✗ Speech engine: stopped at line $LINENO with exit code $?" >&2' ERR
 
 root=$(cd "$(dirname "$0")/.." && pwd)
