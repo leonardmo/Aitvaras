@@ -1096,11 +1096,19 @@ pub(crate) fn reads_secrets(name: &str, args: &[&str], folder: Option<&str>, sur
         "bypass",
     ];
     let has_word = |arg: &str| {
-        let mut arg = arg.to_lowercase();
-        for other in others {
-            arg = arg.replace(other, "");
-        }
-        words.iter().any(|word| arg.contains(word))
+        let arg = arg.to_lowercase();
+        words.iter().any(|word| {
+            arg.match_indices(word).any(|(at, _)| {
+                // Only whole: `proxy_password` is one again.
+                !others.iter().any(|other| {
+                    arg.match_indices(other).any(|(start, _)| {
+                        let end = start + other.len();
+                        (start..end).contains(&at)
+                            && !arg[end..].starts_with(|c: char| c.is_alphanumeric())
+                    })
+                })
+            })
+        })
     };
     let recursive = name == "rg"
         || searches
@@ -1902,25 +1910,64 @@ impl Scan<'_> {
         if let Some(at) = rest {
             self.command(&args[at..]);
         }
-        // Wherever it starts exactly, when its options are read wrong.
-        let runs = matches!(name, "docker" | "podman" | "docker-compose" | "nerdctl")
-            && has(&["exec", "run"]);
-        if rest.is_some() || runs || matches!(name, "nsenter" | "crictl" | "kubectl") {
-            let shows = |arg: &&words::Word| {
+        let docker = matches!(name, "docker" | "podman" | "docker-compose" | "nerdctl");
+        if docker && has(&["run"]) {
+            self.entrypoint(args, rest);
+        }
+        // Also wherever it starts exactly: an option nobody listed may be read
+        // wrong above, and an image may be the program (`run bash -c …`).
+        if rest.is_some()
+            || docker && has(&["exec", "run"])
+            || matches!(name, "nsenter" | "crictl" | "kubectl")
+        {
+            let shows = args.iter().position(|arg| {
                 let program = words::program(arg);
                 matches!(program, "env" | "printenv") || PRINTERS.contains(&program)
-            };
-            if let Some(at) = args.iter().position(|arg| shows(&arg)) {
+            });
+            if let Some(at) = shows {
                 self.command(&args[at..]);
             }
         }
-        if rest.is_none() && !TAKES_NAMES.contains(&name) && !DATABASES.contains(&name) {
+        if !TAKES_NAMES.contains(&name) && !DATABASES.contains(&name) {
             let behind = args
                 .iter()
                 .position(|arg| HARD.contains(&words::program(arg)));
             if let Some(at) = behind {
                 self.command(&args[at..]);
             }
+        }
+    }
+
+    /// `docker run --entrypoint sh image -c …`: the program stands before the
+    /// image and its arguments after it.
+    fn entrypoint(&mut self, args: &[words::Word], rest: Option<usize>) {
+        const OPTION: &str = "--entrypoint";
+        let Some(at) = args.iter().position(|arg| arg.text.starts_with(OPTION)) else {
+            return;
+        };
+        let glued = args[at].text.strip_prefix(OPTION).unwrap_or_default();
+        let (program, after) = match glued.strip_prefix('=') {
+            Some(program) => {
+                let text = program.to_owned();
+                (
+                    words::Word {
+                        text,
+                        ..args[at].clone()
+                    },
+                    at + 1,
+                )
+            }
+            None => match args.get(at + 1) {
+                Some(program) => (program.clone(), at + 2),
+                None => return,
+            },
+        };
+        // From the first `-c` on as well, in case the image was read wrong.
+        let script = args[after..].iter().position(|arg| arg.text == "-c");
+        for from in [rest, script.map(|script| after + script)] {
+            let rest = from.map(|from| &args[from..]).unwrap_or_default();
+            let words: Vec<_> = [&program].into_iter().chain(rest).cloned().collect();
+            self.command(&words);
         }
     }
 
