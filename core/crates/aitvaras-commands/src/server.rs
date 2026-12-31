@@ -25,7 +25,8 @@ pub enum ServerRisk {
     Secrets,
     SendsData,
     OtherComputer,
-    /// Its form hides what it does.
+    /// Its form hides what it does. Not a harm by itself: the reviewer reads
+    /// the whole text, and only what it can't read either asks (D42).
     Unreadable,
 }
 
@@ -41,12 +42,17 @@ impl ServerRisk {
         ServerRisk::Unreadable,
     ];
 
+    /// Whether it asks the user whatever a reviewer says.
+    pub fn always_asks(self) -> bool {
+        self != ServerRisk::Unreadable
+    }
+
     /// For the card: what can happen.
     pub fn words(self) -> &'static str {
         match self {
             ServerRisk::WipesDisk => "Wipes or formats a disk",
             ServerRisk::DeletesData => "Deletes data",
-            ServerRisk::Restarts => "Restarts or shuts down",
+            ServerRisk::Restarts => "Restarts or shuts down the machine",
             ServerRisk::Security => "Changes security settings",
             ServerRisk::Secrets => "Reads passwords or keys",
             ServerRisk::SendsData => "Sends data away",
@@ -1722,12 +1728,8 @@ impl Scan<'_> {
             "rm" | "rmdir" | "unlink" | "shred" => {
                 let scratch = !fed
                     && !args.is_empty()
-                    && args.iter().all(|arg| {
-                        arg.literal
-                            && (arg.text.starts_with('-') || {
-                                let path = resolved(&arg.text, None);
-                                path.starts_with("/tmp/") && !path.contains(['*', '?', '[', '{'])
-                            })
+                    && (args.iter()).all(|arg| {
+                        arg.literal && (arg.text.starts_with('-') || is_scratch(&arg.text))
                     });
                 if !scratch {
                     self.risk(DeletesData);
@@ -1737,10 +1739,14 @@ impl Scan<'_> {
                 self.risk(DeletesData)
             }
             "docker" | "podman" | "docker-compose" => {
-                if has(&["rm", "prune"])
-                    || (has(&["down"])
-                        && texts.iter().any(|arg| matches!(*arg, "-v" | "--volumes")))
-                {
+                // Containers, images and networks can be made again, volumes
+                // can't.
+                let short =
+                    |arg: &str| arg.starts_with('-') && !arg.starts_with("--") && arg.contains('v');
+                let volumes = texts
+                    .iter()
+                    .any(|arg| short(arg) || arg.starts_with("--vol") || arg.starts_with("volume"));
+                if volumes && has(&["rm", "remove", "prune", "down"]) || has(&["reset"]) {
                     self.risk(DeletesData);
                 }
             }
@@ -1750,10 +1756,6 @@ impl Scan<'_> {
             {
                 self.risk(DeletesData)
             }
-            "journalctl" if texts.iter().any(|arg| arg.starts_with("--vacuum")) => {
-                self.risk(DeletesData)
-            }
-
             "wipefs" | "blkdiscard" | "fdisk" | "sfdisk" | "sgdisk" | "gdisk" | "parted"
             | "mkswap" | "pvcreate" | "badblocks" | "hdparm" | "nvme" => self.risk(WipesDisk),
             "dd" | "tee" | "cp"
@@ -1890,6 +1892,8 @@ impl Scan<'_> {
         if !PRINTERS.contains(&name)
             && !NAMES_ONLY.contains(&name)
             && !matches!(name, "git" | "logger")
+            // Told apart above.
+            && !(matches!(name, "docker" | "podman" | "docker-compose") && has(&["prune"]))
         {
             let deletes = texts.iter().take(6).any(|arg| {
                 !arg.contains(['/', ' '])
@@ -1945,9 +1949,12 @@ impl Scan<'_> {
         if names(name) || DATABASES.contains(&name) || docker && inside.is_some_and(names) {
             return;
         }
-        let behind = args
-            .iter()
-            .position(|arg| HARD.contains(&words::program(arg)));
+        let behind = args.iter().position(|arg| {
+            let program = words::program(arg);
+            // `docker rm web` is Docker's own word, told apart above.
+            let own = docker && program == "rm" && !has(&["exec", "run"]);
+            HARD.contains(&program) && !own
+        });
         if let Some(at) = behind {
             self.command(&args[at..]);
         }
@@ -1961,7 +1968,8 @@ impl Scan<'_> {
             for (at, arg) in args.iter().enumerate() {
                 let image = image_name(&arg.text);
                 // Not a folder that is mounted (`db:/var/lib/mysql`).
-                let path = arg.text.contains(":/") || arg.text.starts_with(['/', '.', '-']);
+                let path = arg.text.replace("://", "").contains(":/")
+                    || arg.text.starts_with(['/', '.', '-']);
                 if !path && (input || at + 1 < args.len()) && HARD.contains(&image) {
                     let mut words = args[at..].to_vec();
                     words[0].text = image.to_owned();
@@ -2053,6 +2061,20 @@ impl Scan<'_> {
             self.risk(ServerRisk::Security);
         }
     }
+}
+
+/// A file or folder below a folder for temporary files. A pattern only as its
+/// last part: before that it could lead out through a link.
+fn is_scratch(path: &str) -> bool {
+    let path = resolved(path, None);
+    ["/tmp/", "/var/tmp/"].iter().any(|dir| {
+        path.strip_prefix(dir).is_some_and(|rest| {
+            let (folders, last) = rest.rsplit_once('/').unwrap_or(("", rest));
+            !last.is_empty()
+                && !folders.contains(['*', '?', '[', '{'])
+                && !last.contains(['[', '{'])
+        })
+    })
 }
 
 fn is_disk(path: &str) -> bool {

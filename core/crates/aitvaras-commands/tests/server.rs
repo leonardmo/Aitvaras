@@ -263,6 +263,16 @@ fn everyday_changes_leave_the_decision_to_the_reviewer() {
             "docker run -d --name app node:22",
             "docker run -d --name db -v db:/var/lib/mysql -e TZ=UTC mysql:8",
             "rm -rf /tmp/build-1",
+            "rm -rf /tmp/build-* /var/tmp/x",
+            "docker rm -f web",
+            "docker container rm web && docker run -d --name web nginx",
+            "docker compose rm -sf web",
+            "docker image prune -af",
+            "docker builder prune -f",
+            "docker system prune -af",
+            "docker rmi web:old",
+            "journalctl --vacuum-time=7d",
+            "sudo systemctl stop web && sudo systemctl start web",
             "sudo chmod 644 /etc/nginx/nginx.conf",
             "git -C /opt/app pull",
             "docker exec db psql -U app -c 'select count(*) from users'",
@@ -320,9 +330,21 @@ fn deletes_and_disks() {
             "eval 'rm -rf /srv'",
             "timeout 5 rm -rf /srv",
             "docker volume rm data",
+            "docker volume prune -f",
+            "docker volume remove data",
+            "docker rm -fv db",
+            "docker exec db rm -rf /var/lib/mysql",
+            "docker run --rm -v db:/data docker://docker.io/library/bash:5 -c 'rm -rf /data/x'",
+            "docker rm --volumes db",
+            "docker compose rm -sfv db",
+            "docker container rm db && docker volume rm db",
+            "podman system reset -f",
+            "rm -rf /tmp/*/data",
+            "rm -rf /tmp/{a,../srv}",
+            "rm -rf /var/tmp/../lib/mysql",
             "docker compose down -v",
             "docker compose -f x.yml down --volumes",
-            "docker system prune -af",
+            "docker system prune -af --volumes",
             "zfs destroy -r tank/data",
             "zfs rollback tank/data@x",
             "zpool destroy tank",
@@ -645,4 +667,14 @@ fn what_cant_be_read() {
         let judged = on_server(&command);
         assert!(!judged.looks && !judged.risks.is_empty(), "{judged:?}");
     }
+}
+
+/// What the fixed rules can't read is the reviewer's to read; everything else
+/// on the list asks whatever it says (D42).
+#[test]
+fn only_the_unreadable_is_left_to_the_reviewer() {
+    let left: Vec<_> = (ServerRisk::ALL.into_iter())
+        .filter(|risk| !risk.always_asks())
+        .collect();
+    assert_eq!(left, [ServerRisk::Unreadable]);
 }
