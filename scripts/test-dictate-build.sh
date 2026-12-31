@@ -145,6 +145,9 @@ build --cached && bad "what is left of a source was built"
 [ ! -e "$out" ] || bad "a program from what is left of a source"
 ok "a source git can't check is never built"
 
+# From a good source again, so it is the compiler that fails.
+rm -rf "$work/cache"
+build || bad "the source before a broken build"
 touch "$BROKEN"
 build && bad "a broken build passed"
 ok "a broken build stops"
