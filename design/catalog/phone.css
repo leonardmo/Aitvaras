@@ -35,6 +35,7 @@
 .ph-text > b { font-weight: var(--font-weight-medium); font-size: 16px; line-height: 21px; }
 .ph-text > span { font-size: var(--text-footnote); line-height: 18px; color: var(--color-text-secondary); }
 .ph-text > b, .ph-text > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ph-text > b > svg { display: inline; vertical-align: -1px; margin-left: 4px; }
 .ph-time { flex: none; font-size: var(--text-footnote); color: var(--color-text-secondary); }
 .ph-screen .glyph { width: 28px; height: 28px; }
 .ph-screen .glyph .badge.sm { right: 0; bottom: 0; }

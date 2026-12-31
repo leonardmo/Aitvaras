@@ -227,11 +227,19 @@ struct ChatPane: View {
         return ", on \(session.name(of: place))"
     }
 
+    /// Not in a copy, and not while the chat moves.
+    private var renameOpenChat: ((String) -> Void)? {
+        guard openMirror == nil, let chat = session.openChat, let summary, summary.state != .moving else { return nil }
+        return { session.rename(chat.id, on: chat.place, title: $0) }
+    }
+
     private var header: some View {
         PaneHeader {
             if let summary {
                 GlyphIcon(name: summary.glyph, state: summary.dot)
-                PaneTitle(title: summary.title, detail: "\(projectName)\(whereSuffix)")
+                ChatTitle(title: summary.title, detail: "\(projectName)\(whereSuffix)", rename: renameOpenChat)
+                    // A name being typed belongs to one chat.
+                    .id(session.openChat.map(ObjectIdentifier.init))
                 if let worktree = summary.worktree, !worktree.gone {
                     Chip(text: worktree.branch, symbol: "arrow.triangle.branch", small: true)
                         .help("Own worktree: \(worktree.path)")
@@ -276,7 +284,7 @@ struct ChatPane: View {
                 Spacer()
                 if let project = newChatProject {
                     Button { session.select(.project(project)) } label: {
-                        Image(systemName: "slider.horizontal.3").font(.aitvaras(.body))
+                        Image(systemName: AitvarasGlyph.gear.sfSymbol).font(.aitvaras(.body))
                     }
                     .buttonStyle(.aitvaras(.plain, size: .sm, shape: .icon))
                     .help("Settings of \(projectName)")

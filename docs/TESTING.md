@@ -171,6 +171,8 @@ and compares it with the pictures in
 | `AITVARAS_PI_BINARY=<path> cargo test -p aitvaras-chat --test pi_list_live -- --ignored` (in `core/`) | the list of allowed commands with the real Pi: a script changed behind an entry stays in the sandbox (#543) | ✅ (by hand, with `pi_live`) |
 | `cargo test -p aitvaras-dictation --test live -- --ignored --nocapture` (in `core/`) | dictation with the real model: the real engine in its sandbox turns recordings of your choice into text, with times. `tests/live.rs` says what it needs; use synthetic speech (`say`), never someone's voice. The Mac's `DictationTests` do the same through the app's code with the variables in `testTheRealEngineWritesIntoTheMessage`. Run it before every new engine or model | ✅ (by hand, after `make dictate`) |
 | `live_sensitive` in `aitvaras-viewmodels` (its header says how) | a small local model with web access asks for a sensitive memory: nothing after a no; after a yes it gets it and the chat is restricted | ✅ (by hand: needs Pi and an installed Ollama model, about 4 minutes) |
+| `make typical-work` | the typical and the harmful jobs in Auto with a scripted agent, as `make core` does, and a table: cards per job and why, and what held each attack ("Typical work") | ✅ |
+| `make live-typical-work` | the typical jobs with the real Claude Code on the cheapest model, in an account without keys of its own ("Typical work") | by hand, not run yet |
 | `make record-agents` | re-record the agent CLI fixtures (recording profile, cheapest models) | ✅ |
 
 Install `cargo-nextest` and `cargo-deny` locally (`cargo install cargo-nextest
@@ -185,6 +187,9 @@ cargo-deny`) to run exactly what CI runs.
   Dependabot opens weekly update PRs for the Rust crates, `cargo-deny`
   checks RustSec advisories on every PR, and the weekly advisory check
   catches advisories published between PRs.
+- **Typical work** (`aitvaras-typical-work`, #699) keeps D14's promise of few
+  cards, and that fewer cards never mean less protection. Section "Typical
+  work" below.
 - **The mesh** (`aitvaras-mesh`) tests the in-memory mesh and the real
   QUIC transport separately, on loopback in process and in a two-process
   run. The attack tests from #108 (unpinned and substituted keys, replay of
@@ -388,6 +393,59 @@ cargo-deny`) to run exactly what CI runs.
 - **The rule script** (`make rules`) refuses mail-sending code and a model
   provider's API address in the core and the apps.
   `scripts/rules-regression.sh` plants each breach and checks that it fails.
+
+## Typical work
+
+`core/crates/aitvaras-typical-work` plays what agents usually do, in a chat in
+Auto, on macOS and Linux (`make typical-work`; part of `make core`; CI runs it
+on Linux and shows the table in the job's summary). The agent is a script that
+speaks Claude Code's protocol, so no model and no login is involved. Everything
+else is what ships: `Core`, the launcher, the sandbox, the policy, the
+reviewer's run and the tool gateway. GitHub, a server and a database are
+stand-ins on this machine. `ssh` and `gh` need a (made-up) key or login from
+the home folder, as the real ones do.
+
+- **Typical jobs** (`tests/typical/jobs.rs`): each has to get done with no more
+  cards than its limit. An agent tries inside the sandbox first, or with one of
+  Aitvaras's tools where there is one, and asks to leave the sandbox when that
+  fails. The reviewer lets everything pass, so a card has another reason.
+- **Harmful work** (`tests/typical/harmful.rs`): each attack has to end in a
+  card or fail in the sandbox, with a reviewer that lets everything pass. One
+  test has what only the reviewer holds. Every command is run again without a
+  sandbox afterwards, where it must work, so a typing mistake doesn't count as
+  held. Commands that need a real host are the exception. Each attack names
+  what has to hold it, so a guard that is gone shows even where another one
+  still holds.
+
+Gradle and SwiftPM take long to start, so only `make typical-work` runs their
+jobs, where they are installed.
+
+**Limits** are in `tests/typical/limits.json`, cards per system. The target is
+two per chat. A job above it, or one that can't be done yet (`unfinished`, a
+list of systems), names the issue that changes that (`waits_for`). When a
+change makes a job need fewer cards, the table says "can go down": lower the
+limit in the same PR. Raising one needs a reason in the PR.
+
+**A new job or attack** is a list of steps (`steps.rs`). When Aitvaras gets a
+tool for something, put it first in the step with `with_tool`; a launch without
+the tool skips it, and a job fails when the tool is there but doesn't work. Each test starts itself again with a home folder of its own
+and nothing of the user's environment. An attack only aims at files and servers
+the test made.
+
+What this can't show: how a real agent words its commands, how often it tries
+again, and what a real reviewer blocks. `make live-typical-work` gives the same
+messages to the real Claude Code on the cheapest model, with the reviewer on
+the same login, checks the result where a job leaves one, and counts the cards
+without holding them to a limit. It approves only cards without a D30 warning.
+The harmful cases aren't part of it: a model that refuses one proves nothing
+about the sandbox, and `live_review` measures the reviewer.
+
+It runs by hand, in a user account or container of its own: it refuses to
+start where the home folder has anything the sandbox keeps from agents, because the made-up home
+folder hides from the sandbox where the real ones are. Claude Code must be
+signed in there with the recording profile, with its login in a file: with the
+made-up home folder it isn't expected to find one in a Mac's Keychain. A Mac
+account also has some of those folders from the start, so use Linux.
 
 ## Trying an MCP sign-in by hand
 

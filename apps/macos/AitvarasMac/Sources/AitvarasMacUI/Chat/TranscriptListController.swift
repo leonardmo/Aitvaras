@@ -150,6 +150,10 @@ public final class TranscriptListController: NSObject {
         super.init()
         table.dataSource = self
         table.delegate = self
+        scroll.resizing = { [weak self] change in
+            guard let self else { return change() }
+            keepEnd(during: change)
+        }
         table.onUserKey = { [weak self] in self?.userScrolled() }
         table.seqOfRow = { [weak self] row in
             self?.seq(ofRow: row)
@@ -707,6 +711,18 @@ public final class TranscriptListController: NSObject {
     }
 
     // MARK: Scrolling
+
+    /// A new size of the scroll view. While it is laid out AppKit puts the
+    /// list inside its rows once more, without the room for the composer, after
+    /// `resized` has put it at the end. Taken for the user's scrolling, that
+    /// opened a chat with a tall card anywhere but at its end.
+    private func keepEnd(during change: () -> Void) {
+        guard state.isFollowing else { return change() }
+        adjust {
+            change()
+            if state.isFollowing { scrollToBottom() }
+        }
+    }
 
     /// The viewport changed size. Never the user leaving the bottom.
     @objc private func resized(_ note: Notification) {

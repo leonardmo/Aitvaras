@@ -184,6 +184,7 @@ jobs:
           SCOPE: ${{ steps.select.outputs.scope }}
           PACKAGES: ${{ steps.select.outputs.packages }}
           MESH: ${{ steps.select.outputs.mesh }}
+          AITVARAS_TYPICAL_WORK_REPORT: ${{ runner.temp }}/typical-work
         run: |
           args=(--locked --profile ci)
           case "$SCOPE" in
@@ -206,6 +207,10 @@ jobs:
             ../scripts/pi-bundle.sh linux-x86_64 "$RUNNER_TEMP/pi"
             AITVARAS_PI_BINARY="$RUNNER_TEMP/pi/pi" cargo nextest run "${pi[@]}"
           fi
+      - name: Cards that typical work needs
+        if: ${{ !cancelled() && env.CORE == 'true' }}
+        working-directory: .
+        run: scripts/typical-work.py "$RUNNER_TEMP/typical-work" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Licenses, advisories, sources
         if: env.CORE == 'true'
         run: cargo deny --locked check
