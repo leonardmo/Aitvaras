@@ -359,7 +359,7 @@ private fun text(words: String, style: Style): Box {
     // A slanted letter may reach out of its own width.
     val width = maxOf(pen.measureText(shown), bounds.right.toFloat())
     return Box(width, -bounds.top.toFloat(), bounds.bottom.toFloat()) { canvas, x, y, color ->
-        pen.color = color
+        pen.setColor(color)
         canvas.drawText(shown, x, y, pen)
     }
 }
@@ -446,7 +446,7 @@ private fun stroke(style: Style, color: Int, width: Float = style.line) = Paint(
     this.style = Paint.Style.STROKE
     strokeWidth = width
     strokeJoin = Paint.Join.ROUND
-    this.color = color
+    setColor(color)
 }
 
 private fun fraction(top: Box, bottom: Box, style: Style, line: Boolean = true): Box {
