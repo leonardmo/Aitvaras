@@ -914,6 +914,13 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     
     func answerQuestions(chatId: String, request: String, answers: [QuestionAnswer]) async throws 
     
+    /**
+     * Adds sound: 16-bit little-endian samples, one channel, 16,000 a
+     * second. False once the longest recording is reached. Writes to a
+     * file; call it off the main thread.
+     */
+    func appendDictation(id: String, sound: Data) throws  -> Bool
+    
     func approve(cardId: String, forProject: Bool) async throws 
     
     /**
@@ -927,6 +934,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      * "Allow once" (`for_project` false) or "Always allow in this project".
      */
     func approvePair(cardId: String) async throws 
+    
+    /**
+     * Starts a recording for the message at `place`; its ID.
+     */
+    func beginDictation(place: DraftPlace) async throws  -> String
     
     func cancelLogin(login: String) async throws 
     
@@ -1058,6 +1070,18 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func discardChanges(chatId: String, paths: [String]) async throws 
     
     /**
+     * Deletes a recording: the user doesn't want it, or its text is where
+     * it belongs.
+     */
+    func discardDictation(id: String) async throws 
+    
+    /**
+     * Starts the speech model's download, or goes on with it. The user has
+     * seen its size and confirmed.
+     */
+    func downloadSpeechModel() async throws 
+    
+    /**
      * Every message not sent yet on this device: one per chat, wherever it
      * runs, and one per project for a new chat.
      */
@@ -1088,6 +1112,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func explain(target: ExplainTarget) async throws  -> String?
     
     /**
+     * The user stopped speaking; with `send` the text is to be sent.
+     */
+    func finishDictation(id: String, send: Bool) async throws 
+    
+    /**
      * Forgets a command that ended: its panel closed.
      */
     func forgetCommand(runId: String) throws 
@@ -1096,6 +1125,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      * Hides that on this device for this version of the CLI.
      */
     func hideOutdatedAgent(agent: ChatAgent, version: String) async throws 
+    
+    /**
+     * Something else took the microphone; what was said is kept.
+     */
+    func interruptDictation(id: String) async throws 
     
     /**
      * Keeps the chat on its model's version: the newer one is no longer
@@ -1208,6 +1242,8 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     
     func pasteLoginCode(login: String, code: String) async throws 
     
+    func pauseSpeechModel() async throws 
+    
     /**
      * What moving a chat of this device to `device` would do.
      */
@@ -1259,6 +1295,8 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     
     func removeModelServer(serverId: String) async throws 
     
+    func removeSpeechModel() async throws 
+    
     func removeWebSearch() async throws 
     
     func renameAgent(account: String, name: String) async throws 
@@ -1276,6 +1314,8 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      * Brings a trashed or archived memory back into use.
      */
     func restoreMemory(memoryId: String) async throws 
+    
+    func retryDictation(id: String) async throws 
     
     /**
      * Asks the agents' CLIs again after a check that couldn't tell.
@@ -1541,6 +1581,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func subscribeDevices(listener: DevicesListener)  -> ScreenSubscription
     
     /**
+     * The browser sign-ins to MCP servers on this device.
+     */
+    func subscribeDictation(listener: DictationListener)  -> ScreenSubscription
+    
+    /**
      * Whether this device belongs to the user's others or waits, and which
      * devices wait for the user's OK.
      */
@@ -1551,9 +1596,6 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      */
     func subscribeMcpServers(listener: McpServersListener)  -> ScreenSubscription
     
-    /**
-     * The browser sign-ins to MCP servers on this device.
-     */
     func subscribeMcpSignIns(listener: McpSignInsListener)  -> ScreenSubscription
     
     /**
@@ -2016,6 +2058,22 @@ open func answerQuestions(chatId: String, request: String, answers: [QuestionAns
         )
 }
     
+    /**
+     * Adds sound: 16-bit little-endian samples, one channel, 16,000 a
+     * second. False once the longest recording is reached. Writes to a
+     * file; call it off the main thread.
+     */
+open func appendDictation(id: String, sound: Data)throws  -> Bool  {
+    return try  FfiConverterBool.lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_method_aitvarascore_append_dictation(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(id),
+        FfiConverterData.lower(sound),uniffiCallStatus
+    )
+})
+}
+    
 open func approve(cardId: String, forProject: Bool)async throws   {
     return
         try  await uniffiRustCallAsync(
@@ -2068,6 +2126,25 @@ open func approvePair(cardId: String)async throws   {
             completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
             freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
             liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Starts a recording for the message at `place`; its ID.
+     */
+open func beginDictation(place: DraftPlace)async throws  -> String  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_begin_dictation(
+                        self.uniffiCloneHandle(),FfiConverterTypeDraftPlace_lower(place)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -2580,6 +2657,46 @@ open func discardChanges(chatId: String, paths: [String])async throws   {
 }
     
     /**
+     * Deletes a recording: the user doesn't want it, or its text is where
+     * it belongs.
+     */
+open func discardDictation(id: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_discard_dictation(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(id)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Starts the speech model's download, or goes on with it. The user has
+     * seen its size and confirmed.
+     */
+open func downloadSpeechModel()async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_download_speech_model(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
      * Every message not sent yet on this device: one per chat, wherever it
      * runs, and one per project for a new chat.
      */
@@ -2694,6 +2811,25 @@ open func explain(target: ExplainTarget)async throws  -> String?  {
 }
     
     /**
+     * The user stopped speaking; with `send` the text is to be sent.
+     */
+open func finishDictation(id: String, send: Bool)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_finish_dictation(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(id),FfiConverterBool.lower(send)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
      * Forgets a command that ended: its panel closed.
      */
 open func forgetCommand(runId: String)throws   {try rustCallWithError(FfiConverterTypeCoreError_lift) {
@@ -2714,6 +2850,25 @@ open func hideOutdatedAgent(agent: ChatAgent, version: String)async throws   {
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_aitvarascore_hide_outdated_agent(
                         self.uniffiCloneHandle(),FfiConverterTypeChatAgent_lower(agent),FfiConverterString.lower(version)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Something else took the microphone; what was said is kept.
+     */
+open func interruptDictation(id: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_interrupt_dictation(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(id)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -3136,6 +3291,22 @@ open func pasteLoginCode(login: String, code: String)async throws   {
         )
 }
     
+open func pauseSpeechModel()async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_pause_speech_model(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
     /**
      * What moving a chat of this device to `device` would do.
      */
@@ -3355,6 +3526,22 @@ open func removeModelServer(serverId: String)async throws   {
         )
 }
     
+open func removeSpeechModel()async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_remove_speech_model(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
 open func removeWebSearch()async throws   {
     return
         try  await uniffiRustCallAsync(
@@ -3442,6 +3629,22 @@ open func restoreMemory(memoryId: String)async throws   {
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_aitvarascore_restore_memory(
                         self.uniffiCloneHandle(),FfiConverterString.lower(memoryId)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+open func retryDictation(id: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_retry_dictation(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(id)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -4435,6 +4638,19 @@ open func subscribeDevices(listener: DevicesListener) -> ScreenSubscription  {
 }
     
     /**
+     * The browser sign-ins to MCP servers on this device.
+     */
+open func subscribeDictation(listener: DictationListener) -> ScreenSubscription  {
+    return try!  FfiConverterTypeScreenSubscription_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_dictation(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeDictationListener_lower(listener),uniffiCallStatus
+    )
+})
+}
+    
+    /**
      * Whether this device belongs to the user's others or waits, and which
      * devices wait for the user's OK.
      */
@@ -4461,9 +4677,6 @@ open func subscribeMcpServers(listener: McpServersListener) -> ScreenSubscriptio
 })
 }
     
-    /**
-     * The browser sign-ins to MCP servers on this device.
-     */
 open func subscribeMcpSignIns(listener: McpSignInsListener) -> ScreenSubscription  {
     return try!  FfiConverterTypeScreenSubscription_lift(try! rustCall() {
         uniffiCallStatus in
@@ -8072,6 +8285,11 @@ public struct CoreOptions: Equatable, Hashable {
      * profiles and tests: chats then say that agents are turned off.
      */
     public var agentsEnabled: Bool
+    /**
+     * The speech engine's program, on Android with the app's native
+     * libraries. Next to the app's own executable when `None`.
+     */
+    public var speechEngine: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -8086,10 +8304,15 @@ public struct CoreOptions: Equatable, Hashable {
         /**
          * Whether chats may start the installed agent CLIs. Off for isolated
          * profiles and tests: chats then say that agents are turned off.
-         */agentsEnabled: Bool) {
+         */agentsEnabled: Bool, 
+        /**
+         * The speech engine's program, on Android with the app's native
+         * libraries. Next to the app's own executable when `None`.
+         */speechEngine: String? = nil) {
         self.dbPath = dbPath
         self.frameMs = frameMs
         self.agentsEnabled = agentsEnabled
+        self.speechEngine = speechEngine
     }
 
     
@@ -8110,7 +8333,8 @@ public struct FfiConverterTypeCoreOptions: FfiConverterRustBuffer {
             try CoreOptions(
                 dbPath: FfiConverterString.read(from: &buf), 
                 frameMs: FfiConverterOptionUInt32.read(from: &buf), 
-                agentsEnabled: FfiConverterBool.read(from: &buf)
+                agentsEnabled: FfiConverterBool.read(from: &buf), 
+                speechEngine: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -8118,6 +8342,7 @@ public struct FfiConverterTypeCoreOptions: FfiConverterRustBuffer {
         FfiConverterString.write(value.dbPath, into: &buf)
         FfiConverterOptionUInt32.write(value.frameMs, into: &buf)
         FfiConverterBool.write(value.agentsEnabled, into: &buf)
+        FfiConverterOptionString.write(value.speechEngine, into: &buf)
     }
 }
 
@@ -9013,6 +9238,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_answer_questions() != 52298) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_append_dictation() != 35484) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve() != 38055) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -9020,6 +9248,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve_pair() != 22162) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_begin_dictation() != 33250) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_cancel_login() != 7982) {
@@ -9109,6 +9340,12 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_discard_changes() != 12080) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_discard_dictation() != 34740) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_download_speech_model() != 35211) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_drafts() != 17094) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -9127,10 +9364,16 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_explain() != 16506) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_finish_dictation() != 29595) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_forget_command() != 5504) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_hide_outdated_agent() != 35833) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_interrupt_dictation() != 34730) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_keep_chat_model() != 52695) {
@@ -9199,6 +9442,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_paste_login_code() != 20991) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_pause_speech_model() != 51080) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_preview_move() != 16091) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -9235,6 +9481,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_remove_model_server() != 39982) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_remove_speech_model() != 42393) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_remove_web_search() != 13486) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -9251,6 +9500,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_restore_memory() != 6260) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_retry_dictation() != 9698) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_retry_sign_in_check() != 60620) {
@@ -9421,13 +9673,16 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_devices() != 46758) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_dictation() != 52169) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_group() != 9130) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_mcp_servers() != 3252) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_mcp_sign_ins() != 38705) {
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_mcp_sign_ins() != 33980) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_memories() != 36026) {

@@ -33,6 +33,7 @@ fn app_process() {
                 .to_string(),
             frame_ms: Some(1),
             agents_enabled: false,
+            speech_engine: None,
         },
         Arc::new(Silent),
     )

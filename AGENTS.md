@@ -46,6 +46,7 @@ Use `make` targets so every agent runs the same thing:
 | `make bindings` | Builds the core as an arm64 static library for the Mac app and regenerates its Swift bindings (commit them). |
 | `make bindings-check` | Fails if the checked-in Swift bindings differ from the core. |
 | `make pi` | Downloads the pinned Pi for local models once (about 50 MB), checks its hash and unpacks it for the Mac app. Without it `make app-mac` builds an app without Pi and says so. |
+| `make dictate` | Fetches the speech engine's pinned source once (about 30 MB) and builds it for the Mac app (needs CMake). Without it `make app-mac` builds an app without dictation and says so. |
 | `make test-mac` | The Mac app's package tests (`apps/macos/AitvarasMac`) against the real core. |
 | `make app-mac` | Builds the Mac app into `apps/macos/.build-xcode`. |
 | `make bindings-android` | Builds the core for Android (needs the NDK) and regenerates its Kotlin bindings (commit them). |

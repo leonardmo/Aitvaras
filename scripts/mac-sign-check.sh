@@ -22,7 +22,8 @@
 # app's own frameworks, so disable-library-validation is allowed there, but
 # only as part of the given entitlements file
 # (apps/macos/App/SelfSigned.entitlements): a piece's entitlements are
-# either none or exactly that file's, and the file may hold nothing else.
+# either none or exactly that file's, and the file may hold nothing else
+# but the microphone, which dictation needs.
 #
 # Runs in mac-release.yml on the signed build; scripts/test-mac-sign-check.sh
 # tests it.
@@ -45,6 +46,8 @@ forbidden=(
     com.apple.security.get-task-allow
 )
 library_validation=com.apple.security.cs.disable-library-validation
+# Dictation. It turns no protection off, and macOS asks the user first.
+microphone=com.apple.security.device.audio-input
 
 # The entitlement keys of a plist, sorted, one per line.
 keys() { { grep -o '<key>[^<]*</key>' || true; } | sed 's/<key>//; s/<\/key>//' | sort -u; }
@@ -57,8 +60,8 @@ if [ "$2" = --self-signed ]; then
         || { echo "not a certificate SHA-1: $3" >&2; exit 2; }
     [ -f "$4" ] || { echo "no entitlements file: $4" >&2; exit 2; }
     allowed_keys=$(keys < "$4")
-    [ "$allowed_keys" = "$library_validation" ] \
-        || { echo "$4 may hold only $library_validation" >&2; exit 2; }
+    [ "$allowed_keys" = "$(printf '%s\n' "$library_validation" "$microphone")" ] \
+        || { echo "$4 may hold only $library_validation and $microphone" >&2; exit 2; }
     scratch=$(mktemp -d "${TMPDIR:-/tmp}/aitvaras-sign-check.XXXXXX")
     trap 'rm -rf "$scratch"' EXIT
 else

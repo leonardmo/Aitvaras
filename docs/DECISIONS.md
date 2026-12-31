@@ -1424,7 +1424,8 @@ background process, or a job that runs on a schedule or a trigger.
     off library validation and nothing else, through one entitlements file,
     because a certificate without an Apple team can't pass it for the app's
     own Sparkle framework (so a library planted inside the installed app
-    would load); Developer ID builds keep it on. The release
+    would load); Developer ID builds keep it on. Every build may ask for the
+    microphone, for dictation (D40); that turns no protection off. The release
     workflow checks that every nested piece is signed with the one identity
     and carries no other entitlement that weakens the runtime. Switching to
     the Developer ID changes the signing identity once, so permissions and
@@ -1668,3 +1669,21 @@ button, which runs it in a terminal panel beside the chat.
   has a Stop button, and ends when Aitvaras quits.
 - Changing it is security-relevant (AGENTS.md).
   → [features/chat.md](features/chat.md), "Running a suggested command"
+
+### D40: Dictation runs on the device you speak into ✅
+Every composer takes speech instead of typing, with any agent.
+- **The sound never leaves the device,** also when the chat runs on another
+  one. Only the text goes to the chat. Sound is in no log, sync or backup, and
+  it is deleted once its text is there. "Local only" changes nothing about it.
+- **One model in the shared core, the same on the Mac and Android (D3),** and
+  not each system's own speech recognition: the quality is the same everywhere,
+  and it works without internet and without Google's services. It is NVIDIA's
+  Parakeet v3, 25 languages, 669 MB, downloaded once after the user's yes and
+  checked by its hash whenever it is loaded.
+- **The engine is a program of its own,** whisper.cpp built from its source at a
+  pinned commit. It is native code that reads outside data, so a crash or a
+  hole in it stays outside the app (D31), and it can be replaced without
+  changing the app.
+- **Dictation never sends what failed.** A recording that was interrupted waits
+  for the user; trying again puts the text into the message, not into the chat.
+  → [features/voice-and-meetings.md](features/voice-and-meetings.md), "Dictation"
