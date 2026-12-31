@@ -1,11 +1,5 @@
 package app.aitvaras.android
 
-import java.time.Instant
-import app.aitvaras.android.ui.chat.RunSettings
-import app.aitvaras.android.ui.chat.AccountChoice
-import app.aitvaras.android.ui.OptionList
-import app.aitvaras.android.session.UsageReading
-import app.aitvaras.android.session.PairedDevice
 import android.content.Context
 import androidx.compose.foundation.layout.Column
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -16,13 +10,19 @@ import app.aitvaras.android.device.PhoneNotifier
 import app.aitvaras.android.device.SharedFiles
 import app.aitvaras.android.session.ChatModels
 import app.aitvaras.android.session.ContextSizes
+import app.aitvaras.android.session.PairedDevice
 import app.aitvaras.android.session.Session
+import app.aitvaras.android.session.UsageReading
 import app.aitvaras.android.ui.AitvarasTheme
+import app.aitvaras.android.ui.OptionList
+import app.aitvaras.android.ui.chat.AccountChoice
 import app.aitvaras.android.ui.chat.ModelChip
+import app.aitvaras.android.ui.chat.RunSettings
 import app.aitvaras.android.ui.chat.SettingsBody
 import app.aitvaras.android.ui.chat.modelHint
 import app.aitvaras.android.ui.chat.runSettings
 import java.io.File
+import java.time.Instant
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking

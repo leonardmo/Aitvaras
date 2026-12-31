@@ -1,8 +1,5 @@
 package app.aitvaras.android.ui.chat
 
-import app.aitvaras.android.ui.SwitchRow
-import uniffi.aitvaras_viewmodels.ChatState
-import uniffi.aitvaras_viewmodels.ChatSummary
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -77,6 +74,7 @@ import app.aitvaras.android.ui.IconAction
 import app.aitvaras.android.ui.LineButton
 import app.aitvaras.android.ui.Motion
 import app.aitvaras.android.ui.SendThenStop
+import app.aitvaras.android.ui.SwitchRow
 import app.aitvaras.android.ui.Symbol
 import app.aitvaras.android.ui.TypeRole
 import app.aitvaras.android.ui.WellField
@@ -92,6 +90,8 @@ import java.util.Date
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import uniffi.aitvaras_viewmodels.ChatAgent
+import uniffi.aitvaras_viewmodels.ChatState
+import uniffi.aitvaras_viewmodels.ChatSummary
 import uniffi.aitvaras_viewmodels.DeviceLink
 import uniffi.aitvaras_viewmodels.HandoverCardView
 import uniffi.aitvaras_viewmodels.QueuedMessage

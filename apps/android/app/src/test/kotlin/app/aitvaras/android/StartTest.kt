@@ -1,6 +1,5 @@
 package app.aitvaras.android
 
-import app.aitvaras.android.ui.CRASHED
 import android.content.Context
 import android.content.ContextWrapper
 import androidx.compose.ui.test.assertIsDisplayed
@@ -17,6 +16,7 @@ import app.aitvaras.android.session.contained
 import app.aitvaras.android.session.place
 import app.aitvaras.android.session.words
 import app.aitvaras.android.ui.AitvarasTheme
+import app.aitvaras.android.ui.CRASHED
 import app.aitvaras.android.ui.Root
 import java.io.File
 import java.io.IOException
