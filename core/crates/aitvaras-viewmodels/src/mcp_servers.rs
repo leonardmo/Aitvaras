@@ -132,6 +132,8 @@ pub struct McpServerRow {
     /// Plain HTTP on this device or the home network.
     pub unencrypted: bool,
     pub runs_locally_only: bool,
+    /// Only the device that shows it has it; no other one knows it.
+    pub only_here: bool,
     /// On in projects that don't switch it off.
     pub all_projects: bool,
     /// Every live project with whether the server is on there.
@@ -169,6 +171,7 @@ impl McpServerRow {
             target,
             unencrypted: definition.is_unencrypted(),
             runs_locally_only: definition.runs_locally_only,
+            only_here: server.runs_on_device.is_some(),
             all_projects: server.all_projects,
             projects,
             secret_settings: settings

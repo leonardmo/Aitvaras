@@ -2825,6 +2825,18 @@ impl RemoteCore {
         self.run(async move { r.set_web_search(input).await }).await
     }
 
+    /// A new value for one of an MCP server's secrets on that device.
+    pub async fn replace_mcp_secret(
+        &self,
+        server_id: String,
+        setting: String,
+        value: String,
+    ) -> Result<(), CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.replace_mcp_secret(server_id, setting, value).await })
+            .await
+    }
+
     pub async fn remove_web_search(&self) -> Result<(), CoreError> {
         let r = self.remote.clone();
         self.run(async move { r.remove_web_search().await }).await

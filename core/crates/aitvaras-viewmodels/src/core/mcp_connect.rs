@@ -30,7 +30,7 @@ use zeroize::Zeroizing;
 
 use super::{Core, CoreError};
 use crate::mcp_servers::{McpToolRow, ToolMarkKind, listed_tools};
-use crate::mcp_sign_in::{run_for_user, user_action};
+use crate::mcp_sign_in::{run_for_user, run_for_user_on, user_action};
 use crate::proposals::{
     ProposalCredential, ServerStep, header_value, is_credential, key_count, problem_logged,
     review_server, save_credential,
@@ -558,11 +558,22 @@ impl Core {
         setting: &str,
         value: String,
     ) -> Result<(), CoreError> {
+        self.replace_mcp_secret_for(server, setting, value, None)
+            .await
+    }
+
+    pub(crate) async fn replace_mcp_secret_for(
+        &self,
+        server: &str,
+        setting: &str,
+        value: String,
+        requested_by: Option<&DeviceId>,
+    ) -> Result<(), CoreError> {
         let record = self.any_server(super::mcp_server_id(server)?).await?;
         let title = format!("Replace {setting} of {}", record.definition.name);
         let (secrets, setting) = (self.mcp_secrets.clone(), setting.to_owned());
         let value = Zeroizing::new(value);
-        self.edit_server("mcp.set_key", &title, move |ctx| {
+        self.edit_server_for("mcp.set_key", &title, requested_by, move |ctx| {
             ctx.replace_mcp_secret(record.id, &setting, |definition| {
                 let value = match definition.transport {
                     McpTransport::Http { .. } => header_value(&setting, value.to_string()),
@@ -613,10 +624,20 @@ impl Core {
         .await
     }
 
-    async fn edit_server(
+    pub(super) async fn edit_server(
         &self,
         name: &str,
         title: &str,
+        change: impl FnOnce(&mut WriteCtx<'_>) -> Result<(), StoreError> + Send + 'static,
+    ) -> Result<(), CoreError> {
+        self.edit_server_for(name, title, None, change).await
+    }
+
+    async fn edit_server_for(
+        &self,
+        name: &str,
+        title: &str,
+        requested_by: Option<&DeviceId>,
         change: impl FnOnce(&mut WriteCtx<'_>) -> Result<(), StoreError> + Send + 'static,
     ) -> Result<(), CoreError> {
         let action = Arc::new(EditAction {
@@ -624,10 +645,10 @@ impl Core {
             store: self.store.clone(),
             change: Mutex::new(Some(Box::new(change))),
         });
-        run_for_user(self, action).await
+        run_for_user_on(self, action, requested_by).await
     }
 
-    async fn any_server(&self, server: Uuid) -> Result<McpServerRecord, CoreError> {
+    pub(super) async fn any_server(&self, server: Uuid) -> Result<McpServerRecord, CoreError> {
         self.read_blocking(move |conn| get_mcp_server(conn, server))
             .await?
             .ok_or_else(|| CoreError::not_found("MCP server"))

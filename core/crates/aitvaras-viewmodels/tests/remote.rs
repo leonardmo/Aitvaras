@@ -119,6 +119,7 @@ struct Peer {
     launcher: Arc<FakeLauncher>,
     dir: tempfile::TempDir,
     clock: Arc<ManualClock>,
+    keys: Arc<dyn aitvaras_tools::McpSecrets>,
 }
 
 async fn peer(
@@ -236,6 +237,11 @@ async fn peer_with(
     if let Intercept::ModelsOver(network) = &intercept {
         config.model_network = Some(network.clone());
     }
+    let keys: Arc<dyn aitvaras_tools::McpSecrets> =
+        Arc::new(aitvaras_viewmodels::proposals::StoredMcpSecrets(Arc::new(
+            aitvaras_mesh::MemorySecretStore::new(),
+        )));
+    config.mcp_secrets = Some(keys.clone());
     let core = Core::open(config, RecordingNotifier::new()).await.unwrap();
     if !models.is_empty() {
         *launcher.models.lock().unwrap() = models;
@@ -335,6 +341,7 @@ async fn peer_with(
         launcher,
         dir,
         clock,
+        keys,
     }
 }
 
@@ -5741,6 +5748,71 @@ async fn a_paired_devices_search_service_is_set_up_from_here() {
     assert!(remote.set_web_search(input()).await.is_err());
     assert!(remote.remove_web_search().await.is_err());
     assert_eq!(search.requests().len(), asked);
+}
+
+/// A server's page gives another device its key, also under the ID it got
+/// with another host. Attack: a device that may not use it changes nothing,
+/// and no key is in what either device keeps in its log or its messages.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_servers_key_goes_to_the_device_it_is_for() {
+    let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let input = aitvaras_viewmodels::McpServerInput {
+        name: "tracker".into(),
+        kind: aitvaras_viewmodels::McpServerKind::Http,
+        target: "https://127.0.0.1:9/mcp".into(),
+        args: vec![],
+        settings: vec![aitvaras_viewmodels::McpSettingInput {
+            name: "Authorization".into(),
+            value: None,
+        }],
+        runs_locally_only: false,
+        all_projects: true,
+    };
+    let first = mac.core.add_mcp_server(input).await.unwrap();
+    let moved = mac
+        .core
+        .set_mcp_server_address(&first, "https://127.0.0.2:9/mcp".into())
+        .await
+        .unwrap();
+    let id: uuid::Uuid = moved.parse().unwrap();
+    let kept = |peer: &Peer| {
+        peer.keys
+            .get(id, "Authorization")
+            .map(|key| key.to_string())
+    };
+    let replace = |field: &str, value: &str| {
+        remote.replace_mcp_secret(moved.clone(), field.into(), value.into())
+    };
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while replace("Authorization", "first-key").await.is_err() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the server synced");
+    assert_eq!(kept(&server).as_deref(), Some("Bearer first-key"));
+    assert_eq!(kept(&mac), None, "only the device it is for");
+    assert!(replace("X-Other", "second-key").await.is_err());
+    assert!(replace("Authorization", " ").await.is_err());
+
+    server
+        .core
+        .set_device_access(&device(2).to_hex(), false, None)
+        .await
+        .unwrap();
+    assert!(replace("Authorization", "third-key").await.is_err());
+    assert_eq!(kept(&server).as_deref(), Some("Bearer first-key"));
+    for peer in [&server, &mac] {
+        for file in std::fs::read_dir(peer.dir.path()).unwrap() {
+            let file = file.unwrap().path();
+            if file.is_file() {
+                let bytes = std::fs::read(&file).unwrap();
+                let found = bytes.windows(9).any(|part| part == b"first-key");
+                assert!(!found, "{}", file.display());
+            }
+        }
+    }
 }
 
 #[path = "restricted/remote.rs"]

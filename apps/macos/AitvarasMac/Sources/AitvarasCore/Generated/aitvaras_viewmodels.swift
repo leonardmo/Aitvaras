@@ -10818,6 +10818,10 @@ public struct McpServerRow: Equatable, Hashable {
     public var unencrypted: Bool
     public var runsLocallyOnly: Bool
     /**
+     * Only the device that shows it has it; no other one knows it.
+     */
+    public var onlyHere: Bool
+    /**
      * On in projects that don't switch it off.
      */
     public var allProjects: Bool
@@ -10847,6 +10851,9 @@ public struct McpServerRow: Equatable, Hashable {
          * Plain HTTP on this device or the home network.
          */unencrypted: Bool, runsLocallyOnly: Bool, 
         /**
+         * Only the device that shows it has it; no other one knows it.
+         */onlyHere: Bool, 
+        /**
          * On in projects that don't switch it off.
          */allProjects: Bool, 
         /**
@@ -10866,6 +10873,7 @@ public struct McpServerRow: Equatable, Hashable {
         self.target = target
         self.unencrypted = unencrypted
         self.runsLocallyOnly = runsLocallyOnly
+        self.onlyHere = onlyHere
         self.allProjects = allProjects
         self.projects = projects
         self.secretSettings = secretSettings
@@ -10894,6 +10902,7 @@ public struct FfiConverterTypeMcpServerRow: FfiConverterRustBuffer {
                 target: FfiConverterString.read(from: &buf), 
                 unencrypted: FfiConverterBool.read(from: &buf), 
                 runsLocallyOnly: FfiConverterBool.read(from: &buf), 
+                onlyHere: FfiConverterBool.read(from: &buf), 
                 allProjects: FfiConverterBool.read(from: &buf), 
                 projects: FfiConverterSequenceTypeMcpProjectSwitch.read(from: &buf), 
                 secretSettings: FfiConverterSequenceString.read(from: &buf), 
@@ -10908,6 +10917,7 @@ public struct FfiConverterTypeMcpServerRow: FfiConverterRustBuffer {
         FfiConverterString.write(value.target, into: &buf)
         FfiConverterBool.write(value.unencrypted, into: &buf)
         FfiConverterBool.write(value.runsLocallyOnly, into: &buf)
+        FfiConverterBool.write(value.onlyHere, into: &buf)
         FfiConverterBool.write(value.allProjects, into: &buf)
         FfiConverterSequenceTypeMcpProjectSwitch.write(value.projects, into: &buf)
         FfiConverterSequenceString.write(value.secretSettings, into: &buf)

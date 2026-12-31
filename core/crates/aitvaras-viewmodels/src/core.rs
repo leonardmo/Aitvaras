@@ -3202,19 +3202,33 @@ async move {
     pub async fn add_mcp_server(&self, input: McpServerInput) -> Result<String, CoreError> {
         let definition = input.definition();
         let all_projects = input.all_projects;
-        let id = self
-            .store
-            .write(move |ctx| ctx.put_mcp_server(None, &definition, all_projects))
-            .await?;
-        Ok(id.to_string())
+        let id = Arc::new(std::sync::Mutex::new(None));
+        let title = format!("Add the MCP server {}", definition.name);
+        self.edit_server("mcp.add", &title, {
+            let id = id.clone();
+            move |ctx| {
+                let added = ctx.put_mcp_server(None, &definition, all_projects)?;
+                *id.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(added);
+                Ok(())
+            }
+        })
+        .await?;
+        let added = id
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        added
+            .map(|id: uuid::Uuid| id.to_string())
+            .ok_or_else(|| CoreError::not_found("MCP server"))
     }
 
     pub async fn delete_mcp_server(&self, server: &str) -> Result<(), CoreError> {
-        let server = mcp_server_id(server)?;
-        self.store
-            .write(move |ctx| ctx.delete_mcp_server(server))
-            .await?;
-        Ok(())
+        let server = self.any_server(mcp_server_id(server)?).await?;
+        let title = format!("Remove the MCP server {}", server.definition.name);
+        self.edit_server("mcp.remove", &title, move |ctx| {
+            ctx.delete_mcp_server(server.id)
+        })
+        .await
     }
 
     /// The Memory page (D20), with the filters it starts with.
@@ -3400,24 +3414,33 @@ async move {
         project: &str,
         on: bool,
     ) -> Result<(), CoreError> {
-        let server = mcp_server_id(server)?;
+        let found = self.any_server(mcp_server_id(server)?).await?;
+        let server = found.id;
         let project = project_id(project)?;
-        self.store
-            .write(move |ctx| {
-                let record = aitvaras_store::mcp::get_mcp_server(ctx.conn(), server)?
-                    .ok_or(StoreError::NotFound("MCP server"))?;
-                if record.pending_review {
-                    return Err(StoreError::Refused(
-                        "Review the server's tools in its proposal first.",
-                    ));
-                }
-                if aitvaras_store::ops::get_project(ctx.conn(), project)?.is_none() {
-                    return Err(StoreError::NotFound("project"));
-                }
-                ctx.set_mcp_server_enabled(server, project, on)
-            })
-            .await?;
-        Ok(())
+        let place = self
+            .store
+            .read(|conn| aitvaras_store::ops::get_project(conn, project))?
+            .ok_or_else(|| CoreError::not_found("project"))?;
+        let title = format!(
+            "Turn {} {} in {}",
+            found.definition.name,
+            if on { "on" } else { "off" },
+            place.name
+        );
+        self.edit_server("mcp.switch", &title, move |ctx| {
+            let record = aitvaras_store::mcp::get_mcp_server(ctx.conn(), server)?
+                .ok_or(StoreError::NotFound("MCP server"))?;
+            if record.pending_review {
+                return Err(StoreError::Refused(
+                    "Review the server's tools in its proposal first.",
+                ));
+            }
+            if aitvaras_store::ops::get_project(ctx.conn(), project)?.is_none() {
+                return Err(StoreError::NotFound("project"));
+            }
+            ctx.set_mcp_server_enabled(server, project, on)
+        })
+        .await
     }
 
     /// Settings (#232): every setting with the value that applies; with a
@@ -6653,6 +6676,24 @@ impl RemoteDevice {
     /// store.
     pub async fn set_web_search(&self, input: crate::WebSearchInput) -> Result<(), CoreError> {
         self.done(Action::SetWebSearch { input }).await
+    }
+
+    /// Replaces the value of one of an MCP server's secrets on that device.
+    /// Sent directly like a card's credentials, never queued.
+    pub async fn replace_mcp_secret(
+        &self,
+        server: String,
+        setting: String,
+        value: String,
+    ) -> Result<(), CoreError> {
+        self.done(Action::ReplaceMcpSecret {
+            secret: crate::proposals::ProposalCredential {
+                server,
+                field: setting,
+                value,
+            },
+        })
+        .await
     }
 
     pub async fn remove_web_search(&self) -> Result<(), CoreError> {

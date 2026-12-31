@@ -13876,6 +13876,11 @@ data class McpServerRow (
     var `runsLocallyOnly`: kotlin.Boolean
     , 
     /**
+     * Only the device that shows it has it; no other one knows it.
+     */
+    var `onlyHere`: kotlin.Boolean
+    , 
+    /**
      * On in projects that don't switch it off.
      */
     var `allProjects`: kotlin.Boolean
@@ -13919,6 +13924,7 @@ public object FfiConverterTypeMcpServerRow: FfiConverterRustBuffer<McpServerRow>
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
             FfiConverterSequenceTypeMcpProjectSwitch.read(buf),
             FfiConverterSequenceString.read(buf),
             FfiConverterSequenceTypeMcpToolRow.read(buf),
@@ -13932,6 +13938,7 @@ public object FfiConverterTypeMcpServerRow: FfiConverterRustBuffer<McpServerRow>
             FfiConverterString.allocationSize(value.`target`) +
             FfiConverterBoolean.allocationSize(value.`unencrypted`) +
             FfiConverterBoolean.allocationSize(value.`runsLocallyOnly`) +
+            FfiConverterBoolean.allocationSize(value.`onlyHere`) +
             FfiConverterBoolean.allocationSize(value.`allProjects`) +
             FfiConverterSequenceTypeMcpProjectSwitch.allocationSize(value.`projects`) +
             FfiConverterSequenceString.allocationSize(value.`secretSettings`) +
@@ -13945,6 +13952,7 @@ public object FfiConverterTypeMcpServerRow: FfiConverterRustBuffer<McpServerRow>
             FfiConverterString.write(value.`target`, buf)
             FfiConverterBoolean.write(value.`unencrypted`, buf)
             FfiConverterBoolean.write(value.`runsLocallyOnly`, buf)
+            FfiConverterBoolean.write(value.`onlyHere`, buf)
             FfiConverterBoolean.write(value.`allProjects`, buf)
             FfiConverterSequenceTypeMcpProjectSwitch.write(value.`projects`, buf)
             FfiConverterSequenceString.write(value.`secretSettings`, buf)

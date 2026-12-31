@@ -18,6 +18,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import app.aitvaras.android.R
+import app.aitvaras.android.session.PairedDevice
+import app.aitvaras.android.ui.chat.SecretField
 import app.aitvaras.android.session.Session
 import app.aitvaras.android.session.approve
 import app.aitvaras.android.session.words
@@ -77,6 +79,9 @@ fun ServersPage(session: Session, back: () -> Unit) {
 @Composable
 internal fun ServerPage(session: Session, server: McpServerRow, open: (String?) -> Unit) {
     var editing by remember { mutableStateOf(false) }
+    var replacing by remember { mutableStateOf<String?>(null) }
+    // This phone keeps no key; the devices that run chats each have their own.
+    val devices = session.devices.filter { it.takesChats }
     var marking by remember { mutableStateOf<McpToolRow?>(null) }
     var removing by remember { mutableStateOf(false) }
     var showsAll by rememberSaveable { mutableStateOf(false) }
@@ -85,7 +90,9 @@ internal fun ServerPage(session: Session, server: McpServerRow, open: (String?) 
         item(key = "server") {
             Group(title = "Server") {
                 ListRow(server.target, ServerWords.kind(server), mono = !web, onClick = { editing = true }.takeIf { web }) { if (web) Next("Edit…") }
-                for (name in server.secretSettings) ListRow(name, "Each device keeps its own, and never shows it", symbol = R.drawable.sym_lock)
+                for (name in server.secretSettings) {
+                    ListRow(name, "Each device keeps its own, and never shows it", symbol = R.drawable.sym_lock, onClick = { replacing = name }.takeIf { devices.isNotEmpty() }) { if (devices.isNotEmpty()) Next("Replace…") }
+                }
             }
         }
         item(key = "projects") {
@@ -107,6 +114,7 @@ internal fun ServerPage(session: Session, server: McpServerRow, open: (String?) 
         item(key = "remove") { Box(Modifier.padding(top = T.Space.xl)) { AitvarasButton("Remove Server…", Modifier.fillMaxWidth(), ButtonKind.Destructive) { removing = true } } }
     }
     if (editing) Sheet("Change the address", { editing = false }) { EditAddress(session, server) { editing = false; if (it != null) open(it) } }
+    replacing?.let { name -> Sheet("Replace $name", { replacing = null }) { ReplaceSecret(session, server, name, devices) { replacing = null } } }
     marking?.let { tool ->
         Sheet(tool.tool, { marking = null }) {
             OptionList(ToolMarkKind.entries.map { Option(it, ServerWords.mark(it), ServerWords.means(it)) }, tool.mark) {
@@ -159,15 +167,48 @@ private fun EditAddress(session: Session, server: McpServerRow, close: (String?)
     }
 }
 
+/** A new value for one of a server's secrets, sent to the one device that is to keep it. */
+@Composable
+private fun ReplaceSecret(session: Session, server: McpServerRow, name: String, devices: List<PairedDevice>, close: () -> Unit) {
+    var chosen by remember { mutableStateOf(devices.firstOrNull()?.id) }
+    var value by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    // Gone while the sheet was open: never to another device instead.
+    val device = devices.firstOrNull { it.id == chosen }
+    Column(verticalArrangement = Arrangement.spacedBy(T.Space.md)) {
+        AskText("The new value goes to the device you choose, and only there. This phone doesn't keep it.")
+        OptionList(devices.map { Option(it.id, it.row.name) }, chosen ?: "") { chosen = it }
+        SecretField("New value", value) { value = it }
+        problem?.let { QuietLine(R.drawable.sym_error, it, wraps = true, tint = T.Color.State.failed()) }
+        AitvarasButton(if (busy) "Replacing…" else "Replace", Modifier.fillMaxWidth(), ButtonKind.Primary, enabled = !busy && device != null && value.isNotBlank()) {
+            busy = true
+            problem = null
+            session.act {
+                try {
+                    device?.core?.replaceMcpSecret(server.id, name, value)
+                    close()
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    problem = error.words()
+                } finally {
+                    busy = false
+                }
+            }
+        }
+    }
+}
+
 /** How many tools show before "Show all". */
 private const val SHOWN = 8
 
 internal object ServerWords {
     const val MARKS = "Ask runs reads by itself. Auto also runs changes. Critical tools always ask, except in Full access."
     const val NO_TOOLS = "This phone doesn't connect to servers, so it shows a tool once you set what it counts as on a computer."
-    const val ELSEWHERE = "Each device that runs chats connects to a server by itself. If one wants a sign-in or a key, open Settings, MCP servers on that device."
+    const val ELSEWHERE = "Each device that runs chats connects to a server by itself. If one wants a sign-in, open Settings, MCP servers on that device."
 
-    fun kind(server: McpServerRow) = listOfNotNull(if (server.kind == McpServerKind.HTTP) "Web address" else "Command", "not encrypted".takeIf { server.unencrypted }).joinToString()
+    fun kind(server: McpServerRow) = listOfNotNull(if (server.kind == McpServerKind.HTTP) "Web address" else "Command", "only on this device".takeIf { server.onlyHere }, "not encrypted".takeIf { server.unencrypted }).joinToString()
 
     fun places(server: McpServerRow): String {
         val on = server.projects.filter { it.on }

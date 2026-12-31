@@ -617,7 +617,9 @@ A small model says in one sentence what a command does (D30). How it looks is in
   - "Always allow in this project" creates an exact grant for the tool as
     the server defines it. Changing a mark or the mode keeps it; when the
     server changes the tool, only that tool's grant drops, and a "read"
-    mark goes back to "change" until the user confirms it.
+    mark goes back to "change" until the user confirms it. A "critical" one
+    stays. A server that is removed, or moved to another host in Settings,
+    loses all its grants (`design/components/mcp-servers.md`, "One server").
   - Changes get one activity entry per call; reads are rolled up per turn
     and server (D14).
 - **Aitvaras answers MCP's other requests itself.** A form a server asks for

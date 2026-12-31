@@ -293,6 +293,25 @@ final class SettingsTests: XCTestCase {
         } catch {}
     }
 
+    /// A corrected address or key is tried at once, and an attempt with the
+    /// old one that ends later says nothing any more.
+    func testOnlyTheLatestAttemptCounts() async throws {
+        let settings = session.settings
+        let (gate, open) = AsyncStream<Void>.makeStream()
+        settings.attempt("s") {
+            for await _ in gate { break }
+            return .failed(problem: "old", hasKey: false)
+        }
+        settings.attempt("s") { .failed(problem: "a second click", hasKey: false) }
+        XCTAssertNil(settings.connections["s"])
+        settings.attempt("s", again: true) { .failed(problem: "new", hasKey: true) }
+        try await until("the new attempt") { settings.connections["s"] == .failed(problem: "new", hasKey: true) }
+        XCTAssertFalse(settings.connecting.contains("s"))
+        open.yield()
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(settings.connections["s"], .failed(problem: "new", hasKey: true))
+    }
+
     func testOnlyAnotherHostPortOrSchemeMovesAServer() {
         let old = "https://mcp.example.com/mcp"
         for same in [old, "https://mcp.example.com/v2", "https://MCP.example.com", "", "https://", "x"] {

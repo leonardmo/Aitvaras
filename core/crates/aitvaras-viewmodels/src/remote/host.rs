@@ -924,6 +924,16 @@ impl ScreenHost {
                     .await?;
                 Reply::Done
             }
+            Action::ReplaceMcpSecret { secret } => {
+                let crate::proposals::ProposalCredential {
+                    server,
+                    field,
+                    value,
+                } = secret;
+                core.replace_mcp_secret_for(&server, &field, value, Some(&from))
+                    .await?;
+                Reply::Done
+            }
             Action::DeclineProposalServer { proposal, server } => {
                 core.decline_proposal_server_for(&proposal, &server, Some(&from))
                     .await?;

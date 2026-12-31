@@ -17,8 +17,9 @@ Notable changes per release. The format follows
 - **Search on the Mac** finds chats by their title and shows the text around a match.
 - A project can be renamed from its menu on the Mac.
 - **A page for each MCP server** in Settings, on the Mac and the phone: change its
-  address and keep its key, replace a key (on the Mac), and set each tool to Reads, Changes or
-  Critical. A server that moves to another host never gets the old key or sign-in.
+  address and keep its key, replace a key on any of your devices, a Linux server too, and set
+  each tool to Reads, Changes or Critical. A server that moves to another host never gets
+  the old key, sign-in or Always allow.
 
 ### Changed
 
@@ -28,6 +29,8 @@ Notable changes per release. The format follows
 - Devices in the Mac's Settings show their state and how many chats run.
 - The dialog that deletes a memory for good says which one.
 - A tool you marked Critical stays Critical when its server changes it.
+- Removing an MCP server also removes its Always allow entries, and adding, removing and
+  switching one is in Activity.
 
 ## [0.3.1] - 2026-12-31
 

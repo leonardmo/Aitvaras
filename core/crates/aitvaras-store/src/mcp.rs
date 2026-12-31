@@ -171,8 +171,8 @@ impl WriteCtx<'_> {
     /// Gives a web server the address the user typed, and says under which
     /// ID it goes on. With the same host it stays the server it is, with its
     /// key and sign-in on every device. Another host never gets the old
-    /// one's: there it is a new server, on where the old one was, and what
-    /// the user made critical stays so.
+    /// one's, nor what the user always allowed: there it is a new server, on
+    /// where the old one was, and what the user made stricter stays so.
     pub fn set_mcp_address(&mut self, id: Uuid, address: &str) -> Result<Uuid, StoreError> {
         let record = get_mcp_server(self.conn(), id)?.ok_or(StoreError::NotFound("MCP server"))?;
         if record.pending_review {
@@ -228,10 +228,16 @@ impl WriteCtx<'_> {
                 self.set_mcp_server_enabled(new, project.id, on)?;
             }
         }
-        for (tool, mark) in tool_marks(self.conn(), id)? {
-            if mark.risk == Risk::Confirmable {
-                self.set_tool_mark(new, &tool, &mark)?;
+        for (tool, mut mark) in tool_marks(self.conn(), id)? {
+            match mark.risk {
+                Risk::Read => continue,
+                // A mark for no known version only makes a tool stricter:
+                // one that says it reads asks like a change, and one that
+                // is critical by itself stays so.
+                Risk::ReversibleWrite => mark.definition_hash = DefinitionHash(String::new()),
+                Risk::Confirmable => {}
             }
+            self.set_tool_mark(new, &tool, &mark)?;
         }
         if record.reviewed_definition {
             // From a proposal: a tool the user hasn't marked is critical.
@@ -337,7 +343,16 @@ impl WriteCtx<'_> {
         Ok(())
     }
 
+    /// Its "Always allow" entries go with it: they name the server, not its
+    /// ID, so the next one with this name would have them.
     pub fn delete_mcp_server(&mut self, id: Uuid) -> Result<(), StoreError> {
+        let record = get_mcp_server(self.conn(), id)?.ok_or(StoreError::NotFound("MCP server"))?;
+        let tools = format!("{}__", record.definition.name);
+        for grant in crate::ops::active_grants(self.conn())? {
+            if grant.tool.starts_with(&tools) {
+                self.set_grant(&grant, false)?;
+            }
+        }
         let local = self.conn().execute(
             "UPDATE local_mcp_definition SET deleted = 1 WHERE server = ?1 AND deleted = 0",
             [id.as_bytes().as_slice()],
@@ -345,9 +360,6 @@ impl WriteCtx<'_> {
         if local > 0 {
             self.changed(Change::McpServers);
             return Ok(());
-        }
-        if get_mcp_server(self.conn(), id)?.is_none() {
-            return Err(StoreError::NotFound("MCP server"));
         }
         self.local_op(EntityKind::McpServer, id, field::DELETED, Value::Bool(true))?;
         Ok(())

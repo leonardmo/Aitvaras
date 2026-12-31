@@ -1618,6 +1618,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_rename_chat(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_remotecore_replace_mcp_secret(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_retry_sign_in_check(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_review_proposal_server(
@@ -2276,6 +2278,8 @@ internal object UniffiLib {
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_rename_agent(`ptr`: Long,`account`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_rename_chat(`ptr`: Long,`chatId`: RustBuffer.ByValue,`title`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_remotecore_replace_mcp_secret(`ptr`: Long,`serverId`: RustBuffer.ByValue,`setting`: RustBuffer.ByValue,`value`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_retry_sign_in_check(`ptr`: Long,
     ): Long
@@ -3249,6 +3253,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_rename_chat() and 0xFFFF) != 30450) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_replace_mcp_secret() and 0xFFFF) != 15956) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_retry_sign_in_check() and 0xFFFF) != 57522) {
@@ -12494,6 +12501,11 @@ public interface RemoteCoreInterface {
     suspend fun `renameChat`(`chatId`: kotlin.String, `title`: kotlin.String)
     
     /**
+     * A new value for one of an MCP server's secrets on that device.
+     */
+    suspend fun `replaceMcpSecret`(`serverId`: kotlin.String, `setting`: kotlin.String, `value`: kotlin.String)
+    
+    /**
      * Asks that device's CLIs again after a check that couldn't tell.
      */
     suspend fun `retrySignInCheck`()
@@ -13831,6 +13843,34 @@ open class RemoteCore: Disposable, AutoCloseable, RemoteCoreInterface
                 
         FfiConverterString.lower(`chatId`),
         FfiConverterString.lower(`title`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
+     * A new value for one of an MCP server's secrets on that device.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `replaceMcpSecret`(`serverId`: kotlin.String, `setting`: kotlin.String, `value`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_remotecore_replace_mcp_secret(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`serverId`),
+        FfiConverterString.lower(`setting`),
+        FfiConverterString.lower(`value`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },

@@ -6766,6 +6766,11 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
     func renameChat(chatId: String, title: String) async throws 
     
     /**
+     * A new value for one of an MCP server's secrets on that device.
+     */
+    func replaceMcpSecret(serverId: String, setting: String, value: String) async throws 
+    
+    /**
      * Asks that device's CLIs again after a check that couldn't tell.
      */
     func retrySignInCheck() async throws 
@@ -7723,6 +7728,25 @@ open func renameChat(chatId: String, title: String)async throws   {
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_remotecore_rename_chat(
                         self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterString.lower(title)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * A new value for one of an MCP server's secrets on that device.
+     */
+open func replaceMcpSecret(serverId: String, setting: String, value: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_replace_mcp_secret(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(serverId),FfiConverterString.lower(setting),FfiConverterString.lower(value)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -10327,6 +10351,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_rename_chat() != 30450) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_replace_mcp_secret() != 15956) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_retry_sign_in_check() != 57522) {

@@ -392,6 +392,9 @@ async fn worker_local_draft_stays_local_when_the_mesh_attaches() {
         mesh,
         launcher,
         dir,
+        keys: Arc::new(aitvaras_viewmodels::proposals::StoredMcpSecrets(Arc::new(
+            aitvaras_mesh::MemorySecretStore::new(),
+        ))),
         clock: ManualClock::new(),
     };
     let a = chat(&mac).await;

@@ -654,6 +654,11 @@ async fn a_key_that_doesnt_work_can_be_entered_again() {
         (s.server().keys.len(), s.server().problem),
         (1, None::<String>)
     );
+    let past_the_card = |value: &str| {
+        s.core
+            .replace_mcp_secret(&id, "Authorization", value.to_owned())
+    };
+    assert!(past_the_card("early-key").await.is_err());
     for (typed, sent) in [
         ("mistyped-key", "Bearer mistyped-key"),
         ("example-key", "Bearer example-key"),
@@ -681,6 +686,11 @@ async fn a_key_that_doesnt_work_can_be_entered_again() {
     }
     assert!(s.logged().contains("The server can't be reached."));
     assert!(s.on_disk("tracker"), "the search finds what is there");
+    // The card still waits, so only the card replaces its key.
+    let refused = past_the_card("other-key").await.unwrap_err().to_string();
+    assert!(refused.contains("on its card"), "{refused}");
+    let saved = s.secrets.get(server, "Authorization").unwrap();
+    assert_eq!(saved.as_str(), "Bearer example-key");
 }
 
 /// The sign-in worked, and the next request fails: the card and the log say
@@ -1061,12 +1071,12 @@ async fn settings_actions_are_logged() {
     let server = server.unwrap();
     let connected = s.core.connect_mcp_server(&server).await.unwrap();
     assert!(matches!(connected, McpConnection::Failed { .. }));
-    assert_eq!(s.log(), ["mcp.connect"]);
+    assert_eq!(s.log(), ["mcp.add", "mcp.connect"]);
     s.core
         .set_mcp_server_key(&server, "example-key".into())
         .await
         .unwrap();
-    assert_eq!(s.log(), ["mcp.connect", "mcp.set_key"]);
+    assert_eq!(s.log(), ["mcp.add", "mcp.connect", "mcp.set_key"]);
     let saved = s.secrets.get(server.parse().unwrap(), "Authorization");
     assert_eq!(saved.unwrap().as_str(), "Bearer example-key");
     assert!(!s.on_disk("example-key"));
@@ -1084,7 +1094,14 @@ async fn settings_actions_are_logged() {
     let command = command.unwrap();
     let refused = s.core.connect_mcp_server(&command).await;
     assert!(refused.unwrap_err().to_string().contains("web server"));
-    assert_eq!(s.log().len(), 3);
+    assert_eq!(s.log().len(), 5);
+
+    let general = aitvaras_model::ProjectId::GENERAL.to_string();
+    let switched = s.core.set_mcp_server_on(&server, &general, false).await;
+    switched.unwrap();
+    s.core.delete_mcp_server(&server).await.unwrap();
+    assert_eq!(s.log()[5..], ["mcp.switch", "mcp.remove"]);
+    assert!(s.core.delete_mcp_server(&server).await.is_err());
 }
 
 /// The card compares the server with what the user approved.
@@ -1099,6 +1116,21 @@ async fn a_key_from_settings_leaves_a_waiting_card_alone() {
     let refused = s.core.set_mcp_server_key(&id, "example-key".into()).await;
     let refused = refused.unwrap_err().to_string();
     assert!(refused.contains("on its card"), "{refused}");
+    // Nor can its page change it past the card.
+    let elsewhere = "https://127.0.0.2:9/mcp".to_owned();
+    let mark = ToolMarkKind::Read;
+    for refused in [
+        s.core
+            .set_mcp_server_address(&id, elsewhere)
+            .await
+            .map(drop),
+        s.core
+            .set_mcp_tool_mark(&id, "find", mark, "1".into())
+            .await,
+    ] {
+        let refused = refused.unwrap_err().to_string();
+        assert!(refused.contains("on its card"), "{refused}");
+    }
     let retry = s.core.review_proposal_server(&card, &id, None).await;
     retry.unwrap();
     assert_eq!(s.server().problem.unwrap(), "The server can't be reached.");
@@ -1993,6 +2025,41 @@ fn web(name: &str, target: &str) -> McpServerInput {
         runs_locally_only: false,
         all_projects: true,
     }
+}
+
+/// Attack: a server that only this device has keeps its ID with its key, so
+/// it can't go to another host. It came through a card, so a tool the user
+/// hasn't marked in this version counts as critical.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_of_this_device_stays_on_its_host() {
+    let s = setup().await;
+    s.world.change(|b| b.valid = vec![String::new()]);
+    let card = s.propose(&[], &[]).await;
+    s.connect(&card).await;
+    s.until_server("connected", |server| server.status == "enabled")
+        .await;
+    let id = s.server().id;
+    let elsewhere = World::start().await;
+    let refused = s.core.set_mcp_server_address(&id, elsewhere.url()).await;
+    let refused = refused.unwrap_err().to_string();
+    assert!(refused.contains("only on this device"), "{refused}");
+    let connected = s.core.connect_mcp_server(&id).await.unwrap();
+    let McpConnection::Connected { tools } = connected else {
+        panic!("{connected:?}");
+    };
+    assert!(elsewhere.mcp.all().is_empty());
+    s.core
+        .set_mcp_tool_mark(&id, &tools[0].tool, ToolMarkKind::Read, "older".into())
+        .await
+        .unwrap();
+    let connected = s.core.connect_mcp_server(&id).await.unwrap();
+    let McpConnection::Connected { tools } = connected else {
+        panic!("{connected:?}");
+    };
+    assert_eq!(tools[0].mark, ToolMarkKind::Critical);
+    assert!(tools[0].changed);
+    let same = format!("{}?v=2", s.world.url());
+    assert_eq!(s.core.set_mcp_server_address(&id, same).await.unwrap(), id);
 }
 
 /// A server's page: what is changed there is in the activity log, a new key

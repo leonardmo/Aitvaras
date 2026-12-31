@@ -7,12 +7,13 @@ import SwiftUI
 struct McpServersPage: View {
     let model: SettingsModel
     var projects: [ProjectRow] = []
+    var devices: [PairedDevice] = []
     @State private var opened: String?
     @State private var adding = false
 
     var body: some View {
         if let server = model.mcpServers.rows.first(where: { $0.id == opened }) {
-            ServerPage(server: server, model: model) { opened = $0 }
+            ServerPage(server: server, model: model, devices: devices) { opened = $0 }
                 .id(server.id)
         } else {
             list

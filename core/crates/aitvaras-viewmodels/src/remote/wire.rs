@@ -924,6 +924,11 @@ pub enum Action {
         proposal: String,
         server: String,
     },
+    /// A new value for one of an MCP server's secrets on the device that
+    /// gets this. `server` in it is the server's ID.
+    ReplaceMcpSecret {
+        secret: crate::proposals::ProposalCredential,
+    },
 }
 
 impl Action {

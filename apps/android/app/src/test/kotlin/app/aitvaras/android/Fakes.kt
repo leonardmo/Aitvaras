@@ -65,6 +65,14 @@ internal class SilentWindow : WindowScreenSubscription(NoHandle) {
 
 /** A device that sends only what the test tells it to. */
 internal class SilentRemote : RemoteCore(NoHandle) {
+    /** New keys for MCP servers this device got; it refuses them until it takes them. */
+    val keys = mutableListOf<List<String>>()
+    var takesKeys = false
+    override suspend fun replaceMcpSecret(serverId: String, setting: String, value: String) {
+        if (!takesKeys) throw IllegalStateException("x")
+        keys += listOf(serverId, setting, value)
+    }
+
     var chats: ChatsListener? = null
     var details: DeviceListener? = null
     var projects: ProjectsListener? = null

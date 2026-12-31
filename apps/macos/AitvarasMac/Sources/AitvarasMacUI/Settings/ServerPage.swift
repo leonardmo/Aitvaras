@@ -7,6 +7,7 @@ import SwiftUI
 struct ServerPage: View {
     let server: McpServerRow
     let model: SettingsModel
+    var devices: [PairedDevice] = []
     /// Goes back to the list, or on to the server an edit made of this one.
     let open: (String?) -> Void
     @State private var editing = false
@@ -55,7 +56,11 @@ struct ServerPage: View {
                 .buttonStyle(.aitvaras(.destructive))
         }
         .sheet(isPresented: $editing) { EditAddressSheet(server: server, model: model) { open($0) } }
-        .sheet(item: $replacing) { ReplaceSecretSheet(server: server, name: $0.id, model: model) }
+        .sheet(item: $replacing) { 
+            ReplaceSecretSheet(
+                server: server, name: $0.id, model: model,
+                devices: server.onlyHere ? [] : devices.filter(\.takesChats))
+        }
         .confirmationDialog("Remove \(server.name)?", isPresented: $removing) {
             Button("Remove", role: .destructive) {
                 model.deleteServer(server)
@@ -114,6 +119,7 @@ enum ServerWords {
 
     static func kind(_ server: McpServerRow) -> String {
         var parts = [server.kind == .http ? "Web address" : "Command"]
+        if server.onlyHere { parts.append("only on this device") }
         if server.unencrypted { parts.append("not encrypted") }
         return parts.joined(separator: ", ")
     }
@@ -161,21 +167,39 @@ struct EditAddressSheet: View {
     }
 }
 
-/// A new value for one of a server's secrets, which only this Mac keeps.
+/// A new value for one of a server's secrets, on this Mac or on another device,
+/// such as a server without a screen. Only that device gets it.
 struct ReplaceSecretSheet: View {
     let server: McpServerRow
     let name: String
     let model: SettingsModel
+    var devices: [PairedDevice] = []
     @State private var value = ""
+    @State private var place: String?
+
+    private var device: PairedDevice? { devices.first { $0.id == place } }
 
     var body: some View {
         ServerFieldSheet(
-            title: "Replace \(name)", note: "The new value goes to this Mac's Keychain. Your other devices keep theirs.",
+            title: "Replace \(name)", 
+            note: "The new value goes to \(device.map { $0.name } ?? "this Mac's Keychain"). Your other devices keep theirs.",
             action: "Replace", canSave: !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         ) {
-            SecureField("New value", text: $value)
+            VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) {
+                if !devices.isEmpty {
+                    Picker("On", selection: $place) {
+                        Text("This Mac").tag(String?.none)
+                        ForEach(devices, id: \.id) { Text(verbatim: $0.name).tag(Optional($0.id)) }
+                    }
+                }
+                SecureField("New value", text: $value)
+            }
         } save: {
-            try await model.replaceSecret(name, of: server, with: value)
+            // Gone while the sheet was open: never to another device instead.
+            guard place == nil || device != nil else {
+                throw CoreError.Invalid(message: "This device isn't connected any more.")
+            }
+            try await model.replaceSecret(name, of: server, with: value, on: device)
         }
     }
 }
