@@ -60,6 +60,8 @@ final class Dictation {
     @ObservationIgnored private let microphone: any Microphone
     @ObservationIgnored private let drafts: Drafts
     @ObservationIgnored var report: (Error) -> Void = { _ in }
+    /// Sound came in: the user is speaking into this Mac.
+    @ObservationIgnored var speaks: () -> Void = {}
     /// Sound is written in order, off the main thread.
     @ObservationIgnored private let writing = DispatchQueue(label: "app.aitvaras.dictation", qos: .userInitiated)
     /// The message each recording is for, which may move into its chat.
@@ -218,6 +220,7 @@ final class Dictation {
 
     private func heard(_ more: [Float], in id: String) {
         guard running?.id == id else { return }
+        speaks()
         levels = (levels + more).suffix(Self.mostLevels)
     }
 

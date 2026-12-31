@@ -27,6 +27,11 @@ const allowCommand = (text) => `${btn(`Always allow <code>${text}</code>`, 'plai
 const listNote = (text) => `<div class="ask-note">${ic('list', 14)}<span>Always allow stores exactly this, for this project’s folder: <code>${text}</code><br>It can still do anything the sandbox allows: the agent can change the files it runs.</span></div>`;
 export const approve = () => btn('Reject') + btn('Approve', 'primary');
 
+// What other chats wait for, over the open one: the bar, and the card with
+// the chat and the device it is from.
+export const waitingBar = (chats) => `<button class="waiting-bar glass"><span class="needs-dot"></span>${chats === 1 ? '1 chat needs' : `${chats} chats need`} you</button>`;
+export const waitingCard = (html, { chat, device, glyph = '', count = '' }) => `<div class="waiting-card"><div class="waiting-from">${glyph}<a>${chat}</a><span>on ${device}</span><span class="grow"></span>${count ? `<span class="count">${count}</span>${btn('Skip', 'plain')}` : ''}<button class="btn plain icon-only" title="Close" aria-label="Close">${ic('x')}</button></div>${html}</div>`;
+
 // A command in its terminal; what makes it risky hangs on the bottom edge.
 export const command = (text, warnings = [], more = '') => `<div class="ask-cmd ${warnings.length ? 'warned' : ''}"><div class="terminal"><div class="cmd"><span class="prompt">$</span> ${text}</div></div>${more ? `<div class="ask-more">${more}</div>` : ''}${warnings.length ? caution(warnings.join(', ')) : ''}</div>`;
 // Longer than three lines: the start, and the rest on a click. The warning stays.

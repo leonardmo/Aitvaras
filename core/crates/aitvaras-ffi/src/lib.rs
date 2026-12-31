@@ -9,6 +9,8 @@
 //! thread; apps hop to their UI thread themselves. Async methods run on the
 //! core's runtime, so the app's executor only waits for them.
 
+mod waiting;
+
 use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
@@ -34,6 +36,8 @@ use aitvaras_viewmodels::{
 use tokio::runtime::Runtime;
 // Held across `close`, so a second close waits for the first.
 use tokio::sync::Mutex;
+
+pub use waiting::CardDesk;
 
 /// Runs `future` on the core's runtime. A panic in it ends this call with an
 /// error, and nothing else.
@@ -413,6 +417,44 @@ impl AitvarasCore {
         let core = self.core.clone();
         self.run(async move { core.send_command_output(&run_id).await })
             .await
+    }
+
+    /// This device's chats with a card for the user, for [`CardDesk`].
+    pub fn subscribe_waiting(
+        &self,
+        listener: Arc<dyn aitvaras_viewmodels::SubchatsListener>,
+    ) -> Arc<ScreenSubscription> {
+        ScreenSubscription::start(&self.runtime, || self.core.subscribe_waiting(listener))
+    }
+
+    /// The user did something in the app while it was in front (D41). Cheap;
+    /// a call every few seconds is enough.
+    pub fn user_is_here(&self) {
+        let _ = caught_now(|| self.core.user_is_here());
+    }
+
+    /// The app isn't in front any more, or the screen went dark.
+    pub fn user_left(&self) {
+        let _ = caught_now(|| self.core.user_left());
+    }
+
+    /// Returns once this device should notify about a chat on the device
+    /// `owner` (D41): at once, or when the user leaves the device where they
+    /// are active, or after two minutes. Cancel it once the matter is
+    /// settled. False when the core closed.
+    pub async fn time_to_notify(&self, owner: Option<String>) -> bool {
+        let when = self.core.time_to_notify(owner);
+        // The set stops the asking when the app cancels this.
+        let mut task = tokio::task::JoinSet::new();
+        {
+            let _guard = self.runtime.enter();
+            task.spawn(when);
+        }
+        match task.join_next().await {
+            Some(Ok(now)) => now,
+            Some(Err(ended)) => !ended.is_cancelled(),
+            None => true,
+        }
     }
 
     /// "New subchat": a chat under `parent_id` on this device.
@@ -2099,6 +2141,14 @@ impl RemoteCore {
         ScreenSubscription::start(&self.runtime, || {
             self.remote.subscribe_subchats(&parent_id, listener)
         })
+    }
+
+    /// The device's chats with a card for the user, for [`CardDesk`].
+    pub fn subscribe_waiting(
+        &self,
+        listener: Arc<dyn aitvaras_viewmodels::SubchatsListener>,
+    ) -> Arc<ScreenSubscription> {
+        ScreenSubscription::start(&self.runtime, || self.remote.subscribe_waiting(listener))
     }
 
     /// "New subchat": a chat under `parent_id` on that device.

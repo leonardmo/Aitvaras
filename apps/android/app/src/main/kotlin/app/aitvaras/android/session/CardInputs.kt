@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import uniffi.aitvaras_viewmodels.QuestionAnswer
 import uniffi.aitvaras_viewmodels.QuestionView
+import uniffi.aitvaras_viewmodels.ToolMarkKind
 
 /** What the user put into a card, kept while its row scrolls away and back. */
 class CardInputs(explained: Explained = Explained.None) {
@@ -14,6 +15,9 @@ class CardInputs(explained: Explained = Explained.None) {
 
     private val picks = mutableStateMapOf<String, Set<String>>()
     private val typed = mutableStateMapOf<String, String>()
+
+    /** What a server's tools may do, where the user changed it. */
+    val marks = mutableStateMapOf<String, ToolMarkKind>()
 
     /** The user answered; the device hasn't said so yet. The buttons rest until then. */
     var sent by mutableStateOf(false)

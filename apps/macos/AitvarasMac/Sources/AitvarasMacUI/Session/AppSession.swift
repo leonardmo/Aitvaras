@@ -48,6 +48,9 @@ public final class AppSession {
     let commands: Commands
     /// The open chat's subchats; `nil` in a copy and in a subchat.
     private(set) var subchats: Subchats?
+    /// Cards of other chats over the open one.
+    let waiting = WaitingModel()
+    @ObservationIgnored private let presence: UserPresence
     let foldedChats = FoldedChats(FoldedChats.list)
     let foldedStrips = FoldedChats(FoldedChats.strip)
     /// How each chat's running turn shows its panel (activity-panel.md).
@@ -161,6 +164,7 @@ public final class AppSession {
         commands = Commands(core: core) { report($0) }
         self.notifier = notifier
         self.userCheck = userCheck
+        presence = UserPresence(core: core)
         var requestWindow: (WindowRequest) -> Void = { _ in }
         activity = ActivityListController { requestWindow($0) }
         settings = SettingsModel(core: core)
@@ -179,6 +183,7 @@ public final class AppSession {
         report = { [weak self] error in self?.lastError = AppSession.describe(error) }
         settings.report = { [weak self] error in self?.lastError = AppSession.describe(error) }
         memory.report = { [weak self] error in self?.lastError = AppSession.describe(error) }
+        dictation.speaks = { [presence] in presence.speaks(at: ProcessInfo.processInfo.systemUptime) }
         dictation.report = { [weak self] error in self?.lastError = AppSession.describe(error) }
         drafts.report = { [weak self] error in self?.lastError = AppSession.describe(error) }
         drafts.kept = { [weak self] draft in
@@ -211,7 +216,6 @@ public final class AppSession {
             let now = Set(approvals.rows.map(\.id))
             // An answered card's notification is stale.
             notifier.withdraw(Array(before.subtracting(now)))
-            refreshBadge()
             markLoaded(.approvals)
         }))
         subscriptions.append(core.subscribeChats(listener: PatchFeed<ChatsPatch> { [weak self] in
@@ -246,6 +250,8 @@ public final class AppSession {
                 activity.apply($0)
                 markLoaded(.activity)
             })
+        followSubchats()
+        followWaiting()
         activitySubscription = subscription
         requestWindow = { [weak subscription] in subscription?.setWindow(window: $0) }
     }
@@ -278,22 +284,17 @@ public final class AppSession {
         let ended = shownAsks.filter { id in !waits.contains(id) && !offline.contains { id.hasPrefix($0) } }
         notifier.withdraw(Array(ended))
         shownAsks = shownAsks.subtracting(ended).union(waits)
-        refreshBadge()
-    }
-
-    /// The Dock shows how many cards wait, on this Mac and paired devices,
-    /// the ones of new devices too.
-    private func refreshBadge() {
-        let count = allApprovals.count + devicesToLetIn.count + accessAsks.count
-        NSApp?.dockTile.badgeLabel = count == 0 ? nil : "\(count)"
     }
 
     private func markLoaded(_ screen: Screen) {
         firstContentGate.markLoaded(screen)
     }
 
+    @ObservationIgnored private(set) var isClosed = false
+
     /// Stops every subscription; no listener runs after this returns.
     public func close() async {
+        isClosed = true
         await closeProjectDeletion()
         await dictation.close()
         await drafts.close()
@@ -306,6 +307,8 @@ public final class AppSession {
         openChat = nil
         await subchats?.close()
         subchats = nil
+        await waiting.chats.close()
+        presence.stop()
         // Ends the agent CLIs; running turns show as stopped next time.
         await core.shutdown()
         for device in devices { await device.close() }

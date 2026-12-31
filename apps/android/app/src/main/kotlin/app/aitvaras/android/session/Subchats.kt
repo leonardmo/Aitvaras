@@ -42,8 +42,11 @@ data class PlacedSubchat(
     val canDismiss get() = !isActive && row.chat.unseen && away == null
 }
 
-/** The open chat's subchats on every paired device (chat.md, "Subchats"). Used on the main thread only. */
-class Subchats(private val parent: String, private val main: CoroutineScope) {
+/**
+ * The open chat's subchats on every paired device (chat.md, "Subchats"), or without a [parent] every chat that waits for the
+ * user. Used on the main thread only.
+ */
+class Subchats(private val parent: String?, private val main: CoroutineScope) {
     private class Followed(val list: KeyedList<SubchatRow>, val subscription: ScreenSubscription)
 
     private val followed = mutableStateMapOf<PairedDevice, Followed>()
@@ -53,17 +56,20 @@ class Subchats(private val parent: String, private val main: CoroutineScope) {
     val rows: List<PlacedSubchat>
         get() = merged(followed.flatMap { (device, of) -> of.list.rows.map { PlacedSubchat(device, it, away(device)) } })
 
+    fun rows(device: PairedDevice): List<SubchatRow> = followed[device]?.list?.rows.orEmpty()
+
     /** Follows these devices and no others. */
     fun follow(devices: List<PairedDevice>) {
         if (closed) return
         for (gone in followed.keys - devices.toSet()) followed.remove(gone)?.let { main.launch { it.subscription.end() } }
         for (device in devices) if (device !in followed) {
             val list = KeyedList<SubchatRow>()
-            followed[device] = Followed(list, device.core.subscribeSubchats(parent, object : SubchatsListener {
+            val listener = object : SubchatsListener {
                 override fun onPatches(patches: List<SubchatsPatch>) {
                     main.launch { list.apply(patches.map { it.edit() }) }
                 }
-            }))
+            }
+            followed[device] = Followed(list, if (parent == null) device.core.subscribeWaiting(listener) else device.core.subscribeSubchats(parent, listener))
         }
     }
 

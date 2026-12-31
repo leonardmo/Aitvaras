@@ -1228,6 +1228,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_transcript(uint64_
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_usage(uint64_t ptr, uint64_t listener, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_SUBSCRIBE_WAITING
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_SUBSCRIBE_WAITING
+uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_waiting(uint64_t ptr, uint64_t listener, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_SUBSCRIBE_WEB_SEARCH
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_SUBSCRIBE_WEB_SEARCH
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_web_search(uint64_t ptr, uint64_t listener, RustCallStatus *_Nonnull out_status
@@ -1236,6 +1241,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_web_search(uint64_
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_SUGGESTS_WORKTREE
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_SUGGESTS_WORKTREE
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_suggests_worktree(uint64_t ptr, RustBuffer project_id
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_TIME_TO_NOTIFY
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_TIME_TO_NOTIFY
+uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_time_to_notify(uint64_t ptr, RustBuffer owner
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_TRASH_MEMORY
@@ -1286,6 +1296,16 @@ uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_update_app(uint64_t ptr, Rus
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_UPDATE_APP_ON_ITS_OWN
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_UPDATE_APP_ON_ITS_OWN
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_update_app_on_its_own(uint64_t ptr, RustBuffer app, RustBuffer running, RustBuffer offered, uint64_t installer
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_USER_IS_HERE
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_USER_IS_HERE
+void uniffi_aitvaras_ffi_fn_method_aitvarascore_user_is_here(uint64_t ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_USER_LEFT
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_USER_LEFT
+void uniffi_aitvaras_ffi_fn_method_aitvarascore_user_left(uint64_t ptr, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_CLONE_APPUPDATELISTENER
@@ -1789,6 +1809,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_subscribe_subchats(uint64_t pt
 uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_subscribe_transcript(uint64_t ptr, RustBuffer chat_id, RustBuffer window, uint64_t listener, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_SUBSCRIBE_WAITING
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_SUBSCRIBE_WAITING
+uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_subscribe_waiting(uint64_t ptr, uint64_t listener, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_TURN_ACTION
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_TURN_ACTION
 uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_turn_action(uint64_t ptr, RustBuffer chat_id, RustBuffer action
@@ -1837,6 +1862,52 @@ uint64_t uniffi_aitvaras_ffi_fn_method_windowscreensubscription_close(uint64_t p
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_WINDOWSCREENSUBSCRIPTION_SET_WINDOW
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_WINDOWSCREENSUBSCRIPTION_SET_WINDOW
 void uniffi_aitvaras_ffi_fn_method_windowscreensubscription_set_window(uint64_t ptr, RustBuffer window, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_CLONE_CARDDESK
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_CLONE_CARDDESK
+uint64_t uniffi_aitvaras_ffi_fn_clone_carddesk(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_FREE_CARDDESK
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_FREE_CARDDESK
+void uniffi_aitvaras_ffi_fn_free_carddesk(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_CONSTRUCTOR_CARDDESK_NEW
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_CONSTRUCTOR_CARDDESK_NEW
+uint64_t uniffi_aitvaras_ffi_fn_constructor_carddesk_new(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_CARDDESK_ANSWER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_CARDDESK_ANSWER
+int8_t uniffi_aitvaras_ffi_fn_method_carddesk_answer(uint64_t ptr, uint64_t turn, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_CARDDESK_NEXT
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_CARDDESK_NEXT
+RustBuffer uniffi_aitvaras_ffi_fn_method_carddesk_next(uint64_t ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_CARDDESK_OPEN
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_CARDDESK_OPEN
+RustBuffer uniffi_aitvaras_ffi_fn_method_carddesk_open(uint64_t ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_CARDDESK_PUT_AWAY
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_CARDDESK_PUT_AWAY
+RustBuffer uniffi_aitvaras_ffi_fn_method_carddesk_put_away(uint64_t ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_CARDDESK_UPDATE
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_CARDDESK_UPDATE
+RustBuffer uniffi_aitvaras_ffi_fn_method_carddesk_update(uint64_t ptr, RustBuffer places, RustBuffer open_chat, uint32_t devices, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_CARDDESK_VIEW
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_CARDDESK_VIEW
+RustBuffer uniffi_aitvaras_ffi_fn_method_carddesk_view(uint64_t ptr, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_FUNC_DATABASE_NEEDS_UPDATE
@@ -3193,6 +3264,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_usage(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_SUBSCRIBE_WAITING
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_SUBSCRIBE_WAITING
+uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_waiting(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_SUBSCRIBE_WEB_SEARCH
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_SUBSCRIBE_WEB_SEARCH
 uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_web_search(void
@@ -3202,6 +3279,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_web_search(v
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_SUGGESTS_WORKTREE
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_SUGGESTS_WORKTREE
 uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_suggests_worktree(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_TIME_TO_NOTIFY
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_TIME_TO_NOTIFY
+uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_time_to_notify(void
     
 );
 #endif
@@ -3262,6 +3345,18 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_update_app(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_UPDATE_APP_ON_ITS_OWN
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_UPDATE_APP_ON_ITS_OWN
 uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_update_app_on_its_own(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_USER_IS_HERE
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_USER_IS_HERE
+uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_user_is_here(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_USER_LEFT
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_USER_LEFT
+uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_user_left(void
     
 );
 #endif
@@ -3751,6 +3846,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_subscribe_transcript(voi
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_SUBSCRIBE_WAITING
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_SUBSCRIBE_WAITING
+uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_subscribe_waiting(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_TURN_ACTION
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_TURN_ACTION
 uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_turn_action(void
@@ -3787,6 +3888,42 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_windowscreensubscription_set_window
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_CARDDESK_ANSWER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_CARDDESK_ANSWER
+uint16_t uniffi_aitvaras_ffi_checksum_method_carddesk_answer(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_CARDDESK_NEXT
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_CARDDESK_NEXT
+uint16_t uniffi_aitvaras_ffi_checksum_method_carddesk_next(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_CARDDESK_OPEN
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_CARDDESK_OPEN
+uint16_t uniffi_aitvaras_ffi_checksum_method_carddesk_open(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_CARDDESK_PUT_AWAY
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_CARDDESK_PUT_AWAY
+uint16_t uniffi_aitvaras_ffi_checksum_method_carddesk_put_away(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_CARDDESK_UPDATE
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_CARDDESK_UPDATE
+uint16_t uniffi_aitvaras_ffi_checksum_method_carddesk_update(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_CARDDESK_VIEW
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_CARDDESK_VIEW
+uint16_t uniffi_aitvaras_ffi_checksum_method_carddesk_view(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_CONSTRUCTOR_AITVARASCORE_OPEN
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_CONSTRUCTOR_AITVARASCORE_OPEN
 uint16_t uniffi_aitvaras_ffi_checksum_constructor_aitvarascore_open(void
@@ -3796,6 +3933,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_constructor_aitvarascore_open(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_CONSTRUCTOR_MARKDOWNSTREAM_NEW
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_CONSTRUCTOR_MARKDOWNSTREAM_NEW
 uint16_t uniffi_aitvaras_ffi_checksum_constructor_markdownstream_new(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_CONSTRUCTOR_CARDDESK_NEW
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_CONSTRUCTOR_CARDDESK_NEW
+uint16_t uniffi_aitvaras_ffi_checksum_constructor_carddesk_new(void
     
 );
 #endif

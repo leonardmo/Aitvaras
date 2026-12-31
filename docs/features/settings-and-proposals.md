@@ -188,6 +188,17 @@ is tracked in #123.
   device in use, held for later or immediately, bundled at a break. Urgent
   items always go through. It is quiet by design: every proactive
   notification can say why it came now.
+- **The device in use comes first** (D41, #700). While the user is active in
+  Aitvaras on one device, that one shows what came up, and the others wait up to
+  two minutes for a reaction. They notify sooner when the user leaves it. Built
+  on the phone for chats that need the user and for finished, failed and stopped
+  ones; on the Mac so far for approvals and for its own chats that got no further.
+- **From any chat:** a bar in the open chat says "1 chat needs you" and opens the
+  full card on top of it (`design/components/transcript-and-cards.md`, "From any
+  chat").
+- **The number on the app's icon** says how many answers are waited for, the same on
+  every device, also while the user is active elsewhere
+  (`design/components/launch-and-notices.md`).
 - **On this device** (its own page only, never another device's): notifications
   on or off, and their sound. Nothing is posted for the chat the user is
   looking at. Agents can't propose turning them off. When the system itself

@@ -76,6 +76,7 @@ import app.aitvaras.android.ui.chats.rememberChatSet
 import app.aitvaras.android.ui.drawable
 import app.aitvaras.android.ui.horizontal
 import app.aitvaras.android.ui.rememberField
+import app.aitvaras.android.ui.typing
 import app.aitvaras.tokens.AitvarasTokens as T
 import java.text.DateFormat
 import java.util.Date
@@ -214,7 +215,7 @@ private fun Field(text: String, hint: String, change: (String) -> Unit, focus: (
     val most = with(LocalDensity.current) { (LocalWindowInfo.current.containerSize.height * 0.3f).toDp() }.coerceIn(94.dp, 320.dp)
     BasicTextField(
         field,
-        {
+        typing {
             field = it
             if (it.text != text) change(it.text)
         },

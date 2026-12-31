@@ -66,9 +66,12 @@ mod turn_facts;
 pub mod turn_flow;
 pub mod updates;
 pub mod usage;
+pub mod waiting;
 pub mod web_search;
 mod window;
 
+#[doc(hidden)]
+pub use crate::core::attention::Pace as AttentionPace;
 pub use crate::core::commands::{CommandStart, RunCommand};
 pub use crate::core::conversation::MessageTool;
 pub use crate::core::dictation::{
@@ -176,6 +179,7 @@ pub use turn_flow::{
 };
 pub use updates::{AgentCopy, UPDATE_TOOL, UpdateStep, UpdateTo};
 pub use usage::{AgentUsage, UsageLimitView, UsageListener, UsagePatch, capsule_limits};
+pub use waiting::{WaitingCard, WaitingDesk, WaitingPlace, WaitingShown, WaitingView};
 pub use web_search::{
     SearchServiceChoice, SearchServiceKind, WEB_SEARCH_SERVICE_TOOL, WebSearchInput,
     WebSearchListener, WebSearchService, WebSearchView, search_service_choices,

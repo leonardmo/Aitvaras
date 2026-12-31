@@ -128,7 +128,7 @@ pub struct RemoteClient {
     /// Wakes whoever asks them again.
     pub(crate) ask_again: Notify,
     /// Whether this device rests: only what can turn into a notification
-    /// is watched then.
+    /// or changes the number on its icon is watched then.
     rests: watch::Sender<bool>,
     /// The requests to use a device that the user heard of here, by that
     /// device and the asking one, with their time.
@@ -604,7 +604,7 @@ impl RemoteClient {
         CoreError::Unreachable { message }
     }
 
-    pub(super) async fn call(
+    pub(crate) async fn call(
         &self,
         device: DeviceId,
         message: &AppMessage,
@@ -1134,9 +1134,13 @@ pub(crate) async fn run_subscription<P, F>(
 {
     const RETRY_FIRST: Duration = Duration::from_millis(250);
     // Notifications come from chats, and from who asks to use the device,
-    // which its page says. Everything else is only for
-    // the screen, and starts over with a fresh Reset when it's back.
-    let always = matches!(spec, ScreenSpec::Chats | ScreenSpec::Device);
+    // which its page says. The number on the app's icon counts what waits,
+    // also an approval of no chat. Everything else is only for the screen,
+    // and starts over with a fresh Reset when it's back.
+    let always = matches!(
+        spec,
+        ScreenSpec::Chats | ScreenSpec::Device | ScreenSpec::Waiting | ScreenSpec::Approvals
+    );
     // Both senders live in `client`, which this task holds.
     let mut rests = client.rests.subscribe();
     let mut nudge = client.nudge.subscribe();

@@ -40,7 +40,9 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -50,6 +52,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -86,7 +90,7 @@ fun Sheet(name: String, close: () -> Unit, title: String? = name, content: @Comp
         contentColor = T.Color.Text.primary(), tonalElevation = 0.dp, scrimColor = T.Palette.Neutral.n950.copy(alpha = if (LocalDarkAppearance.current) 0.55f else 0.34f),
         dragHandle = null, contentWindowInsets = { WindowInsets(0) },
     ) {
-        Box(Modifier.imePadding().padding(start = T.Space.sm, end = T.Space.sm, bottom = maxOf(T.Space.sm, systemBottom - T.Space.s2xl)).semantics { paneTitle = name }) {
+        Box(Modifier.touching().imePadding().padding(start = T.Space.sm, end = T.Space.sm, bottom = maxOf(T.Space.sm, systemBottom - T.Space.s2xl)).semantics { paneTitle = name }) {
             SheetCard { Column(Modifier.heightIn(max = 720.dp).verticalScroll(rememberScrollState()).padding(start = 14.dp, end = 14.dp, top = 22.dp, bottom = T.Space.s3xl)) {
                 if (title != null) Text(
                     title, Modifier.padding(start = SHEET_TEXT, end = SHEET_TEXT, top = T.Space.s, bottom = 14.dp).semantics { heading() }, color = T.Color.Text.primary(),
@@ -197,6 +201,26 @@ fun Tag(text: String, @DrawableRes symbol: Int? = null) = Row(
     Text(text, color = T.Color.Text.primary(), style = TypeRole.Caption.style())
 }
 
+/** Typing goes to the keyboard's own window, so the activity doesn't hear of it. */
+internal val LocalUserIsHere = staticCompositionLocalOf { {} }
+
+/** A sheet and a dialog are windows of their own, too: a touch in one counts as input (D41). */
+@Composable
+internal fun Modifier.touching(): Modifier {
+    val here by rememberUpdatedState(LocalUserIsHere.current)
+    return pointerInput(Unit) { awaitPointerEventScope { while (true) { awaitPointerEvent(PointerEventPass.Initial); here() } } }
+}
+
+/** What a field does with typed text. Every field passes it through here, so typing counts as input (D41). */
+@Composable
+internal fun <T> typing(change: (T) -> Unit): (T) -> Unit {
+    val here = LocalUserIsHere.current
+    return {
+        here()
+        change(it)
+    }
+}
+
 /**
  * The field for [text], which someone else keeps. A text it didn't type itself
  * (a draft, a name to change) gets the cursor at its end, not at its start.
@@ -215,7 +239,7 @@ fun WellField(
     keyboard: KeyboardOptions = KeyboardOptions.Default, actions: KeyboardActions = KeyboardActions.Default, mono: Boolean = false,
     change: (TextFieldValue) -> Unit,
 ) = BasicTextField(
-    field, change, modifier.keepsSwipes().fillMaxWidth().semantics { contentDescription = hint }, singleLine = maxLines == 1, minLines = lines, maxLines = maxLines,
+    field, typing(change), modifier.keepsSwipes().fillMaxWidth().semantics { contentDescription = hint }, singleLine = maxLines == 1, minLines = lines, maxLines = maxLines,
     textStyle = TypeRole.Row.style().copy(color = T.Color.Text.primary(), fontFamily = if (mono) FontFamily.Monospace else null),
     cursorBrush = SolidColor(T.Color.Line.focus()), keyboardOptions = keyboard, keyboardActions = actions,
     decorationBox = { inner ->
@@ -266,7 +290,7 @@ fun TextDialog(
 /** A question with named buttons, for what can't be undone or needs one answer. */
 @Composable
 fun Ask(title: String?, close: () -> Unit, dismiss: String? = "Cancel", confirm: @Composable () -> Unit, content: @Composable () -> Unit) = AlertDialog(
-    onDismissRequest = close, containerColor = T.Color.Surface.card(), shape = RoundedCornerShape(T.Radius.dialogTouch), tonalElevation = 0.dp,
+    onDismissRequest = close, modifier = Modifier.touching(), containerColor = T.Color.Surface.card(), shape = RoundedCornerShape(T.Radius.dialogTouch), tonalElevation = 0.dp,
     title = title?.let { { Text(it, color = T.Color.Text.primary(), style = TypeRole.Title3.style(T.FontWeight.semibold)) } },
     text = content, confirmButton = confirm, dismissButton = dismiss?.let { { AitvarasButton(it, kind = ButtonKind.Plain, onClick = close) } },
 )

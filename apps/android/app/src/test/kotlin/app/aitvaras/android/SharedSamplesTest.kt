@@ -1,5 +1,11 @@
 package app.aitvaras.android
 
+import androidx.compose.ui.Alignment
+import uniffi.aitvaras_viewmodels.WaitingShown
+import uniffi.aitvaras_viewmodels.WaitingCard
+import app.aitvaras.android.ui.chat.WaitingPanel
+import app.aitvaras.android.ui.chat.WaitingFrom
+import app.aitvaras.android.ui.chat.WaitingBar
 import app.aitvaras.android.ui.settings.AccessAskCardView
 import app.aitvaras.android.ui.settings.AccessGroup
 import uniffi.aitvaras_viewmodels.AccessLine
@@ -460,6 +466,19 @@ class SharedSamplesTest {
         "cards-from-subchat" to {
             CompositionLocalProvider(LocalCardSource provides CardSource(AitvarasGlyph.of("database").drawable, "Check the migration") {}) {
                 request("Bash", """{"command":"npm run build && npm test","description":"Build the site and run its tests"}""")()
+            }
+        },
+        "cards-any-chat" to {
+            val row = TranscriptRow(1u, TranscriptItem.Questions("r", emptyList(), false, true))
+            val shown = WaitingShown(1u, "server", "Home server", small("w1", "website", "Check the migration", "database", ChatState.NEEDS_YOU), WaitingCard.Row(row), "1 of 2", true, null)
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(T.Space.md)) {
+                WaitingBar("2 chats need you") {}
+                WaitingPanel {
+                    WaitingFrom(shown, {}, {}, {})
+                    CompositionLocalProvider(LocalCardSource provides CardSource(AitvarasGlyph.of("database").drawable, "Check the migration", overChat = true) {}) {
+                        request("Bash", """{"command":"npm run build && npm test","description":"Build the site and run its tests"}""")()
+                    }
+                }
             }
         },
         "composer-subchats" to { Strip(open = true) },

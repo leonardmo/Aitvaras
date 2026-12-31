@@ -52,7 +52,7 @@ class AgentVersionsTest {
 
     private val app = RuntimeEnvironment.getApplication()
     private val phone = SilentCore()
-    private val session = Session(phone, PhoneNotifier(app), SharedFiles(app), CoroutineScope(Dispatchers.Unconfined), foldedStatus = { _, _ -> null })
+    private val session = Session(phone, PhoneNotifier(app), SharedFiles(app), CoroutineScope(Dispatchers.Unconfined), foldedStatus = { _, _ -> null }, cardDesk = { NoCards })
     private val device get() = session.devices.single()
 
     private val old = AgentProgram(

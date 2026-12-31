@@ -19,6 +19,16 @@ Notable changes per release. The format follows
 - **Outdated agents:** a chat says once per version when its device needs a Claude
   Code or Codex update for a newer model, and keeps saying it when the version there
   is too old for Aitvaras. The card leads to the page with the update.
+- **Answer from any chat:** when another chat needs you, a small bar in the open one
+  says so. It opens the whole card on top, with the chat and device it is from, one
+  after the other. Nothing takes the keyboard, and a card that just appeared can't be
+  answered by accident.
+
+### Changed
+
+- **Quieter notifications:** while you are active in Aitvaras on one device, your
+  other devices wait up to two minutes before they notify you about a chat, and stay
+  quiet if you react.
 
 ### Changed
 

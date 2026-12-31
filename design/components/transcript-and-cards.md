@@ -215,6 +215,49 @@ review or push in Auto where no reviewer runs, as on Pi.
 A command longer than the fixed warnings read (64 KB) shows the same note in every
 mode, since a warning could be missing.
 
+## From any chat
+
+A chat that needs the user can be answered without leaving the open one (#700).
+
+- **The bar:** "1 chat needs you", or "3 chats need you". A glass capsule
+  (`control.heightMd`, `radius.full`), centered at the top of the open chat, below
+  its header, with the needs-you dot and the needs-you tint (`state.needsYouCard` to
+  `state.needsYouCardEnd`, no flashes). It floats over the transcript, so nothing
+  moves when it comes or goes. It shows in a chat, a new chat and a copy; other
+  pages have the sidebar's count.
+- **It counts chats** on every device this one may use, with an approval, a plan, a
+  question or a proposal. Not the open chat and its subchats: they show their
+  own cards. A card that only its chat can show (a subchat to start, a handover over
+  budget) doesn't count.
+- **A press opens the card** at the same place: a panel (`surface.content`,
+  `radius.lg`, floating shadow) as wide as the cards of the transcript, with the
+  same card as in its chat, whole, and the same choices. The transcript behind it
+  fades to 40%. The panel scrolls when it is taller than the room above the
+  composer. The composer stays in view and usable.
+- **The panel's first line:** the chat's glyph and name as a link that opens the
+  chat, the device that runs it ("on Home server"; on "this Mac" or "this phone"
+  too), "1 of 3" and **Skip** when others wait, and **Close** (an ×).
+- **One after the other.** Once a card is answered, the next one takes its place.
+  The card on top never changes for another one while it still waits; new ones go
+  behind it. When the last one is gone, so is the overlay.
+- **Answered elsewhere, ended, or its device can't be used any more:** the card
+  goes the same way.
+- **Nothing is answered by accident.** A card that appears, or whose content
+  changes, takes no answer for 0.8 seconds: its buttons look and act disabled.
+  For as long after the last card went, the chat behind takes no click, so the second
+  half of a double one starts nothing there.
+  Each card takes one answer. Only an accepted configuration change whose servers
+  need more steps takes one per step. What the user entered in it stays, as in its chat, also
+  when it is skipped or closed. Only keys typed into it are not kept then.
+- **Nothing takes the keyboard.** The bar and the card never get the focus by
+  themselves, and no button is the default one, so Return and Space in the composer
+  stay there. Escape closes the card only while the focus is in it, or
+  instead of discarding a dictation that records.
+- **Closing answers nothing**: ×, Escape, a click beside the card, or going to
+  another chat. The bar is there again.
+- VoiceOver reads the bar as a button when it appears, without moving to it: "1
+  chat needs you", and the card as "Needs you, from the chat Check the migration".
+
 ## Stopped row
 
 A row between dashed hairlines: a glyph (pause when the user stopped it, an

@@ -343,6 +343,14 @@ impl AppHandler for AppRouter {
                     .await
                     .map_err(|_| "presence unavailable".to_owned())?
             }
+            AppMessage::SomeoneThere => {
+                let core = self.client.core.upgrade().ok_or("closing")?;
+                core.serve_someone_there(from).await
+            }
+            AppMessage::UserThere => {
+                let core = self.client.core.upgrade().ok_or("closing")?;
+                core.serve_user_there(from)
+            }
             m @ (AppMessage::Batch { .. } | AppMessage::Ended { .. } | AppMessage::OpsChanged) => {
                 self.client.receive(from, m)?
             }

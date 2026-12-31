@@ -11,6 +11,9 @@ final class CardInputs {
     var picks: [String: Set<String>] = [:]
     /// Typed answers by question.
     var typed: [String: String] = [:]
+    /// What a server's tools may do, where the user changed it, by the server
+    /// and the tools it showed.
+    var marks: [String: [String: ToolMarkKind]] = [:]
     /// The user answered; the core hasn't said so yet.
     private(set) var sent = false
     /// A long command and its reason show whole.
@@ -25,8 +28,8 @@ final class CardInputs {
 
     /// One answer per card. It can be given again when nothing came of it
     /// (the other device was unreachable).
-    func send(_ action: () -> Void) {
-        guard !sent else { return }
+    func send(if takesAnswer: () -> Bool = { true }, _ action: () -> Void) {
+        guard !sent, takesAnswer() else { return }
         sent = true
         action()
         Task { [weak self] in
@@ -102,6 +105,7 @@ struct AskCard: View {
     let content: CardContent
     let inputs: CardInputs
     @Environment(\.cardSource) private var source
+    @Environment(\.cardTakesAnswer) private var takesAnswer
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -204,7 +208,7 @@ struct AskCard: View {
         } else {
             false
         }
-        return Button(button.title) { inputs.send(button.action) }
+        return Button(button.title) { inputs.send(if: takesAnswer.takesAnswer, button.action) }
             .buttonStyle(.aitvaras(button.style))
             .disabled(incomplete)
     }
@@ -220,7 +224,8 @@ struct CardHead: View {
     var words: HeadWords?
     let tone: CardContent.Tone
     var count: String?
-    @Environment(\.cardSource) private var source
+    @Environment(\.cardSource) private var from
+    private var source: CardSource? { from?.overChat == true ? nil : from }
 
     var body: some View {
         HStack(spacing: AitvarasTokens.Space.md) {

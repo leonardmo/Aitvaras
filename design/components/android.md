@@ -277,6 +277,10 @@ The one entry for everything the user wants done.
   cards in its parent) sit between transcript
   and composer and scroll within half the screen, so the composer stays
   reachable.
+- **From any chat** (`transcript-and-cards.md`): the bar is `control.touch` high
+  below the header. The card stands between header and composer, as wide as the
+  transcript's cards, with Skip and × 48 dp high. It isn't a sheet, because a sheet closes the keyboard and
+  can be swiped. Back closes it and answers nothing.
 - **Subchats** stand in the strip of `composer.md`, "Subchats above the composer",
   with two differences for the small screen: it starts folded to its one line, and
   its rows are `layout.rowHeightTouch` high with the step below the title. **Stop
@@ -450,12 +454,20 @@ As in [launch-and-notices.md](launch-and-notices.md), except for this:
 
 - Two channels: **Needs you** (approvals, questions, plans, waiting devices)
   and **Chats** (finished, failed, stopped).
+- **The number on the icon** (`launch-and-notices.md`) shows where the launcher
+  supports it; others show a dot. Launchers take it from a notification, so while
+  anything waits a silent one, "2 answers needed", is in the list, in a channel of its
+  own (**Number on the icon**). The other notifications don't count on the icon.
+  With notifications switched off there is no number either.
 - A notification opens the chat. It never carries an Approve button: the user
   answers on the card, where everything the approval covers is visible.
 - When Android started the app by itself (a restart of the phone), a chat that
   still waits for the user says so again.
 - It goes away once the chat no longer waits or the device was answered, and
   none comes for the chat that is open on the screen.
+- While the user is active in Aitvaras on another device, a notification waits up
+  to two minutes (D41). The phone stays awake for that time, because a sleeping
+  phone's timers stand still.
 - **Stay connected in the background** (This phone, Notifications; on by
   default) keeps the app running once a device is paired, also after a
   restart of the phone or an update of the app. Android shows a silent
@@ -463,7 +475,8 @@ As in [launch-and-notices.md](launch-and-notices.md), except for this:
   (**Connection**). Switched off, notifications stop soon after the user
   leaves the app.
 - Off the screen for 10 seconds, or with the screen dark, the phone rests
-  (D9): only changes of a chat's state and requests to use a device reach it. The open screens keep what
+  (D9): only changes of a chat's state, how many answers are waited for, and requests
+  to use a device reach it. The open screens keep what
   they show and catch up when the app is back. It looks for its devices
   after a change of network and about every 15 minutes.
 - Android lets the network through to a sleeping phone for a service like

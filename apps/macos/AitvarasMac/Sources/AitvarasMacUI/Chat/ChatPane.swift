@@ -96,9 +96,12 @@ struct ChatPane: View {
                     TranscriptArea(session: session, chat: chat, bottomInset: barHeight, showsCards: !projectUnavailable,
                         project: summary?.projectId)
                         .id(ObjectIdentifier(chat))
+                        .opacity(session.waiting.view.shown == nil ? 1 : WaitingOverlay.behind)
                 } else {
                     emptyTranscript.padding(.bottom, barHeight)
+                        .opacity(session.waiting.view.shown == nil ? 1 : WaitingOverlay.behind)
                 }
+                WaitingOverlay(session: session).padding(.bottom, barHeight)
                 bottomBar
                     // No half lines of text in the gap below it.
                     .background(alignment: .bottom) {
@@ -903,7 +906,7 @@ struct Composer: View {
             case .recording(let since):
                 DictationStrip(
                     since: since, levels: dictation.levels, discard: { dictation.discard(in: draft.place) },
-                    send: { send() })
+                    escape: { session.waiting.escape() }, send: { send() })
                     .frame(height: editorHeight)
                     .onAppear { dictatedIn = draft.place }
             case .transcribing:

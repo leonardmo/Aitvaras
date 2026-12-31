@@ -50,8 +50,11 @@ final class DictationTests: XCTestCase {
         draft.selected = NSRange(location: 7, length: 0)
         await dictation.start(in: draft)
         XCTAssertTrue(isRecording(in: chat))
+        var spoke = 0
+        dictation.speaks = { spoke += 1 }
         microphone.say(Data([1, 2]), [0.5])
         await until("the wave moves") { dictation.levels == [0.5] }
+        XCTAssertEqual(spoke, 1)
         dictation.press(in: draft)
         await until("it ends") { core.calls.contains("finish r1 false") }
         XCTAssertEqual(core.calls, ["begin", "append 2", "finish r1 false"])

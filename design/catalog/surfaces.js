@@ -3,14 +3,14 @@
 // Sample content is fictional. Specs: design/components/*.md; the list of
 // every screen with its spec is the "Every screen" section.
 
-import { allow, card, cardsView } from './cards.js';
+import { allow, card, cardsView, command, waitingBar, waitingCard } from './cards.js';
 
 // The catalog's navigation, in reading order.
 export const navGroups = [
   ['Start here', ['inventory']],
   ['Starting up', ['launch', 'empty']],
   ['Window', ['shell', 'rows', 'subchats', 'header', 'notices']],
-  ['Chat', ['transcript', 'messages', 'composer', 'composer-states', 'attachments', 'cards', 'activity', 'terminal-panel']],
+  ['Chat', ['transcript', 'messages', 'composer', 'composer-states', 'attachments', 'cards', 'any-chat', 'activity', 'terminal-panel']],
   ['Work', ['changes', 'moving', 'folders']],
   ['Pages', ['activity-page', 'memory', 'project']],
   ['Settings', ['settings', 'signin']],
@@ -258,6 +258,7 @@ const inventory = [
     ['Queue, stopped turn, copy of a chat, archived chat, context', N, 'composer-states', 'in the app'],
     ['Attachments', N, 'attachments', '#245'],
     ['Approval, plan and question cards', C, 'cards', 'in the app'],
+    ['“1 chat needs you” over the open chat, and its card', N, 'any-chat', '#700'],
     ['Outside the sandbox, network, Auto reviewer, push, proposals, memory, sensitive memories', N, 'cards', 'partly in the app; #233, #224'],
     ['Activity panel', C, 'activity', '#176'],
     ['Terminal panel and Run on a suggested command', N, 'terminal-panel', '#692'],
@@ -349,6 +350,13 @@ export function addSurfaces(helpers) {
     ${lbl('System notification: only when a chat needs you and you aren’t looking at it. It disappears once answered.')}<div class="s-note"><span class="s-app">${d.dragon('head', 26, { fill: 'ember' })}</span><div class="text"><b>Approval needed</b><div>Fix flaky sync test: Run a command</div></div><span class="label">now</span></div>
     ${lbl('In the browser after signing in an agent')}<div class="s-browser">${mark(40)}<h3>Signed in</h3><p>You can close this tab.</p></div>
     ${lbl('Before something can’t be undone')}<div class="s-duo even"><div>${card('trash', 'Delete “Draft release notes”', '', allow(false), { tone: 'risk', sub: 'On all devices' })}</div><div>${dialog('Unpair Home server?', 'It can’t reach this Mac or your chats until you pair it again.', btn('Cancel', 'secondary', { size: '' }) + btn('Unpair', 'destructive confirm', { size: '' }))}</div><div>${dialog('Let cloud models read this chat?', 'It contains something from a sensitive memory. Cloud models may then get its text. If web access was off only because of this, it comes back. The next sensitive memory restricts the chat again.', btn('Cancel', 'secondary', { size: '' }) + btn('Allow Cloud Models', 'destructive confirm', { size: '' }))}</div></div>
+  </div>`));
+
+  // Over the open chat: the bar, then the card it opens.
+  const over = (html, open) => `<div class="content s-head">${header(`${d.glyph('doc')}Draft release notes<span class="sub">Website</span>`)}<div class="any-chat ${open ? 'is-open' : ''}">${html}${strip('The notes cover the new sync and the faster start. I left out the internal changes.', { height: open ? 380 : 190 })}</div></div>`;
+  section('any-chat', 'From any chat', 'When another chat needs you, a small bar says so in the one you have open. It opens the whole card on top, with the chat and the device it is from. Nothing takes the keyboard, and a card that just appeared can’t be answered for a moment, so a click meant for something else never counts.', () => two(() => h`<div class="stack">
+    ${lbl('The bar, below the header')}${over(waitingBar(3))}
+    ${lbl('Opened: one card after the other')}${over(waitingCard(card('terminal', 'Run a command', command('npm run build &amp;&amp; npm test'), allow(), { says: 'Build the site and run its tests' }), { chat: 'Fix flaky sync test', glyph: d.glyph('bug', 'needs'), device: 'Home server', count: '1 of 3' }), true)}
   </div>`));
 
   const tool = (name, title, detail, state = '', body = '') => `<div class="s-tool"><div class="line">${state === 'run' ? '<span class="spin-dot"></span>' : ic(name, 13)}<span class="t1">${title}</span><span class="t2">${detail}</span>${state === 'bad' ? '<span class="s-bad">Failed</span>' : state === 'denied' ? '<span class="label">You denied it</span>' : state === 'wait' ? '<span class="label">Waiting for you</span>' : ''}</div>${body}</div>`;

@@ -35,6 +35,9 @@ import uniffi.aitvaras_viewmodels.ProjectsListener
 import uniffi.aitvaras_viewmodels.SettingsListener
 import uniffi.aitvaras_viewmodels.UpdateTo
 import uniffi.aitvaras_viewmodels.WindowRequest
+import uniffi.aitvaras_ffi.CardDeskInterface
+import uniffi.aitvaras_viewmodels.WaitingPlace
+import uniffi.aitvaras_viewmodels.WaitingView
 
 /** Ends quietly: without a core, the real one throws into whichever test runs next. */
 internal class SilentSubscription : ScreenSubscription(NoHandle) {
@@ -87,6 +90,13 @@ internal class SilentRemote : RemoteCore(NoHandle) {
     /** Each open chat asks for its subchats. */
     val subchats = mutableMapOf<String, SubchatsListener>()
     override fun subscribeSubchats(parentId: String, listener: SubchatsListener) = SilentSubscription().also { subchats[parentId] = listener }
+    /** Every chat there that waits for the user. */
+    var waiting: SubchatsListener? = null
+    override fun subscribeWaiting(listener: SubchatsListener) = SilentSubscription().also { waiting = listener }
+
+    /** Each card the user said no to. */
+    val denied = mutableListOf<String>()
+    override suspend fun deny(cardId: String, reason: String?) { denied += cardId }
     val transcripts = mutableMapOf<String, TranscriptListener>()
     override fun subscribeTranscript(chatId: String, window: WindowRequest, listener: TranscriptListener) = SilentWindow().also { transcripts[chatId] = listener }
     var approvals: ApprovalsListener? = null
@@ -141,6 +151,18 @@ internal class SilentCore : AitvarasCore(NoHandle) {
         val files = attachments.map { AttachmentView(it, it, AttachmentKind.FILE, "", 1uL, null, null, null, null, null) }
         if (text.isBlank() && files.isEmpty()) drafts -= place else drafts[place] = ChatDraft(place, text, files, pick)
     }
+    /** What the user did here, as the core heard it: "here" or "left". */
+    val presence = mutableListOf<String>()
+    override fun userIsHere() { presence += "here" }
+    override fun userLeft() { presence += "left" }
+
+    /** Each device a notification waits for, until the test says it is time. */
+    val asked = mutableListOf<String>()
+    var time: CompletableDeferred<Boolean> = CompletableDeferred(true)
+    override suspend fun timeToNotify(owner: String?): Boolean {
+        asked += owner.orEmpty()
+        return time.await()
+    }
     var problem: Exception? = null
     override suspend fun connectDevices(keys: DeviceKeyStore, peersPath: String, deviceName: String, appVersion: String) = problem?.let { throw it } ?: ""
     override fun device(device: String): RemoteCore = remotes[device] ?: remote
@@ -158,4 +180,15 @@ internal class SilentCore : AitvarasCore(NoHandle) {
 internal object NoKeys : DeviceKeyStore {
     override fun load(name: String): ByteArray? = null
     override fun store(name: String, value: ByteArray) = Unit
+}
+
+/** The core's desk with nothing on it. The real one needs the core's library. */
+internal object NoCards : CardDeskInterface {
+    private val nothing = WaitingView(null, 0u, null)
+    override fun update(places: List<WaitingPlace>, openChat: String?, devices: UInt) = nothing
+    override fun view() = nothing
+    override fun open() = nothing
+    override fun putAway() = nothing
+    override fun next() = nothing
+    override fun answer(turn: ULong) = false
 }

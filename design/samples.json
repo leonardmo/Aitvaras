@@ -28,7 +28,8 @@
       "handover": "Catch-up over budget",
       "start-subchat": "A subchat to start",
       "start-states": "A subchat that waits for its device, started or couldn't",
-      "from-subchat": "A subchat's request in its parent"
+      "from-subchat": "A subchat's request in its parent",
+      "any-chat": "The bar over another chat, and the card it opens"
     }
   },
   "chats": {

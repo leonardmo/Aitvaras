@@ -7,7 +7,7 @@
 // the dock at the bottom. On the start page and in a chat the same glass
 // becomes the composer and the Aitvaras button becomes Send. Every movement is a CSS transition on a token
 // spring, switched by the data- attributes of .ph-screen.
-import { card, command, allow } from './cards.js';
+import { card, command, allow, waitingBar, waitingCard } from './cards.js';
 import { panelHtml } from './activity.js';
 
 let d; // the catalog's helpers, set by addPhone
@@ -286,7 +286,9 @@ export function addPhone(helpers) {
     () => chat(samples.notes, bodies.notes(), { caption: 'Approval' }),
     () => chat(samples.notes, `${user('Clean up and publish the branch.')}${card('terminal', 'Run a command', command('rm -rf target &amp;&amp; git push <span class="ph-nb">--force</span>', ['Deletes files', 'Rewrites git history']), allow(false), { tone: 'risk', says: 'Clean up and publish the branch' })}`, { caption: 'Risky approval', note: 'Says what makes it risky, on the command itself' }),
     () => chat(samples.sync, `${user('Make the test wait longer.')}${card('question', 'Which timeout should the test use?', `<div class="ask-options" role="radiogroup"><button class="ask-option on" data-ph="option"><i class="ask-radio"></i><span><b>5 seconds</b><span>Fails fast on CI</span></span></button><button class="ask-option" data-ph="option"><i class="ask-radio"></i><span><b>30 seconds</b><span>Tolerates slow runners</span></span></button><label class="ask-option own">${ic('pencil', 18)}<input placeholder="Something else…" aria-label="Your own answer"></label></div>`, btn('Answer', 'primary'))}`, { caption: 'Question' }),
-    () => chat(samples.sync, `${user('Plan it first.')}${card('plan', 'Plan', '<ul class="steps"><li class="pending"><span class="mark"></span>Replace the fixed wait with the merged event</li><li class="pending"><span class="mark"></span>Add a 5 s timeout with a clear message</li><li class="pending"><span class="mark"></span>Run the test 20 times on CI</li></ul>', btn('Keep planning') + btn('Approve plan', 'primary'), { sub: '3 steps' })}${resolved('Allowed: npm test')}${resolved('Answered on Mac')}`, { caption: 'Plan, and decided cards', note: 'A decided card becomes one quiet line' })));
+    () => chat(samples.sync, `${user('Plan it first.')}${card('plan', 'Plan', '<ul class="steps"><li class="pending"><span class="mark"></span>Replace the fixed wait with the merged event</li><li class="pending"><span class="mark"></span>Add a 5 s timeout with a clear message</li><li class="pending"><span class="mark"></span>Run the test 20 times on CI</li></ul>', btn('Keep planning') + btn('Approve plan', 'primary'), { sub: '3 steps' })}${resolved('Allowed: npm test')}${resolved('Answered on Mac')}`, { caption: 'Plan, and decided cards', note: 'A decided card becomes one quiet line' }),
+    () => chat(samples.sync, user('Make the test wait longer.'), { caption: 'Another chat needs you', note: 'A bar below the header, in any chat', below: `<div class="ph-any">${waitingBar(1)}</div>` }),
+    () => chat(samples.sync, user('Make the test wait longer.'), { caption: 'Its card, on top', note: 'The whole card. Back puts it away and answers nothing', below: `<div class="ph-any is-open">${waitingCard(card('terminal', 'Run a command', command('npm run build'), allow(false), { says: 'Build the site' }), { chat: 'Draft release notes', device: 'Mac' })}</div>` })));
 
   const fileChip = (name, sub, iconName) => `<span class="ph-file">${ic(iconName, 18)}<span><b>${name}</b><span>${sub}</span></span><button aria-label="Remove">${ic('x', 14)}</button></span>`;
   section('phone-composer', 'Composer', 'One line until you type. Then it grows upward with the model, and Send turns Dusk. In a running chat Send becomes Stop.', () => set(

@@ -511,7 +511,9 @@ final class SessionTests: XCTestCase {
 
         // General comes first.
         session.runDemo(.writeNote, project: session.projects.rows[1])
+        _ = NSApplication.shared
         try await until("the card") { session.approvals.rows.count == 1 }
+        try await until("the number on the icon") { NSApplication.shared.dockTile.badgeLabel == "1" }
         let card = session.allApprovals[0]
         XCTAssertEqual(card.card.projectName, "Garden")
         XCTAssertEqual(card.place, .mac)
@@ -519,6 +521,7 @@ final class SessionTests: XCTestCase {
 
         session.approve(card, forProject: false)
         try await until("the card to leave") { session.approvals.rows.isEmpty }
+        try await until("the number to leave the icon") { NSApplication.shared.dockTile.badgeLabel == nil }
         try await until("the entry") { session.activity.state.total == 1 }
         let entry = session.activity.window.rows[0]
         XCTAssertEqual(entry.outcome, .succeeded)

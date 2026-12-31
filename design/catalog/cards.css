@@ -73,3 +73,20 @@
 .ask-after { display: grid; gap: 2px; }
 .ask-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .delegation .brief { background: var(--color-surface-card-well); }
+
+/* From any chat: the bar and the card over the open chat. */
+.waiting-bar { display: inline-flex; align-items: center; gap: 7px; height: var(--control-height-md); padding: 0 var(--control-padding-md); border: 0; border-radius: var(--radius-full); font: inherit; font-size: var(--text-footnote); font-weight: var(--font-weight-medium); color: var(--color-text-primary); background: linear-gradient(100deg in oklab, var(--color-state-needs-you-card), var(--color-state-needs-you-card-end)), var(--color-surface-content); }
+.waiting-bar .needs-dot { width: var(--icon-badge); height: var(--icon-badge); border-radius: var(--radius-full); background: linear-gradient(135deg, var(--gradient-needs-you)); }
+.waiting-from { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: var(--text-footnote); color: var(--color-text-secondary); }
+.waiting-from a { color: var(--color-text-link); font-weight: var(--font-weight-medium); }
+.waiting-from > .grow { flex: 1; }
+.waiting-card { padding: 10px; border-radius: var(--radius-lg); background: var(--color-surface-content); box-shadow: 0 0 0 1px var(--color-line-separator), var(--shadow-floating); }
+.waiting-card > .card { margin: 0; }
+.any-chat { position: relative; }
+.any-chat > .waiting-bar { position: absolute; z-index: 2; top: 10px; left: 50%; translate: -50%; }
+.any-chat > .waiting-card { position: absolute; z-index: 2; inset: 0 0 auto; max-width: 560px; margin: 14px auto; }
+.any-chat.is-open .scroller { opacity: .4; }
+.ph-any { position: absolute; z-index: 2; inset: 104px 0 auto; display: grid; justify-items: center; padding: 0 var(--edge); }
+.ph-any .waiting-bar { height: var(--control-touch); padding: 0 var(--control-padding-lg); font-size: inherit; }
+.ph-any .waiting-card { width: 100%; }
+.ph-any.is-open { inset: 0; padding-top: 104px; align-content: start; background: color-mix(in srgb, var(--color-surface-content) 60%, transparent); }

@@ -26,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -53,6 +54,7 @@ import app.aitvaras.android.ui.Next
 import app.aitvaras.android.ui.SwitchRow
 import app.aitvaras.android.ui.TypeRole
 import app.aitvaras.android.ui.chat.SettingsSheet
+import app.aitvaras.android.ui.chat.WaitingOver
 import app.aitvaras.android.ui.chat.modelTitle
 import app.aitvaras.android.ui.chat.runSettings
 import app.aitvaras.android.ui.chat.symbol
@@ -74,6 +76,7 @@ import uniffi.aitvaras_viewmodels.ProjectRow
 @Composable
 fun StartPage(session: Session, chat: NewChat) {
     val dock = LocalDock.current
+    val startHead = with(LocalDensity.current) { (systemTop + T.Space.xs + T.Control.touch).roundToPx() }
     Column(
         Modifier.fillMaxSize().padding(top = systemTop + T.Space.xs).layout { measurable, constraints ->
             // Above the composer, wherever it is now.
@@ -94,6 +97,7 @@ fun StartPage(session: Session, chat: NewChat) {
         }
         if (chat.parent == null) Destinations(session, chat)
     }
+    if (session.chat == null) WaitingOver(session) { startHead }
 }
 
 @Composable

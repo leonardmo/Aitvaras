@@ -124,6 +124,8 @@ fun ChatScreen(session: Session, chat: OpenChat) {
                     .cardRoom { header + dock.room + T.Space.sm.roundToPx() },
             ) { DecisionCards(session, device, chat.id, chat.transcript, chat.subchats.rows) }
         }
+        // While the chat slides away, the page under it has it.
+        if (session.chat === chat) WaitingOver(session) { header }
         Header(session, chat, Modifier.onSizeChanged { header = it.height })
     }
     actions.editing?.let { MemorySheet(session, it) { actions.editing = null } }
