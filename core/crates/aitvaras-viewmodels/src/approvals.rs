@@ -26,24 +26,50 @@ pub struct PublishView {
     pub texts: Vec<PublishText>,
 }
 
-/// A card for one of the user's servers, or for one command there (D42), to
-/// be shown whole in place of `detail`.
+/// A card for the user's servers, for one command there, or about whose
+/// server it is (D42), to be shown whole in place of `detail`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct ServerAskView {
-    /// Which machine, and as whom.
+    /// Which machine, and as whom. Empty when the card asks for several.
     pub place: String,
     /// What each answer means.
     pub lines: Vec<PublishText>,
     /// Why the agent wants it, in its own words: a claim.
     pub reason: Option<String>,
     pub command: Option<String>,
-    /// The server's keys, as `ssh` shows them.
+    /// The keys, as `ssh` shows them; for several servers with their names.
     pub keys: Vec<String>,
-    /// Two kinds of yes: "Only look" (`approve`) and "Look and change"
-    /// (`approve_changes`). Without it, only Allow once.
-    pub chooses: bool,
+    /// The servers it asks for. Each gets its own answer (`approve_servers`):
+    /// not, only look, or look and change.
+    pub asks: Vec<ServerChoiceView>,
+    /// The answers can hold for the project's other chats, too.
+    pub can_always: bool,
+    /// Whose server it is: "yes" is `approve`, "no" is `deny`.
+    pub confirm: Option<ServerConfirmView>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct ServerChoiceView {
+    pub server: String,
+    pub place: String,
+    /// The agent asks to change things there, too. Nothing wider than what it
+    /// asks for is selected by itself.
+    pub change: bool,
+}
+
+/// The two answers to whose server it is, as their buttons say them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct ServerConfirmView {
+    pub yes: String,
+    pub no: String,
+    /// Its identity changed: a warning, and "no" is the primary button.
+    pub warns: bool,
 }
 
 /// One text of it, plain: never rendered and never cut.
@@ -260,6 +286,7 @@ impl ApprovalCardView {
         if let Some(card) = &server {
             warnings.extend(card.warnings.iter().cloned());
         }
+        let card_project = card.project;
         let server = server.map(|card| ServerAskView {
             place: card.place,
             lines: (card.lines.into_iter())
@@ -268,7 +295,19 @@ impl ApprovalCardView {
             reason: card.reason,
             command: card.command,
             keys: card.keys,
-            chooses: card.chooses,
+            can_always: !card.asks.is_empty() && card_project.is_some(),
+            asks: (card.asks.into_iter())
+                .map(|ask| ServerChoiceView {
+                    server: ask.server,
+                    place: ask.place,
+                    change: ask.change,
+                })
+                .collect(),
+            confirm: card.confirm.map(|confirm| ServerConfirmView {
+                yes: confirm.yes,
+                no: confirm.no,
+                warns: confirm.warns,
+            }),
         });
         ApprovalCardView {
             id: card.id.to_string(),

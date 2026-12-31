@@ -358,8 +358,13 @@ expression: messages
   {
     "type": "action",
     "action": {
-      "type": "approveChanges",
-      "card": "a"
+      "type": "approveServers",
+      "card": "a",
+      "look": [
+        "home"
+      ],
+      "change": [],
+      "always": true
     }
   },
   {

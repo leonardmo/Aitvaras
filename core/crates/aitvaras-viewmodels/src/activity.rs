@@ -160,8 +160,8 @@ fn describe(outcome: &Outcome) -> (ActivityOutcome, String) {
             scope: aitvaras_model::ApprovalScope::Project,
         } => "after you allowed it for this project",
         DecidedBy::User {
-            scope: aitvaras_model::ApprovalScope::Wide,
-        } => "after you allowed looking and changing",
+            scope: aitvaras_model::ApprovalScope::Servers { .. },
+        } => "after you chose what it may do",
     };
     match outcome {
         Outcome::Succeeded { decided_by } => (

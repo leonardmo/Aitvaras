@@ -5079,13 +5079,32 @@ async move {
             .await?)
     }
 
-    /// "Look and change" on the card for a server (D42). `approve` is "Only
-    /// look" there.
-    pub async fn approve_changes(&self, card: &str) -> Result<(), CoreError> {
-        Ok(self
-            .engine
-            .approve(card_id(card)?, ApprovalScope::Wide)
-            .await?)
+    /// The answers on a card for servers (D42), by their names on it: which
+    /// the chat may only look at and which it may change, and whether that
+    /// holds for the project's chats. `approve` is "only look" at all.
+    pub async fn approve_servers(
+        &self,
+        card: &str,
+        look: Vec<String>,
+        change: Vec<String>,
+        always: bool,
+    ) -> Result<(), CoreError> {
+        let id = card_id(card)?;
+        let asked = self
+            .read_blocking(move |conn| aitvaras_store::approvals::get(conn, id))
+            .await?
+            .ok_or_else(|| CoreError::not_found("card"))?;
+        let scope = aitvaras_chat::servers::answer_scope(
+            &asked.tool,
+            &asked.detail,
+            &look,
+            &change,
+            always,
+        )
+        .ok_or_else(|| CoreError::Invalid {
+            message: "Choose what this chat may do on these servers.".into(),
+        })?;
+        Ok(self.engine.approve(id, scope).await?)
     }
 
     /// The user ends the chat's work on one of their servers: its connection
@@ -5095,9 +5114,9 @@ async move {
         if let Some(servers) = self.servers.get() {
             return Ok(servers.end(chat, server).await?);
         }
-        let server = server.to_owned();
+        let (me, server) = (self.store.device_hex(), server.to_owned());
         self.store
-            .write(move |ctx| aitvaras_store::servers::end(ctx, chat, &server))
+            .write(move |ctx| aitvaras_store::servers::end(ctx, &me, chat, &server))
             .await?;
         Ok(())
     }
@@ -6315,9 +6334,18 @@ impl RemoteDevice {
         .await
     }
 
-    pub async fn approve_changes(&self, card: &str) -> Result<(), CoreError> {
-        self.done(Action::ApproveChanges {
+    pub async fn approve_servers(
+        &self,
+        card: &str,
+        look: Vec<String>,
+        change: Vec<String>,
+        always: bool,
+    ) -> Result<(), CoreError> {
+        self.done(Action::ApproveServers {
             card: card.to_owned(),
+            look,
+            change,
+            always,
         })
         .await
     }

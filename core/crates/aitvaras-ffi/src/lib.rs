@@ -1849,10 +1849,18 @@ impl AitvarasCore {
             .await
     }
 
-    /// "Look and change" on the card for a server; `approve` is "Only look".
-    pub async fn approve_changes(&self, card_id: String) -> Result<(), CoreError> {
+    /// The answers on a card for servers, by their names on it: which it may
+    /// only look at, which it may change, and whether that holds for the
+    /// project. `approve` is "Only look" at all.
+    pub async fn approve_servers(
+        &self,
+        card_id: String,
+        look: Vec<String>,
+        change: Vec<String>,
+        always: bool,
+    ) -> Result<(), CoreError> {
         let target = self.core.clone();
-        self.run(async move { target.approve_changes(&card_id).await })
+        self.run(async move { target.approve_servers(&card_id, look, change, always).await })
             .await
     }
 
@@ -2600,10 +2608,18 @@ impl RemoteCore {
             .await
     }
 
-    /// "Look and change" on the card for a server; `approve` is "Only look".
-    pub async fn approve_changes(&self, card_id: String) -> Result<(), CoreError> {
+    /// The answers on a card for servers, by their names on it: which it may
+    /// only look at, which it may change, and whether that holds for the
+    /// project. `approve` is "Only look" at all.
+    pub async fn approve_servers(
+        &self,
+        card_id: String,
+        look: Vec<String>,
+        change: Vec<String>,
+        always: bool,
+    ) -> Result<(), CoreError> {
         let target = self.remote.clone();
-        self.run(async move { target.approve_changes(&card_id).await })
+        self.run(async move { target.approve_servers(&card_id, look, change, always).await })
             .await
     }
 

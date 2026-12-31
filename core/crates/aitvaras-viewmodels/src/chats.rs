@@ -668,7 +668,8 @@ impl Screen for ChatsScreen {
 
     fn cares(&self, change: Change) -> bool {
         // An approved proposal waits until its server is set up or deleted.
-        matches!(change, Change::Chats | Change::McpServers)
+        // A server the project always allows shows until that is removed.
+        matches!(change, Change::Chats | Change::McpServers | Change::Grants)
     }
 
     fn update(
@@ -678,7 +679,7 @@ impl Screen for ChatsScreen {
         previous: Option<&Vec<ChatSummary>>,
         _changes: &[Change],
     ) -> Result<(Vec<ChatSummary>, Vec<ChatsPatch>), StoreError> {
-        let now = store.now_ms();
+        let (now, me) = (store.now_ms(), store.device_hex());
         let rows: Vec<ChatSummary> = store.read(|conn| {
             let worktrees: std::collections::HashMap<_, _> = worktrees::list(conn)?
                 .into_iter()
@@ -694,7 +695,7 @@ impl Screen for ChatsScreen {
                     row.worktree = worktrees.get(&record.id).map(ChatWorktree::from);
                     row.keep_awake = awake.contains(&record.id);
                     row.newer_model = newer.of(conn, &record)?;
-                    row.servers = servers::list(conn, record.id)?
+                    row.servers = servers::list(conn, &me, record.id)?
                         .into_iter()
                         .map(|area| ChatServer {
                             name: area.server,

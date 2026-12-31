@@ -728,9 +728,12 @@ pub enum Action {
     ApprovePair {
         card: String,
     },
-    /// "Look and change" on the card for a server.
-    ApproveChanges {
+    /// The answers on a card for servers, by their names.
+    ApproveServers {
         card: String,
+        look: Vec<String>,
+        change: Vec<String>,
+        always: bool,
     },
     /// Ends a chat's work on one of the user's servers.
     EndServer {
