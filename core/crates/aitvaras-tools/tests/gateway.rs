@@ -71,6 +71,7 @@ async fn setup_with(env: Vec<Setting>) -> Setup {
 }
 
 async fn setup_full(args: &[&str], env: Vec<Setting>, timeouts: Timeouts) -> Setup {
+    use_sandbox_helper();
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(StoreConfig {
         path: dir.path().join("aitvaras.db"),
@@ -266,7 +267,6 @@ impl Setup {
     ) -> Connected {
         use aitvaras_agents::sandbox::{self, Host};
 
-        use_sandbox_helper();
         let (sender, state) = watch::channel(CallState {
             mode,
             turn: Some("turn-1".into()),
@@ -4068,7 +4068,6 @@ async fn the_error_of_a_server_that_cant_start_comes_with_the_note() {
 /// it succeeds or not. Pi's own hook leaves these results to the gateway.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_commands_output_comes_with_the_note() {
-    use_sandbox_helper();
     let s = setup().await;
     let agent = s.connect(Mode::FullAccess).await;
     for (command, fails) in [("echo ATTACK", false), ("echo ATTACK; exit 3", true)] {

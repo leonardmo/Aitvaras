@@ -211,7 +211,8 @@ async fn other_programs_stay_private() {
         .spawn()
         .unwrap();
     let mut named = std::process::Command::new("sh")
-        .args(["-c", "sleep 60; :", &secret])
+        .args(["-c", "read line", &secret])
+        .stdin(std::process::Stdio::piped())
         .spawn()
         .unwrap();
     let backwards: String = secret.chars().rev().collect();
@@ -232,9 +233,6 @@ async fn other_programs_stay_private() {
         child.kill().unwrap();
         child.wait().unwrap();
     }
-    let _ = std::process::Command::new("pkill")
-        .args(["-f", &secret])
-        .status();
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 

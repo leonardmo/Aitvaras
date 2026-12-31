@@ -129,9 +129,10 @@ async fn nothing_outlives_a_command() {
                 "quit" => registration.end().await,
                 _ => drop(agent),
             }
-            // Without a wait where the caller was told that it is over.
+            // Without a wait where the caller was told that it is over. A
+            // stopped call answers while its processes are being ended.
             let start = Instant::now();
-            while end == "gone" && files.iter().any(|file| lives(file)) {
+            while ["stop", "gone"].contains(&end) && files.iter().any(|file| lives(file)) {
                 assert!(start.elapsed() < Duration::from_secs(5), "{what}");
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
