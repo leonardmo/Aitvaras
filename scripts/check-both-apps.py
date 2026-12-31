@@ -29,7 +29,8 @@ every app"). Used by the "Both apps" workflow.
 
 3. No new entry in design/core-state-baseline.json may point to an issue.
 
-    No visible change: <what it is>          covers 1 and 2
+    No visible change: <what it is>          covers 1, never 2: a fix the
+                    user can't see can still be missing on a platform
 
 It sees which files change and which lines are there, not whether the change
 is the same in each app or a line is true: that is for the review
@@ -128,8 +129,7 @@ def problems(files, body, read=lambda path: "", merged=lambda number: []):
                 return True
         return False
 
-    if says(body, "No visible change"):
-        return []
+    invisible = says(body, "No visible change")
     # What reaches an app is any of its code: a change may sit in its session.
     reached = [name for name in APPS if reaches(name, files)]
     core_first = not reached and says(body, "Core first", promise=True)
@@ -142,12 +142,12 @@ def problems(files, body, read=lambda path: "", merged=lambda number: []):
     found = []
     source = "the shared design" if shared else " and ".join(changed) or "its spec"
     for name in APPS:
-        if name in reached or not (shared or changed or name in own):
+        if invisible or name in reached or not (shared or changed or name in own):
             continue
         fix = len(changed) == 1 and says(body, f"Fix on {changed[0]} only")
         if not (says(body, f"Not on {name}", in_spec) or already(name) or fix or core_first or says(body, f"Maintainer allows a gap on {name}", promise=True)):
             found.append(f'This changes {source}, but not the {name} app. Build it there in this PR; an issue for later is not enough. Only if it differs on purpose: "Not on {name}: on purpose, design/components/<file>.md, "<heading>"" with a heading that exists. If {name} has it already: "Already on {name}: #<merged PR>".')
-    if any(not specified and name not in own for name in changed) and not says(body, "Spec unchanged"):
+    if any(not specified and name not in own for name in changed) and not (invisible or says(body, "Spec unchanged")):
         found.append('This changes UI code, but no spec in design/. Update design/components/, or add a line "Spec unchanged: <reason>".')
     if touches(PRODUCT):
         for name in PLATFORMS:
@@ -192,8 +192,8 @@ def main():
     for problem in found:
         print(f"✗ {problem}", file=sys.stderr)
     if found:
-        print('  A refactor the user can\'t notice on any platform? One line in the PR description is enough:\n'
-              '  "No visible change: <what it is>". Rule: AGENTS.md, "One design, every app".', file=sys.stderr)
+        print('  A change the user can\'t see on any platform? "No visible change: <what it is>" stands for the lines about\n'
+              '  the apps and the spec, not for "Mac:", "Android:" and "Server:". Rule: AGENTS.md, "One design, every app".', file=sys.stderr)
         sys.exit(1)
     print("✓ the change reaches every platform, or the description says why not")
 
