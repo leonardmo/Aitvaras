@@ -203,7 +203,7 @@ JOBS='jobs:
   plain:
     runs-on: ubuntu-latest
     steps: []'
-ALWAYS=$'on:\n  push:\n    branches: [main]\n  pull_request:\n    types: [opened]'
+ALWAYS=$'on:\n  push:\n    branches: [main]\n  pull_request:\n    types: [opened, reopened, synchronize, edited]'
 
 required pass "a required check that is a job's name" "Unit & more" <<< "$ALWAYS"$'\n'"$JOBS"
 required pass "a job without a name goes by its key" "plain" <<< "on: [push, pull_request]"$'\n'"$JOBS"
@@ -212,6 +212,11 @@ required fail "the key of a job that has a name" "tests" <<< "$ALWAYS"$'\n'"$JOB
 required fail "a step's name" "Some step" <<< "$ALWAYS"$'\n'"$JOBS"
 required fail "a job that never runs on a pull request" "plain" <<< "on: push"$'\n'"$JOBS"
 required fail "a job that runs only for some paths" "plain" <<< $'on:\n  pull_request:\n    paths: [core/**]\n'"$JOBS"
+required fail "a job that doesn't run again after a push" "plain" <<< $'on:\n  pull_request:\n    types: [opened, reopened]\n'"$JOBS"
+required fail "the same with types on lines of their own" "plain" <<< $'on:\n  pull_request:\n    types:\n      - opened\n      - reopened\n'"$JOBS"
+required pass "all needed types on lines of their own" "plain" <<< $'on:\n  pull_request:\n    types:\n      - opened\n      - reopened\n      - synchronize\n'"$JOBS"
+required fail "a filter in braces" "plain" <<< $'on:\n  pull_request: {paths: [core/**]}\n'"$JOBS"
+required fail "all of it in braces" "plain" <<< $'on: {pull_request: {types: [opened]}}\n'"$JOBS"
 required fail "no required check found" "" <<< "$ALWAYS"$'\n'"$JOBS"
 
 if ! scripts/check-workflows.sh > /dev/null 2>&1; then

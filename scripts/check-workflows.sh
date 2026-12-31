@@ -50,7 +50,8 @@ for file in "$DIR"/*.yml "$DIR"/*.yaml; do
     body=$(sed -E 's/(^|[[:space:]])#.*$//' "$file")
 
     # 3. The jobs a pull request always gets, for the end: `pull_request`
-    #    without a filter on paths or branches.
+    #    without a filter on paths or branches, and with every push if it
+    #    lists types. A filter in braces isn't read, so it doesn't count.
     REPORTED+=$(awk '
         function value(s) {
             sub(/^[^:]*:[[:space:]]*/, "", s); sub(/[[:space:]]+$/, "", s)
@@ -60,13 +61,19 @@ for file in "$DIR"/*.yml "$DIR"/*.yaml; do
         function finish() { if (job != "") names[++count] = job; job = "" }
         /^[^[:space:]]/ {
             finish(); part = $0; sub(/:.*/, "", part); gsub(/["\047]/, "", part); event = ""
-            if (part == "on" && $0 ~ /[^a-z_]pull_request([^a-z_]|$)/) runs = 1
+            if (part == "on" && $0 !~ /[{]/ && $0 ~ /[^a-z_]pull_request([^a-z_]|$)/) runs = 1
         }
-        part == "on" && /^  [a-z_]+:/ { event = $1; if (event == "pull_request:") runs = 1 }
+        part == "on" && /^  [a-z_]+:/ { event = $1; if ($0 ~ /^  pull_request:[[:space:]]*$/) runs = 1 }
+        part == "on" && event == "pull_request:" && /^    [a-z-]+:/ { key = $1 }
+        part == "on" && event == "pull_request:" && key == "types:" { types = types " " $0 " " }
         part == "on" && event == "pull_request:" && /^    (paths|paths-ignore|branches|branches-ignore):/ { filtered = 1 }
         part == "jobs" && /^  [A-Za-z0-9_-]+:/ { finish(); job = $1; sub(/:$/, "", job) }
         part == "jobs" && /^    name:/ { job = value($0) }
-        END { finish(); if (runs && !filtered) for (i = 1; i <= count; i++) print names[i] }
+        END {
+            finish(); gsub(/[^a-z_]+/, " ", types)
+            if (types != "" && (types !~ / opened / || types !~ / reopened / || types !~ / synchronize /)) filtered = 1
+            if (runs && !filtered) for (i = 1; i <= count; i++) print names[i]
+        }
     ' <<< "$body")$'\n'
 
     # 2. Script injection (every workflow).
