@@ -43,7 +43,10 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusTarget
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -200,7 +203,12 @@ private fun Terminal(session: Session) {
         onDispose {}
     }
     AnimatedVisibility(open != null, enter = slideInVertically(Motion.snappy()) { it }, exit = slideOutVertically(Motion.snappy()) { it }) {
-        last?.let { (commands, chat, panel) -> key(commands, chat) { TerminalPage(commands, chat, panel) } }
+        val page = remember { FocusRequester() }
+        // A connected keyboard's Tab goes to the page's buttons.
+        LaunchedEffect(Unit) { page.requestFocus() }
+        Box(Modifier.focusRequester(page).focusTarget()) {
+            last?.let { (commands, chat, panel) -> key(commands, chat) { TerminalPage(commands, chat, panel) } }
+        }
     }
     if (open != null) BackHandler { open.first.close(open.second) }
 }

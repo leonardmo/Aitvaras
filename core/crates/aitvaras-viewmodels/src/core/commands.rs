@@ -691,6 +691,18 @@ mod tests {
         assert_eq!(s.ended(run).await, State::Stopped);
     }
 
+    /// Deleted from the dialog (D46), without a card.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_chats_command_ends_when_the_dialog_deletes_it() {
+        let s = setup(&["sleep 300"]).await;
+        let run = s.run(1, "sleep 300").await;
+        s.core
+            .delete_chat_confirmed(&s.chat.to_string(), false)
+            .await
+            .unwrap();
+        assert_eq!(s.ended(run).await, State::Stopped);
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn eight_run_at_once() {
         let blocks: Vec<String> = (0..9).map(|n| format!("sleep 30{n}")).collect();

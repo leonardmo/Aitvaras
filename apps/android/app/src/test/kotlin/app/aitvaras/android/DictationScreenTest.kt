@@ -10,17 +10,24 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.isFocused
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextInputSelection
@@ -359,6 +366,10 @@ class DictationScreenTest {
         button("Back").performSemanticsAction(SemanticsActions.RequestFocus)
         compose.mainClock.advanceTimeBy(100)
         answer.assertIsNotFocused()
+        button("Back").assertIsNotFocused()
+        compose.onNode(isRoot()).performKeyInput { pressKey(Key.Tab) }
+        compose.mainClock.advanceTimeBy(100)
+        compose.onAllNodes(isFocused() and hasClickAction()).assertCountEquals(1)
         button("Back").assertIsNotFocused()
         session.closesTerminal()
         answer.performSemanticsAction(SemanticsActions.RequestFocus)
