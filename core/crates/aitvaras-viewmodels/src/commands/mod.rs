@@ -2,7 +2,7 @@
 
 mod keys;
 pub(crate) mod offer;
-mod output;
+pub(crate) mod output;
 pub(crate) mod runs;
 pub(crate) mod screen;
 mod send;

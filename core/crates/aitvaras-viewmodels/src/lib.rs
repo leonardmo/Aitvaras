@@ -72,7 +72,7 @@ mod window;
 
 #[doc(hidden)]
 pub use crate::core::attention::Pace as AttentionPace;
-pub use crate::core::commands::{CommandStart, RunCommand};
+pub use crate::core::commands::{CommandStart, CommandStop, RunCommand};
 pub use crate::core::conversation::MessageTool;
 pub use crate::core::dictation::{
     DictationListener, DictationProblem, DictationRecording, DictationStage, DictationView,

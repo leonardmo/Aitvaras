@@ -8,6 +8,7 @@ use std::process::ExitStatus;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use aitvaras_mesh::DeviceId;
 use aitvaras_model::{
     ChatId, CommandWarning, InvocationId, Mode, ProjectId, Provenance, Risk, Tool, ToolDefinition,
     ToolError, ToolOutput, Trigger,
@@ -15,7 +16,7 @@ use aitvaras_model::{
 use aitvaras_policy::{CallResult, Engine, ToolCall};
 use aitvaras_sandbox::terminal::{Event, GRACE, Size, Terminal, UserCommand};
 use aitvaras_store::chats::{self, ChatStatus};
-use aitvaras_store::{Change, Store};
+use aitvaras_store::{Change, Store, access};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{mpsc, watch};
 use uuid::Uuid;
@@ -34,12 +35,16 @@ const AT_ONCE: usize = 8;
 const KEPT: usize = 24;
 /// After the end by force: what still runs then can't be ended.
 const FORCED: Duration = Duration::from_secs(1);
+/// Panels on other devices whose typing is told apart, per command.
+const WRITERS: usize = 32;
 /// Reading output pauses after this much work.
 const PAUSE: Duration = Duration::from_millis(5);
 
 /// A command that passed every check of what the user saw.
 pub(crate) struct Start {
     pub click: Uuid,
+    /// The user's other device the click was on.
+    pub by: Option<DeviceId>,
     pub chat: ChatId,
     pub seq: u64,
     pub project: ProjectId,
@@ -84,6 +89,8 @@ pub(crate) struct Run {
     screen: Arc<Screen>,
     /// Until it ended.
     terminal: Option<Arc<Terminal>>,
+    /// The last thing each panel on another device typed, by its number.
+    typed: Vec<((DeviceId, Uuid), u64)>,
 }
 
 /// A command's output, on its own: reading much of it holds up nobody who
@@ -266,13 +273,14 @@ impl Runs {
     }
 
     async fn launch(self: &Arc<Self>, start: Start) -> Result<Uuid, CoreError> {
-        match self.closed_to_commands(start.chat).await {
+        match self.closed_to_commands(start.chat, start.by).await {
             Ok(None) => {}
             Ok(Some(reason)) => return Err(invalid(reason)),
             Err(Unread) => return Err(invalid("The chat can't be read.")),
         }
         let Start {
             click,
+            by,
             chat,
             seq,
             project,
@@ -296,7 +304,10 @@ impl Runs {
             project: Some(project),
             provenance: Provenance {
                 chat: Some(chat),
-                input: Some(seq.to_string()),
+                input: Some(match by {
+                    None => seq.to_string(),
+                    Some(by) => format!("{seq}, request from device {}", &by.to_hex()[..12]),
+                }),
                 trigger: Trigger::User,
                 ..Provenance::default()
             },
@@ -344,21 +355,38 @@ impl Runs {
                 state: State::Running,
                 screen: screen.clone(),
                 terminal: Some(Arc::new(terminal)),
+                typed: Vec::new(),
             });
         }
         self.changed.send_replace(());
-        self.watch(click, chat, screen, events);
+        self.watch(click, (chat, by), screen, events);
         Ok(click)
     }
 
-    /// Why no command may run in a chat: nobody would see it, or its files
-    /// are on their way to another device.
-    async fn closed_to_commands(&self, chat: ChatId) -> Result<Option<&'static str>, Unread> {
+    /// Why no command may run in a chat: nobody would see it, its files are
+    /// on their way to another device, or the device it was started from
+    /// may no longer use this one.
+    async fn closed_to_commands(
+        &self,
+        chat: ChatId,
+        by: Option<DeviceId>,
+    ) -> Result<Option<&'static str>, Unread> {
         let store = self.store.clone();
-        let read = move || store.read(|conn| chats::get(conn, chat));
-        let Ok(Ok(chat)) = tokio::task::spawn_blocking(read).await else {
+        let read = move || {
+            store.read(|conn| {
+                let allowed = match by {
+                    Some(by) => access::may_use(conn, &by.to_hex())?,
+                    None => true,
+                };
+                Ok((allowed, chats::get(conn, chat)?))
+            })
+        };
+        let Ok(Ok((allowed, chat))) = tokio::task::spawn_blocking(read).await else {
             return Err(Unread);
         };
+        if !allowed {
+            return Ok(Some(aitvaras_peer::NOT_ALLOWED));
+        }
         Ok(match chat {
             Some(chat) if chat.archived => Some("Unarchive this chat to run its commands."),
             Some(chat) if chat.status == ChatStatus::Moving => {
@@ -370,11 +398,12 @@ impl Runs {
     }
 
     /// Follows a command to its end, and ends it when its chat is closed to
-    /// commands: gone from this device, archived or moving.
+    /// commands: gone from this device, archived or moving, or when the
+    /// device it was started from may no longer use this one.
     fn watch(
         self: &Arc<Self>,
         id: Uuid,
-        chat: ChatId,
+        (chat, by): (ChatId, Option<DeviceId>),
         screen: Arc<Screen>,
         mut events: mpsc::Receiver<Event>,
     ) {
@@ -382,7 +411,7 @@ impl Runs {
         let runs = self.clone();
         tokio::spawn(async move {
             // Archived or deleted while it started.
-            let mut gone = is_closed(&runs.closed_to_commands(chat).await);
+            let mut gone = is_closed(&runs.closed_to_commands(chat, by).await);
             if gone {
                 runs.stop(id);
             }
@@ -415,8 +444,8 @@ impl Runs {
                     },
                     change = changes.recv(), if !gone => {
                         gone = match change {
-                            Ok(Change::Chats) | Err(RecvError::Lagged(_)) => {
-                                is_closed(&runs.closed_to_commands(chat).await)
+                            Ok(Change::Chats | Change::Devices) | Err(RecvError::Lagged(_)) => {
+                                is_closed(&runs.closed_to_commands(chat, by).await)
                             }
                             Ok(_) => false,
                             Err(RecvError::Closed) => true,
@@ -481,6 +510,26 @@ impl Runs {
         } else {
             Err(ended())
         }
+    }
+
+    /// Whether `number` is the next thing `writer`, a panel on another
+    /// device, typed. The same or an older one is a repeat.
+    pub(crate) fn is_next(&self, id: Uuid, writer: (DeviceId, Uuid), number: u64) -> bool {
+        let mut list = self.list();
+        let Some(run) = list.runs.iter_mut().find(|run| run.id == id) else {
+            return false;
+        };
+        match run.typed.iter_mut().find(|(who, _)| *who == writer) {
+            Some((_, last)) if number > *last => *last = number,
+            Some(_) => return false,
+            None => {
+                if run.typed.len() >= WRITERS {
+                    run.typed.remove(0);
+                }
+                run.typed.push((writer, number));
+            }
+        }
+        true
     }
 
     pub(crate) fn resize(&self, id: Uuid, size: Size) {

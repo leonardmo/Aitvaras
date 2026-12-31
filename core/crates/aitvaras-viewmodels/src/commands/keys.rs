@@ -6,8 +6,9 @@ use super::output::InputMode;
 /// A paste longer than this is refused, not cut.
 const MAX_PASTE: usize = 1024 * 1024;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+#[serde(rename_all = "camelCase")]
 pub enum TerminalKey {
     Enter,
     Tab,
@@ -25,8 +26,10 @@ pub enum TerminalKey {
     PageDown,
 }
 
-#[derive(Clone, PartialEq, Eq)]
+/// Serialized only on its way to the device that runs the command (D43).
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+#[serde(rename_all = "camelCase", tag = "kind")]
 pub enum TerminalInput {
     Text {
         text: String,

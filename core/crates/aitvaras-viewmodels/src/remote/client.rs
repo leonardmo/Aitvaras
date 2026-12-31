@@ -135,6 +135,8 @@ pub struct RemoteClient {
     told_asks: Mutex<HashMap<(DeviceId, String), u64>>,
     /// Counts up when every subscription should ask its device now.
     nudge: watch::Sender<u64>,
+    /// Commands of other devices (D43).
+    pub(super) away: Mutex<super::commands::Away>,
 }
 
 impl std::fmt::Debug for RemoteClient {
@@ -187,6 +189,7 @@ impl RemoteClient {
             rests: watch::channel(false).0,
             nudge: watch::channel(0).0,
             told_asks: Mutex::default(),
+            away: Mutex::default(),
         })
     }
 
