@@ -219,7 +219,7 @@ extension AppSession {
         if case .oneDevice(let id) = row.storage {
             let place = place(ofDevice: id)
             guard let other = place.deviceId else { return row.folder == nil }
-            return device(other)?.isOnline == true && device(other)?.folder(for: project) == nil
+            return device(other)?.takesChats == true && device(other)?.folder(for: project) == nil
         }
         return row.folder == nil && !devices.contains { $0.folder(for: project) != nil }
     }
