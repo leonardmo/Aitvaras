@@ -41,10 +41,12 @@ case "$1 $2" in
     "repo view") echo example/app ;;
     "variable get") cat "$GH/$3" ;;
     "secret list") if [ "$3" = --env ]; then folder=env; else folder=repo; fi
-        if [[ "$*" == *updatedAt* ]]; then cat "$GH/newer" 2>/dev/null || true; else ls "$GH/$folder"; fi ;;
+        if [[ "$*" == *updatedAt* ]]; then for s in $(ls "$GH/env"); do echo "$s $(cat "$GH/set")"; done; else ls "$GH/$folder"; fi ;;
     "secret set") [ "$4 $5" = "--env release" ] || exit 1; cat > "$GH/env/$3" ;;
     "secret delete") [ $# -eq 3 ] || exit 1; rm "$GH/repo/$3" ;;
-    "release view") echo "v0.4.0 2027-01-10T10:00:00Z" ;;
+    "release view") echo v0.4.0 ;;
+    "run list") cat "$GH/run-$4" ;;
+    "api repos/"*/runs/*) cat "$GH/started-$(basename "$(dirname "$2")")" ;;
     "api --silent") case $4 in PUT) touch "$GH/made" ;; POST) echo "tag v*" > "$GH/rules" ;; esac ;;
     "api repos/"*contents*) base64 < "$GH/workflow" ;;
     "api repos/"*) [ -e "$GH/made" ] || exit 1; cat "$GH/rules" 2>/dev/null || true ;;
@@ -76,9 +78,16 @@ cmp -s "$tmp/good.pem" "$GH/env/UPDATE_SIGNING_KEY" && ok "as it is in the file"
 expect fail "no deleting while one is missing" "Not in the environment yet: MAC_SIGNING_P12" yes_run finish
 expect pass "the Mac certificate" "✓" run mac "$tmp/good.p12"
 base64 --decode < "$GH/env/MAC_SIGNING_P12" | cmp -s - "$tmp/good.p12" && ok "the whole certificate" || wrong "the whole certificate"
-echo UPDATE_SIGNING_KEY > "$GH/newer"
-expect fail "no deleting before a release used them" "no release has used them yet" yes_run finish
-rm "$GH/newer"
+# Mac and server ran first, then the keys were set, and only Android ran again.
+for p in mac server android; do echo "$p" > "$GH/run-$p-release.yml"; echo 2027-01-10T10:00:00Z > "$GH/started-$p"; done
+echo 2027-01-10T12:00:00Z > "$GH/set"
+expect fail "no deleting before a release used them" "set after a part of v0.4.0 was signed" yes_run finish
+echo 2027-01-10T13:00:00Z > "$GH/started-android"
+expect fail "nor when only one platform used them" "set after a part of v0.4.0 was signed" yes_run finish
+for p in mac server; do echo 2027-01-10T12:30:00Z > "$GH/started-$p"; done
+: > "$GH/run-server-release.yml"
+expect fail "nor when a platform didn't finish" "the server release of v0.4.0 didn't finish" yes_run finish
+echo server > "$GH/run-server-release.yml"
 echo "jobs:" > "$GH/workflow"
 expect fail "nor after a release of the old workflows" "before the workflows used the environment" yes_run finish
 printf 'jobs:\n  a:\n    environment: release\n' > "$GH/workflow"

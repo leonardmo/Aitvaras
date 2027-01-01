@@ -1,12 +1,17 @@
 package app.aitvaras.android
 
 import android.content.Intent
+import android.content.pm.PackageInfo
 import android.content.pm.PackageInstaller
+import android.content.pm.PackageManager
+import android.content.pm.Signature
+import android.content.pm.SigningInfo
 import androidx.compose.foundation.layout.Column
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import app.aitvaras.android.device.AndroidInstaller
 import app.aitvaras.android.device.InstallAnswer
 import app.aitvaras.android.device.Installer
 import app.aitvaras.android.device.PackageFacts
@@ -31,7 +36,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadow.api.Shadow
 import uniffi.aitvaras_viewmodels.SettingControl
 import uniffi.aitvaras_viewmodels.SettingRow
 import uniffi.aitvaras_viewmodels.SettingScope
@@ -58,6 +65,7 @@ class UpdatesTest {
             given += path to approved
             return refuses()
         }
+        override fun isCurrent(session: Int) = session == 7
     }
 
     private val app = RuntimeEnvironment.getApplication()
@@ -111,6 +119,78 @@ class UpdatesTest {
         updates.androidRefused(null)
         compose.onNodeWithText("Not updated.").assertExists()
         compose.onNodeWithText("Update to 1.1.0…").assertExists()
+    }
+
+    private fun handedOver() = session().updates.also {
+        set()
+        core.release = { "1.1.0" }
+        it.check()
+        it.request()
+        core.updateCard.confirm("card", "Update?")
+        it.answer(true)
+        core.updated.complete(true)
+    }
+
+    private fun says(status: Int, session: Int = 7) = Intent()
+        .putExtra(PackageInstaller.EXTRA_STATUS, status).putExtra(PackageInstaller.EXTRA_SESSION_ID, session).putExtra(Intent.EXTRA_INTENT, Intent("question"))
+
+    /** Home, and back with the icon: Android closes its question and says nothing. */
+    @Test
+    fun aQuestionThatWasOnlyLeftBringsTheButtonBack() {
+        val updates = handedOver()
+        updates.returned()
+        assertEquals("not before it was shown", Updates.State.Installing("1.1.0"), updates.state)
+        InstallAnswer.tell(updates, says(PackageInstaller.STATUS_PENDING_USER_ACTION))
+        assertEquals("question", updates.takeQuestion()?.action)
+        updates.returned()
+        assertEquals(Updates.State.Available("1.1.0"), updates.state)
+        // The answer may come after the app is in front again.
+        InstallAnswer.tell(updates, says(PackageInstaller.STATUS_FAILURE_STORAGE))
+        assertEquals(Updates.State.Failed("there isn't enough space on this phone.", "1.1.0"), updates.state)
+        updates.returned()
+        assertTrue(updates.state is Updates.State.Failed)
+    }
+
+    /** Trying again throws the earlier package away, and Android says so for that one. */
+    @Test
+    fun anEarlierPackageDoesNotAnswerForThisOne() {
+        val updates = handedOver()
+        InstallAnswer.tell(updates, says(PackageInstaller.STATUS_FAILURE_ABORTED, session = 6))
+        InstallAnswer.tell(updates, says(PackageInstaller.STATUS_PENDING_USER_ACTION, session = 6))
+        assertNull(updates.question)
+        assertEquals(Updates.State.Installing("1.1.0"), updates.state)
+        InstallAnswer.tell(updates, says(PackageInstaller.STATUS_FAILURE_INVALID))
+        assertEquals(Updates.State.Failed("Android couldn't read it.", "1.1.0"), updates.state)
+    }
+
+    /** The real handover, with files whose certificates Android reads only when asked the old way too, as the first Android 13 does. */
+    @Test
+    @Suppress("DEPRECATION")
+    fun onlyAPackageOfThisCertificateReachesAndroid() {
+        fun signed(by: String) = Shadow.newInstanceOf(SigningInfo::class.java).also { shadowOf(it).setSignatures(arrayOf(Signature(by.toByteArray()))) }
+        shadowOf(app.packageManager).getInternalMutablePackageInfo(app.packageName).apply {
+            signingInfo = signed("us")
+            longVersionCode = 1
+        }
+        var signer = "stranger"
+        val installer = AndroidInstaller(app) { _, flags ->
+            PackageInfo().apply {
+                packageName = app.packageName
+                versionName = "1.1.0"
+                longVersionCode = 2
+                if (flags.value and PackageManager.GET_SIGNATURES.toLong() != 0L) signingInfo = signed(signer)
+            }
+        }
+        val file = File.createTempFile("update", ".apk").apply { writeText("package") }
+        assertEquals("the downloaded app is signed with another certificate than this one.", installer.install(file.path, "1.1.0"))
+        assertEquals(0, app.packageManager.packageInstaller.mySessions.size)
+        signer = "us"
+        assertEquals("the downloaded app is another version than the one you approved.", installer.install(file.path, "1.2.0"))
+        assertNull(installer.install(file.path, "1.1.0"))
+        val session = app.packageManager.packageInstaller.mySessions.single().sessionId
+        assertTrue(installer.isCurrent(session))
+        assertEquals(false, installer.isCurrent(session + 1))
+        file.delete()
     }
 
     @Test

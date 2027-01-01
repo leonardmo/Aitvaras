@@ -116,7 +116,7 @@ ran again:
    wrong, the release stays a draft: store it again, delete the draft and rerun all jobs of
    all three workflows.
 8. When that release is public: `scripts/release-environment.sh finish` deletes the
-   repository-wide copies. It refuses while the last release hasn't used the new ones.
+   repository-wide copies. It refuses while any platform of the last release was signed before the new ones were set.
    **Only then can no branch read the keys.**
 
 ### Android releases

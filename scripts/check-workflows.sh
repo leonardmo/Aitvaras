@@ -104,7 +104,7 @@ for file in "$DIR"/*.yml "$DIR"/*.yaml; do
         /^    environment:[[:space:]]*release[[:space:]]*$/ { released = 1 }
         {
             low = tolower($0)
-            if (low ~ /secrets:[[:space:]]*["\047]?inherit/ || low ~ /(^|[^a-z0-9_.-])secrets[[:space:]]*[[)]/ || low ~ /(^|[^a-z0-9_.-])secrets[[:space:]]*[.][[:space:]]*[*]/)
+            if (low ~ /secrets:[[:space:]]*["\047]?inherit/ || low ~ /(^|[^a-z0-9_.-])secrets[[:space:]]*([[),]|[|][|]|&&|[=!]=|}})/ || low ~ /(^|[^a-z0-9_.-])secrets[[:space:]]*[.][[:space:]]*[*]/)
                 print "line " NR ": passes all secrets on; name the one that is needed"
             rest = $0
             while (match(tolower(rest), /(^|[^a-z0-9_.-])secrets[[:space:]]*[.][[:space:]]*[a-z0-9_]+/)) {

@@ -91,20 +91,27 @@ check() {
 }
 
 finish() {
-    local here tag published newer name
+    local here tag name run started newer earliest=
     check
     [ -z "$missing" ] || die "Nothing was deleted: the next release would miss them."
     here=$(in_repository | signing_only)
     [ -n "$here" ] || { echo "✓ Nothing is left to delete."; return; }
-    # A public release whose workflows used the environment, with the secrets
-    # as they are now, has shown that they sign.
-    read -r tag published <<< "$(gh release view --json tagName,publishedAt --jq '.tagName + " " + .publishedAt')"
-    for name in mac server; do
+    # A public release whose workflows used the environment, all of them after
+    # the secrets were set as they are now, has shown that they sign.
+    tag=$(gh release view --json tagName --jq .tagName)
+    for name in mac server android; do
         gh api "repos/$repository/contents/.github/workflows/$name-release.yml?ref=$tag" --jq .content | base64 --decode \
             | grep "^    environment: $environment\$" > /dev/null || die "Nothing was deleted: $tag was made before the workflows used the environment. Release once more first."
+        run=$(gh run list --workflow "$name-release.yml" --branch "$tag" --event push --status success --limit 1 --json databaseId --jq '.[0].databaseId // ""')
+        [ -n "$run" ] || die "Nothing was deleted: the $name release of $tag didn't finish."
+        # A job that was not run again keeps its first time.
+        started=$(gh api "repos/$repository/actions/runs/$run/jobs" --jq '[.jobs[].started_at] | min // ""')
+        [ -n "$started" ] || die "Nothing was deleted: can't see when the $name release of $tag ran."
+        [[ -n "$earliest" && "$earliest" < "$started" ]] || earliest=$started
     done
-    newer=$(gh secret list --env "$environment" --json name,updatedAt --jq ".[] | select(.updatedAt > \"$published\") | .name" | signing_only)
-    [ -z "$newer" ] || die "Nothing was deleted: set after $tag, so no release has used them yet: $(tr '\n' ' ' <<< "$newer")"
+    newer=$(gh secret list --env "$environment" --json name,updatedAt --jq '.[] | .name + " " + .updatedAt' \
+        | while read -r name started; do [[ "$started" < "$earliest" ]] || echo "$name"; done | signing_only)
+    [ -z "$newer" ] || die "Nothing was deleted: set after a part of $tag was signed. Release once more first: $(tr '\n' ' ' <<< "$newer")"
     agreed "$tag was signed with the environment's secrets. Delete the repository-wide copies?"
     for name in $here; do gh secret delete "$name"; done
     echo "✓ Only release tags can read the signing secrets now."

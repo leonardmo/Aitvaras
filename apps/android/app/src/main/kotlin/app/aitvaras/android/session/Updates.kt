@@ -101,10 +101,19 @@ class Updates(private val session: Session, val running: String, private val par
 
     fun allow() = parts?.installer?.askToBeAllowed()
 
-    /** Back from Android's settings. */
+    /** The version whose question Android shows or showed, until Android has answered. */
+    private var shown: String? = null
+
+    /** The app is in front again: after Android's settings, or after its question. */
     fun returned() {
         if (parts?.installer?.isAllowed == true) needsPermission = false
+        // Android tells nobody when the question was only left, with Home for example. So the button is back, and a late
+        // answer still counts. After a yes this process ends instead.
+        val version = shown ?: return
+        if (found is State.Installing) found = State.Available(version)
     }
+
+    fun isCurrent(session: Int) = parts?.installer?.isCurrent(session) == true
 
     private val offered get() = when (val state = state) {
         is State.Available -> state.version
@@ -122,6 +131,7 @@ class Updates(private val session: Session, val running: String, private val par
         needsPermission = !parts.installer.isAllowed
         if (needsPermission) return
         asking = true
+        shown = null
         feedback = null
         session.act {
             try {
@@ -177,12 +187,16 @@ class Updates(private val session: Session, val running: String, private val par
     }
 
     /** The app in front shows it now. */
-    fun takeQuestion(): Intent? = question.also { question = null }
+    fun takeQuestion(): Intent? = question?.also {
+        question = null
+        shown = (found as? State.Installing)?.version
+    }
 
     /** [why] is null when the user said no to Android. */
     fun androidRefused(why: String?) {
         question = null
-        val version = (found as? State.Installing)?.version ?: return
+        val version = (found as? State.Installing)?.version ?: shown ?: return
+        shown = null
         if (why == null) {
             found = State.Available(version)
             feedback = "Not updated."

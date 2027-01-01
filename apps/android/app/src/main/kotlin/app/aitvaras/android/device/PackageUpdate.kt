@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
 import app.aitvaras.android.AitvarasApp
+import app.aitvaras.android.session.Updates
 import java.io.File
 import java.security.MessageDigest
 
@@ -39,10 +40,22 @@ interface Installer {
 
     /** Checks the package at [path] and gives it to Android, or says why not. Blocks; not for the main thread. */
     fun install(path: String, approved: String): String?
+
+    /** Whether [session] is the package given to Android last. An older one that is thrown away answers too. */
+    fun isCurrent(session: Int): Boolean
 }
 
-class AndroidInstaller(private val context: Context) : Installer {
+class AndroidInstaller(
+    private val context: Context,
+    private val read: (String, PackageManager.PackageInfoFlags) -> PackageInfo? = context.packageManager::getPackageArchiveInfo,
+) : Installer {
     private val packages get() = context.packageManager
+
+    /** Written by a thread of the core, read on the main thread. */
+    @Volatile
+    private var current: Int? = null
+
+    override fun isCurrent(session: Int) = session == current
 
     override val isAllowed get() = packages.canRequestPackageInstalls()
 
@@ -54,9 +67,13 @@ class AndroidInstaller(private val context: Context) : Installer {
     override fun install(path: String, approved: String): String? {
         val flags = PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong())
         val own = packages.getPackageInfo(context.packageName, flags).facts() ?: return "this copy of Aitvaras has no signature."
-        own.refuses(packages.getPackageArchiveInfo(path, flags)?.facts(), approved)?.let { return it }
+        // The first Android 13 reads a file's certificates only for the old flag.
+        @Suppress("DEPRECATION")
+        val both = PackageManager.PackageInfoFlags.of((PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES).toLong())
+        own.refuses(read(path, both)?.facts(), approved)?.let { return it }
         val installer = packages.packageInstaller
         // What an earlier try left behind.
+        current = null
         for (old in installer.mySessions) runCatching { installer.abandonSession(old.sessionId) }
         val file = File(path)
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
@@ -66,6 +83,7 @@ class AndroidInstaller(private val context: Context) : Installer {
             setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
         }
         val id = installer.createSession(params)
+        current = id
         try {
             installer.openSession(id).use { session ->
                 session.openWrite("aitvaras", 0, file.length()).use { out ->
@@ -99,15 +117,19 @@ class AndroidInstaller(private val context: Context) : Installer {
 /** What Android's installer says: it wants to ask the user, or it didn't work. After a success this process is gone. */
 class InstallAnswer : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        val updates = (context.applicationContext as? AitvarasApp)?.session?.updates ?: return
-        when (val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
-            PackageInstaller.STATUS_PENDING_USER_ACTION -> intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)?.let(updates::androidAsks)
-            PackageInstaller.STATUS_SUCCESS -> {}
-            else -> updates.androidRefused(words(status))
-        }
+        (context.applicationContext as? AitvarasApp)?.session?.updates?.let { tell(it, intent) }
     }
 
     companion object {
+        fun tell(updates: Updates, intent: Intent) {
+            if (!updates.isCurrent(intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1))) return
+            when (val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
+                PackageInstaller.STATUS_PENDING_USER_ACTION -> intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)?.let(updates::androidAsks)
+                PackageInstaller.STATUS_SUCCESS -> {}
+                else -> updates.androidRefused(words(status))
+            }
+        }
+
         /** Null: the user said no. */
         fun words(status: Int): String? = when (status) {
             PackageInstaller.STATUS_FAILURE_ABORTED -> null

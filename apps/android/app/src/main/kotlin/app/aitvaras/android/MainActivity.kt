@@ -93,6 +93,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
+        (application as AitvarasApp).session?.updates?.returned()
         (application as AitvarasApp).session?.dictation?.inFront = true
     }
 

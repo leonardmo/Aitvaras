@@ -364,4 +364,13 @@ mod tests {
         assert!(feed.url("x").is_err());
         assert!(Feed::github().url("x").is_ok());
     }
+
+    /// Also where a redirect would lead: the client refuses before it connects.
+    #[tokio::test]
+    async fn the_client_speaks_https_only() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/x", listener.local_addr().unwrap());
+        let client = http_client(reqwest::Client::builder(), &Feed::github()).unwrap();
+        assert!(client.get(&url).send().await.unwrap_err().is_builder());
+    }
 }

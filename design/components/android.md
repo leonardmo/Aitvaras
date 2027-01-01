@@ -521,7 +521,7 @@ version**. On purpose different:
   install apps. It comes before the download, because Android may close the app when that
   is switched.
 - While it downloads, the row has a spinner. Android's question comes only when Aitvaras
-  is in front; until then the row waits. Cancelling there is no error: the button is back.
+  is in front; until then the row waits. Cancelling or leaving it is no error: the button is back.
 - Another device's page that says this phone needs an update has **Update This Phone…**,
   which opens this group.
 

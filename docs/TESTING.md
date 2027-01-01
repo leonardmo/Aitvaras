@@ -400,8 +400,8 @@ cargo-deny`) to run exactly what CI runs.
   ```
 
   Sign it with a throwaway key (`scripts/android-sign.sh`), build 9.0.1 the same way, and
-  serve that one with its manifest (`scripts/android-manifest.sh`,
-  `scripts/sign-update-manifest.sh`) from a folder `latest/download`. Always name the
+  serve that one from a folder `download/v9.0.1`, its manifest and signature
+  (`scripts/android-manifest.sh`, `scripts/sign-update-manifest.sh`) from `latest/download`. Always name the
   emulator (`adb -s emulator-<port>`).
 - **Publishing a release** (`scripts/test-publish-release.sh`, in CI): with a
   stand-in for `gh`, a release stays a draft until all three platforms' files are
