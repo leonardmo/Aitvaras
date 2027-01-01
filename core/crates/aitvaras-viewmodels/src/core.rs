@@ -2137,8 +2137,18 @@ async move {
                 message: "This device isn't waiting for an OK.".into(),
             });
         };
-        let me = mesh.network.local_id().to_hex();
-        if self.store.read(move |conn| belongs(conn, &me))? {
+        let (me, its) = (mesh.network.local_id().to_hex(), on.to_hex());
+        let (member, same_group) = self.store.read(move |conn| {
+            let paired = devices::standing(conn, &its)? == devices::Standing::Paired;
+            Ok((belongs(conn, &me)?, paired))
+        })?;
+        if member && !same_group {
+            // In a group through another device by now: the one it waited
+            // for is none of that group, and its key would let it in.
+            self.forget_here(&on).await?;
+            return Ok(());
+        }
+        if member {
             // It belongs with that device anyway, so only the waiting ends.
             let on = on.to_hex();
             self.store

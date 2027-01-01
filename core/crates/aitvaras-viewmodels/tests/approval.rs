@@ -1579,6 +1579,39 @@ async fn stop_waiting_is_refused_unless_waiting() {
     assert_eq!(removals(&mac), before);
 }
 
+/// In a group through another device by now, it still forgets the one it
+/// waited for: a later yes there doesn't bring that one into its group.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn stop_waiting_after_joining_elsewhere_forgets_the_one_it_waited_for() {
+    let net = MemoryNetwork::new();
+    let (server, mac) = two(&net).await;
+    let other = peer(&net, "Server 2").await;
+    let laptop = peer(&net, "Laptop").await;
+    laptop.core.pair(&server.link()).await.unwrap();
+    let server_id = server.mesh.local_id();
+    net.set_online(server_id, false);
+    laptop.core.pair(&other.link()).await.unwrap();
+    eventually(async || laptop.accepts(&other)).await;
+    assert!(matches!(laptop.state().await, GroupState::Waiting { .. }));
+    laptop.core.stop_waiting().await.unwrap();
+    assert_eq!(laptop.state().await, GroupState::Member);
+    let trust = laptop.mesh.trust();
+    assert!(!trust.is_waiting(&server_id) && !trust.is_pinned(&server_id));
+
+    net.set_online(server_id, true);
+    mac.catch_up().await;
+    let code = accepted::short_code(&laptop.id());
+    let device = shown(&mac.core, &code).await;
+    let _ = mac.core.approve_device(&device.id, device.has_screen).await;
+    for _ in 0..5 {
+        for device in [&server, &mac, &laptop, &other] {
+            device.catch_up().await;
+        }
+    }
+    assert!(laptop.accepts(&other), "left its own group");
+    assert!(!laptop.accepts(&server) && !laptop.accepts(&mac));
+}
+
 /// A server with a new key that waits stops waiting the same way, and
 /// removes nobody.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
