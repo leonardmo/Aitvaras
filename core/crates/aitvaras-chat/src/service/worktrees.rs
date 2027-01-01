@@ -360,6 +360,12 @@ impl ChatService {
             .await
             .ok()
             .flatten();
+        let proposes = self
+            .read(move |store| store.read(|conn| chats::get(conn, chat)))
+            .await
+            .ok()
+            .flatten()
+            .is_some_and(|record| record.proposes());
         let ready = match setup {
             Some(worktrees::SetupState::Done) => {
                 "the project's setup command has run here already."
@@ -368,6 +374,10 @@ impl ChatService {
                 "ignored files and dependencies are missing: the project's setup command ran \
                  here and failed. Its row in the chat shows the output to the user, not to you, \
                  so run it yourself to see why. It is the setting project.setup.command."
+            }
+            _ if !proposes => {
+                "ignored files and dependencies are missing unless .worktreeinclude listed \
+                 them, so set up what you need yourself."
             }
             _ => {
                 "ignored files and dependencies are missing unless .worktreeinclude listed \

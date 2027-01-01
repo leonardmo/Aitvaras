@@ -3,6 +3,7 @@ package app.aitvaras.android
 import androidx.compose.foundation.layout.Column
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import app.aitvaras.android.device.PhoneNotifier
@@ -13,12 +14,16 @@ import app.aitvaras.android.session.Transcript
 import app.aitvaras.android.ui.chat.DecisionCards
 import app.aitvaras.android.ui.settings.AgentInstall
 import app.aitvaras.android.ui.settings.AgentVersions
+import app.aitvaras.android.ui.chat.ModelChip
+import app.aitvaras.android.ui.chat.RunSettings
+import app.aitvaras.android.ui.settings.installCommand
 import app.aitvaras.android.ui.settings.offersInstall
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -31,6 +36,7 @@ import uniffi.aitvaras_viewmodels.ApprovalCardView
 import uniffi.aitvaras_viewmodels.ApprovalsPatch
 import uniffi.aitvaras_viewmodels.ChatAgent
 import uniffi.aitvaras_viewmodels.ChatMode
+import uniffi.aitvaras_viewmodels.ChatModel
 import uniffi.aitvaras_viewmodels.ChatState
 import uniffi.aitvaras_viewmodels.ChatSummary
 import uniffi.aitvaras_viewmodels.ChatsPatch
@@ -41,6 +47,7 @@ import uniffi.aitvaras_viewmodels.DeviceRow
 import uniffi.aitvaras_viewmodels.DeviceUpdate
 import uniffi.aitvaras_viewmodels.DevicesPatch
 import uniffi.aitvaras_viewmodels.OutdatedAgent
+import uniffi.aitvaras_viewmodels.ToolRow
 import uniffi.aitvaras_viewmodels.UpdateTo
 
 /** The CLIs' versions on a device's page (devices-and-sign-in.md, "Agent versions"). */
@@ -103,6 +110,25 @@ class AgentVersionsTest {
         compose.onNodeWithText("Try Again").performClick()
         compose.waitForIdle()
         assertEquals(listOf(ChatAgent.CLAUDE_CODE to UpdateTo.NEWEST), phone.remote.updates)
+    }
+
+    /** #565: a report names the program, not the agent's title. */
+    @Test
+    fun aMissingAgentShowsItsInstallCommand() {
+        val tools = listOf(ToolRow("claude", false, "install claude", ""), ToolRow("codex", true, null, ""))
+        assertEquals("install claude", ChatAgent.CLAUDE_CODE.installCommand(tools))
+        assertNull(ChatAgent.CODEX.installCommand(tools))
+        assertNull(ChatAgent.CLAUDE_CODE.installCommand(emptyList()))
+    }
+
+    /** #565: the first report may come after the composer opened. */
+    @Test
+    fun theModelsFillInOnceTheDeviceToldThem() {
+        compose.setContent { AitvarasTheme(dark = false) { ModelChip(RunSettings(device, emptyList(), ChatAgent.CLAUDE_CODE, "", "", ChatMode.ASK, {}, {}, {}, {}, {})) {} } }
+        compose.onNodeWithContentDescription("Claude Code").assertExists()
+        phone.remote.models = mapOf(ChatAgent.CLAUDE_CODE to listOf(ChatModel("sonnet", "Sonnet", "", emptyList(), null, isDefault = true, more = false)))
+        phone.devices.onPatches(listOf(DevicesPatch.Reset(listOf(DeviceRow("server", "Home server", true, DeviceLink.ONLINE, null, false, null, true, agentsReported = 1u)))))
+        compose.onNodeWithContentDescription("Claude Code, Sonnet").assertExists()
     }
 
     @Test

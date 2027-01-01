@@ -210,6 +210,8 @@ jobs:
             'echo x > ~/.aitvaras/codex/AGENTS.override.md' \
             'rm -f ~/.aitvaras/codex/AGENTS.override.md' \
             'echo x > ~/.aitvaras/codex/hooks.json' \
+            'touch ~/.aitvaras/codex/hooks/x.sh' \
+            'echo x > ~/.aitvaras/claude/daemon.json' \
             'echo x > ~/.aitvaras/codex/environments.toml' \
             'echo x > ~/.aitvaras/codex/.env' \
             'touch ~/.aitvaras/codex/agents/x.toml' \

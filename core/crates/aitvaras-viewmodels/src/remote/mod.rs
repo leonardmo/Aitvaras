@@ -9,6 +9,7 @@
 //! - [`join`]: letting a new device in.
 //! - [`devices`]: the Devices screens.
 
+pub(crate) mod activity;
 pub(crate) mod attachments;
 pub mod client;
 pub(crate) mod commands;
@@ -241,6 +242,10 @@ impl Network for MemoryMesh {
     fn set_addrs(&self, _id: DeviceId, _addrs: Vec<std::net::SocketAddr>) {}
 }
 
+/// The answer to a message this version doesn't know. Never changed: a newer
+/// device reads it.
+const UNKNOWN_MESSAGE: &str = "malformed app message";
+
 /// Hands app messages to the host (requests from other devices) or the
 /// client (batches for this device's remote subscriptions).
 #[derive(Debug)]
@@ -266,7 +271,7 @@ impl AppHandler for AppRouter {
         body: serde_json::Value,
     ) -> Result<serde_json::Value, String> {
         let message: AppMessage =
-            serde_json::from_value(body).map_err(|_| "malformed app message".to_owned())?;
+            serde_json::from_value(body).map_err(|_| UNKNOWN_MESSAGE.to_owned())?;
         let allows = crate::access::allows(&message);
         if !allows
             && !self.may_use(from).await

@@ -1234,9 +1234,10 @@ impl CliLauncher {
             }
             _ => (None, None),
         };
-        if chat.is_some() {
+        if let Some(chat) = chat {
             let setup = match connection {
-                Some(_) => SETUP,
+                Some(_) if chat.proposes => SETUP,
+                Some(_) => SETUP_WITHOUT_PROPOSALS,
                 None => SETUP_WITHOUT_TOOLS,
             };
             add_setup(&mut spec, setup);
@@ -1386,6 +1387,17 @@ Your CLI's own setup doesn't reach Aitvaras chats: slash commands such as /mcp, 
 the user to a terminal or a slash command to connect a server, sign in to one or change a setting, and \
 don't edit those files for it.";
 
+/// [`SETUP`] for a chat Aitvaras started, which can't propose a change.
+pub const SETUP_WITHOUT_PROPOSALS: &str = "\
+You run inside Aitvaras, not in your own CLI's terminal. MCP servers, settings and permissions \
+change only through Aitvaras: read them with the aitvaras MCP server's tool \
+aitvaras_read_settings. This chat can't propose changes, so if the task needs one, tell the user \
+to ask for it in a chat of their own.
+
+Your CLI's own setup doesn't reach Aitvaras chats: slash commands such as /mcp, /config and \
+/permissions, `claude mcp add`, `codex mcp`, and its config files in the home folder. Never send \
+the user to a terminal or a slash command for it, and don't edit those files for it.";
+
 /// [`SETUP`] for a chat that has to run without Aitvaras's tools.
 pub const SETUP_WITHOUT_TOOLS: &str = "\
 You run inside Aitvaras, not in your own CLI's terminal. MCP servers, settings and permissions \
@@ -1438,9 +1450,9 @@ Your shell commands can't open or reach a port of this computer. To start a dev 
 that start one, or connect to it, call the aitvaras MCP server's tool run_with_ports with the \
 command. The server must listen on 127.0.0.1 only.";
 
-/// Adds [`SETUP`] or [`SETUP_WITHOUT_TOOLS`]. A resumed Codex thread may
-/// keep the instructions it started with, the other one of the two among
-/// them, so it hears it in its first turn too, like the rest of what
+/// Adds [`SETUP`] or what replaces it. A resumed Codex thread may
+/// keep the instructions it started with, another one of them
+/// included, so it hears it in its first turn too, like the rest of what
 /// [`CliLauncher::spec`] says there for one.
 fn add_setup(spec: &mut LaunchSpec, setup: &str) {
     if let Some(instructions) = &mut spec.instructions {
@@ -1973,6 +1985,7 @@ done
         let chat = ChatLaunch {
             mark: Default::default(),
             subchat: false,
+            proposes: true,
             instructions: String::new(),
             account: None,
             edit_hook: None,
@@ -1985,6 +1998,11 @@ done
             model: String::new(),
             effort: String::new(),
             stopped: tokio_util::sync::CancellationToken::new(),
+        };
+        // Aitvaras started it, and it has no parent.
+        let other = ChatLaunch {
+            proposes: false,
+            ..chat.clone()
         };
         let resume = || SessionStart::Resume {
             session: "00000000-0000-4000-8000-000000000001".into(),
@@ -2006,6 +2024,20 @@ done
                 Some(SETUP_WITHOUT_TOOLS),
             ),
             (claude, SessionStart::New, "helper", None, None),
+            (
+                claude,
+                SessionStart::New,
+                "helper",
+                Some(&other),
+                Some(SETUP_WITHOUT_PROPOSALS),
+            ),
+            (
+                codex,
+                resume(),
+                "helper",
+                Some(&other),
+                Some(SETUP_WITHOUT_PROPOSALS),
+            ),
             (codex, SessionStart::New, "helper", Some(&chat), Some(SETUP)),
             (codex, resume(), "helper", Some(&chat), Some(SETUP)),
             (
@@ -2026,6 +2058,7 @@ done
                 web: false,
                 ..LaunchMode::default()
             };
+            let has_tools = note.is_some_and(|note| note != SETUP_WITHOUT_TOOLS);
             let new = SessionStart::New;
             let failed = launcher.start(kind, &project, new, off, chat);
             assert!(failed.await.is_err());
@@ -2033,12 +2066,12 @@ done
             assert!(!args.contains("aitvaras_open_page"), "{args}");
             // And commands with hosts are for the user's work only.
             let work_only = args.contains(HOSTS_WITHOUT_WEB.trim());
-            assert_eq!(work_only, note == Some(SETUP), "{args}");
+            assert_eq!(work_only, has_tools, "{args}");
             // The scripts start no session, so the start fails.
             let start = launcher.start(kind, &project, start, LaunchMode::default(), chat);
             assert!(start.await.is_err());
             let args = std::fs::read_to_string(&got).unwrap();
-            for known in [SETUP, SETUP_WITHOUT_TOOLS] {
+            for known in [SETUP, SETUP_WITHOUT_PROPOSALS, SETUP_WITHOUT_TOOLS] {
                 let as_json = serde_json::to_string(known).unwrap();
                 assert_eq!(
                     args.contains(known) || args.contains(as_json.trim_matches('"')),
@@ -2048,19 +2081,19 @@ done
             }
             // How to reach another host, only with the tool for it.
             let hosts = args.contains(HOSTS.trim());
-            assert_eq!(hosts, note == Some(SETUP), "{args}");
+            assert_eq!(hosts, has_tools, "{args}");
             let ports = args.contains(PORTS.trim());
             assert_eq!(ports, hosts && cfg!(target_os = "macos"), "{args}");
             assert!(!args.contains(HOSTS_WITHOUT_WEB.trim()), "{args}");
             let not_pages = args.contains(HOSTS_NOT_PAGES.trim());
-            assert_eq!(not_pages, note == Some(SETUP), "{args}");
+            assert_eq!(not_pages, has_tools, "{args}");
             // The project's own hosts are open and named.
             let open = args.contains("every command in this project: files.example.org.");
-            assert_eq!(open, note == Some(SETUP), "{args}");
+            assert_eq!(open, has_tools, "{args}");
             let pages = args.contains(PAGES.trim());
-            assert_eq!(pages, kind == claude && note == Some(SETUP), "{args}");
+            assert_eq!(pages, kind == claude && has_tools, "{args}");
             let steps = args.contains(STEPS.trim());
-            assert_eq!(steps, kind == claude && note == Some(SETUP), "{args}");
+            assert_eq!(steps, kind == claude && has_tools, "{args}");
         }
     }
 
@@ -2110,6 +2143,7 @@ done
         let chat = ChatLaunch {
             mark: Default::default(),
             subchat: false,
+            proposes: true,
             instructions: String::new(),
             account: None,
             edit_hook: None,
@@ -2276,7 +2310,9 @@ mod mode_tests {
         assert!(SETUP.contains(aitvaras_model::CONFIGURATION_PROPOSAL_TOOL));
         assert!(SETUP.contains(aitvaras_model::READ_SETTINGS_TOOL));
         assert!(!SETUP_WITHOUT_TOOLS.contains("aitvaras_"));
-        for note in [SETUP, SETUP_WITHOUT_TOOLS] {
+        assert!(SETUP_WITHOUT_PROPOSALS.contains(aitvaras_model::READ_SETTINGS_TOOL));
+        assert!(!SETUP_WITHOUT_PROPOSALS.contains(aitvaras_model::CONFIGURATION_PROPOSAL_TOOL));
+        for note in [SETUP, SETUP_WITHOUT_PROPOSALS, SETUP_WITHOUT_TOOLS] {
             for own in ["/mcp", "claude mcp add", "codex mcp", "terminal"] {
                 assert!(note.contains(own), "{own}");
             }
@@ -2357,6 +2393,7 @@ mod mode_tests {
         let chat = ChatLaunch {
             mark: Default::default(),
             subchat: false,
+            proposes: true,
             instructions: String::new(),
             account: None,
             edit_hook: None,
@@ -2497,6 +2534,7 @@ mod mode_tests {
         let chat = |model: &str, effort: &str| ChatLaunch {
             mark: Default::default(),
             subchat: false,
+            proposes: true,
             instructions: String::new(),
             account: None,
             chat: aitvaras_model::ChatId(uuid::Uuid::from_u128(1)),
@@ -2619,6 +2657,7 @@ mod mode_tests {
         ChatLaunch {
             mark: Default::default(),
             subchat: false,
+            proposes: true,
             instructions: String::new(),
             account: None,
             chat: aitvaras_model::ChatId(uuid::Uuid::from_u128(1)),
@@ -2819,7 +2858,7 @@ mod mode_tests {
                 Profile::default_home("default"),
             )
         };
-        for note in [SETUP, SETUP_WITHOUT_TOOLS] {
+        for note in [SETUP, SETUP_WITHOUT_PROPOSALS, SETUP_WITHOUT_TOOLS] {
             let mut new = spec();
             add_setup(&mut new, note);
             assert!(new.instructions.unwrap().ends_with(note));
@@ -2845,6 +2884,7 @@ mod mode_tests {
         let mut chat = ChatLaunch {
             mark: Default::default(),
             subchat: false,
+            proposes: true,
             instructions: "Write in German.".into(),
             account: None,
             edit_hook: None,

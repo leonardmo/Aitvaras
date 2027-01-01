@@ -781,7 +781,7 @@ impl QuicMesh {
                 inner
                     .register(listener, conn, me, me, false)
                     .map(|_| ())
-                    .ok_or(MeshError::NotPaired(listener))
+                    .ok_or(MeshError::NotTrusted(listener))
             }
             Ok(Err(e)) => {
                 conn.close(VarInt::from_u32(CLOSE_PAIRING_FAILED), b"");
@@ -810,7 +810,7 @@ impl QuicMesh {
         check_size(&body)?;
         let inner = &self.inner;
         if !inner.trust.may_connect(&to) {
-            return Err(MeshError::NotPaired(to));
+            return Err(MeshError::NotTrusted(to));
         }
         // A device that's offline fails at once, unless it connected in
         // since: `connection` checks for that first.
@@ -1175,7 +1175,7 @@ impl Inner {
             // was revoked meanwhile.
             Ok(conn) => self
                 .register(to, conn, me, me, true)
-                .ok_or(MeshError::NotPaired(to)),
+                .ok_or(MeshError::NotTrusted(to)),
             // It connected in while we dialed (it was just starting up,
             // say): that connection counts, the failed dial doesn't.
             Err(_) if let Some(link) = self.cached(&to) => Ok(link),
@@ -1991,7 +1991,7 @@ mod tests {
         let peer = b.local_id();
         a.remove(&peer);
         let link = b.open_pairing(vec![b.local_addr().expect("addr")]);
-        assert_eq!(a.pair(&link).await, Err(MeshError::NotPaired(peer)));
+        assert_eq!(a.pair(&link).await, Err(MeshError::NotTrusted(peer)));
         assert!(a.inner.cached(&peer).is_none());
         assert!(a.inner.open.lock().expect("open").is_empty());
         a.close().await;

@@ -772,10 +772,13 @@ fn remote_messages_as_json() {
             syncs_through: None,
             may_use: Some(true),
             agents_reported: 1,
+            unread: false,
+            unread_chats: Vec::new(),
         }],
     }];
     let device = vec![DevicePatch::Reset {
         details: DeviceDetails {
+            shows_activity: true,
             may_use: true,
             model_servers: Vec::new(),
             programs: Some(vec![aitvaras_viewmodels::AgentProgram {

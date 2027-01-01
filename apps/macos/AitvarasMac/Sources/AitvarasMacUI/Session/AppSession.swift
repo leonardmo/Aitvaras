@@ -120,6 +120,8 @@ public final class AppSession {
     public private(set) var pairingOffer: PairingOffer?
 
     @ObservationIgnored private var subscriptions: [ScreenSubscription] = []
+    /// The log of another device, while the Activity page shows it.
+    var deviceLog: DeviceLog?
     @ObservationIgnored private var activitySubscription: WindowScreenSubscription?
     @ObservationIgnored private var devicesSubscription: ScreenSubscription?
     @ObservationIgnored private var groupSubscription: ScreenSubscription?
@@ -141,6 +143,8 @@ public final class AppSession {
     /// What a pressed notification is about, until it is here.
     @ObservationIgnored var opening: SidebarSelection?
     @ObservationIgnored private let keepAwake = KeepAwake()
+    @ObservationIgnored private let noNap = NoNap()
+    @ObservationIgnored private let lookout: Lookout
 
     private enum Screen { case projects, approvals, chats, activity, drafts }
 
@@ -186,6 +190,7 @@ public final class AppSession {
         self.notifier = notifier
         self.userCheck = userCheck
         presence = UserPresence(core: core)
+        lookout = Lookout { [core] in try? await core.lookForDevices() }
         var requestWindow: (WindowRequest) -> Void = { _ in }
         activity = ActivityListController { requestWindow($0) }
         settings = SettingsModel(core: core)
@@ -261,6 +266,8 @@ public final class AppSession {
         subscriptions.append(core.subscribeCommands(listener: PatchFeed<CommandRow> { [weak self] in
             self?.commands.show($0)
         }))
+        subscriptions.append(core.subscribeWork(listener: noNap))
+        lookout.start()
         subscriptions.append(core.subscribeAgents(listener: AgentsFeed { [weak self] in self?.agents = $0 }))
         subscriptions.append(core.subscribeUsage(listener: PatchFeed<UsagePatch> { [weak self] patches in
             for case .reset(let agents) in patches { self?.usage = agents }
@@ -331,8 +338,11 @@ public final class AppSession {
         subchats = nil
         await waiting.chats.close()
         presence.stop()
+        lookout.stop()
         // Ends the agent CLIs; running turns show as stopped next time.
         await core.shutdown()
+        await deviceLog?.close()
+        deviceLog = nil
         for device in devices { await device.close() }
         devices = []
         await devicesSubscription?.close()
@@ -341,6 +351,7 @@ public final class AppSession {
         groupSubscription = nil
         pairingOffer = nil
         for subscription in subscriptions { await subscription.close() }
+        noNap.close()
         await activitySubscription?.close()
         subscriptions = []
         activitySubscription = nil
@@ -1593,6 +1604,7 @@ public final class AppSession {
         followSelection()
         for device in gone {
             if openChat?.place == .device(device.id) { show(.devices) }
+            if deviceLog?.device === device { showLog(of: nil) }
             notices.forget(device.id)
             notifier.withdrawOthers(prefix: ChatNotices.prefix(device.id), keeping: [])
             Task { await device.close() }
@@ -1896,9 +1908,14 @@ public final class AppSession {
         return removed
     }
 
-    public func search(_ query: String, limit: UInt32 = 50) async -> ActivitySearch? {
+    /// Searches the log of `device`, or without one this Mac's.
+    public func search(_ query: String, on device: PairedDevice? = nil, limit: UInt32 = 50) async -> ActivitySearch? {
         do {
-            return try await core.searchActivity(query: query, limit: limit)
+            return if let device {
+                try await device.remote.searchActivity(query: query, limit: limit)
+            } else {
+                try await core.searchActivity(query: query, limit: limit)
+            }
         } catch {
             lastError = Self.describe(error)
             return nil

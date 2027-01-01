@@ -374,7 +374,7 @@ impl Mover {
     fn my_name(&self) -> String {
         self.name
             .get()
-            .map(|(name, _)| name.trim().to_owned())
+            .map(|name| name.trim().to_owned())
             .filter(|name| !name.is_empty())
             .unwrap_or_else(|| short(&self.mesh.local_id()))
     }

@@ -151,7 +151,8 @@ expression: device
           "setUp": true,
           "missing": false
         }
-      ]
+      ],
+      "showsActivity": true
     }
   }
 ]

@@ -579,7 +579,7 @@ private struct TranscriptArea: View {
     /// The device the rows come from; `nil` for this Mac's chats and copies.
     private var device: PairedDevice? { chat.isMirror ? nil : chat.place.deviceId.flatMap(session.device) }
 
-    private var loadingText: String { device.map { $0.row.loading($0.reach) } ?? "Opening the chat…" }
+    private var loadingText: String { device.map { $0.row.loading($0.reach, chat: chat.id) } ?? "Opening the chat…" }
 
     /// Cards that aren't rows of the transcript. A copy of another device's
     /// chat has none.
@@ -618,7 +618,9 @@ private struct TranscriptArea: View {
             TranscriptListView(controller: chat.transcript, bottomInset: bottomInset, cards: cards)
                 .padding(.top, AitvarasTokens.Space.sm)
             if !follow.hasLoaded {
-                LoadingChat(text: loadingText, comes: device.map { $0.isCurrent || $0.row.link == .connecting } ?? true)
+                LoadingChat(
+                    text: loadingText,
+                    comes: device.map { $0.isCurrent && !$0.row.unreadChats.contains(chat.id) || $0.row.link == .connecting } ?? true)
                     .padding(.bottom, bottomInset)
             }
             if !follow.isFollowing {
@@ -755,7 +757,10 @@ struct Composer: View {
     /// Why the new chat can't start where the user wants it.
     private var placeProblem: String? {
         if parent != nil { return subchatProblem }
-        return session.openChat == nil ? session.newChatNotice(draft.pick, in: newChatProject) : nil
+        guard let chat = session.openChat else { return session.newChatNotice(draft.pick, in: newChatProject) }
+        // Before its first rows, the pane says it.
+        guard chat.transcript.state.hasLoaded else { return nil }
+        return chat.place.deviceId.flatMap(session.device)?.row.unreadNote(chat.id)
     }
 
     /// A subchat runs where its parent does, so it waits for that device.
