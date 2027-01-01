@@ -278,7 +278,7 @@
     "class": "agent"
   },
   "activity.finish": {
-    "description": "The run finished: tint, green bar and summary.",
+    "description": "The run finished: tint, green bar, and the box below the answer.",
     "tracks": [
       {
         "target": "panel.tint",
@@ -310,7 +310,7 @@
         "from": 0,
         "to": 1,
         "spring": "smooth",
-        "note": "the agent's summary below the panel, rising 6 pt"
+        "note": "the box below the answer, rising 6 pt"
       }
     ],
     "class": "agent"
