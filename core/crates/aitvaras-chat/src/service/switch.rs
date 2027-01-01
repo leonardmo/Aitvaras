@@ -1252,3 +1252,54 @@ mod command_tests {
         assert!(!is_command("compact"));
     }
 }
+
+#[cfg(test)]
+mod wait_tests {
+    use super::*;
+
+    /// #489: a card the user released meanwhile, or that changed, isn't
+    /// written back: with no switch pending nobody could ever answer it.
+    #[tokio::test]
+    async fn a_card_is_written_back_only_as_it_was_seen() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = aitvaras_store::Store::open(aitvaras_store::StoreConfig {
+            path: dir.path().join("core.sqlite"),
+            clock: aitvaras_testkit::ManualClock::new(),
+            ids: aitvaras_testkit::SequentialIds::new(),
+            readers: 1,
+        })
+        .unwrap();
+        let chat = ChatId::from_slice(Uuid::from_u128(7).as_bytes()).unwrap();
+        let seen = Wait {
+            queued: Some(Uuid::from_u128(8)),
+            choice: Some(Choice::Summarize),
+            ..Wait::default()
+        };
+        let failed = Wait {
+            failed: Some("timeout".into()),
+            ..seen.clone()
+        };
+        store
+            .write(move |ctx| {
+                chats::create(
+                    ctx,
+                    &chats::NewChat::by_user(
+                        chat,
+                        aitvaras_model::ProjectId::GENERAL,
+                        "claude",
+                        "Hello",
+                    ),
+                )?;
+                assert!(!replace_wait(ctx, chat, &seen, &failed)?);
+                assert_eq!(Wait::read(ctx.conn(), chat)?, None);
+                backends::set_wait(ctx, chat, &seen.json())?;
+                assert!(replace_wait(ctx, chat, &seen, &failed)?);
+                assert_eq!(Wait::read(ctx.conn(), chat)?.as_ref(), Some(&failed));
+                assert!(!replace_wait(ctx, chat, &seen, &seen)?);
+                assert_eq!(Wait::read(ctx.conn(), chat)?, Some(failed));
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
+}

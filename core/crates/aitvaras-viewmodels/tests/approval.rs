@@ -1461,6 +1461,22 @@ async fn stop_waiting_forgets_on_this_device_only() {
     joined(&laptop.core).await;
 }
 
+/// A key it trusts already, and not only one it let in to wait, goes too.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn stop_waiting_forgets_a_device_it_already_trusts() {
+    let net = MemoryNetwork::new();
+    let (server, mac) = two(&net).await;
+    let laptop = peer(&net, "Laptop").await;
+    laptop.core.pair(&server.link()).await.unwrap();
+    let mac_id = mac.mesh.local_id();
+    net.set_online(mac_id, false);
+    laptop.mesh.trust().pin(mac_id);
+    assert!(laptop.mesh.trust().is_pinned(&mac_id));
+    laptop.core.stop_waiting().await.unwrap();
+    assert!(!laptop.mesh.trust().is_pinned(&mac_id));
+    assert_eq!(laptop.state().await, GroupState::Alone);
+}
+
 /// Paired with two of the user's devices, Stop Waiting leaves it waiting
 /// on nobody: it forgets both, so neither can reach it, make it wait again
 /// or bring it in, even when the user says yes where it still shows.
@@ -1581,8 +1597,8 @@ async fn a_waiting_server_stops_waiting_and_removes_nobody() {
     assert_eq!(removals(&server), before);
     for device in [&mac, &phone] {
         device.catch_up().await;
-        assert!(device.accepts(&phone) && mac.accepts(device));
     }
+    assert!(mac.accepts(&phone) && phone.accepts(&mac));
 }
 
 /// Holds `peer`'s store writer until the returned sender is dropped or
@@ -2384,11 +2400,11 @@ async fn stop_waiting_on_a_device_that_belongs_keeps_it_in() {
     assert_eq!(removals(&phone), before, "a removal in the log");
     // It forgets the device it waited on only, not the rest of its group.
     let forgotten = phone.core.store().read(accepted::forgotten).unwrap();
+    assert!(forgotten.is_empty(), "forgot one: {forgotten:?}");
     assert!(
-        !forgotten.contains(&server.id()),
-        "forgot the server: {forgotten:?}"
+        phone.mesh.trust().is_pinned(&mac_id),
+        "dropped the key of a device it belongs with"
     );
-    eventually(async || phone.mesh.trust().is_pinned(&mac_id)).await;
     net.set_online(mac_id, true);
     for device in [&server, &mac] {
         device.catch_up().await;

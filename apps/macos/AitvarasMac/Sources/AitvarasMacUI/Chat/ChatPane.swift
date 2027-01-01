@@ -946,10 +946,9 @@ struct Composer: View {
                     newer: newer.name,
                     current: open.choice.name(in: open.models),
                     switchTo: {
-                        if isWorking { pendingModel = chat.id }
                         var choice = open.choice
                         choice.model = newer.id
-                        Task { await session.setModel(choice, for: chat) }
+                        setModel(choice, for: chat)
                     },
                     keep: { Task { await session.keepModel(for: chat) } })
                     .disabled(isMoving || !isReachable(chat.place))
@@ -1099,10 +1098,10 @@ struct Composer: View {
         .onChange(of: isWorking) {
             clearAppliedModel()
         }
-        .task(id: offersWorktree ? newChatProject ?? session.generalProjectId : nil) {
+        .task(id: WorktreeKey(project: offersWorktree ? newChatProject ?? session.generalProjectId : nil, place: runOn)) {
             worktree = nil
             guard offersWorktree, let id = newChatProject ?? session.generalProjectId else { return }
-            worktree = await session.suggestsWorktree(in: id)
+            worktree = await session.suggestsWorktree(in: id, on: runOn)
         }
         .onChange(of: QueueEdit.Shown(chat: session.openChat?.id, queue: live?.queue.map(\.id) ?? [])) { _, shown in
             session.keepTyped(queueEdit.changed(chat: shown.chat, queue: shown.queue), in: queueEdit.chat)
@@ -1394,8 +1393,19 @@ struct Composer: View {
         return accountGone(chat) || open.choice.holdsSend(in: open.models, reachable: isReachable(chat.place))
     }
 
+    /// This Mac may use it now: it is online and lets this Mac run chats.
     private func isReachable(_ place: Place) -> Bool {
-        place.deviceId.map { session.device($0)?.isOnline == true } ?? true
+        place.deviceId.map { session.device($0)?.takesChats == true } ?? true
+    }
+
+    /// Says "applies next" only once the chat has the new model: one its
+    /// device refused changes nothing.
+    private func setModel(_ choice: ModelChoice, for chat: OpenChat) {
+        Task {
+            if await session.setModel(choice, for: chat), session.openChat?.id == chat.id, isWorking {
+                pendingModel = chat.id
+            }
+        }
     }
 
     /// The turn the change waited for is over: the next one has the model.
@@ -1440,8 +1450,7 @@ struct Composer: View {
                     },
                     opened: { checkAgents(on: chat.place) }
                 ) { choice in
-                    if isWorking { pendingModel = chat.id }
-                    Task { await session.setModel(choice, for: chat) }
+                    setModel(choice, for: chat)
                 }
                 .disabled(isMoving || draft.sending || !isReachable(chat.place))
             }
@@ -1465,9 +1474,13 @@ struct Composer: View {
         if let id = place.deviceId { session.device(id)?.refreshModels() }
     }
 
-    /// Git projects' new chats on this Mac may work in their own worktree.
+    private struct WorktreeKey: Equatable {
+        let project: String?, place: Place
+    }
+
+    /// Git projects' new chats may work in their own worktree, on any device.
     private var offersWorktree: Bool {
-        guard session.openChat == nil, runOn == .mac, let id = newChatProject ?? session.generalProjectId else { return false }
+        guard session.openChat == nil, let id = newChatProject ?? session.generalProjectId else { return false }
         return session.projects.rows.first { $0.id == id }?.storage == .git
     }
 
@@ -1524,7 +1537,8 @@ struct Composer: View {
             + (LocalModels.any(in: session.modelServers(on: place)) ? [AgentOption.local.title] : [])
         let listed = agents.joined(separator: ", ")
         let reachable = isReachable(place)
-        let status = place.deviceId.flatMap { session.device($0)?.row.status } ?? ""
+        let status = place.deviceId.flatMap { session.device($0) }
+            .map { $0.isOnline && $0.isBlocked ? "Not allowed" : $0.row.status } ?? ""
         return PickerOption(
             id: place.deviceId ?? "mac", symbol: deviceSymbol(place), title: session.name(of: place),
             detail: reachable && !listed.isEmpty ? listed : status, selected: selected, enabled: selected || reachable,

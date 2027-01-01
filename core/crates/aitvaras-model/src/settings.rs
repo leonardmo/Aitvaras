@@ -768,12 +768,15 @@ pub struct ListedGroup {
     pub page: Page,
     pub title: &'static str,
     pub search: &'static [&'static str],
+    /// Only a device that runs agents has it, so a phone shows another's.
+    pub runs_agents: bool,
 }
 
 /// Every one of them, in the order of the page.
 pub const LISTED_GROUPS: &[ListedGroup] = &[
     ListedGroup {
         page: Page::Device,
+        runs_agents: true,
         title: "Agents",
         search: &[
             "accounts",
@@ -788,21 +791,25 @@ pub const LISTED_GROUPS: &[ListedGroup] = &[
     },
     ListedGroup {
         page: Page::Device,
+        runs_agents: true,
         title: "Agent versions",
         search: &["update", "cli", "newest", "previous"],
     },
     ListedGroup {
         page: Page::Device,
+        runs_agents: true,
         title: "Model servers",
         search: &["local models", "add server", "address"],
     },
     ListedGroup {
         page: Page::Device,
+        runs_agents: true,
         title: "Web search",
         search: &["internet", "search engine", "provider", "key"],
     },
     ListedGroup {
         page: Page::Device,
+        runs_agents: false,
         title: "Dictation",
         search: &[
             "speech",

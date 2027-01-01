@@ -52,6 +52,14 @@ class AitvarasApp : Application() {
     var session by mutableStateOf<Session?>(null)
         internal set
 
+    /** What the screen in front still has to tell the session, which opens after it. */
+    internal var whenOpened: ((Session) -> Unit)? = null
+
+    internal fun show(opened: Session) {
+        session = opened
+        whenOpened?.invoke(opened)
+    }
+
     /** Opens the core, and knows why it didn't. */
     val start = Start(
         main,
@@ -94,7 +102,7 @@ class AitvarasApp : Application() {
     }
 
     private fun opened(opened: Session) {
-        session = opened
+        show(opened)
         main.launch { rememberLook() }
         main.launch { stayConnected(opened) }
         followStateWithoutScreen()

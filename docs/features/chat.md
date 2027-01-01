@@ -560,7 +560,7 @@ issues from that app that are still wanted.
     wait with the message in the sender's outbox. A remote message can carry
     up to 32 attachments totaling 400 MiB.
   - A new chat on another device can start with attachments and in its own
-    worktree (the phone does; the Mac app not yet). The owner fetches the
+    worktree. The owner fetches the
     files first, checks again that the other device may use it, and then makes
     the chat. A start it refuses leaves neither a chat nor a worktree, and the
     files stay with the message being written. A chat whose agent then can't

@@ -2137,23 +2137,28 @@ async move {
                 message: "This device isn't waiting for an OK.".into(),
             });
         };
+        let me = mesh.network.local_id().to_hex();
+        if self.store.read(move |conn| belongs(conn, &me))? {
+            // It belongs with that device anyway, so only the waiting ends.
+            let on = on.to_hex();
+            self.store
+                .write(move |ctx| crate::remote::join::stop_waiting_for(ctx, &on))
+                .await?;
+            return Ok(());
+        }
         // One that doesn't belong yet knows only the devices it paired
         // with, trusted or let in to wait: all of them go, or another one's
         // answer makes it wait again, whichever links it pasted.
-        let me = mesh.network.local_id().to_hex();
         let mut forget = vec![on];
-        let member = self.store.read(move |conn| belongs(conn, &me))?;
-        if !member {
-            forget.extend(mesh.network.pinned());
-            forget.extend(mesh.network.waiting());
-        }
+        forget.extend(mesh.network.pinned());
+        forget.extend(mesh.network.waiting());
         forget.sort_unstable();
         forget.dedup();
         let mut let_in = false;
         for device in forget {
             let_in |= self.forget_here(&device).await?;
         }
-        if let_in && !member {
+        if let_in {
             return Err(CoreError::Invalid {
                 message: "This device was let in just now, so it doesn't wait any more.".into(),
             });

@@ -593,6 +593,86 @@ async fn a_linked_folder_chat_moves_with_its_mode_and_a_catch_up() {
     }
 }
 
+/// The chat goes on with its model, effort and the kind it follows, as far
+/// as the other device's CLI offers them: else with the newest of the kind,
+/// else with that CLI's default.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_chats_model_moves_along_as_far_as_the_other_device_has_it() {
+    let model = |id: &str, kind: Option<&str>, efforts: &[&str]| aitvaras_agents::ModelInfo {
+        id: id.into(),
+        aliases: kind.map(Into::into).into_iter().collect(),
+        name: id.into(),
+        description: String::new(),
+        efforts: efforts.iter().map(|e| (*e).into()).collect(),
+        default_effort: efforts.first().map(|e| (*e).into()),
+        default: false,
+        more: false,
+    };
+    let here = vec![
+        model("other", None, &["low"]),
+        model("big-1", Some("big"), &["low", "high"]),
+    ];
+    for (there, expected) in [
+        (here.clone(), ("big-1", "high", "big")),
+        // An effort it doesn't have there is that model's own.
+        (
+            vec![
+                model("other", None, &[]),
+                model("big-1", Some("big"), &["low"]),
+            ],
+            ("big-1", "low", "big"),
+        ),
+        (
+            vec![
+                model("other", None, &["low"]),
+                model("big-2", Some("big"), &["low", "high"]),
+                model("big-1", None, &["low", "high"]),
+            ],
+            ("big-1", "high", "big"),
+        ),
+        (
+            vec![
+                model("other", None, &[]),
+                model("big-2", Some("big"), &["low", "high"]),
+            ],
+            ("big-2", "high", "big"),
+        ),
+        (vec![model("other", None, &["low"])], ("", "", "")),
+        (Vec::new(), ("", "", "")),
+    ] {
+        let (server, mac, _net, project) = pair().await;
+        linked(&mac, &server, &project).await;
+        for (peer, models) in [(&mac, &here), (&server, &there)] {
+            peer.launcher.models.lock().unwrap().clone_from(models);
+            let _ = peer.core.refresh_agent_models(ChatAgent::ClaudeCode).await;
+        }
+        let chat = chat_on(&mac, &project).await;
+        mac.core
+            .set_chat_model(&chat, "big-1", "high")
+            .await
+            .unwrap();
+        let started = mac
+            .core
+            .move_chat(&chat, &server.id(), MoveOptions::default())
+            .await
+            .unwrap();
+        assert_eq!(started, MoveStarted::Moved);
+        eventually(|| server.owns(&chat)).await;
+        let id: ChatId = chat.parse().unwrap();
+        let (record, kind) = server
+            .store()
+            .read(move |conn| Ok((chats::get(conn, id)?, chats::model_kind(conn, id)?)))
+            .unwrap();
+        let record = record.unwrap();
+        let ids: Vec<&str> = there.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(
+            (record.model.as_str(), record.effort.as_str(), kind.as_str()),
+            expected,
+            "where it offers {ids:?}"
+        );
+    }
+}
+
 /// The chat's queue and wake-ups move with it (chat.md, "Queue",
 /// "Wake-ups and schedules"); the source keeps none of them.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

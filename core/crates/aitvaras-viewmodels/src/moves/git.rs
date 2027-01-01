@@ -1130,7 +1130,7 @@ mod tests {
         let finder: Work = |at| std::fs::write(at.join(".DS_Store"), "").unwrap();
         let folder: Work = |at| std::fs::create_dir(at.join("sub/mine")).unwrap();
         // Work that is only in the repository.
-        let tag: Work = |at| sh(at, &["tag", "mine"]);
+        let tag: Work = |at| sh(at, &["tag", "mine", "FETCH_HEAD"]);
         let branch: Work = |at| sh(at, &["branch", "mine"]);
         let setting: Work = |at| sh(at, &["config", "user.name", "Mine"]);
         let hook: Work = |at| {

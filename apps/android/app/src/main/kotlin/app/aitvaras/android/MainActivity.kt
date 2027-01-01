@@ -13,6 +13,7 @@ import androidx.fragment.app.FragmentActivity
 import app.aitvaras.android.device.PhoneNotifier
 import app.aitvaras.android.session.SavedPick
 import app.aitvaras.android.session.SavedPlace
+import app.aitvaras.android.session.Session
 import app.aitvaras.android.ui.AitvarasTheme
 import app.aitvaras.android.ui.Root
 
@@ -73,7 +74,10 @@ class MainActivity : FragmentActivity() {
         super.onTopResumedActivityChanged(isTopResumedActivity)
         inFront = isTopResumedActivity
         val session = (application as AitvarasApp).session ?: return
-        if (!isTopResumedActivity) return session.userLeft()
+        if (isTopResumedActivity) seen(session) else session.userLeft()
+    }
+
+    private fun seen(session: Session) {
         session.userIsHere()
         // The user may just have allowed notifications.
         session.showNumber()
@@ -81,12 +85,20 @@ class MainActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
-        (application as AitvarasApp).session?.dictation?.inFront = true
+        val app = application as AitvarasApp
+        app.session?.dictation?.inFront = true
+        // The data opens slower than the screen after a cold start: Android said all this before.
+        app.whenOpened = {
+            it.dictation.inFront = true
+            if (inFront) seen(it)
+        }
     }
 
     override fun onPause() {
         super.onPause()
-        (application as AitvarasApp).session?.dictation?.inFront = false
+        val app = application as AitvarasApp
+        app.whenOpened = null
+        app.session?.dictation?.inFront = false
     }
 
     /** Off the screen, or the screen is dark: nobody is recorded where they don't see it. */
