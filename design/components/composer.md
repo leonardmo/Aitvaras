@@ -372,11 +372,14 @@ speech engine has none.
   after it.
 - **Corrected terms:** a word that was written as a term of this chat
   (`docs/features/voice-and-meetings.md`, "Terms") has a dotted underline in
-  `text.secondary`. A click or tap on it opens a small popover: "Heard: Uni FFI" and
-  **Undo**, which puts that back. The underline goes when the word is edited or its
-  change undone, and with the message when it is sent. It isn't kept when Aitvaras
-  closes. ⌘Z undoes the whole insertion, as for pasted text. A screen reader says
-  "corrected, heard Uni FFI" and offers Undo as an action.
+  `text.secondary`. A click on it opens a small popover: "Heard: Uni FFI" and
+  **Undo**, which puts that back. On the phone the underline is plain and in the
+  text's color, because Android's text field draws no other; while the cursor
+  stands in the word, "Heard: Uni FFI" and Undo are a line above the field, where a
+  popover would cover the text and fight with the keyboard and the cursor's handle.
+  The underline goes when the word is edited or its change undone, and with the
+  message when it is sent. It isn't kept when Aitvaras closes. A screen reader
+  offers "Undo UniFFI, heard Uni FFI" as an action of the field.
 - **Send** stops, turns it into text and sends the whole message, to the chat,
   agent and device chosen when Send was pressed. Return does the same on the Mac.
   Terms are corrected there too, but the message is gone at once, so nothing is
