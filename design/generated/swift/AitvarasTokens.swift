@@ -385,6 +385,8 @@ public enum AitvarasTokens {
         public static let workingWash = AitvarasTokens.Appearance<Double>(light: 0.2, dark: 0.3)
         /// Opacity of the backdrop gradient under the sidebar.
         public static let backdropOpacity = AitvarasTokens.Appearance<Double>(light: 0.55, dark: 0.42)
+        /// Opacity of what a program prints as dim, and of the caret over the text, in a terminal.
+        public static let terminalDim = AitvarasTokens.Appearance<Double>(light: 0.7, dark: 0.7)
         public enum Surface {
             /// Opaque transcript and content area.
             public static let content = SwiftUI.Color.token(light: (1, 1, 1, 1), dark: (0.0863, 0.0863, 0.0941, 1))

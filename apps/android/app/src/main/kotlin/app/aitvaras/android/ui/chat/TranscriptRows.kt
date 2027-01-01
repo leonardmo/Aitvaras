@@ -50,6 +50,8 @@ import app.aitvaras.android.session.Explain
 import app.aitvaras.android.session.Explained
 import app.aitvaras.android.session.Explaining
 import app.aitvaras.android.session.PanelMemory
+import app.aitvaras.android.session.PictureOffer
+import app.aitvaras.android.session.RunOffer
 import app.aitvaras.android.ui.ButtonKind
 import app.aitvaras.android.ui.DotState
 import app.aitvaras.android.ui.StateDot
@@ -61,6 +63,7 @@ import app.aitvaras.android.ui.scrollsSideways
 import app.aitvaras.android.ui.settings.status
 import app.aitvaras.tokens.AitvarasTokens as T
 import uniffi.aitvaras_viewmodels.AttachmentView
+import uniffi.aitvaras_viewmodels.ImageSource
 import uniffi.aitvaras_viewmodels.MarkerTone
 import uniffi.aitvaras_viewmodels.MemoryLineKind
 import uniffi.aitvaras_viewmodels.MemoryLineView
@@ -108,6 +111,12 @@ interface RowActions {
     fun explainCard(card: String): Explain? = null
     fun explainRow(seq: ULong): Explain? = null
 
+    /** What runs a command the agent suggests in row [seq] (D43); none in a copy. */
+    fun offer(seq: ULong, command: String): RunOffer? = null
+
+    /** What brings a picture of row [seq] here from the device that runs the chat; none in a copy. */
+    fun picture(seq: ULong, source: ImageSource.Elsewhere): PictureOffer? = null
+
     /** How the chat's running turn shows its panel. */
     val panels: PanelMemory
 }
@@ -120,7 +129,7 @@ fun TranscriptRowView(row: TranscriptRow, inputs: (String) -> CardInputs, action
         is TranscriptItem.User -> UserBubble(seq, item, actions)
         is TranscriptItem.Handed -> Handed(HandedWords(item), found, actions)
         is TranscriptItem.Assistant -> MessageText({ item.answer.blocks.plainText() }) {
-            MarkdownView(item.answer.blocks, if (item.commentary) T.Color.Text.secondary() else T.Color.Text.primary())
+            MarkdownView(item.answer.blocks, if (item.commentary) T.Color.Text.secondary() else T.Color.Text.primary(), picture = { actions.picture(seq, it) }) { actions.offer(seq, it) }
         }
         is TranscriptItem.Tool -> {
             val (proposal, memory) = item.proposal to item.memory
@@ -134,7 +143,7 @@ fun TranscriptRowView(row: TranscriptRow, inputs: (String) -> CardInputs, action
         is TranscriptItem.Command -> Terminal(item.command, item.output, found)
         is TranscriptItem.Approval -> Approval(item, inputs, actions)
         is TranscriptItem.Plan -> {
-            val plan = @Composable { SelectionContainer { MarkdownView(item.plan.blocks, T.Color.Text.primary()) } }
+            val plan = @Composable { SelectionContainer { MarkdownView(item.plan.blocks, T.Color.Text.primary(), picture = { actions.picture(seq, it) }) } }
             if (item.actionable) AskCard(
                 R.drawable.sym_checklist, "Plan", null, CardTone.NeedsYou,
                 listOf(
@@ -226,6 +235,8 @@ private fun Approval(item: TranscriptItem.Approval, inputs: (String) -> CardInpu
 @Composable
 fun RequestCard(
     request: RequestContent, place: String?, forProject: Boolean, inputs: CardInputs, conversation: Boolean = false, forChat: Boolean = false, open: (() -> Unit)? = null,
+    /** The answers on a card for servers, by their names: only look, look and change, and whether the project's chats get it, too. */
+    approveServers: (List<String>, List<String>, Boolean) -> Unit = { _, _, _ -> },
     explain: Explain? = null, deny: () -> Unit, approve: (Boolean) -> Unit,
 ) {
     val asks = explain.takeIf { request.command != null }
@@ -235,15 +246,20 @@ fun RequestCard(
     AskCard(
     request.symbol, request.title, listOfNotNull(request.reason, place).joinToString(". "),
     if (request.risky) CardTone.Risk else CardTone.NeedsYou,
-    buildList {
+    serverButtons(request.server, inputs.servers, deny, { approve(false) }, approveServers) ?: buildList {
         // Letting two chats talk is another question than running a tool.
         if (forProject) add(CardButton(if (conversation) "Allow across project" else request.always, ButtonKind.Plain) { approve(true) })
         add(CardButton("Deny", ButtonKind.Secondary) { deny() })
         // Never "once" where the answer holds for longer.
         add(CardButton(if (forChat) "Allow in this chat" else if (conversation) "Allow between chats" else "Allow once", ButtonKind.Primary) { approve(false) })
     },
-    inputs, open = open, words = words,
-    ) { RequestBody(request, inputs.showsAll, if (words.retries && asks != null) ({ asks(inputs.explaining) }) else null) { inputs.showsAll = !inputs.showsAll } }
+    inputs, open = open, words = words, ready = request.server?.asks.orEmpty().let { it.isEmpty() || inputs.servers.any(it) },
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(T.Space.sm)) {
+            RequestBody(request, inputs.showsAll, if (words.retries && asks != null) ({ asks(inputs.explaining) }) else null) { inputs.showsAll = !inputs.showsAll }
+            request.server?.let { ServerChoices(it, inputs.servers) }
+        }
+    }
 }
 
 /** "Reviewing, quick check 0:03", counting up. */

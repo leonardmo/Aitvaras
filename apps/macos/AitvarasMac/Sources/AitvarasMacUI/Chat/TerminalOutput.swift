@@ -197,7 +197,7 @@ enum TerminalStyles {
             attributes[.foregroundColor] = readable(text ?? light, on: back ?? ground)
         }
         if style.dim, let shown = attributes[.foregroundColor] as? NSColor {
-            attributes[.foregroundColor] = shown.withAlphaComponent(0.7)
+            attributes[.foregroundColor] = shown.withAlphaComponent(AitvarasTokens.Color.terminalDim.light)
         }
         return attributes
     }

@@ -7137,6 +7137,10 @@ public struct ApprovalCardView: Equatable, Hashable {
      * `title` saying what happens ("Comment on pull request 12").
      */
     public var publish: PublishView?
+    /**
+     * For one of the user's servers: shown in place of `detail`, too.
+     */
+    public var server: ServerAskView?
     public var createdMs: UInt64
     /**
      * The chat that has to show this card itself: one of its agent's calls
@@ -7193,7 +7197,10 @@ public struct ApprovalCardView: Equatable, Hashable {
         /**
          * For a post on GitHub or a push: shown in place of `detail`, with
          * `title` saying what happens ("Comment on pull request 12").
-         */publish: PublishView? = nil, createdMs: UInt64, 
+         */publish: PublishView? = nil, 
+        /**
+         * For one of the user's servers: shown in place of `detail`, too.
+         */server: ServerAskView? = nil, createdMs: UInt64, 
         /**
          * The chat that has to show this card itself: one of its agent's calls
          * to Aitvaras's own tools (S1). `None` for the agent's other tools,
@@ -7214,6 +7221,7 @@ public struct ApprovalCardView: Equatable, Hashable {
         self.hosts = hosts
         self.command = command
         self.publish = publish
+        self.server = server
         self.createdMs = createdMs
         self.chat = chat
     }
@@ -7249,6 +7257,7 @@ public struct FfiConverterTypeApprovalCardView: FfiConverterRustBuffer {
                 hosts: FfiConverterSequenceString.read(from: &buf), 
                 command: FfiConverterBool.read(from: &buf), 
                 publish: FfiConverterOptionTypePublishView.read(from: &buf), 
+                server: FfiConverterOptionTypeServerAskView.read(from: &buf), 
                 createdMs: FfiConverterUInt64.read(from: &buf), 
                 chat: FfiConverterOptionString.read(from: &buf)
         )
@@ -7270,6 +7279,7 @@ public struct FfiConverterTypeApprovalCardView: FfiConverterRustBuffer {
         FfiConverterSequenceString.write(value.hosts, into: &buf)
         FfiConverterBool.write(value.command, into: &buf)
         FfiConverterOptionTypePublishView.write(value.publish, into: &buf)
+        FfiConverterOptionTypeServerAskView.write(value.server, into: &buf)
         FfiConverterUInt64.write(value.createdMs, into: &buf)
         FfiConverterOptionString.write(value.chat, into: &buf)
     }
@@ -8146,6 +8156,69 @@ public func FfiConverterTypeChatSearch_lift(_ buf: RustBuffer) throws -> ChatSea
 
 
 /**
+ * A server a chat may work on.
+ */
+public struct ChatServer: Equatable, Hashable {
+    public var name: String
+    /**
+     * It may change things there, or only look.
+     */
+    public var changes: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(name: String, 
+        /**
+         * It may change things there, or only look.
+         */changes: Bool) {
+        self.name = name
+        self.changes = changes
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ChatServer: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeChatServer: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ChatServer {
+        return
+            try ChatServer(
+                name: FfiConverterString.read(from: &buf), 
+                changes: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ChatServer, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterBool.write(value.changes, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeChatServer_lift(_ buf: RustBuffer) throws -> ChatServer {
+    return try FfiConverterTypeChatServer.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeChatServer_lower(_ value: ChatServer) -> RustBuffer {
+    return FfiConverterTypeChatServer.lower(value)
+}
+
+
+/**
  * What one chat's mark depends on.
  */
 public struct ChatSignal: Equatable, Hashable {
@@ -8326,6 +8399,11 @@ public struct ChatSummary: Equatable, Hashable {
      * "Keep" (#637). An older peer sends none.
      */
     public var newerModel: NewerModel?
+    /**
+     * The user's servers the chat may work on until they end it (D42). An
+     * older peer sends none.
+     */
+    public var servers: [ChatServer]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -8407,7 +8485,11 @@ public struct ChatSummary: Equatable, Hashable {
          * The chat follows a kind of model ("the newest Opus") and its CLI
          * names a newer one so now: the composer offers "Switch to" and
          * "Keep" (#637). An older peer sends none.
-         */newerModel: NewerModel? = nil) {
+         */newerModel: NewerModel? = nil, 
+        /**
+         * The user's servers the chat may work on until they end it (D42). An
+         * older peer sends none.
+         */servers: [ChatServer] = []) {
         self.id = id
         self.projectId = projectId
         self.title = title
@@ -8437,6 +8519,7 @@ public struct ChatSummary: Equatable, Hashable {
         self.parent = parent
         self.modeLimit = modeLimit
         self.newerModel = newerModel
+        self.servers = servers
     }
 
     
@@ -8483,7 +8566,8 @@ public struct FfiConverterTypeChatSummary: FfiConverterRustBuffer {
                 stuck: FfiConverterOptionTypeStuckKind.read(from: &buf), 
                 parent: FfiConverterOptionString.read(from: &buf), 
                 modeLimit: FfiConverterOptionTypeChatMode.read(from: &buf), 
-                newerModel: FfiConverterOptionTypeNewerModel.read(from: &buf)
+                newerModel: FfiConverterOptionTypeNewerModel.read(from: &buf), 
+                servers: FfiConverterSequenceTypeChatServer.read(from: &buf)
         )
     }
 
@@ -8517,6 +8601,7 @@ public struct FfiConverterTypeChatSummary: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.parent, into: &buf)
         FfiConverterOptionTypeChatMode.write(value.modeLimit, into: &buf)
         FfiConverterOptionTypeNewerModel.write(value.newerModel, into: &buf)
+        FfiConverterSequenceTypeChatServer.write(value.servers, into: &buf)
     }
 }
 
@@ -14974,6 +15059,265 @@ public func FfiConverterTypeSearchServiceChoice_lift(_ buf: RustBuffer) throws -
 }
 
 
+/**
+ * A card for the user's servers, for one command there, or about whose
+ * server it is (D42), to be shown whole in place of `detail`.
+ */
+public struct ServerAskView: Equatable, Hashable {
+    /**
+     * Which machine, and as whom. Empty when the card asks for several.
+     */
+    public var place: String
+    /**
+     * What each answer means.
+     */
+    public var lines: [PublishText]
+    /**
+     * Why the agent wants it, in its own words: a claim.
+     */
+    public var reason: String?
+    public var command: String?
+    /**
+     * The keys, as `ssh` shows them; for several servers with their names.
+     */
+    public var keys: [String]
+    /**
+     * The servers it asks for. Each gets its own answer (`approve_servers`):
+     * not, only look, or look and change.
+     */
+    public var asks: [ServerChoiceView]
+    /**
+     * The answers can hold for the project's other chats, too.
+     */
+    public var canAlways: Bool
+    /**
+     * Whose server it is: "yes" is `approve`, "no" is `deny`.
+     */
+    public var confirm: ServerConfirmView?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Which machine, and as whom. Empty when the card asks for several.
+         */place: String, 
+        /**
+         * What each answer means.
+         */lines: [PublishText], 
+        /**
+         * Why the agent wants it, in its own words: a claim.
+         */reason: String?, command: String?, 
+        /**
+         * The keys, as `ssh` shows them; for several servers with their names.
+         */keys: [String], 
+        /**
+         * The servers it asks for. Each gets its own answer (`approve_servers`):
+         * not, only look, or look and change.
+         */asks: [ServerChoiceView], 
+        /**
+         * The answers can hold for the project's other chats, too.
+         */canAlways: Bool, 
+        /**
+         * Whose server it is: "yes" is `approve`, "no" is `deny`.
+         */confirm: ServerConfirmView?) {
+        self.place = place
+        self.lines = lines
+        self.reason = reason
+        self.command = command
+        self.keys = keys
+        self.asks = asks
+        self.canAlways = canAlways
+        self.confirm = confirm
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ServerAskView: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeServerAskView: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ServerAskView {
+        return
+            try ServerAskView(
+                place: FfiConverterString.read(from: &buf), 
+                lines: FfiConverterSequenceTypePublishText.read(from: &buf), 
+                reason: FfiConverterOptionString.read(from: &buf), 
+                command: FfiConverterOptionString.read(from: &buf), 
+                keys: FfiConverterSequenceString.read(from: &buf), 
+                asks: FfiConverterSequenceTypeServerChoiceView.read(from: &buf), 
+                canAlways: FfiConverterBool.read(from: &buf), 
+                confirm: FfiConverterOptionTypeServerConfirmView.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ServerAskView, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.place, into: &buf)
+        FfiConverterSequenceTypePublishText.write(value.lines, into: &buf)
+        FfiConverterOptionString.write(value.reason, into: &buf)
+        FfiConverterOptionString.write(value.command, into: &buf)
+        FfiConverterSequenceString.write(value.keys, into: &buf)
+        FfiConverterSequenceTypeServerChoiceView.write(value.asks, into: &buf)
+        FfiConverterBool.write(value.canAlways, into: &buf)
+        FfiConverterOptionTypeServerConfirmView.write(value.confirm, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeServerAskView_lift(_ buf: RustBuffer) throws -> ServerAskView {
+    return try FfiConverterTypeServerAskView.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeServerAskView_lower(_ value: ServerAskView) -> RustBuffer {
+    return FfiConverterTypeServerAskView.lower(value)
+}
+
+
+public struct ServerChoiceView: Equatable, Hashable {
+    public var server: String
+    public var place: String
+    /**
+     * The agent asks to change things there, too. Nothing wider than what it
+     * asks for is selected by itself.
+     */
+    public var change: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(server: String, place: String, 
+        /**
+         * The agent asks to change things there, too. Nothing wider than what it
+         * asks for is selected by itself.
+         */change: Bool) {
+        self.server = server
+        self.place = place
+        self.change = change
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ServerChoiceView: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeServerChoiceView: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ServerChoiceView {
+        return
+            try ServerChoiceView(
+                server: FfiConverterString.read(from: &buf), 
+                place: FfiConverterString.read(from: &buf), 
+                change: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ServerChoiceView, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.server, into: &buf)
+        FfiConverterString.write(value.place, into: &buf)
+        FfiConverterBool.write(value.change, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeServerChoiceView_lift(_ buf: RustBuffer) throws -> ServerChoiceView {
+    return try FfiConverterTypeServerChoiceView.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeServerChoiceView_lower(_ value: ServerChoiceView) -> RustBuffer {
+    return FfiConverterTypeServerChoiceView.lower(value)
+}
+
+
+/**
+ * The two answers to whose server it is, as their buttons say them.
+ */
+public struct ServerConfirmView: Equatable, Hashable {
+    public var yes: String
+    public var no: String
+    /**
+     * Its identity changed: a warning, and "no" is the primary button.
+     */
+    public var warns: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(yes: String, no: String, 
+        /**
+         * Its identity changed: a warning, and "no" is the primary button.
+         */warns: Bool) {
+        self.yes = yes
+        self.no = no
+        self.warns = warns
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ServerConfirmView: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeServerConfirmView: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ServerConfirmView {
+        return
+            try ServerConfirmView(
+                yes: FfiConverterString.read(from: &buf), 
+                no: FfiConverterString.read(from: &buf), 
+                warns: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ServerConfirmView, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.yes, into: &buf)
+        FfiConverterString.write(value.no, into: &buf)
+        FfiConverterBool.write(value.warns, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeServerConfirmView_lift(_ buf: RustBuffer) throws -> ServerConfirmView {
+    return try FfiConverterTypeServerConfirmView.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeServerConfirmView_lower(_ value: ServerConfirmView) -> RustBuffer {
+    return FfiConverterTypeServerConfirmView.lower(value)
+}
+
+
 public struct ServerModel: Equatable, Hashable {
     public var id: String
     /**
@@ -17877,13 +18221,20 @@ public struct WorkerCard: Equatable, Hashable {
      * The user changed the agent's task before the start.
      */
     public var edited: Bool
+    /**
+     * The account the chat was on then, which the notes compare with.
+     */
+    public var parentAccount: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
     public init(id: String, creator: String, project: String, reason: String, choices: [WorkerChoice], edit: WorkerEdit, state: WorkerState, allowAuto: Bool, 
         /**
          * The user changed the agent's task before the start.
-         */edited: Bool = false) {
+         */edited: Bool = false, 
+        /**
+         * The account the chat was on then, which the notes compare with.
+         */parentAccount: String? = nil) {
         self.id = id
         self.creator = creator
         self.project = project
@@ -17893,6 +18244,7 @@ public struct WorkerCard: Equatable, Hashable {
         self.state = state
         self.allowAuto = allowAuto
         self.edited = edited
+        self.parentAccount = parentAccount
     }
 
     
@@ -17919,7 +18271,8 @@ public struct FfiConverterTypeWorkerCard: FfiConverterRustBuffer {
                 edit: FfiConverterTypeWorkerEdit.read(from: &buf), 
                 state: FfiConverterTypeWorkerState.read(from: &buf), 
                 allowAuto: FfiConverterBool.read(from: &buf), 
-                edited: FfiConverterBool.read(from: &buf)
+                edited: FfiConverterBool.read(from: &buf), 
+                parentAccount: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -17933,6 +18286,7 @@ public struct FfiConverterTypeWorkerCard: FfiConverterRustBuffer {
         FfiConverterTypeWorkerState.write(value.state, into: &buf)
         FfiConverterBool.write(value.allowAuto, into: &buf)
         FfiConverterBool.write(value.edited, into: &buf)
+        FfiConverterOptionString.write(value.parentAccount, into: &buf)
     }
 }
 
@@ -17970,6 +18324,23 @@ public struct WorkerChoice: Equatable, Hashable {
      * as `opus`, when this is that model (#637).
      */
     public var kind: String?
+    /**
+     * The account it runs on, by its id on that device (D47). `None` for a
+     * local model, and where the device doesn't say: then it takes the
+     * agent's oldest one.
+     */
+    public var account: String?
+    /**
+     * What the card and the agent call that account, unless it is the only
+     * one of its agent there and has no name. Between devices empty for one
+     * without a name.
+     */
+    public var accountName: String?
+    /**
+     * The account in a sentence for the card, and that it isn't the
+     * parent's where it isn't. `None` where there is only one, without a name.
+     */
+    public var accountNote: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -17981,7 +18352,21 @@ public struct WorkerChoice: Equatable, Hashable {
         /**
          * The name under which its CLI offers the newest model of a kind, such
          * as `opus`, when this is that model (#637).
-         */kind: String? = nil) {
+         */kind: String? = nil, 
+        /**
+         * The account it runs on, by its id on that device (D47). `None` for a
+         * local model, and where the device doesn't say: then it takes the
+         * agent's oldest one.
+         */account: String? = nil, 
+        /**
+         * What the card and the agent call that account, unless it is the only
+         * one of its agent there and has no name. Between devices empty for one
+         * without a name.
+         */accountName: String? = nil, 
+        /**
+         * The account in a sentence for the card, and that it isn't the
+         * parent's where it isn't. `None` where there is only one, without a name.
+         */accountNote: String? = nil) {
         self.device = device
         self.name = name
         self.agent = agent
@@ -17991,6 +18376,9 @@ public struct WorkerChoice: Equatable, Hashable {
         self.online = online
         self.local = local
         self.kind = kind
+        self.account = account
+        self.accountName = accountName
+        self.accountNote = accountNote
     }
 
     
@@ -18017,7 +18405,10 @@ public struct FfiConverterTypeWorkerChoice: FfiConverterRustBuffer {
                 worktrees: FfiConverterBool.read(from: &buf), 
                 online: FfiConverterBool.read(from: &buf), 
                 local: FfiConverterBool.read(from: &buf), 
-                kind: FfiConverterOptionString.read(from: &buf)
+                kind: FfiConverterOptionString.read(from: &buf), 
+                account: FfiConverterOptionString.read(from: &buf), 
+                accountName: FfiConverterOptionString.read(from: &buf), 
+                accountNote: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -18031,6 +18422,9 @@ public struct FfiConverterTypeWorkerChoice: FfiConverterRustBuffer {
         FfiConverterBool.write(value.online, into: &buf)
         FfiConverterBool.write(value.local, into: &buf)
         FfiConverterOptionString.write(value.kind, into: &buf)
+        FfiConverterOptionString.write(value.account, into: &buf)
+        FfiConverterOptionString.write(value.accountName, into: &buf)
+        FfiConverterOptionString.write(value.accountNote, into: &buf)
     }
 }
 
@@ -19505,6 +19899,82 @@ public func FfiConverterTypeCommandState_lift(_ buf: RustBuffer) throws -> Comma
 
 
 /**
+ * What a press on Stop did.
+ */
+
+public enum CommandStop: Equatable, Hashable {
+    
+    /**
+     * The command was asked to end.
+     */
+    case asked
+    /**
+     * Its device can't be reached. It gets the Stop as soon as it can,
+     * while this app runs.
+     */
+    case waits
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension CommandStop: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCommandStop: FfiConverterRustBuffer {
+    typealias SwiftType = CommandStop
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> CommandStop {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .asked
+        
+        case 2: return .waits
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: CommandStop, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .asked:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .waits:
+            writeInt(&buf, Int32(2))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCommandStop_lift(_ buf: RustBuffer) throws -> CommandStop {
+    return try FfiConverterTypeCommandStop.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeCommandStop_lower(_ value: CommandStop) -> RustBuffer {
+    return FfiConverterTypeCommandStop.lower(value)
+}
+
+
+
+/**
  * Errors an app sees. Each carries a message fit to show.
  */
 public 
@@ -20946,6 +21416,16 @@ public enum ImageSource: Equatable, Hashable {
     case file(path: String, width: UInt32, height: UInt32
     )
     /**
+     * The same on the device that runs the chat. `open_picture` brings it
+     * here, which the app does by itself when it is `small` and the
+     * connection isn't metered.
+     */
+    case elsewhere(reference: String, width: UInt32, height: UInt32, bytes: UInt64, 
+        /**
+         * Another one after the file changed.
+         */version: String, small: Bool
+    )
+    /**
      * On the web: never fetched by itself, shown as a link.
      */
     case remote(url: String
@@ -20980,10 +21460,13 @@ public struct FfiConverterTypeImageSource: FfiConverterRustBuffer {
         case 1: return .file(path: try FfiConverterString.read(from: &buf), width: try FfiConverterUInt32.read(from: &buf), height: try FfiConverterUInt32.read(from: &buf)
         )
         
-        case 2: return .remote(url: try FfiConverterString.read(from: &buf)
+        case 2: return .elsewhere(reference: try FfiConverterString.read(from: &buf), width: try FfiConverterUInt32.read(from: &buf), height: try FfiConverterUInt32.read(from: &buf), bytes: try FfiConverterUInt64.read(from: &buf), version: try FfiConverterString.read(from: &buf), small: try FfiConverterBool.read(from: &buf)
         )
         
-        case 3: return .unavailable(reference: try FfiConverterString.read(from: &buf), note: try FfiConverterString.read(from: &buf)
+        case 3: return .remote(url: try FfiConverterString.read(from: &buf)
+        )
+        
+        case 4: return .unavailable(reference: try FfiConverterString.read(from: &buf), note: try FfiConverterString.read(from: &buf)
         )
         
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -21001,13 +21484,23 @@ public struct FfiConverterTypeImageSource: FfiConverterRustBuffer {
             FfiConverterUInt32.write(height, into: &buf)
             
         
-        case let .remote(url):
+        case let .elsewhere(reference,width,height,bytes,version,small):
             writeInt(&buf, Int32(2))
+            FfiConverterString.write(reference, into: &buf)
+            FfiConverterUInt32.write(width, into: &buf)
+            FfiConverterUInt32.write(height, into: &buf)
+            FfiConverterUInt64.write(bytes, into: &buf)
+            FfiConverterString.write(version, into: &buf)
+            FfiConverterBool.write(small, into: &buf)
+            
+        
+        case let .remote(url):
+            writeInt(&buf, Int32(3))
             FfiConverterString.write(url, into: &buf)
             
         
         case let .unavailable(reference,note):
-            writeInt(&buf, Int32(3))
+            writeInt(&buf, Int32(4))
             FfiConverterString.write(reference, into: &buf)
             FfiConverterString.write(note, into: &buf)
             
@@ -25926,6 +26419,9 @@ public func FfiConverterTypeTerminalColor_lift(_ buf: RustBuffer) throws -> Term
 
 
 
+/**
+ * Serialized only on its way to the device that runs the command (D43).
+ */
 
 public enum TerminalInput: Equatable, Hashable {
     
@@ -28570,6 +29066,54 @@ fileprivate struct FfiConverterOptionTypeReviewingView: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeServerAskView: FfiConverterRustBuffer {
+    typealias SwiftType = ServerAskView?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeServerAskView.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeServerAskView.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeServerConfirmView: FfiConverterRustBuffer {
+    typealias SwiftType = ServerConfirmView?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeServerConfirmView.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeServerConfirmView.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeSettledView: FfiConverterRustBuffer {
     typealias SwiftType = SettledView?
 
@@ -29716,6 +30260,31 @@ fileprivate struct FfiConverterSequenceTypeChatModel: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeChatServer: FfiConverterRustBuffer {
+    typealias SwiftType = [ChatServer]
+
+    public static func write(_ value: [ChatServer], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeChatServer.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ChatServer] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ChatServer]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeChatServer.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeChatSummary: FfiConverterRustBuffer {
     typealias SwiftType = [ChatSummary]
 
@@ -30533,6 +31102,31 @@ fileprivate struct FfiConverterSequenceTypeSearchServiceChoice: FfiConverterRust
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeSearchServiceChoice.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeServerChoiceView: FfiConverterRustBuffer {
+    typealias SwiftType = [ServerChoiceView]
+
+    public static func write(_ value: [ServerChoiceView], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeServerChoiceView.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ServerChoiceView] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ServerChoiceView]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeServerChoiceView.read(from: &buf))
         }
         return seq
     }

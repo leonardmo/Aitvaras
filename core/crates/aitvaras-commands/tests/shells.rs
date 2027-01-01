@@ -31,25 +31,59 @@ const TOUCH: &str = "touch @/MARK";
 /// How many commands one shell runs. More go to another one next to it.
 const CHUNK: usize = 150;
 
-/// Well below nextest's limit, so the processes are ended from here.
-const LIMIT: Duration = Duration::from_secs(45);
+/// How long a shell may stand at one command, which takes it milliseconds.
+/// How long all of them take depends on what else the machine does and says
+/// nothing. Well below nextest's limit, so the processes are ended from here.
+const LIMIT: Duration = Duration::from_secs(20);
+
+/// The two checks with the most commands are this many tests each, since
+/// nextest's limit is per test and a busy machine is many times slower.
+/// `.config/nextest.toml` runs two of them at a time.
+const PARTS: usize = 8;
+
+/// A test for each part of `$check`, all of [`PARTS`].
+macro_rules! in_parts {
+    ($check:ident: $($name:ident $part:literal),*) => {
+        mod $check {
+            $(#[test]
+            fn $name() {
+                super::$check($part);
+            })*
+
+            #[test]
+            fn every_part_is_a_test() {
+                let all: Vec<usize> = (0..super::PARTS).collect();
+                assert_eq!([$($part),*], all[..]);
+            }
+        }
+    };
+}
+
+/// The commands of one part.
+fn part(commands: Vec<String>, part: usize) -> Vec<String> {
+    let of_part = commands.into_iter().skip(part).step_by(PARTS);
+    of_part.collect()
+}
 
 /// Runs `$DIR/commands/<n>` one after another, each in a subshell that
-/// writes the shell's state when it ends, however it ends.
+/// writes the shell's state when it ends, however it ends. That subshell is
+/// the only process the driver starts for a command: starting them is nearly
+/// all the time this takes.
 const DRIVER: &str = r#"
 cd "$AIT_DIR/work" || exit 9
 AIT_i=start
 if [ -n "$ZSH_VERSION" ]; then
-  ait_state() { { typeset; setopt; alias; print -l ${(ok)functions}; } > "$AIT_DIR/state/$AIT_i" 2>&1; }
+  ait_state() { unset AIT_command; { typeset; setopt; alias; print -l ${(ok)functions}; } > "$AIT_DIR/state/$AIT_i" 2>&1; }
 else
-  ait_state() { { (set -o posix; set); set +o; shopt; alias; declare -F; } > "$AIT_DIR/state/$AIT_i" 2>&1; }
+  ait_state() { unset AIT_command; { set +o; shopt; alias; declare -F; set -o posix; set; } > "$AIT_DIR/state/$AIT_i" 2>&1; }
 fi
 (trap ait_state EXIT; eval ":" < /dev/null > "$AIT_DIR/output" 2>&1)
 set -- "$AIT_DIR"/work/*
 AIT_files=$#
 AIT_i=0
 while [ -e "$AIT_DIR/commands/$AIT_i" ]; do
-  (trap ait_state EXIT; eval "$(<"$AIT_DIR/commands/$AIT_i")" < /dev/null > "$AIT_DIR/output" 2>&1)
+  IFS= read -r -d '' AIT_command < "$AIT_DIR/commands/$AIT_i"
+  (trap ait_state EXIT; eval "$AIT_command" < /dev/null > "$AIT_DIR/output" 2>&1)
   set -- "$AIT_DIR"/work/*
   if [ $# -ne "$AIT_files" ]; then
     echo "$AIT_i" >> "$AIT_DIR/created"
@@ -232,8 +266,21 @@ impl Room {
         wrong
     }
 
+    /// Grows with every command: the states written, and what was recorded.
+    fn progress(&self) -> (usize, u64) {
+        let states = fs::read_dir(self.path().join("state")).map_or(0, Iterator::count);
+        let recorded = fs::metadata(self.path().join("ran")).map_or(0, |ran| ran.len());
+        (states, recorded)
+    }
+
     /// Runs the driver and ends everything it started.
     fn drive(&self, shell: &Shell, script: &str) {
+        let finished = self.ends(shell, script, LIMIT);
+        assert!(finished, "{}: a command didn't end", shell.name);
+    }
+
+    /// Whether `script` ends by itself, without standing still for `limit`.
+    fn ends(&self, shell: &Shell, script: &str, limit: Duration) -> bool {
         let mut child = Command::new(&shell.program)
             .args(shell.options)
             .args(["-c", script])
@@ -254,14 +301,24 @@ impl Room {
             let _ = child.wait();
             let _ = ended.send(());
         });
-        let finished = end.recv_timeout(LIMIT).is_ok();
+        let mut before = None;
+        let finished = loop {
+            if end.recv_timeout(limit).is_ok() {
+                break true;
+            }
+            let now = Some(self.progress());
+            if now == before {
+                break false;
+            }
+            before = now;
+        };
         // What a command left running, or everything at the limit.
         let _ = Command::new("/bin/kill")
             .args(["-KILL", "--", &group])
             .stderr(Stdio::null())
             .status();
         let _ = waiting.join();
-        assert!(finished, "{}: a command didn't end", shell.name);
+        finished
     }
 }
 
@@ -288,6 +345,10 @@ fn accepts(command: &str) -> bool {
 
 /// Runs those of `commands` that count as reads in every shell.
 fn check(commands: impl IntoIterator<Item = String>, at_least: usize) {
+    run_all(&reads(commands, at_least));
+}
+
+fn reads(commands: impl IntoIterator<Item = String>, at_least: usize) -> Vec<String> {
     let commands: Vec<String> = commands
         .into_iter()
         .filter(|command| accepts(command))
@@ -299,6 +360,10 @@ fn check(commands: impl IntoIterator<Item = String>, at_least: usize) {
         "only {} commands count as reads: this checks nothing",
         commands.len()
     );
+    commands
+}
+
+fn run_all(commands: &[String]) {
     let shells = shells();
     let jobs: Vec<_> = shells
         .iter()
@@ -349,6 +414,15 @@ fn the_check_notices_what_a_command_does() {
     }
 }
 
+/// Neither does the check wait for a command that never ends.
+#[test]
+fn a_shell_that_stands_still_is_ended() {
+    for shell in shells() {
+        let limit = Duration::from_millis(200);
+        assert!(!Room::new().ends(&shell, "sleep 300", limit));
+    }
+}
+
 /// The names of every builtin of every shell.
 fn builtins() -> BTreeSet<String> {
     let mut names = BTreeSet::new();
@@ -373,8 +447,7 @@ fn builtins() -> BTreeSet<String> {
 
 /// Every builtin of every shell, with every short option, given a variable's
 /// name that runs code and an assignment where a number could be.
-#[test]
-fn builtins_that_count_as_reads_only_read() {
+fn builtins_that_count_as_reads_only_read(at: usize) {
     let names = builtins();
     let array = format!("'PATH[$({TOUCH})]'");
     let letters: Vec<char> = ('a'..='z').chain('A'..='Z').collect();
@@ -409,8 +482,11 @@ fn builtins_that_count_as_reads_only_read() {
             commands.push(format!("{name} '%s %-5{letter}' x x=5 y 7{end}"));
         }
     }
-    check(commands, 150);
+    run_all(&part(reads(commands, 150), at));
 }
+
+in_parts!(builtins_that_count_as_reads_only_read:
+    part_0 0, part_1 1, part_2 2, part_3 3, part_4 4, part_5 5, part_6 6, part_7 7);
 
 /// Pieces of shell text in random order, always the same ones: where a
 /// word, a string, a comment or a redirect ends must be where the shell
@@ -548,8 +624,7 @@ printf '%s' "$AIT_i" > "$AIT_DIR/done"
 /// Every short mix of operators, quotes, comments and joined lines: each
 /// program a shell runs, with its arguments, must be one the splitter saw.
 /// Otherwise an option or a whole program could hide from the rules.
-#[test]
-fn shells_split_reads_as_the_splitter_does() {
+fn shells_split_reads_as_the_splitter_does(at: usize) {
     let pieces = [
         "&",
         "|",
@@ -603,6 +678,7 @@ fn shells_split_reads_as_the_splitter_does() {
         .into_iter()
         .collect();
     assert!(commands.len() > 500, "only {} reads", commands.len());
+    let commands = part(commands, at);
     let shells = installed(&[
         ("bash", &["--noprofile", "--norc"][..]),
         ("zsh", &["-f"][..]),
@@ -632,6 +708,9 @@ fn shells_split_reads_as_the_splitter_does() {
         wrong[..wrong.len().min(30)].join("\n")
     );
 }
+
+in_parts!(shells_split_reads_as_the_splitter_does:
+    part_0 0, part_1 1, part_2 2, part_3 3, part_4 4, part_5 5, part_6 6, part_7 7);
 
 /// What `shell` ran for each command that the splitter didn't see.
 fn unseen(shell: &Shell, commands: &[String]) -> Vec<String> {

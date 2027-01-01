@@ -14,6 +14,8 @@ final class CardInputs {
     /// What a server's tools may do, where the user changed it, by the server
     /// and the tools it showed.
     var marks: [String: [String: ToolMarkKind]] = [:]
+    /// What a card for servers lets the chat do.
+    var servers = ServerAnswers()
     /// The user answered; the core hasn't said so yet.
     private(set) var sent = false
     /// A long command and its reason show whole.
@@ -74,7 +76,7 @@ final class CardInputs {
 struct CardContent {
     enum Body {
         case request(RequestContent)
-        case plan(Markdown)
+        case plan(Markdown, picture: (RemotePicture) -> PictureOffer? = { _ in nil })
         case questions([QuestionView])
         /// A code to compare with another device's, and what to do with it.
         case code(String, note: String)
@@ -165,10 +167,13 @@ struct AskCard: View {
     @ViewBuilder private var details: some View {
         switch content.body {
         case .request(let request):
-            RequestBody(content: request, showsAll: showsAll, explainAgain: explainAgain) {
-                if let toggle = content.toggleAll { toggle() } else { inputs.showsAll.toggle() }
+            VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) {
+                RequestBody(content: request, showsAll: showsAll, explainAgain: explainAgain) {
+                    if let toggle = content.toggleAll { toggle() } else { inputs.showsAll.toggle() }
+                }
+                if let server = request.server, !server.asks.isEmpty { ServerChoices(server: server, inputs: inputs) }
             }
-        case .plan(let plan): MarkdownBlocks(markdown: plan)
+        case .plan(let plan, let picture): MarkdownBlocks(markdown: plan, picture: picture)
         case .note(let note):
             Text(verbatim: note)
                 .font(.system(size: AitvarasTokens.Text.footnote))
@@ -210,10 +215,12 @@ struct AskCard: View {
 
     private func button(_ index: Int) -> some View {
         let button = content.buttons[index]
-        let incomplete = if case .questions(let questions) = content.body {
-            !inputs.isComplete(questions)
-        } else {
-            false
+        let incomplete = switch content.body {
+        case .questions(let questions): !inputs.isComplete(questions)
+        // Several servers, and each says Not.
+        case .request(let request):
+            button.kind == .primary && request.server.map { $0.asks.count > 1 && !inputs.servers.any($0.asks) } == true
+        default: false
         }
         return Button(button.title) { inputs.send(if: takesAnswer.takesAnswer, button.action) }
             .buttonStyle(.aitvaras(button.style))
@@ -581,7 +588,7 @@ private struct OwnAnswer: View {
     }
 }
 
-private struct Well: ViewModifier {
+struct Well: ViewModifier {
     let minHeight: CGFloat
     let on: Bool
 
@@ -599,11 +606,12 @@ private struct Well: ViewModifier {
 /// The transcript's own Markdown blocks inside a card.
 private struct MarkdownBlocks: NSViewRepresentable {
     let markdown: Markdown
+    let picture: (RemotePicture) -> PictureOffer?
 
     func makeNSView(context: Context) -> Stack { Stack() }
 
     func updateNSView(_ view: Stack, context: Context) {
-        view.show(MarkdownLayouts.parts(markdown, color: AitvarasTokens.Color.Text.primary))
+        view.show(MarkdownLayouts.parts(markdown, color: AitvarasTokens.Color.Text.primary, picture: picture))
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: Stack, context: Context) -> CGSize? {

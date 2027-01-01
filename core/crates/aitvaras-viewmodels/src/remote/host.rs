@@ -51,6 +51,8 @@ const HELD: usize = 512;
 const DEVICE_REFRESH: Duration = Duration::from_secs(60);
 
 enum Handle {
+    /// What forwards it holds all there is.
+    None,
     Plain(#[allow(dead_code)] Subscription),
     Window(WindowSubscription),
     /// This device's page, and what tells it that its viewer's permission
@@ -467,7 +469,13 @@ impl ScreenHost {
         message: AppMessage,
     ) -> Result<Reply, String> {
         match message {
-            AppMessage::Subscribe { sub, screen } => Ok(self.subscribe(from, sub, screen)),
+            AppMessage::Subscribe { sub, screen } => {
+                let core = self.core.upgrade().ok_or_else(unreachable_core)?;
+                if let Err(error) = super::commands::may_see(&core, from, &screen).await {
+                    return Ok(failed(error));
+                }
+                Ok(self.subscribe(from, sub, screen))
+            }
             AppMessage::SetWindow { sub, window } => {
                 let subs = self.lock();
                 match subs.get(&(from, sub)).map(|h| &h.handle) {
@@ -534,6 +542,27 @@ impl ScreenHost {
                 }
             }
         }
+        // These pace themselves by the messages that arrived.
+        match &screen {
+            ScreenSpec::Commands => {
+                let list = core.commands().clone();
+                let list = super::commands::forward_list(self.mesh.clone(), from, sub, list);
+                self.hold_paced(from, sub, list);
+                return Reply::Done;
+            }
+            ScreenSpec::CommandOutput { run } => {
+                let output = crate::core::commands::run_id(run)
+                    .ok()
+                    .and_then(|run| core.commands().screen(run));
+                let Some(output) = output else {
+                    return failed(CoreError::not_found("command"));
+                };
+                let output = super::commands::forward_output(self.mesh.clone(), from, sub, output);
+                self.hold_paced(from, sub, output);
+                return Reply::Done;
+            }
+            _ => {}
+        }
         let (tx, rx) = mpsc::channel(QUEUE);
         let overflow = Arc::new(AtomicBool::new(false));
         let forward = Arc::new(Forward {
@@ -557,8 +586,17 @@ impl ScreenHost {
             ScreenSpec::Projects => Handle::Plain(core.subscribe_projects(forward)),
             ScreenSpec::Chats => Handle::Plain(core.subscribe_chats(forward)),
             ScreenSpec::Approvals => Handle::Plain(core.subscribe_approvals(forward)),
-            ScreenSpec::Transcript { chat, window, .. } => {
-                match core.subscribe_served_transcript(&chat, window, forward) {
+            // Handled above.
+            ScreenSpec::Commands | ScreenSpec::CommandOutput { .. } => Handle::None,
+            ScreenSpec::Transcript {
+                chat,
+                window,
+                commands,
+                pictures,
+                ..
+            } => {
+                match core.subscribe_served_transcript(&chat, (commands, pictures), window, forward)
+                {
                     Ok(w) => Handle::Window(w),
                     Err(error) => return failed(error),
                 }
@@ -617,6 +655,33 @@ impl ScreenHost {
         );
         drop(opening);
         Reply::Done
+    }
+
+    /// Holds a screen that forwards itself, until it ends.
+    fn hold_paced(
+        self: &Arc<Self>,
+        from: DeviceId,
+        sub: u64,
+        screen: impl Future<Output = ()> + Send + 'static,
+    ) {
+        let generation = self.generation.fetch_add(1, Ordering::Relaxed);
+        let host = Arc::downgrade(self);
+        // Held before it runs, so its end finds it.
+        let mut subs = self.lock();
+        let forward = tokio::spawn(async move {
+            screen.await;
+            if let Some(host) = host.upgrade() {
+                host.remove((from, sub), generation);
+            }
+        });
+        subs.insert(
+            (from, sub),
+            Hosted {
+                generation,
+                handle: Handle::None,
+                forward,
+            },
+        );
     }
 
     /// Starts a chat for `from`. The same `attempt` again gets the chat it
@@ -775,6 +840,7 @@ impl ScreenHost {
                     .await?;
                 Reply::Done
             }
+            Action::Command { action } => super::commands::act(&core, from, action).await?,
             Action::SetChatMode { chat, mode } => {
                 core.set_chat_mode(&chat, mode).await?;
                 Reply::Done
@@ -890,6 +956,19 @@ impl ScreenHost {
                 core.approve_pair_on(&card, on).await?;
                 Reply::Done
             }
+            Action::ApproveServers {
+                card,
+                look,
+                change,
+                always,
+            } => {
+                core.approve_servers(&card, look, change, always).await?;
+                Reply::Done
+            }
+            Action::EndServer { chat, server } => {
+                core.end_server(&chat, &server).await?;
+                Reply::Done
+            }
             Action::Approve { card, for_project } => {
                 let on = Some(core.device_name(&from));
                 core.approve_on(&card, for_project, on).await?;
@@ -986,6 +1065,11 @@ impl ScreenHost {
             Action::OpenProjectFile { project, path } => {
                 core.share_project_file(&project, path, from).await?
             }
+            Action::OpenPicture {
+                chat,
+                seq,
+                reference,
+            } => core.share_picture(&chat, seq, reference, from).await?,
             Action::ProjectFileChunk { lease, offset } => {
                 core.project_file_chunk(lease, offset, from).await?
             }

@@ -156,6 +156,8 @@
 .s-code-head { display: flex; align-items: center; padding: 5px 6px 0 14px; font-size: var(--text-caption); color: var(--color-text-secondary); }
 .column .s-code-block pre { border: 0; background: none; margin: 0; padding-top: 2px; }
 .s-picture.missing { display: flex; gap: 10px; align-items: center; justify-content: center; height: 80px; border-radius: var(--radius-lg); background: var(--color-fill-secondary); color: var(--color-text-secondary); font-size: var(--text-footnote); }
+.s-picture.away { display: flex; gap: 4px; align-items: center; justify-content: center; height: 80px; margin-bottom: 8px; border-radius: var(--radius-sm); background: var(--color-fill-secondary); color: var(--color-text-tertiary); font-size: var(--text-footnote); }
+.s-picture.away .link { color: var(--color-text-link); }
 .s-jump { display: inline-flex; align-items: center; gap: 6px; height: var(--control-height-md); padding: 0 12px; border-radius: var(--radius-full); font-size: var(--text-footnote); }
 .s-mem-lines .btn { margin-left: auto; }
 

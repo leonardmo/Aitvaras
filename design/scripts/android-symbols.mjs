@@ -17,7 +17,7 @@ const interfaceIcons = `
   check_circle chevron_left chevron_right close close_fullscreen cloud coffee content_copy
   create_new_folder delete description devices dns edit edit_square error expand_less expand_more
   fingerprint folder fork_right gpp_maybe help history hourglass_empty image info link lock memory mic
-  open_in_full pause photo_camera picture_as_pdf priority_high qr_code_2 schedule search settings
+  open_in_full pause photo_camera picture_as_pdf priority_high qr_code_2 refresh schedule search settings
   shield subdirectory_arrow_right swap_horiz terminal tune visibility vital_signs warning wifi_off
 `.trim().split(/\s+/);
 

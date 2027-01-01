@@ -726,8 +726,27 @@ that of the project used last.
     the activity panel. Wherever it counts from, the file must really be inside
     the chat's folder. A picture that isn't shown says why
     (`design/components/transcript-and-cards.md`, "Code and pictures").
-    A chat on another device, and a copy, say that the picture is there:
-    fetching it is #698.
+    A copy says that the picture is on the device that runs the chat.
+  - **Pictures of a chat on another device** come over the mesh when the app
+    asks for one (#698). When they load by themselves is in
+    `design/components/transcript-and-cards.md`, "Code and pictures".
+    - Only a device that may use the one with the chat gets them (D35).
+    - The other device names the chat, the row and the picture as the answer
+      calls it, never a path. The device with the chat reads its own stored row
+      again, and gives the picture out only if that row shows it: the same
+      search, limits and folder as on its own screen. A file put in its place
+      afterwards doesn't arrive.
+    - Giving a picture and receiving it pass both devices' policies and are
+      logged. What arrives is checked against its hash and has to be a picture
+      within the limits before the app decodes it. The agent chose its name,
+      so the copy always ends like a picture (`setup.apk.png`), and nothing
+      opens it as a program.
+    - At most three come from one device at a time; the others wait.
+    - An app from before this can't read a row with such a picture. So an app
+      says when it can, and one that doesn't gets the words "is on the device
+      that runs this chat" in the picture's place (D9).
+    - It is kept as a read-only copy in a cache of at most 256 MB, the oldest
+      go first, and the next start empties it.
   - A code block has a Copy button and shows at most 64 KB.
 - **Streaming answers** flow in instead of jumping in bursts:
   - **Checkpoints.** The core cuts the streaming text at the start of each
@@ -899,7 +918,7 @@ that of the project used last.
 
 An agent often ends with a command the user should run: with `sudo`, with a
 password, or with their own login. Run does that without opening a terminal
-(D39, #692). How it looks: [terminal-panel.md](../../design/components/terminal-panel.md).
+(D39, D43). How it looks: [terminal-panel.md](../../design/components/terminal-panel.md).
 
 **Which commands have the button.** A code block marked `bash`, `sh`, `zsh`,
 `shell` or `fish` in a finished answer of the chat's agent. Not:
@@ -951,8 +970,27 @@ without control codes, and an `@` in it brings no file. In a restricted chat it 
 local models like everything else there. The Auto reviewer (D33) doesn't get
 it as the user's words: it only learns that output was sent.
 
-**Built for** chats on the Mac in the Mac app. Android, and chats on another
-device, follow in #692.
+**A chat on another device** (D43). The device that has the chat does all of the
+above; the Mac or the phone in the user's hand only shows it.
+
+- The device looks up again, for each click, key, Stop and Send, whether the other
+  one may use it (D35) and has a screen.
+- Every such device gets the same list of commands. A terminal that opens gets
+  about the last 1 MB of the output, always with its end, then what is new, at most
+  twenty times a second and never more than the connection takes. The terminal used
+  last decides how wide the lines are. A paste is at most 256 KB there.
+- Without a connection the terminal says so. The command goes on; what is typed is
+  dropped; Stop waits. If Aitvaras on this device quits before Stop arrived, the
+  command goes on and still shows with Stop.
+- An answer to a click can get lost. The same command pressed again within an hour
+  is then the same click, so it opens the command that runs instead of starting
+  it twice. When the command turns up in the list first, the terminal shows it.
+- If Aitvaras on the other device quits, that ends its commands. The terminal of
+  one that ran then says that its end is unknown: it may also have finished and
+  been closed on another device meanwhile.
+- On a server installed before this, `sudo` in a command says that "no new
+  privileges" is set, until the service has its new unit file
+  ([deploy/README.md](../../deploy/README.md)).
 
 ## Compaction and context
 
@@ -1147,6 +1185,12 @@ entry to start another.
   allows the next one. The agent may name only a kind of model, such as "opus":
   that is the newest one the device offers. The user chooses in the composer's
   picker, which offers only what this subchat can run.
+- **The account** (D47) is the parent's where the subchat uses the same agent on the
+  same device, else the one of the same name there, else the agent's oldest one. The
+  options list each account by the user's name for it ("Main account" for one never
+  named beside others), and the agent can name one in its proposal. A name that
+  isn't there is refused with the names that are. The start is for that account:
+  removed before the subchat runs, it fails, and nothing takes another one.
 - **The user starts one alone:** "New subchat" in the chat's menu opens an empty
   composer with the parent's settings. Sending the first message starts it. That
   click is the user's, so there is no card. It runs on the parent's own device;
@@ -1155,8 +1199,8 @@ entry to start another.
   and who its parent is. It gets no copy of the parent's transcript.
 - **Subscription limits** are listed apart from devices. Five-hour and weekly
   observations include resets when known; passed resets and offline observations
-  are stale. The CLIs expose no reliable account identifier, so capacity is
-  never added across devices.
+  are stale. Each account that can be chosen has its own (#635). The CLIs expose no
+  reliable account identifier, so capacity is never added up.
 - **Delivery.** An approved start waits on the parent's device and can be
   cancelled until the other device claims it. That device checks the project and
   its own model list; if the choice is gone, the card says so and asks for a new
@@ -1393,6 +1437,8 @@ are deferred.
   project's own repository (D38;
   [agents.md](agents.md#mcp-gateway), "GitHub and the remote"). They comment, review
   and push the chat's branch there, too, when the user asked for it.
+- **Agents work on the user's servers** through Aitvaras, after one card for the server
+  (D42; [areas.md](areas.md#servers)). The chat says so above its composer, with End.
 - **Pull/merge requests** go through the installed, signed-in `gh` or `glab`.
   Aitvaras stores no forge tokens. Creating one previews title, description,
   base and draft, and needs confirmation.

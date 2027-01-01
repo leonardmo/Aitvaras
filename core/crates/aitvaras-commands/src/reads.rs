@@ -206,12 +206,7 @@ pub fn is_read(command: &str, place: &Place) -> bool {
 /// For a command that only reads, whether a word of it may lead outside the
 /// project. `None` for any other command.
 pub(crate) fn read(command: &str, place: &Place) -> Option<bool> {
-    let mut reads = Reads {
-        place,
-        moved: false,
-        depth: 0,
-        outside: false,
-    };
+    let mut reads = Reads::new(place);
     reads.script(command).then_some(reads.outside)
 }
 
@@ -585,7 +580,7 @@ fn builtin(name: &str, args: &[Word]) -> Option<bool> {
     })
 }
 
-struct Reads<'a> {
+pub(crate) struct Reads<'a> {
     place: &'a Place,
     /// A `cd` came before: where git runs isn't known any more.
     moved: bool,
@@ -595,7 +590,16 @@ struct Reads<'a> {
     outside: bool,
 }
 
-impl Reads<'_> {
+impl<'a> Reads<'a> {
+    pub(crate) fn new(place: &'a Place) -> Self {
+        Reads {
+            place,
+            moved: false,
+            depth: 0,
+            outside: false,
+        }
+    }
+
     /// Whether all of `command` only reads.
     fn script(&mut self, command: &str) -> bool {
         if command.trim().is_empty()
@@ -613,7 +617,7 @@ impl Reads<'_> {
         read
     }
 
-    fn command(&mut self, command: &Command) -> bool {
+    pub(crate) fn command(&mut self, command: &Command) -> bool {
         if !command.redirects.iter().all(redirect) {
             return false;
         }
@@ -712,54 +716,59 @@ impl Reads<'_> {
         if self.moved || home.is_none() || self.place.start() != home {
             return false;
         }
-        let mut rest = args;
-        // Global options that change nothing: no `-C`, `-c` or `--git-dir`.
-        while let Some((first, tail)) = rest.split_first()
-            && matches!(*first, "--no-pager" | "-P" | "--no-optional-locks")
-        {
-            rest = tail;
-        }
-        let Some((sub, args)) = rest.split_first() else {
-            return false;
-        };
-        if args.iter().any(|arg| {
-            long_option(arg, GIT_WRITING)
-                // `-O<program>`, alone or bundled (`-lO…`).
-                || (*sub == "grep" && arg.starts_with('-') && !arg.starts_with("--") && arg.contains('O'))
-        }) {
-            return false;
-        }
-        match *sub {
-            sub if GIT_READS.contains(&sub) => true,
-            // Listing only: a name would create a branch or tag.
-            "branch" => args.iter().all(|arg| {
-                matches!(
-                    *arg,
-                    "-a" | "-r"
-                        | "-v"
-                        | "-vv"
-                        | "--all"
-                        | "--remotes"
-                        | "--list"
-                        | "--show-current"
-                        | "--merged"
-                        | "--no-merged"
-                )
-            }),
-            "tag" => args.is_empty() || matches!(args.first(), Some(&"-l" | &"--list")),
-            "remote" => args.is_empty() || args == ["-v"],
-            "stash" => args == ["list"],
-            "config" => matches!(
-                args.first(),
-                Some(&"--get" | &"--get-all" | &"--get-regexp" | &"--list" | &"-l")
-            ),
-            _ => false,
-        }
+        git_reads(args)
+    }
+}
+
+/// Whether git with `args` only reads the repository.
+pub(crate) fn git_reads(args: &[&str]) -> bool {
+    let mut rest = args;
+    // Global options that change nothing: no `-C`, `-c` or `--git-dir`.
+    while let Some((first, tail)) = rest.split_first()
+        && matches!(*first, "--no-pager" | "-P" | "--no-optional-locks")
+    {
+        rest = tail;
+    }
+    let Some((sub, args)) = rest.split_first() else {
+        return false;
+    };
+    if args.iter().any(|arg| {
+        long_option(arg, GIT_WRITING)
+            // `-O<program>`, alone or bundled (`-lO…`).
+            || (*sub == "grep" && arg.starts_with('-') && !arg.starts_with("--") && arg.contains('O'))
+    }) {
+        return false;
+    }
+    match *sub {
+        sub if GIT_READS.contains(&sub) => true,
+        // Listing only: a name would create a branch or tag.
+        "branch" => args.iter().all(|arg| {
+            matches!(
+                *arg,
+                "-a" | "-r"
+                    | "-v"
+                    | "-vv"
+                    | "--all"
+                    | "--remotes"
+                    | "--list"
+                    | "--show-current"
+                    | "--merged"
+                    | "--no-merged"
+            )
+        }),
+        "tag" => args.is_empty() || matches!(args.first(), Some(&"-l" | &"--list")),
+        "remote" => args.is_empty() || args == ["-v"],
+        "stash" => args == ["list"],
+        "config" => matches!(
+            args.first(),
+            Some(&"--get" | &"--get-all" | &"--get-regexp" | &"--list" | &"-l")
+        ),
+        _ => false,
     }
 }
 
 /// Only to `/dev/null`, to another descriptor, or from a file.
-fn redirect(redirect: &Redirect) -> bool {
+pub(crate) fn redirect(redirect: &Redirect) -> bool {
     let to = redirect.to.text.as_str();
     match redirect.operator {
         "<" => {

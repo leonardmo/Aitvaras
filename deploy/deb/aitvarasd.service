@@ -18,7 +18,8 @@ Restart=on-failure
 RestartSec=5
 # The database couldn't be restored after a failed update: a person has to look.
 RestartPreventExitStatus=78
-NoNewPrivileges=yes
+# No NoNewPrivileges here: the user may run `sudo` from a chat (D43).
+# aitvarasd sets it by itself for everything else it starts.
 UMask=0077
 
 [Install]

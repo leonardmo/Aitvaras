@@ -20,6 +20,12 @@ const INHERITED: [&str; 9] = [
 
 const LOCALE: [&str; 3] = ["LANG", "LC_ALL", "LC_CTYPE"];
 
+const SYSTEMS: [&str; 3] = if cfg!(target_os = "macos") {
+    ["/bin/zsh", "/bin/bash", "/bin/sh"]
+} else {
+    ["/bin/bash", "/bin/zsh", "/bin/sh"]
+};
+
 #[derive(Clone, Debug)]
 pub(crate) struct Shell {
     program: PathBuf,
@@ -27,7 +33,9 @@ pub(crate) struct Shell {
 }
 
 impl Shell {
-    /// `SHELL` when this knows how to start it, else the system's.
+    /// `SHELL` when this knows how to start it, else what accounts have on
+    /// this system unless their user chose another. A zsh nobody uses isn't
+    /// set up, and may ask how it should be before it runs anything.
     pub(crate) fn of_the_user(home: &Path) -> Self {
         Self::with(std::env::var_os("SHELL").map(PathBuf::from), home)
     }
@@ -39,7 +47,7 @@ impl Shell {
     fn new(own: Option<PathBuf>, home: &Path, get: impl Fn(&str) -> Option<String>) -> Self {
         let program = own
             .into_iter()
-            .chain(["/bin/zsh", "/bin/bash", "/bin/sh"].map(PathBuf::from))
+            .chain(SYSTEMS.map(PathBuf::from))
             .find(|shell| shell.is_absolute() && kind(shell).is_some() && shell.is_file())
             .unwrap_or_else(|| "/bin/sh".into());
         let mut env: Vec<(String, String)> = INHERITED

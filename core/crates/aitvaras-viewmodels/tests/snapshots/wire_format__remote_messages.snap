@@ -116,6 +116,15 @@ expression: messages
   {
     "type": "action",
     "action": {
+      "type": "openPicture",
+      "chat": "c",
+      "seq": 3,
+      "reference": "out/a.png"
+    }
+  },
+  {
+    "type": "action",
+    "action": {
       "type": "startChatInMode",
       "project": "p",
       "agent": "codex",
@@ -363,6 +372,26 @@ expression: messages
     "action": {
       "type": "endFullAccess",
       "chat": "c"
+    }
+  },
+  {
+    "type": "action",
+    "action": {
+      "type": "approveServers",
+      "card": "a",
+      "look": [
+        "home"
+      ],
+      "change": [],
+      "always": true
+    }
+  },
+  {
+    "type": "action",
+    "action": {
+      "type": "endServer",
+      "chat": "c",
+      "server": "home"
     }
   },
   {

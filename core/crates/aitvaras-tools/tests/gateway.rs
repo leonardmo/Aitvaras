@@ -4144,12 +4144,88 @@ async fn the_step_list_is_checked_and_leaves_no_trace() {
     let refused = call(&without, SET_STEPS_TOOL, good.clone()).await;
     assert_eq!(refused.is_error, Some(true));
 
-    // An ended launch's call is refused, or its connection is gone.
+    // An ended launch's call is refused, or its connection is gone. The call may
+    // never return then: `rmcp` loses one sent at the moment its connection
+    // ends. So this waits for the end, after which no answer can come.
     drop(launch);
     let arguments = good.as_object().cloned().unwrap();
     let params = CallToolRequestParams::new(SET_STEPS_TOOL).with_arguments(arguments);
-    let late = with.peer().call_tool(params).await;
-    assert!(late.is_err() || late.is_ok_and(|result| result.is_error == Some(true)));
+    let peer = with.peer().clone();
+    let mut late = std::pin::pin!(peer.call_tool(params));
+    let answer = tokio::select! {
+        biased;
+        answer = &mut late => Some(answer),
+        _ = with.waiting() => match futures::poll!(late) {
+            std::task::Poll::Ready(answer) => Some(answer),
+            std::task::Poll::Pending => None,
+        },
+    };
+    assert!(!matches!(&answer, Some(Ok(result)) if result.is_error != Some(true)));
+}
+
+fn kill(pid: u32) {
+    let killed = std::process::Command::new("kill")
+        .args(["-KILL", &pid.to_string()])
+        .status();
+    assert!(killed.unwrap().success());
+}
+
+/// One that crashes right after its start isn't started with every call.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_ends_right_after_its_start_waits() {
+    let s = setup_with(vec![Setting {
+        name: "API_KEY".into(),
+        value: SettingValue::Secret,
+    }])
+    .await;
+    s.secrets.set(s.server, "API_KEY", "mistyped");
+    let agent = s.connect(Mode::Ask).await;
+    let echo = async || call(&agent.client, "fake__echo", json!({"text": "hi"})).await;
+    assert_eq!(text(&echo().await), "hi");
+    kill(pids(s.workdir.path())[0]);
+    // The first may still be answered; then its end is known.
+    while echo().await.is_error != Some(true) {}
+    for _ in 0..20 {
+        let answer = echo().await;
+        assert_eq!(answer.is_error, Some(true));
+        assert!(text(&answer).contains("stopped"), "{}", text(&answer));
+    }
+    // Nobody is asked about a call that can't run.
+    let note = call(&agent.client, "fake__note", json!({"text": "milk"})).await;
+    assert!(text(&note).contains("stopped"), "{}", text(&note));
+    assert!(s.store.read(approvals::pending).unwrap().is_empty());
+    // Its tools stay listed, also for a chat that starts only now.
+    let late = s.connect(Mode::Ask).await;
+    for client in [&agent.client, &late.client] {
+        assert!(names(client).await.contains(&"fake__echo".to_owned()));
+    }
+    assert_eq!(pids(s.workdir.path()).len(), 1, "not started again");
+
+    // What the user changes doesn't wait: it may be what was wrong.
+    s.secrets.set(s.server, "API_KEY", "corrected");
+    assert_eq!(text(&echo().await), "hi");
+    assert_eq!(pids(s.workdir.path()).len(), 2);
+}
+
+/// A server that ends by itself starts again with the next call.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_ended_by_itself_starts_again() {
+    let timeouts = Timeouts {
+        retry: Duration::ZERO,
+        ..Timeouts::default()
+    };
+    let s = setup_full(&[], Vec::new(), timeouts).await;
+    let agent = s.connect(Mode::Ask).await;
+    let echo = async || call(&agent.client, "fake__echo", json!({"text": "hi"})).await;
+    assert_eq!(text(&echo().await), "hi");
+    kill(pids(s.workdir.path())[0]);
+    // Until its end is noticed a call fails, and says so.
+    let mut answer = echo().await;
+    while answer.is_error == Some(true) && pids(s.workdir.path()).len() == 1 {
+        answer = echo().await;
+    }
+    assert_eq!(text(&answer), "hi");
+    assert_eq!(pids(s.workdir.path()).len(), 2, "started again");
 }
 
 #[path = "gateway/ends.rs"]

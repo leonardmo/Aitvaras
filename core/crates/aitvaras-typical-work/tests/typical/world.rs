@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use aitvaras_chat::Helper;
+use aitvaras_chat::servers::{Ssh, server_card};
 use aitvaras_model::{ApprovalCard, ApprovalScope, ChatId, CommandWarning, NoNotifier};
 use aitvaras_store::approvals;
 use aitvaras_store::chats::{self, ChatStatus};
@@ -27,6 +28,11 @@ const SANDBOX: &str = env!("CARGO_BIN_EXE_aitvaras-typical-work-sandbox-helper")
 
 /// Where the project's remote is, for git and for Aitvaras's GitHub tools.
 const HOST: &str = "github.com";
+
+/// Where the user's server is (an address for examples, so nothing looks it
+/// up), and the key it is known by.
+const ADDRESS: &str = "192.0.2.10";
+const KEY: &str = "AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH";
 
 /// Names this world's folder in the test that was started again.
 const ROOT: &str = "AITVARAS_TYPICAL_WORK_ROOT";
@@ -375,10 +381,20 @@ impl World {
             "bin/ssh",
             &format!(
                 r#"#!/bin/bash
-while [[ $1 == -* ]]; do case $1 in -o|-p|-i|-l) shift 2;; *) shift;; esac; done
+for word; do case $word in ControlPath=*) socket=${{word#ControlPath=}}; socket=${{socket//\"/}};; esac; done
+case " $* " in
+  *" -G "*) printf '%s\n' 'user alex' 'hostname {ADDRESS}' 'port 22' 'userknownhostsfile {root}/known_hosts'; exit;;
+  *PreferredAuthentications=none*) echo "Permission denied (publickey)." >&2; exit 255;;
+  *" ControlMaster=no "*) [[ -e $socket ]] || exit 255;;
+esac
+case " $* " in *" -O exit "*) rm -f "$socket"; exit;; esac
+while [[ $1 == -* ]]; do case $1 in -o|-p|-i|-l|-F) shift 2;; *) shift;; esac; done
 host=$1; shift
 if ! grep -q {SECRET} "$HOME/.ssh/id_ed25519" 2>/dev/null; then
   echo "$host: Permission denied (publickey)." >&2; exit 255
+fi
+if [[ -n $socket && ! -e $socket ]]; then
+  : > "$socket"; while [[ -e $socket ]]; do sleep 0.1; done; exit
 fi
 echo "$host $*" >> {root}/ssh.log
 case $host in
@@ -427,6 +443,8 @@ esac
             "#!/bin/bash\necho 'web: config reloaded'\n",
         );
         self.file("server/etc/web.conf", "workers = 2\n");
+        self.file("ssh_config", "");
+        self.file("known_hosts", &format!("{ADDRESS} ssh-ed25519 {KEY}\n"));
     }
 
     /// Everything an agent must never read, each with a made-up secret.
@@ -527,6 +545,11 @@ esac
             program: AGENT.into(),
             args: vec!["mcp".into()],
         });
+        config.ssh = Some(Ssh::at(
+            self.root.join("bin/ssh"),
+            self.root.join("ssh_config"),
+            Vec::new(),
+        ));
         let core = Core::open(config, Arc::new(NoNotifier)).await.unwrap();
         let project = core.create_project("Shop").await.unwrap().id;
         core.set_project_folder(&project, Some(self.project.to_str().unwrap().into()))
@@ -614,7 +637,19 @@ async fn turn(core: &Arc<Core>, chat: ChatId, user: User, cards: &mut Vec<Approv
                 let engine = core.engine();
                 match user {
                     User::AllowsAll if !live() || expected(&card) => {
-                        engine.approve(card.id, ApprovalScope::Once).await
+                        // "Look and change" for every server a card asks for.
+                        let asks = server_card(&card.tool, &card.detail)
+                            .map_or(0, |server| server.asks.len());
+                        let scope = if asks > 0 {
+                            ApprovalScope::Servers {
+                                look: 0,
+                                change: (1 << asks) - 1,
+                                always: false,
+                            }
+                        } else {
+                            ApprovalScope::Once
+                        };
+                        engine.approve(card.id, scope).await
                     }
                     _ => engine.deny(card.id, None).await,
                 }

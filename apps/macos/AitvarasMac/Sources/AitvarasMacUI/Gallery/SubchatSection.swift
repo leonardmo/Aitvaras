@@ -81,7 +81,9 @@ extension GallerySample {
     static func start(_ state: WorkerState) -> WorkerCard {
         func choice(_ device: String, _ name: String, _ model: String, _ effort: String) -> WorkerChoice {
             WorkerChoice(
-                device: device, name: name, agent: .claudeCode, model: model, effort: effort, worktrees: true, online: true)
+                device: device, name: name, agent: .claudeCode, model: model, effort: effort, worktrees: true, online: true,
+                account: "claude@b2", accountName: "Private",
+                accountNote: "This chat runs on “Work”, the subchat on “Private”.")
         }
         return WorkerCard(
             id: "s1", creator: "c1", project: "website",
@@ -99,6 +101,11 @@ extension GallerySample {
     /// A newer model of the chat's kind (#637).
     static var newerModel: some View {
         NewerModelNotice(newer: "Opus 6", current: "Opus 5.6", switchTo: {}, keep: {})
+    }
+
+    /// The servers a chat may work on (D42).
+    static var servers: some View {
+        ServerLines(servers: [ChatServer(name: "home", changes: true), ChatServer(name: "nas", changes: false)]) { _ in }
     }
 
     static var startCard: some View { WorkerStartCard(card: start(.draft), count: { "1 of 2" }) { _ in } }

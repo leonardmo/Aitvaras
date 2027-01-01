@@ -25,6 +25,10 @@ use crate::updates::{AgentCopy, UpdateTo};
 pub enum AppMessage {
     WorkerOptions {
         project: aitvaras_model::ProjectId,
+        /// The device that asks knows accounts (D47). An older one gets each
+        /// agent's oldest account only, which is what it starts on.
+        #[serde(default)]
+        accounts: bool,
     },
     OfferWorker {
         offer: crate::core::workers::Offer,
@@ -523,10 +527,18 @@ pub enum ScreenSpec {
     Transcript {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         conversations: bool,
+        /// The viewer can run suggested commands there (D43), so it gets
+        /// the button. An older one would run them on itself.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        commands: bool,
         /// Whether the app knows messages the user didn't type
         /// (`TranscriptItem::Handed`); an older one gets them as text.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         handed: bool,
+        /// Whether the app can ask for a picture there
+        /// (`ImageSource::Elsewhere`); an older one can't even read that.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pictures: bool,
         chat: String,
         window: WindowRequest,
     },
@@ -539,6 +551,12 @@ pub enum ScreenSpec {
     Waiting,
     /// The device's own settings (#232); the others reach it by sync.
     Settings,
+    /// The commands the user runs there (D43).
+    Commands,
+    /// One command's output.
+    CommandOutput {
+        run: String,
+    },
 }
 
 /// The user's answer in the dialog that asks before a chat is deleted (D46).
@@ -558,6 +576,10 @@ pub struct Confirmed {
     rename_all_fields = "camelCase"
 )]
 pub enum Action {
+    /// The user runs a suggested command there (D43).
+    Command {
+        action: super::commands::CommandAction,
+    },
     /// Stops the chat and all of its subchats (#595).
     StopAll {
         chat: String,
@@ -741,6 +763,18 @@ pub enum Action {
     ApprovePair {
         card: String,
     },
+    /// The answers on a card for servers, by their names.
+    ApproveServers {
+        card: String,
+        look: Vec<String>,
+        change: Vec<String>,
+        always: bool,
+    },
+    /// Ends a chat's work on one of the user's servers.
+    EndServer {
+        chat: String,
+        server: String,
+    },
     /// Says what a command there does (D30). It names the command; its text
     /// is the owner's.
     Explain {
@@ -787,6 +821,15 @@ pub enum Action {
     OpenProjectFile {
         project: String,
         path: String,
+    },
+    /// Lets the asking device read a picture that the row `seq` shows;
+    /// answered with its lease, like a project's file.
+    OpenPicture {
+        chat: String,
+        seq: u64,
+        /// As the answer names it. No path is taken from here: the row has
+        /// to name it too.
+        reference: String,
     },
     ProjectFileChunk {
         lease: uuid::Uuid,
@@ -996,6 +1039,10 @@ pub enum Reply {
         text: Option<String>,
     },
     Done,
+    /// The answer to a click on Run (D43).
+    Command {
+        start: crate::CommandStart,
+    },
     /// [`Action::StopAll`]: the devices it couldn't reach.
     Stopped {
         unreachable: Vec<String>,

@@ -25,6 +25,7 @@ One level below the decisions: how each feature behaves. Issues link here.
 | [features/dispatcher.md](features/dispatcher.md) | the Aitvaras chat: cross-project reading, delegation, proposals, warnings |
 | [features/chat.md](features/chat.md) | transcript, sidebar, composer, cards, queue, stop/continue, compaction, find, git and forge, looping chats |
 | [features/agents.md](features/agents.md) | agent list, capability tables, profiles, background jobs, model router, MCP gateway |
+| [features/areas.md](features/areas.md) | one yes for a place outside the sandbox: the user's servers over SSH |
 | [features/local-models.md](features/local-models.md) | local models: harnesses, model access, engines, web search |
 | [features/projects.md](features/projects.md) | projects, storage modes, remote files, agent setup |
 | [features/devices-and-sync.md](features/devices-and-sync.md) | pairing, capability mesh, sync, chats across devices |

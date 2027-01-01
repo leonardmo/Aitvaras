@@ -926,6 +926,7 @@ impl Engine {
                                 })
                                 .await?;
                         }
+                        tool.approved(scope);
                         DecidedBy::User { scope }
                     }
                     Ok(Decision::Denied(reason)) => {
@@ -1088,6 +1089,8 @@ impl Engine {
                     current.definition_hash == aitvaras_model::conversation::definition().hash();
                 if (scope == ApprovalScope::Once && conversation)
                     || (scope == ApprovalScope::Pair && !conversation)
+                    || (matches!(scope, ApprovalScope::Servers { .. })
+                        && current.tool != aitvaras_model::ASK_SERVER_TOOL)
                 {
                     return Ok(Err(DecisionError::WrongScope));
                 }

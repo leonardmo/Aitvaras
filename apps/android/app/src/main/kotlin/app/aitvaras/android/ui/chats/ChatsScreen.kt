@@ -140,7 +140,7 @@ fun ChatsScreen(session: Session) {
             itemsIndexed(rows, key = { _, it -> "chat ${it.row.device} ${it.row.chat.id}" }) { index, (row, fold, below) ->
                 ChatRow(
                     row, Modifier.animateItem().boxSlice(last = index == rows.lastIndex && !more && !archive), start = if (below) SUBCHAT_INDENT else CHAT_INDENT, menu = if (!row.copy || session.devices.any { it.id == row.device }) ({ menu = row }) else null,
-                    draft = row.chat.id in session.drafts.chats, fold = fold, toggleFold = { folded.toggle(row.chat.id) },
+                    draft = row.chat.id in session.drafts.chats, runs = session.commandsOf(row.device)?.running(row.chat.id) != null, fold = fold, toggleFold = { folded.toggle(row.chat.id) },
                 ) { session.open(row) }
             }
             if (more) item(key = "more ${folder.id}") {
@@ -153,7 +153,7 @@ fun ChatsScreen(session: Session) {
             itemsIndexed(archived, key = { _, it -> "chat ${it.device} ${it.chat.id}" }) { index, row ->
                 ChatRow(
                     row, Modifier.animateItem().boxSlice(last = index == archived.lastIndex), start = CHAT_INDENT, menu = if (!row.copy || session.devices.any { it.id == row.device }) ({ menu = row }) else null,
-                    draft = row.chat.id in session.drafts.chats,
+                    draft = row.chat.id in session.drafts.chats, runs = session.commandsOf(row.device)?.running(row.chat.id) != null,
                 ) { session.open(row) }
             }
             item(key = "end ${folder.id}") {
@@ -274,7 +274,7 @@ private val MARK = 14.dp
 @Composable
 fun ChatRow(
     row: ChatOnDevice, modifier: Modifier = Modifier, line: AnnotatedString = AnnotatedString(row.line), plain: Boolean = false, start: Dp = T.Space.md,
-    menu: (() -> Unit)? = null, draft: Boolean = false, matches: Int? = null, fold: SubchatFold? = null, toggleFold: () -> Unit = {}, onClick: () -> Unit,
+    menu: (() -> Unit)? = null, draft: Boolean = false, runs: Boolean = false, matches: Int? = null, fold: SubchatFold? = null, toggleFold: () -> Unit = {}, onClick: () -> Unit,
 ) {
     // Large text needs the room; nothing is cut then.
     val lines = if (LocalDensity.current.fontScale > 1.3f) 3 else 1
@@ -301,6 +301,7 @@ fun ChatRow(
             // What a tooltip says on the Mac.
             Text(folded?.let { AnnotatedString(it.text) } ?: line, color = quiet, maxLines = lines, overflow = TextOverflow.Ellipsis, style = TypeRole.Footnote.style())
         }
+        if (runs) Symbol(R.drawable.sym_terminal, label = "Command running", tint = quiet, size = T.Icon.frameSm)
         if (draft) Symbol(R.drawable.sym_edit, label = "Unsent draft", tint = quiet, size = MARK)
         if (row.chat.mode == ChatMode.FULL_ACCESS && !row.copy) {
             val time = DateFormat.getTimeFormat(LocalContext.current)

@@ -125,6 +125,10 @@ A **well** is `surface.cardWell`, `radius.sm`.
 |---|---|
 | Approval | Always allow in this project (plain; left out where it asks every time), Deny (secondary), Allow once (primary) |
 | Comment, review or push: what happens as the headline ("Comment on pull request 12", "Push wait-for-merge"), where and "in your name" below it, then the texts or the new commits | Deny (secondary), Allow once (primary) |
+| Server: "Work on your server “home”?", who and where below it, then one well for each kind of yes, one for what it can't do and when it ends, the agent's reason, and the server's key | Don't allow (secondary), Only look (secondary), Look and change (primary); when the agent asks only to look, Only look is the primary one and stands last; above them the checkbox "Always in this project" |
+| Several servers: "Work on these servers?", the same wells, then one row per server: its name, who and where, and a menu with Not, Only look and Look and change, set to what the agent asked for | Don't allow (secondary), Allow (primary; greyed while every row says Not) |
+| Whose server it is: "Is “home” your server?", who and where, how to check, the key | Don't connect (secondary), Yes, it's mine (primary) |
+| A server's changed identity: the same with the risk color and the warning glyph, the key before and the key now | Connect anyway (secondary), Don't connect (primary) |
 | Plan: the steps as a pending step list | Keep planning (secondary), Approve plan (primary) |
 | Question: options, and "Something else…" | Answer (primary) |
 | Proposal: what changes or is added; a secret only the user sees; what gets less secure as a risk strip | Reject (secondary), Approve (primary) |
@@ -159,12 +163,28 @@ opened by a chip with the composer's words, "Opus 5.6, High"; there is no chip f
 the effort alone. The picker shows what the composer's shows for that device, usage
 included, but offers only what this subchat can run: only local models, with the
 chip glyph, below a sensitive chat. An agent that names only "Opus" gets the
-newest Opus there. A device chosen on the card keeps the agent, model and effort
-where it has them. The account isn't chosen here yet; its row will stand in the
-picker where the composer's does.
+newest Opus there. A device chosen on the card keeps the agent, account name, model and
+effort where it has them.
+
+Each account has a row of its own in that picker, as in the composer's (D47). The
+card starts on the parent chat's account. Beside the model the chip and the line of a
+decided card name the account whenever the device has several of that agent, the
+main one too, unlike the composer's chip: "Opus 5.6 · Work, High". One without a name
+is "Main account" there. The chip cuts a long name, so a line below the chips has it
+in full, in secondary text and in the core's words:
+
+- "Runs on “Work”, like this chat.", or only "Runs on “Work”." for another agent than
+  the chat's, or once the chat itself went on to another account
+- "Runs on the main account on Home server, which may not be this chat's account.", when
+  the chat's has no name to compare
+- "This chat runs on “Work”, the subchat on “Private”."
+- "This chat's account “Work” isn't available on Home server. The subchat runs on
+  “Private”."
+- "This start names no account. Home server uses the oldest one of Claude Code.", for
+  a device on an older version.
 
 If the device can't start it: "Couldn't start. Its device,
-agent or model may no longer be available", with Dismiss. While the other device is
+account or model may no longer be available", with Dismiss. While the other device is
 away: "Waiting for Home server", with Cancel. The line below says on what it was to
 run.
 
@@ -208,6 +228,16 @@ project's repository", "May give a bot an order", "Changes what GitHub Actions
 runs", "Aitvaras can't tell whether this branch is protected"; or, below Full
 access, "An agent wrote this chat's task, not you". The title of an issue or pull
 request is not shown: somebody else wrote it. The cases are in `design/turns.json`, "publishes".
+
+**One of the user's servers** (`docs/features/areas.md`): the core writes the card
+from what it looked up. The glyph is a server. The agent's reason is a well under
+"Why, in the agent's words, not checked", never the headline: what the yes means
+comes first. When the chat may look already, the headline is "Change things on your
+server “home”?". A single command that still asks is "Run this on “home”?" with the
+command in its terminal, cut like any other, and what it does as the risk strip:
+Deny, Allow once. A server's identity is always a card of its own. Its two labels come from the
+core. None of these cards has an explanation by a small model yet.
+The cases are in `design/turns.json`, "servers".
 
 **Ask every time** (no Always allow): outside the sandbox, a comment or review, push, opening a pull
 request, deleting a chat, anything the Auto reviewer stopped, sensitive memories
@@ -375,9 +405,36 @@ name the agent gave and why, in the core's words, the same on every device:
 | Another kind of file, or a damaged one | isn't a picture that can be shown |
 | Over the limits of `docs/features/chat.md` | is too large to show |
 | The folder or worktree is gone | can't be shown, since this chat's folder isn't there |
-| The chat runs on another device, or this is a copy | is on the device that runs this chat |
+| This is a copy, or a subchat's card in its parent | is on the device that runs this chat |
+
+**A picture of a chat on another device** comes over the user's own connection.
+Its row has the picture's size from the start, so nothing moves when it arrives.
+Until then a quiet field of that size stands in its place, with these words:
+
+| When | Words |
+|---|---|
+| It is on its way | Loading picture… |
+| It is over 2 MB, or the connection is metered | **Show Picture** (3.2 MB) |
+| It didn't come | why, then **Try Again** |
+
+- Up to 2 MB it loads by itself once it is on the screen. Over 2 MB, and for
+  every size on a metered connection (mobile data, a phone's hotspot, Low Data
+  Mode), it loads after a click on the field, so nobody pays for a picture they
+  didn't ask for. A picture that is already here shows without one.
+- One that didn't come stays that way until the user clicks **Try Again**, also
+  when its row is drawn anew. A file that has grown past 2 MB since the answer
+  was drawn doesn't come by itself either: "The picture is larger now."
+- A connection the app doesn't know yet, right after it starts, counts as metered.
+- The whole field takes the click. One too small for the words has a symbol:
+  a picture, or an arrow in a circle for Try Again. Screen readers and the Mac's
+  tooltip have the words.
+- While the answer still streams in, the field has no words: the picture can be
+  asked for once the answer is stored.
+- A copy doesn't load pictures. Its files need the permission to use the other
+  device, and **Open on *device*** (`devices-and-sync.md`) has them.
 
 A picture, a file link in an answer and the path of a
-Read, Edit or Write call open in Quick Look on click or Space; file links use
+Read, Edit or Write call open in Quick Look on click or Space, on the phone in
+the app it has for pictures; file links use
 the link color. While new text arrives above the fold: the **Jump to
 latest** glass capsule.

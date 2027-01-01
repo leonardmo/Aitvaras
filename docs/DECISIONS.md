@@ -1076,7 +1076,7 @@ command comes with something they can judge.
   sandbox blocks Apple Events, LaunchServices and launchd jobs. An agent
   that needs those uses Aitvaras's tools through the gateway, with their
   approvals. The same holds for everything else Aitvaras starts that runs
-  somebody else's code: MCP servers, git and `gh` with their hooks,
+  somebody else's code: MCP servers, git, `gh` and `ssh` with their hooks,
   filters and helpers, the CLIs' logins and version checks, setup commands,
   the user's terminal and shell commands, local model servers and the
   dictation engine, which gets a finished recording and never the microphone.
@@ -1084,7 +1084,8 @@ command comes with something they can judge.
   program under its own name, for example when git reads a project in a
   protected folder. Only macOS's own tools with a fixed path (such as
   `lsof` or `codesign`), which run nobody else's code, start plainly.
-- **Leaving it is visible.** An agent can ask to run one command outside
+- **Leaving it is visible.** On a server the user approved, Aitvaras
+  runs an agent's commands itself (D42). For anything else an agent can ask to run one command outside
   the sandbox (`run_outside_sandbox`): that always shows a card with its
   warnings (D30), in every mode, Full access included, can't be granted
   for later, and is logged. Full access turns the sandbox off for a whole
@@ -1134,7 +1135,9 @@ reviewer judges intent, and a short fixed list (D30) always asks.
   files, CI workflows, CLI settings in subfolders).
 - **What it reviews in Auto:** shell commands that aren't known reads (the
   parser in `aitvaras-commands` knows `ls`, `grep`, `git status` and the
-  like, and Aitvaras answers those itself, D14), the gateway's git tools (D31), and other changes through the
+  like, and Aitvaras answers those itself, D14), the gateway's git tools (D31), changes on
+  a server the user approved (D42, by a narrower question: only what is dangerous or
+  leaves the server), and other changes through the
   gateway and MCP tools. Reads and edits in the project don't wait for
   it.
 - **Web research runs without it.** Searches and visits to ordinary web
@@ -1682,6 +1685,10 @@ the project's remote (D31, "Git that needs more than the sandbox").
 - **These ask in every mode:** another repository, also one allowed for reading; a
   text that may give a bot an order, such as `/merge`; a push that changes what
   GitHub Actions runs; a push to a branch whose protection Aitvaras can't check.
+  This covers only Aitvaras's own GitHub tools. A `gh` or `git push` that an agent
+  runs itself is a command like any other (D14, D30, D31). Inside the sandbox it finds
+  no login, and leaving the sandbox for one command asks in every mode. Where Full
+  access has turned the sandbox off (D31), it asks nothing.
 - **A chat whose task an agent wrote asks below Full access,** since that task has
   none of the user's words for the reviewer to go by (D19).
 - **Left out:** approving, requesting changes, merging, closing, deleting, releases,
@@ -1766,6 +1773,72 @@ Someone who works on one device isn't disturbed by the others (#700).
   macOS showed it (Focus, permissions).
 → [features/settings-and-proposals.md](features/settings-and-proposals.md), "Home and attention"
 
+### D42: One yes for an area, not for every command
+A card for every command is easy to allow without reading, and drives people to Full
+access. A card should be rare, worth denying and understandable. So the user approves a place once instead.
+- **An area is a place Aitvaras can hold a chat to by itself.** The agent says what to do
+  there and Aitvaras does it. It never rests on what the agent calls a step. Servers over SSH are the first.
+- **One card for a task:** the agent names all servers it needs, and each has its own answer:
+  not, Only look, or Look and change. It lasts until the user ends it or the chat is
+  archived, and no other chat gets it. **Always in this project** covers the project's
+  chats on that device, until the user removes it in Settings.
+- **With the user's own `ssh`, settings and keys (D13),** and bound to the server's host key.
+- **Whose server it is, is a question of its own to the user,** in every mode, Full access
+  included, never the reviewer's or an agent's: for a server this device doesn't know, and as a
+  warning for one whose key changed. A changed key ends every yes for that server. A confirmed
+  key goes to Aitvaras's own list, not to `known_hosts`: there it would count for every program on the
+  device, and Settings couldn't take it back.
+- **After the yes:** looking runs. In Auto the reviewer stops only what is dangerous or leaves
+  the server, not what the user didn't ask for in so many words (D33); in Ask and without a
+  reviewer each change is a card. Full access asks nothing. It is the same in a chat whose task an agent
+  wrote: the reviewer looks for nobody's permission there, so a task can't claim one.
+- **A fixed list always asks below Full access,** whatever the reviewer says: deleting data, wiping disks,
+  restarting the machine, security settings, reading passwords and keys, sending data away, going on to
+  another machine. Ordinary work isn't on it: restarting a service, removing a container that can be
+  created again, temporary files. What the fixed rules can't read to the end, the reviewer reads whole.
+- **Every step is a line in the chat and in the activity log,** also one that only looks.
+- `run_outside_sandbox` (D31) doesn't change.
+- Changing it is security-relevant (AGENTS.md).
+  → [features/areas.md](features/areas.md)
+
+### D43: Suggested commands run on the device that has the chat ✅
+D39 holds for every chat, also from another device: the Mac and the phone run a
+suggested command of a chat on a Mac or on the server (#692).
+- **The device with the chat runs it,** in the chat's folder there, with the
+  rights of the user Aitvaras runs as there. The button and the terminal name
+  that device. The command, its output and its end stay there; the other device
+  only shows them.
+- **It trusts no click.** It looks the command up in its own stored answer, and
+  decides itself whether the whole command has to show first, exactly as for a
+  click of its own.
+- **Only a device with a screen that may use it (D35)** can run, see, type into
+  or stop commands there. A server never can: nobody clicks there.
+- **Every such device sees them and can stop them,** so a command started on the
+  phone goes on on the Mac.
+- **When the permission is taken back or the device is removed,** the commands it
+  started end at once.
+- **When the connection is lost, the command goes on.** Phones lose it all the
+  time, and an upgrade that is killed halfway does more harm than one that
+  finishes. It stays in the chat list with Stop. A Stop pressed meanwhile is
+  delivered as soon as the device answers, as long as the app runs. Keys typed
+  meanwhile are dropped, never delivered late: another question may be on the
+  screen by then.
+- **A click runs once,** also when it is sent again or its answer got lost. So do
+  keys.
+- **Logged (D14)** on the device that runs it, with the device the click came
+  from. Never the output, and never what was typed.
+- **On a server only these commands can gain rights (`sudo`) directly.** The
+  systemd unit no longer sets `NoNewPrivileges`, which would stop them too.
+  `aitvarasd` sets it by itself at its start, for all but the one thread that
+  starts them, so for agents and MCP servers as well. For sandboxed agents (D31)
+  that is a wall. It is none against an agent with Full access: it acts as the
+  user, and can have something outside of `aitvarasd` run for it.
+- **What it runs in:** the user's own shell, or bash on a server whose service has
+  none set. New files get a login's usual rights (umask 022), not the service's
+  own strict ones.
+- Changing it is security-relevant (AGENTS.md).
+  → [features/chat.md](features/chat.md), "Running a suggested command"
+
 ### D46: The user's answer in a dialog stands for the card ✅
 Deleting a chat showed a card on Activity after the user had already chosen
 Delete: they left what they were doing to answer their own click.
@@ -1784,3 +1857,23 @@ Delete: they left what they were doing to answer their own click.
 - **Now for deleting a chat.** Other actions that ask twice can follow; each is
   named here first. Changing this is security-relevant (AGENTS.md).
   → [features/chat.md](features/chat.md), "Sidebar"
+
+### D47: A subchat runs on the account its card names ✅
+The account decides which subscription and which provider account get the
+subchat's text, so it is never chosen without a word.
+- **The parent's account by default,** when the subchat uses the same agent on the
+  same device. Account ids belong to a device, so on another one it is the account
+  with the same name, if there is one: only the user's names say which accounts are
+  the same, and Aitvaras never claims to know it by itself. For one without a name the
+  card says that it may be another one.
+- **Another account is always said.** Where the parent's isn't available, or the
+  agent or the user picked a different one, the card names both.
+- **The agent may name an account,** by the user's name for it and with that
+  account's own limits. It never sees an account's id or sign-in. The user can
+  change it before Start.
+- **Start counts for that account only.** If it is gone when the subchat should
+  start, the start fails and the card says so. Nothing falls back after the click.
+- **Devices on an older version** know no accounts here: there a subchat runs on the
+  agent's oldest account, and the card says that it can't name it.
+- Changing this is security-relevant (AGENTS.md).
+  → [features/chat.md](features/chat.md), "Subchats"

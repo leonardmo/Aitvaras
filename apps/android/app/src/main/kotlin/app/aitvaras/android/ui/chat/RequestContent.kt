@@ -8,6 +8,7 @@ import org.json.JSONException
 import org.json.JSONObject
 import org.json.JSONTokener
 import uniffi.aitvaras_viewmodels.PublishView
+import uniffi.aitvaras_viewmodels.ServerAskView
 
 /**
  * What an approval card says, read from a tool's name and input. Everything
@@ -41,12 +42,26 @@ data class RequestContent(
     val said: String? = null,
     /** What goes out in the user's name: each text whole, with where it belongs, such as a line of a file. */
     val texts: List<Pair<String, String>> = emptyList(),
+    /** The card about the user's servers, for its answers. */
+    val server: ServerAskView? = null,
 ) {
     /** A comment, a review or a push, in the core's words instead of the input's. */
     fun publishing(publish: PublishView?, title: String): RequestContent = if (publish == null) this else copy(
         symbol = if (publish.pushes) R.drawable.sym_arrow_upward else R.drawable.sym_chat_bubble,
         title = visible(title), reason = visible(publish.place), detail = null,
         texts = publish.texts.map { visible(it.label) to visible(it.text) },
+    )
+
+    /** One of the user's servers, or one command there (D42), in the core's words instead of the input's. */
+    fun onServer(server: ServerAskView?, title: String): RequestContent = if (server == null) this else copy(
+        symbol = if (server.confirm?.warns == true) R.drawable.sym_warning else R.drawable.sym_dns, title = visible(title), reason = visible(server.place).ifEmpty { null }, said = null,
+        command = server.command?.let(::visible), detail = null,
+        texts = server.lines.map { visible(it.label) to visible(it.text) } +
+            listOfNotNull(
+                server.reason?.let { SERVER_REASON to visible(it) },
+                server.keys.takeIf { it.isNotEmpty() }?.let { keys -> keysTitle(server) to keys.joinToString("\n", transform = ::visible) },
+            ),
+        alwaysRisky = server.confirm?.warns == true, server = server,
     )
 
     /** The command and the reason as the card shows them. */
@@ -73,6 +88,15 @@ data class RequestContent(
     val risky get() = alwaysRisky || warnings.isNotEmpty() || stopped != null
 
     companion object {
+        /** Over the agent's reason on a server's card: nobody has checked it (D19). */
+        const val SERVER_REASON = "Why, in the agent's words, not checked"
+
+        private fun keysTitle(server: ServerAskView) = when {
+            server.confirm?.warns == true -> "The key now"
+            server.asks.size > 1 -> "The servers' keys"
+            else -> "The server's key"
+        }
+
         /** How much of a command and of a reason shows before Show all. */
         private const val MOST_LINES = 3
         private const val MOST_OF_COMMAND = 200

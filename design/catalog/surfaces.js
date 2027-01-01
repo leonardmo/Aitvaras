@@ -180,14 +180,15 @@ const termPanel = () => {
     asks: { head: [ic('shieldAlert', 15), 'Run this command?'], cmd: 'sudo rm -rf /opt/website-cache', risk: 'Admin rights, Deletes files, Works outside the project folder', out: '', foot: btn('Cancel') + btn('Run', 'primary'), cls: 'bad' },
     runs: { head: ['<span class="spin-dot"></span>', 'Running'], time: '0:08', cmd: 'npm create website', out: '<div>Need to install the following packages:</div><div>create-website@2.1.0</div><div>Ok to proceed? (y) <span class="s-caret"></span></div>', foot: btn('Send to Chat', 'plain') + btn('Stop') },
     ended: { head: [ic('exclamation', 15), 'Ended with code 1'], cmd: 'npm test', out: '<div class="ok">✓ renders the start page</div><div class="bad">✗ saves the form</div><div class="dim">1 passed, 1 failed</div>', foot: btn('Run Again') + btn('Send to Chat', 'primary') },
+    away: { head: [ic('wifiOff', 15), 'Home server can’t be reached. What runs there goes on.'], time: '2:31', cmd: 'sudo apt upgrade', out: '<div>Unpacking website-tools (2.4) …</div><div class="dim">Progress: [ 41%]</div>', foot: btn('Stop'), place: 'On Home server, in the folder website. With your rights there, outside the sandbox.' },
   };
   const s = states[ui.terminal];
   return `<aside class="s-term ${s.cls ?? ''}"><div class="s-term-head">${s.head[0]}<b>${s.head[1]}</b><span class="dim">${s.time ?? ''}</span><span class="grow"></span><button class="btn plain icon-only sm" title="Close">${ic('x', 13)}</button></div>
-    <div class="terminal"><div class="cmd"><span class="prompt">$</span> ${s.cmd}</div></div><div class="s-term-place">On this Mac, in the folder website. As you, outside the sandbox.</div>${s.risk ? warn(s.risk) : ''}
+    <div class="terminal"><div class="cmd"><span class="prompt">$</span> ${s.cmd}</div></div><div class="s-term-place">${s.place ?? 'On this Mac, in the folder website. As you, outside the sandbox.'}</div>${s.risk ? warn(s.risk) : ''}
     ${s.out ? `<div class="terminal s-term-out">${s.out}</div>` : '<span class="grow"></span>'}<div class="s-term-foot">${s.foot}</div></aside>`;
 };
 const runBlock = (cmd, label = 'Run on this Mac') => `<div class="s-code-block"><div class="s-code-head">bash<span class="grow"></span>${btn(`${ic('play', 12)}${label}`, 'plain')}<button class="btn plain icon-only sm" title="Copy">${ic('copy', 13)}</button></div><pre>${cmd}</pre></div>`;
-const terminalView = () => mainWindow(`${header(`${d.glyph('globe')}Set up the website<span class="grow"></span>`)}<div class="s-beside"><div class="column"><p>The project isn’t created yet. It asks a question on the way, so run it yourself:</p>${runBlock({ asks: 'sudo rm -rf /opt/website-cache', runs: 'npm create website', ended: 'npm test' }[ui.terminal], ui.terminal === 'runs' ? 'Show' : ui.terminal === 'ended' ? 'Run again' : 'Run on this Mac')}</div>${termPanel()}</div>`, { height: 460 });
+const terminalView = () => mainWindow(`${header(`${d.glyph('globe')}Set up the website<span class="grow"></span>`)}<div class="s-beside"><div class="column"><p>The project isn’t created yet. It asks a question on the way, so run it yourself:</p>${runBlock({ asks: 'sudo rm -rf /opt/website-cache', runs: 'npm create website', ended: 'npm test', away: 'sudo apt upgrade' }[ui.terminal], ui.terminal === 'runs' || ui.terminal === 'away' ? 'Show' : ui.terminal === 'ended' ? 'Run again' : 'Run on this Mac')}</div>${termPanel()}</div>`, { height: 460 });
 
 // ---------- changes ----------
 
@@ -261,7 +262,7 @@ const inventory = [
     ['“1 chat needs you” over the open chat, and its card', N, 'any-chat', '#700'],
     ['Outside the sandbox, network, Auto reviewer, push, proposals, memory, sensitive memories', N, 'cards', 'partly in the app; #233, #224'],
     ['Activity panel', C, 'activity', '#176'],
-    ['Terminal panel and Run on a suggested command', N, 'terminal-panel', '#692'],
+    ['Terminal panel and Run on a suggested command', N, 'terminal-panel', 'in the app'],
   ]],
   ['Work', [
     ['Changes: files, diff, commit, push, pull request', N, 'changes', '#235'],
@@ -371,6 +372,7 @@ export function addSurfaces(helpers) {
     <div class="stopped-row"><span class="glyph s-badc">${ic('exclamation', 14)}</span>Connection lost${btn('Retry', 'plain')}${btn('Continue', 'plain')}</div>
     <div class="stopped-row"><span class="glyph s-badc">${ic('exclamation', 14)}</span>Signed out of Claude${btn('Sign In…', 'plain')}</div>
     ${lbl('Pictures and code')}<div class="s-code-block"><div class="s-code-head">rust<span class="grow"></span><button class="btn plain icon-only sm" title="Copy">${ic('copy', 13)}</button></div><pre>sync.until(Event::Merged).await?;</pre></div><div class="s-picture missing">${ic('image', 18)}<span>chart.png isn’t there</span></div>
+    ${lbl('A picture on another device: on its way, over 2 MB or on a metered connection, didn’t come')}<div class="s-picture away">Loading picture…</div><div class="s-picture away"><span class="link">Show Picture</span> (3.2 MB)</div><div class="s-picture away">Home server can’t be reached. <span class="link">Try Again</span></div>
     ${lbl('Scrolled up while new text arrives')}<div class="row" style="justify-content:center"><span class="s-jump glass">${ic('arrowDown', 13)}Jump to latest <span class="dim">(3 new)</span></span></div>
   </div>`));
 
@@ -392,6 +394,7 @@ export function addSurfaces(helpers) {
     ${lbl('A server the agent started runs')}${strip('The merge sometimes takes longer than the fixed wait.', { height: 220, strip: `<div class="s-queue"><div class="q"><span class="label" style="flex:1">Server on port 3000 · 4:12 · npm run dev</span>${btn('Stop', 'plain')}</div></div>` })}
     ${lbl('First local model: once per device, until Got It')}${strip('The merge sometimes takes longer than the fixed wait.', { height: 230, strip: `<div class="s-queue"><div class="q"><span class="label" style="flex:1">Models can follow instructions hidden in web pages, mails and files, and weaker ones do it more often.</span>${btn('Got It', 'plain')}</div></div>` })}
     ${lbl('Newer model: the chat keeps its own until you switch')}${strip('The merge sometimes takes longer than the fixed wait.', { height: 230, strip: `<div class="s-queue"><div class="q"><span class="label" style="flex:1">Opus 6 is available.</span>${btn('Keep Opus 5.6', 'plain')}${btn('Switch to Opus 6')}</div></div>` })}
+    ${lbl('Servers the chat may work on, until End')}${strip('Why did the backup stop?', { height: 230, strip: `<div class="s-queue"><div class="q">${ic('server', 14)}<span class="label" style="flex:1">home: look and change</span>${btn('End', 'plain')}</div></div>` })}
     ${lbl('Model: a newer one this device can’t offer yet')}<div style="width:280px">${menu(['Claude Code models', { label: 'Opus 5.6', on: true, end: 'Default' }, { label: 'Sonnet 5.6' }, { label: 'Haiku 5.5' }, { label: 'Home server needs a Claude Code update for Opus 6', off: true }], { width: 280 })}</div>
     ${lbl('Usage limit reached')}${strip('The merge sometimes takes longer than the fixed wait.', { height: 300, five: 100, strip: `<div class="s-queue"><div class="q"><b class="text">Usage limit reached. It resets at 16:00.</b>${btn('Move to Home server')}${btn('Continue with…')}</div><div class="q"><span class="text">Continue then</span>${sw(true)}</div><div class="q"><span class="text">Keep this Mac awake until then</span>${sw(false)}</div></div>` })}
     ${lbl('Instead of the composer')}<div class="s-replace glass">${ic('copy')}<span class="text">A copy. Home server runs this chat and is offline.</span>${btn('Continue Here', 'primary', { size: '' })}</div>
@@ -411,7 +414,7 @@ export function addSurfaces(helpers) {
   </div>`));
 
   section('terminal-panel', 'Terminal panel', 'A shell command the agent suggests has a Run button. It opens a terminal beside the chat, where the user can type. Only the user’s click starts it, and the agent sees the output only when the user sends it. A command with a warning, or a long one, needs a second click in the panel.', () => h`
-    <div class="row" style="margin-bottom:10px">${uiSeg('terminal', [['asks', 'With a warning'], ['runs', 'Running'], ['ended', 'Ended']])}</div>
+    <div class="row" style="margin-bottom:10px">${uiSeg('terminal', [['asks', 'With a warning'], ['runs', 'Running'], ['ended', 'Ended'], ['away', 'Its device is away']])}</div>
     ${one(() => terminalView())}
     ${two(() => h`${lbl('On another device')}${runBlock('systemctl status website', 'Run on Home server')}${lbl('Any other code')}<div class="s-code-block"><div class="s-code-head">rust<span class="grow"></span><button class="btn plain icon-only sm" title="Copy">${ic('copy', 13)}</button></div><pre>sync.until(Event::Merged).await?;</pre></div>`)}`);
   section('changes', 'Changes and worktrees', 'A chat’s files, next to the chat. Pick a file to see its diff; commit at the bottom. Commit is the one main button until everything is committed, then Create Pull Request is. Push and pull request each show a card before anything leaves the Mac.', () => h`

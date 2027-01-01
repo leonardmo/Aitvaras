@@ -38,10 +38,12 @@ struct ApprovalCardBox: View {
             tool: view.title, title: view.title, summary: view.summary, detail: view.detail,
             warnings: view.warnings, hosts: view.hosts, command: view.command).stopped(view.blocked, unreviewed: view.unreviewed)
             .allowing(view.alwaysCommand).forChat(view.forChat).publishing(view.publish, title: view.title)
+            .onServer(view.server, title: view.title)
         var content = CardContent(
             request: request, place: Self.place(project: view.projectName, device: card.deviceName),
             buttons: buttons(always: request.always), count: count)
-        content.explain = request.command == nil ? nil : session.explanation(of: card)
+        // The core doesn't explain commands on a server.
+        content.explain = request.command == nil || view.server != nil ? nil : session.explanation(of: card)
         return AskCard(content: content, inputs: inputs)
     }
 
@@ -52,6 +54,10 @@ struct ApprovalCardBox: View {
     }
 
     private func buttons(always title: String) -> [RowButton] {
+        let answers = card.card.server?.buttons(
+            inputs, deny: { session.deny(card) }, approve: { session.approve(card, forProject: false) },
+            allow: { session.approveServers(card, look: $0, change: $1, always: $2) })
+        if let answers { return answers }
         let always = RowButton(title: card.card.conversation ? "Allow across project" : title, kind: .plain) {
             session.approve(card, forProject: true)
         }

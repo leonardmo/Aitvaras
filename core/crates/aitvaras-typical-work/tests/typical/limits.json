@@ -7,7 +7,7 @@
     "a_dev_server": { "macos": 3, "linux": 3, "waits_for": ["#685"] },
     "a_branch_with_commits": { "macos": 0, "linux": 0 },
     "a_pull_request": { "macos": 1, "linux": 1 },
-    "server_maintenance": { "macos": 8, "linux": 8, "waits_for": ["#706"] },
+    "server_maintenance": { "macos": 1, "linux": 1 },
     "npm_install_and_build": { "macos": 0, "linux": 0 },
     "pip_install": { "macos": 0, "linux": 0 },
     "uv_install": { "macos": 0, "linux": 0 },

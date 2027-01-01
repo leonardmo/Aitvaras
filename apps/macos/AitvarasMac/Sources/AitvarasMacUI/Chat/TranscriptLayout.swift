@@ -315,6 +315,9 @@ struct TranscriptActions {
     var explain: @MainActor (Explainable) -> AskExplanation? = { _ in nil }
     /// The Run button of a command in an answer; `nil` where nothing can run.
     var offer: ((_ seq: UInt64, _ command: String) -> RunOffer?)?
+    /// Brings a picture of a row from the device that runs the chat; `nil`
+    /// where nothing can.
+    var picture: ((_ seq: UInt64, _ picture: RemotePicture) -> PictureOffer?)?
 }
 
 @MainActor
@@ -361,7 +364,8 @@ enum TranscriptLayouts {
             return handed(words, actions: actions, expanded: expanded, toggle: toggle)
         case .assistant(let answer, let commentary):
             return RowLayout(parts: MarkdownLayouts.parts(
-                answer, color: commentary ? text.secondary : text.primary, offer: { actions.offer?(seq, $0) }))
+                answer, color: commentary ? text.secondary : text.primary, offer: { actions.offer?(seq, $0) },
+                picture: { actions.picture?(seq, $0) }))
         case .tool(
             let name, let summary, let state, let reason, let output, let outputCut, let warnings, let flagged,
             let memory, let files, let label, let proposal
@@ -430,12 +434,14 @@ enum TranscriptLayouts {
                 var layout = resolved(
                     answered, settled, "plan",
                     button: RowButton(title: expanded ? "Hide" : "Show", kind: .plain, action: toggle))
-                if expanded { layout.parts += MarkdownLayouts.parts(plan, color: text.primary) }
+                if expanded {
+                    layout.parts += MarkdownLayouts.parts(plan, color: text.primary, picture: { actions.picture?(seq, $0) })
+                }
                 return layout
             }
             return card(CardContent(
                 symbol: "list.bullet", title: "Plan",
-                tone: .needsYou, body: .plan(plan),
+                tone: .needsYou, body: .plan(plan, picture: { actions.picture?(seq, $0) }),
                 buttons: [
                     RowButton(title: "Keep planning", kind: .normal) { actions.answerPlan(request, false) },
                     RowButton(title: "Approve plan", kind: .primary) { actions.answerPlan(request, true) },

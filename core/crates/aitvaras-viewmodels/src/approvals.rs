@@ -26,6 +26,52 @@ pub struct PublishView {
     pub texts: Vec<PublishText>,
 }
 
+/// A card for the user's servers, for one command there, or about whose
+/// server it is (D42), to be shown whole in place of `detail`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct ServerAskView {
+    /// Which machine, and as whom. Empty when the card asks for several.
+    pub place: String,
+    /// What each answer means.
+    pub lines: Vec<PublishText>,
+    /// Why the agent wants it, in its own words: a claim.
+    pub reason: Option<String>,
+    pub command: Option<String>,
+    /// The keys, as `ssh` shows them; for several servers with their names.
+    pub keys: Vec<String>,
+    /// The servers it asks for. Each gets its own answer (`approve_servers`):
+    /// not, only look, or look and change.
+    pub asks: Vec<ServerChoiceView>,
+    /// The answers can hold for the project's other chats, too.
+    pub can_always: bool,
+    /// Whose server it is: "yes" is `approve`, "no" is `deny`.
+    pub confirm: Option<ServerConfirmView>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct ServerChoiceView {
+    pub server: String,
+    pub place: String,
+    /// The agent asks to change things there, too. Nothing wider than what it
+    /// asks for is selected by itself.
+    pub change: bool,
+}
+
+/// The two answers to whose server it is, as their buttons say them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct ServerConfirmView {
+    pub yes: String,
+    pub no: String,
+    /// Its identity changed: a warning, and "no" is the primary button.
+    pub warns: bool,
+}
+
 /// One text of it, plain: never rendered and never cut.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
@@ -95,6 +141,10 @@ pub struct ApprovalCardView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub publish: Option<PublishView>,
+    /// For one of the user's servers: shown in place of `detail`, too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub server: Option<ServerAskView>,
     pub created_ms: u64,
     /// The chat that has to show this card itself: one of its agent's calls
     /// to Aitvaras's own tools (S1). `None` for the agent's other tools,
@@ -231,6 +281,34 @@ impl ApprovalCardView {
             }
             None => (card.tool_title.clone(), None),
         };
+        let server = aitvaras_chat::servers::server_card(&card.tool, &card.detail);
+        let title = server.as_ref().map_or(title, |card| card.title.clone());
+        if let Some(card) = &server {
+            warnings.extend(card.warnings.iter().cloned());
+        }
+        let card_project = card.project;
+        let server = server.map(|card| ServerAskView {
+            place: card.place,
+            lines: (card.lines.into_iter())
+                .map(|(label, text)| PublishText { label, text })
+                .collect(),
+            reason: card.reason,
+            command: card.command,
+            keys: card.keys,
+            can_always: !card.asks.is_empty() && card_project.is_some(),
+            asks: (card.asks.into_iter())
+                .map(|ask| ServerChoiceView {
+                    server: ask.server,
+                    place: ask.place,
+                    change: ask.change,
+                })
+                .collect(),
+            confirm: card.confirm.map(|confirm| ServerConfirmView {
+                yes: confirm.yes,
+                no: confirm.no,
+                warns: confirm.warns,
+            }),
+        });
         ApprovalCardView {
             id: card.id.to_string(),
             title,
@@ -238,6 +316,7 @@ impl ApprovalCardView {
             detail: card.detail.clone(),
             warnings,
             publish,
+            server,
             project_name: card.project.and_then(|p| names.get(&p).cloned()),
             conversation: card.tool == aitvaras_model::conversation::SEND
                 && card.definition_hash == aitvaras_model::conversation::definition().hash(),

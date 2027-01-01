@@ -4,7 +4,7 @@
 
 use aitvaras_model::{
     is_configuration_proposal_call, is_memory_call, is_open_page, is_run_with_hosts,
-    is_run_with_ports, is_running_servers, is_web_search, own_tool_name,
+    is_run_with_ports, is_running_servers, is_web_search, own_tool_name, server_tool,
 };
 use serde_json::Value;
 
@@ -101,6 +101,24 @@ const WORDS: &[(&[&str], [&str; 3], &[&str])] = &[
             "Pushed to the remote",
         ],
         &[],
+    ),
+    (
+        &[aitvaras_model::ASK_SERVER_TOOL],
+        [
+            "Ask to work on a server",
+            "Asking to work on a server",
+            "Asked to work on a server",
+        ],
+        &[],
+    ),
+    (
+        &[aitvaras_model::SERVER_TOOL],
+        [
+            "Work on a server",
+            "Working on a server",
+            "Worked on a server",
+        ],
+        &["command"],
     ),
     (
         &[SETUP_TOOL],
@@ -315,6 +333,19 @@ pub fn target(tool: &str, input: &Value) -> String {
     if is_memory_call(tool, input) || is_configuration_proposal_call(tool, input) {
         return String::new();
     }
+    if server_tool(tool) == Some(aitvaras_model::SERVER_TOOL)
+        && let (Some(server), Some(command)) = (simple(&input["server"]), simple(&input["command"]))
+    {
+        return one_line(&format!("{server}: {command}"));
+    }
+    if server_tool(tool) == Some(aitvaras_model::ASK_SERVER_TOOL) {
+        let asked = input["servers"].as_array().map_or(&[][..], Vec::as_slice);
+        let names: Vec<_> = asked
+            .iter()
+            .filter_map(|ask| simple(&ask["server"]))
+            .collect();
+        return one_line(&names.join(", "));
+    }
     const USUAL: &[&str] = &["command", "cmd", "file_path", "path", "url", "pattern"];
     let known = words(tool).map_or(&[][..], |(_, _, keys)| *keys);
     let text = known
@@ -328,6 +359,10 @@ pub fn target(tool: &str, input: &Value) -> String {
                 fields(input)
             }
         });
+    one_line(&text)
+}
+
+fn one_line(text: &str) -> String {
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if text.chars().count() > MAX {
         let cut: String = text.chars().take(MAX - 1).collect();
@@ -454,6 +489,22 @@ mod tests {
             // Another server's tool of the same name isn't ours.
             assert_eq!(label(&format!("mcp__other__{tool}"), Tense::Done), None);
         }
+    }
+
+    /// Where it ran belongs to the line, not only what (D42).
+    #[test]
+    fn a_step_on_a_server_names_it() {
+        let input = json!({"server": "home", "command": "df -h", "reason": "x"});
+        for tool in ["aitvaras_server", "mcp__aitvaras__aitvaras_server"] {
+            assert_eq!(label(tool, Tense::Done), Some("Worked on a server"));
+            assert_eq!(target(tool, &input), "home: df -h");
+        }
+        let ask = "mcp__aitvaras__aitvaras_ask_server";
+        assert_eq!(label(ask, Tense::Done), Some("Asked to work on a server"));
+        let input = json!({"servers": [{"server": "home", "access": "look"},
+            {"server": "nas", "access": "change"}], "reason": "x"});
+        assert_eq!(target(ask, &input), "home, nas");
+        assert_eq!(label("mcp__other__aitvaras_server", Tense::Done), None);
     }
 
     /// Their text is never part of a row (D20, D16).

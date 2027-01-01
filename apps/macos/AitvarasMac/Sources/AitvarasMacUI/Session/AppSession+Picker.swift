@@ -52,8 +52,21 @@ struct StartOffer {
     var sizes: [ChatAgent: [String: UInt64]] = [:]
     var local: LocalModels?
 
-    /// Only the agents, models and efforts of `choices`, which are one
-    /// device's. A model it didn't tell this Mac about goes by its id.
+    /// The account `choice` runs on: an older device takes the agent's
+    /// first one.
+    func account(of choice: WorkerChoice) -> String {
+        choice.account ?? accounts.first { $0.agent == choice.agent }?.id ?? choice.agent.backend
+    }
+
+    /// The models of that account, by their names.
+    func models(of choice: WorkerChoice) -> [ChatModel] {
+        let id = account(of: choice)
+        return accounts.first { $0.id == id }?.models ?? models[choice.agent] ?? []
+    }
+
+    /// Only the agents, accounts, models and efforts of `choices`, which are
+    /// one device's. A model it didn't tell this Mac about goes by its id, an
+    /// account by the name on its choice.
     func limited(to choices: [WorkerChoice]) -> StartOffer {
         var out = self
         out.accounts = []
@@ -61,13 +74,22 @@ struct StartOffer {
         for agent in ChatAgent.all {
             let own = choices.filter { $0.agent == agent }
             guard !own.isEmpty else { continue }
-            // It runs on the agent's first account.
-            let account = accounts.first { $0.agent == agent }
-            let models = Self.models(account?.models ?? self.models[agent] ?? [], of: own)
-            out.models[agent] = models
-            if var account {
-                account.models = models
-                out.accounts.append(account)
+            var seen: Set<String> = []
+            for first in own where seen.insert(account(of: first)).inserted {
+                let id = account(of: first)
+                let known = accounts.first { $0.id == id }
+                let models = Self.models(
+                    known?.models ?? self.models[agent] ?? [], of: own.filter { account(of: $0) == id })
+                if out.models[agent] == nil { out.models[agent] = models }
+                if var known {
+                    known.models = models
+                    out.accounts.append(known)
+                } else if let id = first.account {
+                    out.accounts.append(AgentAccount(
+                        id: id, agent: agent, title: agent.title + (first.accountName.map { " (\($0))" } ?? ""),
+                        name: first.accountName ?? "", state: .unknown, problem: nil, version: nil, models: models,
+                        modelsProblem: nil))
+                }
             }
         }
         let own = choices.filter { $0.agent == .pi }

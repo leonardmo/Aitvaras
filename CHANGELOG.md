@@ -9,8 +9,21 @@ Notable changes per release. The format follows
 
 ### Added
 
+- **Choose the account a subchat runs on:** the start card has a row for each of your
+  accounts and names the one it will use. Agents see each account by your name for it,
+  with its own limits, and can propose one.
+- **Run suggested commands on another device:** the Run button now also works in a
+  chat on another Mac or on a server, from the Mac and from the phone. The command
+  runs on the device that has the chat, with your rights there and only after your
+  click, and the phone has the terminal too. If the connection is lost, the command
+  goes on and Stop still reaches it. Servers that are already installed need the new
+  service file for `sudo` in such a command (`deploy/README.md`).
+- **Pictures from other devices:** a chat that runs on another device now shows the
+  pictures in its answers, on the Mac and on the phone. Those up to 2 MB load by
+  themselves; larger ones, and all of them on a metered connection, after a tap.
 - **Decided cards say how, and where:** "Allowed on Phone: npm test" instead of
-  "Answered", on every device.
+  "Answered", on every device. Activity says it too, and for your servers what each
+  one got.
 - **Activity names the chat** an action happened in.
 - **Notifications on the Mac** also come for chats on your other devices, and a click
   opens the chat.
@@ -24,6 +37,15 @@ Notable changes per release. The format follows
 - An answered plan is one line; Show opens its text.
 - Devices in the Mac's Settings show their state and how many chats run.
 - The dialog that deletes a memory for good says which one.
+
+### Fixed
+
+- **A subchat runs on its parent's account.** Until now it took the oldest account of
+  its agent, also when the chat ran on another one. Where the parent's account isn't
+  available, the card says which one is used instead.
+- **An MCP server that crashed starts again** with the next call, or half a minute
+  after its last start if it crashed right away. Until now it stayed away from every
+  chat until Aitvaras was restarted.
 
 ## [0.3.1] - 2026-12-31
 

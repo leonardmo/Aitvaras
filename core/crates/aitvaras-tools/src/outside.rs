@@ -64,8 +64,9 @@ fn description() -> &'static str {
     "Runs one shell command outside Aitvaras's sandbox, in the project folder, with the \
      user's full access to files and network. Use it only when the sandbox blocked a \
      command the task needs, such as a host the chat's mode doesn't reach or a write \
-     outside the project. What it started ends with it, also in the background. The user \
-     approves every call; say why in `reason`."
+     outside the project. For a command on one of the user's servers use \
+     aitvaras_server instead. What it started ends with it, also in the background. The \
+     user approves every call; say why in `reason`."
 }
 
 fn input_schema() -> Value {
