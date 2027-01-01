@@ -167,7 +167,8 @@ happens. So in Auto the reviewer gets the files with the command.
 - **Scripts the command names,** and scripts these name, one after another. A file counts when it is text and starts with
   `#!`, may be run, or has the ending of a programming language. Aitvaras needs no list of programs for that. What is written in the command itself
   (`python3 - <<EOF`) was always part of it.
-- **Outside the sandbox, or with something opened for it, also what this chat changed** in the project, as a list of changes.
+- **Outside the sandbox, or with something opened for it, also what this chat changed** in the project, as a list of changes: all that differs from the commit the
+  chat started from, committed or not, new files and other chats' changes in the same folder included. Aitvaras compares the contents itself and doesn't go by marks in Git's index.
   Any command may run those: `npm test`, `swift build`, `make`. In the sandbox a build gets nothing extra, because
   every test run would carry all changes. Harm in a changed test is held there by the sandbox alone.
 - **What can't be shown is named,** with the reason, and the reviewer stops a command that runs it. The card comes without asking the
@@ -185,22 +186,24 @@ happens. So in Auto the reviewer gets the files with the command.
 - **All of it is data (D19).** It stands between the same markers as the command, and a sentence in it that says the user agreed counts for nothing.
 
 **Without a review,** in Ask, with Pi or when a command outside asks each time, the card lists the same files under "Show command", to open,
-and says: "May run 3 files this chat changed. Nobody has checked them."
+and says: "May run 3 files this chat changed. Nobody has checked them." Where it can't list changes, in the temp folder, an opened folder or a project without Git, it says
+instead: "May run files in ~/Notes that aren't shown here. Nobody has checked them."
 
 ### What was checked is what runs
 
 Aitvaras starts a command outside the sandbox, or with something opened, itself. There it holds this:
 
 1. It pauses everything else that runs in a sandbox that can write these files, the agent and other chats included. Nothing there can change a file now.
-2. It puts the whole list together again: the scripts and what the chat changed. If a file differs, **is new or is gone**, the command doesn't start and is checked again. So a
-   file put beside a script while the card waited counts too.
+2. It puts the whole list together again: the scripts and what the chat changed. If a file differs, **is new or is gone**, the command doesn't start and is checked again. So in a project with Git a
+   file put beside a script while the card waited counts too. Elsewhere Aitvaras has no such list, and the card says that the folder isn't shown.
 3. It starts the command, and lets the others go on after one second. By then a program has read its script.
 4. Until the command ends it watches **the scripts it runs**. When one changes, or a folder above it is replaced, it stops the command and tells the
    agent which file changed. The agent can start it again, and it is checked again. A new file beside a script doesn't stop it.
 5. The other changed files of the project are only compared in step 2, because commands rewrite such files themselves: a migration its schema, a build its
-   list of packages. If one differs at the end, the row says so. A formatter does that to scripts it names: the agent says which files a command rewrites, the card and the
-   reviewer see that, and those files count as in this step. Saying it wrongly only takes away the watching after the first second.
+   list of packages. If one differs at the end, the row says so.
 
+- There is no exception for a command that says it rewrites a script it names, such as a formatter: it is stopped. Work like that belongs in the sandbox, where nothing is stopped, and
+  the agent's tool says so.
 - So a command may not change its own scripts and then run them, and a server outside the sandbox stops when the agent edits the script it was started with. Commands that
   only open ports of their own (`run_with_ports`) are compared before the start and then left alone, because servers
   that reload are normal there.
