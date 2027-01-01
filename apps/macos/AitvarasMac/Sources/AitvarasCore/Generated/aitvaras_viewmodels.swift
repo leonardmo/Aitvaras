@@ -9271,6 +9271,11 @@ public struct DeviceDetails: Equatable, Hashable {
      * has to be updated first.
      */
     public var programs: [AgentProgram]?
+    /**
+     * It shows its activity log and its build caches to devices that may
+     * use it, and takes commands for Pi from them. An older peer doesn't.
+     */
+    public var showsActivity: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -9311,7 +9316,11 @@ public struct DeviceDetails: Equatable, Hashable {
          * Which version of each CLI its chats run, and their updates. An older
          * peer sends none; the device looking fills in that Aitvaras there
          * has to be updated first.
-         */programs: [AgentProgram]? = nil) {
+         */programs: [AgentProgram]? = nil, 
+        /**
+         * It shows its activity log and its build caches to devices that may
+         * use it, and takes commands for Pi from them. An older peer doesn't.
+         */showsActivity: Bool = false) {
         self.name = name
         self.appVersion = appVersion
         self.update = update
@@ -9327,6 +9336,7 @@ public struct DeviceDetails: Equatable, Hashable {
         self.modelServers = modelServers
         self.webSearch = webSearch
         self.programs = programs
+        self.showsActivity = showsActivity
     }
 
     
@@ -9359,7 +9369,8 @@ public struct FfiConverterTypeDeviceDetails: FfiConverterRustBuffer {
                 pi: FfiConverterOptionTypeBundledPi.read(from: &buf), 
                 modelServers: FfiConverterSequenceTypeModelServerRow.read(from: &buf), 
                 webSearch: FfiConverterOptionTypeWebSearchView.read(from: &buf), 
-                programs: FfiConverterOptionSequenceTypeAgentProgram.read(from: &buf)
+                programs: FfiConverterOptionSequenceTypeAgentProgram.read(from: &buf), 
+                showsActivity: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -9379,6 +9390,7 @@ public struct FfiConverterTypeDeviceDetails: FfiConverterRustBuffer {
         FfiConverterSequenceTypeModelServerRow.write(value.modelServers, into: &buf)
         FfiConverterOptionTypeWebSearchView.write(value.webSearch, into: &buf)
         FfiConverterOptionSequenceTypeAgentProgram.write(value.programs, into: &buf)
+        FfiConverterBool.write(value.showsActivity, into: &buf)
     }
 }
 

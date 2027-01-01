@@ -306,6 +306,18 @@ class Session(
     private var activitySubscription: WindowScreenSubscription? = null
     val activity = ActivityLog { activitySubscription?.setWindow(it) }
 
+    /** The log of another device, while the Activity page shows it. */
+    var deviceLog by mutableStateOf<DeviceLog?>(null)
+        private set
+
+    /** Shows the log of [device], or with null only this phone's. */
+    fun showLog(device: PairedDevice?) {
+        val old = deviceLog
+        if (old?.device === device) return
+        deviceLog = device?.let { DeviceLog(it, ::deliver) }
+        if (old != null) main.launch { old.close() }
+    }
+
     /** What waits for the user on any device, with the device that asks. */
     val approvals: List<WaitingCard> get() = devices.flatMap { device -> device.waitingCards.map { WaitingCard(device, it) } }
 
@@ -612,6 +624,7 @@ class Session(
         devicesLoaded = true
         openWanted()
         if (chat?.device?.row?.id in gone) closeChat()
+        if (deviceLog?.device?.id in gone) showLog(null)
         chat?.followSubchats()
         waiting.chats.follow(devices)
         followChat()
@@ -668,6 +681,7 @@ class Session(
         drafts.close()
         memories.close()
         activitySubscription?.end()
+        deviceLog?.close()
         for (device in devices) device.close()
         for (subscription in subscriptions) subscription.end()
         core.shutdown()

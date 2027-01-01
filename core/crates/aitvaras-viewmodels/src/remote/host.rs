@@ -24,7 +24,7 @@ use tokio::task::JoinHandle;
 
 use crate::access::AccessAsk;
 use crate::accounts::{AgentPick, BundledPi};
-use crate::approvals::{ApprovalsListener, ApprovalsPatch};
+use crate::approvals::{ApprovalsListener, ApprovalsPatch, ExplainTarget};
 use crate::chats::{ChatMode, ChatState, ChatSummary, ChatsListener, ChatsPatch};
 use crate::core::Core;
 use crate::error::CoreError;
@@ -253,6 +253,12 @@ impl Forward {
         if self.tx.try_send(Batch { patches, news }).is_err() {
             self.overflow.store(true, Ordering::Relaxed);
         }
+    }
+}
+
+impl super::activity::Parts for Forward {
+    fn part(&self, part: super::activity::LogPart) {
+        self.push(vec![part]);
     }
 }
 
@@ -677,6 +683,9 @@ impl ScreenHost {
                 Err(error) => return failed(error),
             },
             ScreenSpec::Settings => Handle::Plain(core.subscribe_device_settings(forward)),
+            ScreenSpec::Activity { window } => Handle::Window(
+                core.subscribe_activity(window, Arc::new(super::activity::ForwardLog(forward))),
+            ),
             ScreenSpec::Device => {
                 let withdrawn = Arc::new(Withdrawn::default());
                 opening = withdrawn.round.clone().try_lock_owned().ok();
@@ -1016,9 +1025,15 @@ impl ScreenHost {
                 core.mark_chat_seen(&chat).await?;
                 Reply::Done
             }
-            Action::Explain { target } => Reply::Explained {
-                text: core.explain(&target).await?,
-            },
+            Action::Explain { target } => {
+                // An entry of the log is only for who may read the log.
+                if matches!(target, ExplainTarget::Activity { .. }) {
+                    super::commands::needs_screen(&core, from).await?;
+                }
+                Reply::Explained {
+                    text: core.explain(&target).await?,
+                }
+            }
             Action::ApprovePair { card } => {
                 let on = Some(core.device_name(&from));
                 core.approve_pair_on(&card, on).await?;
@@ -1161,6 +1176,29 @@ impl ScreenHost {
             Action::ListFolder { path, hidden } => Reply::Folder {
                 listing: core.list_folder(path, hidden).await?,
             },
+            Action::ProjectCacheSize { project } => {
+                super::commands::needs_screen(&core, from).await?;
+                Reply::CacheSize {
+                    bytes: core.project_cache_size(&project).await?,
+                }
+            }
+            Action::ClearProjectCaches { project } => {
+                super::commands::needs_screen(&core, from).await?;
+                core.clear_project_caches_for(&project, Some(&from)).await?;
+                Reply::Done
+            }
+            Action::AllowCommand { project, command } => {
+                super::commands::needs_screen(&core, from).await?;
+                core.allow_command_for(&project, &command, Some(&from))
+                    .await?;
+                Reply::Done
+            }
+            Action::SearchActivity { query, limit } => {
+                super::commands::needs_screen(&core, from).await?;
+                Reply::ActivityHits {
+                    search: super::activity::search(&core, query, limit).await?,
+                }
+            }
             Action::CreateProjectFolder { project } => {
                 core.create_project_folder(&project, &from).await?;
                 Reply::Done

@@ -350,7 +350,7 @@ async fn peer_with(
                         || body.contains("\"setChatModel\""))
                 {
                     let refused = Response::Error {
-                        message: "malformed app message".into(),
+                        message: "the other device answered: malformed app message".into(),
                     };
                     incoming.reply(Envelope::new(refused).encode());
                 } else if forward.send(incoming).await.is_err() {
