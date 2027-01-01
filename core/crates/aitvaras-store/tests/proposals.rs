@@ -354,12 +354,13 @@ fn a_servers_line_and_address_hold_no_credential() {
     }
     let command = stage(&store, chat, "command", local("TOKEN=made-up server", &[]));
     assert!(matches!(command, Err(StoreError::Refused(_))));
-    let fine: [&[&str]; 9] = [
+    let fine: [&[&str]; 10] = [
         &["-y", "@example/server@1.2", "--stdio"],
         &["--key-file", "key.pem", "--token-path=token"],
         &["--credentials", "/home/user/key.json"],
         &["--credentials=~/key.json"],
         &["--auth", "--verbose"],
+        &["--token=", "--verbose"],
         &["run", "-e", "API_KEY", "example/server"],
         &["run", "keycloak:25.0", "author:latest"],
         &["monkey", "token-server", "https://example.com/token/"],

@@ -1008,8 +1008,8 @@ fn names_a_secret(word: &str, next: Option<&str>) -> bool {
         return own.is_some_and(|rest| names_a_secret(rest, next));
     }
     match own {
-        // `Authorization: …`, in two words.
-        Some("") => word.ends_with(':') && next.is_some_and(value),
+        // `Authorization: …` and `TOKEN='…'`, in two words.
+        Some("") => next.is_some_and(|next| !next.starts_with('-') && value(next)),
         // An image and its tag: `keycloak:25.0`.
         Some(tag) if word.contains(':') && !word.contains('=') => {
             let version = tag.trim_start_matches('v');
