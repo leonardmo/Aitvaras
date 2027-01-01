@@ -47,6 +47,8 @@ public final class AppSession {
     /// The commands the user runs from chats on this Mac (D39). Each paired
     /// device has its own (`commands(on:)`).
     let commands: Commands
+    /// The pictures that came from other devices.
+    private let pictures = PictureShelf()
     /// The open chat's subchats; `nil` in a copy and in a subchat.
     private(set) var subchats: Subchats?
     /// Cards of other chats over the open one.
@@ -1453,6 +1455,13 @@ public final class AppSession {
             offer: { [weak self] seq, command in
                 guard let self, let id = chat ?? openChat?.id, let commands = commands(on: target) else { return nil }
                 return RunOffer(commands: commands, command: SuggestedCommand(chat: id, seq: seq, command: command))
+            },
+            picture: target.isMac ? nil : { [weak self] seq, picture in
+                guard let self, let id = chat ?? openChat?.id else { return nil }
+                return PictureOffer(
+                    picture: picture, chat: id, seq: seq, shelf: pictures,
+                    fetch: { try await target.openPicture(chat: id, seq: seq, picture, asked: $0) },
+                    show: { [weak self] in self?.attachmentPreview = URL(filePath: $0) })
             })
     }
 

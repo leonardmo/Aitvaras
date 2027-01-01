@@ -592,11 +592,15 @@ impl ScreenHost {
                 chat,
                 window,
                 commands,
+                pictures,
                 ..
-            } => match core.subscribe_served_transcript(&chat, commands, window, forward) {
-                Ok(w) => Handle::Window(w),
-                Err(error) => return failed(error),
-            },
+            } => {
+                match core.subscribe_served_transcript(&chat, (commands, pictures), window, forward)
+                {
+                    Ok(w) => Handle::Window(w),
+                    Err(error) => return failed(error),
+                }
+            }
             ScreenSpec::Waiting => {
                 let told = Mutex::default();
                 Handle::Plain(
@@ -1054,6 +1058,11 @@ impl ScreenHost {
             Action::OpenProjectFile { project, path } => {
                 core.share_project_file(&project, path, from).await?
             }
+            Action::OpenPicture {
+                chat,
+                seq,
+                reference,
+            } => core.share_picture(&chat, seq, reference, from).await?,
             Action::ProjectFileChunk { lease, offset } => {
                 core.project_file_chunk(lease, offset, from).await?
             }

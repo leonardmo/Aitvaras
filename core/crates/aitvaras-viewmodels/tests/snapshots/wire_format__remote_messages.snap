@@ -116,6 +116,15 @@ expression: messages
   {
     "type": "action",
     "action": {
+      "type": "openPicture",
+      "chat": "c",
+      "seq": 3,
+      "reference": "out/a.png"
+    }
+  },
+  {
+    "type": "action",
+    "action": {
       "type": "startChatInMode",
       "project": "p",
       "agent": "codex",

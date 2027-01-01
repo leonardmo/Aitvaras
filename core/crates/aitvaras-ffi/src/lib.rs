@@ -2788,6 +2788,24 @@ impl RemoteCore {
             .await
     }
 
+    /// Brings a picture of a chat there to this device (`ImageSource`'s
+    /// `Elsewhere`). Returns where it is here. `asked`: the user tapped it.
+    pub async fn open_picture(
+        &self,
+        chat_id: String,
+        seq: u64,
+        reference: String,
+        version: String,
+        asked: bool,
+    ) -> Result<String, CoreError> {
+        let r = self.remote.clone();
+        self.run(async move {
+            r.open_picture(&chat_id, seq, &reference, &version, asked)
+                .await
+        })
+        .await
+    }
+
     /// Lists that device's folders (the folder picker).
     pub async fn list_folder(
         &self,

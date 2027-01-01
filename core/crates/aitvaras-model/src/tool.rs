@@ -342,7 +342,7 @@ pub trait Tool: Send + Sync + fmt::Debug {
     }
 
     /// How the user answered this call's card, right before it runs, for a
-    /// card with two kinds of yes ([`crate::ApprovalScope::Wide`]).
+    /// card with two kinds of yes ([`crate::ApprovalScope::Servers`]).
     fn approved(&self, _scope: crate::ApprovalScope) {}
 
     /// A trusted gateway tool that only records a draft for the user to

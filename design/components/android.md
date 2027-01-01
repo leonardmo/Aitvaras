@@ -33,7 +33,7 @@ and its reason. A difference that isn't here is a mistake.
 | Rows and controls | `layout.rowHeight`, `control.height.*` | `layout.rowHeightTouch`, `control.touch` | A finger needs 48 dp. |
 | A failed start | a small window with Quit and Try Again | a page with Try Again | An app is left with Home or Back on a phone; no app there has a Quit button. |
 | The terminal of a suggested command | a column beside the chat | a page over it ("Terminal") | Beside the chat there is no room. |
-| The error bar | glass at the bottom of the window | the same glass above the dock; over a sheet and inside a dialog while one is open | The bottom of the screen belongs to the dock and the keyboard, and a sheet or dialog would cover the bar. |
+| The error bar | glass at the bottom of the window | the same glass above the dock; over a sheet, and inside a dialog or at the top of the terminal while one is open | The bottom of the screen belongs to the dock and the keyboard, and a sheet, a dialog or the terminal would cover the bar. |
 
 - **State dots of another size:** only the one on the large tile that heads a
   device's page, `icon.badgeLargeTouch` (16). The running mark in the step list
@@ -280,8 +280,8 @@ The one entry for everything the user wants done.
   The agent's reason and a long command look and are cut as on the Mac; **Show
   all** is a row 48 dp high below the terminal.
   **Start a subchat** opens the composer's sheet for agent, model and effort, with
-  only what this subchat can run. Its agents are always tiles, each with its
-  usage, because a new subchat is a choice between them.
+  only what this subchat can run. Its agents are always tiles, one per account, each
+  with its usage, because a new subchat is a choice between them.
   When several wait, each says "1 of 3", also those below the transcript.
   A decided card becomes one quiet line; a plan's has **Show** for its text.
 - **Activity** has no **Explain**: the phone's own log has no commands of
@@ -441,6 +441,10 @@ own: beside the chat there is no room.
 - **A usage limit** has its two switches as rows below the buttons. **Keep *Mac*
   awake until then** names the Mac the chat runs on, and is there only when it
   runs on one: a server doesn't sleep.
+
+- **A picture in an answer** opens on a tap in the app the user has for pictures,
+  as a copy. The phone runs no chats, so every picture comes from another device
+  (`transcript-and-cards.md`, "Code and pictures").
 
 ## Projects
 

@@ -212,6 +212,8 @@ Decisions: D2, D11, D22.
   - An opened file is a read-only copy in a cache that the next start empties.
     Giving a file and receiving it pass both devices' policies and are logged;
     looking through folders isn't.
+  - Pictures in the answers of a chat there work the same way (`chat.md`,
+    "Readable answers").
 - **Later:** remote editing (through policy, with versions), thumbnails,
   agents reading files on another device, and showing remote project folders
   in Finder and the Files app.

@@ -425,10 +425,84 @@ async fn wait_on(rx: &mut mpsc::UnboundedReceiver<()>, mut done: impl FnMut() ->
     }
 }
 
-/// The server finds the picture, but the Mac can't open the server's files:
-/// it says where the picture is, and names no path of another device (#490).
+/// An app from before pictures came over the mesh can't read
+/// `ImageSource::Elsewhere`: it would lose the whole chat (D9).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_picture_of_a_chat_elsewhere_says_where_it_is() {
+async fn an_older_app_gets_words_in_a_pictures_place() {
+    use aitvaras_agents::{AgentEvent, RequestId, RequestKind};
+    let (net, window) = (MemoryNetwork::new(), Duration::from_secs(60));
+    let server = peer(&net, 1, true, None, window).await;
+    let came = Arc::new(Mutex::new(Vec::new()));
+    let info = Arc::new(Info("mac"));
+    let record = Intercept::Record(came.clone());
+    let mac = peer_with(&net, 2, false, None, window, info, Vec::new(), record).await;
+    let link = server.mesh.open_pairing().encode();
+    mac.core.pair(&link).await.unwrap();
+    approving::may_use_each_other(&[&server.core, &mac.core]).await;
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::write(folder.path().join("a.png"), common::chat::png(3, 2)).unwrap();
+    let path = folder.path().to_string_lossy().into_owned();
+    server
+        .core
+        .set_project_folder(&general(), Some(path))
+        .await
+        .unwrap();
+    let chat = mac
+        .core
+        .on(&device(1).to_hex())
+        .unwrap()
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Hello")
+        .await
+        .unwrap();
+    let agent = server.launcher.latest().await;
+    let screen = serde_json::json!({
+        "type": "transcript", "conversations": true, "handed": true, "chat": chat,
+        "window": TAIL,
+    });
+    // The Mac's core knows nothing of these subscriptions and ends each one, so
+    // every look is a new one.
+    let batch = async |word: &str| {
+        for sub in 9000..9400 {
+            let body = serde_json::json!({ "type": "subscribe", "sub": sub, "screen": screen });
+            let ask = Envelope::new(Request::App { body }).encode();
+            mac.mesh.request(device(1), ask, window).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            let came = std::mem::take(&mut *came.lock().unwrap());
+            let mut texts = came.iter().map(|body| String::from_utf8_lossy(body));
+            if let Some(text) = texts.find(|text| text.contains(word)) {
+                return text.into_owned();
+            }
+        }
+        panic!("{word} never came");
+    };
+    let picture = |word: &str| format!("![{word}](a.png)\n\nAnd more.\n\n");
+    agent.emit(AgentEvent::TextDelta {
+        item: None,
+        text: picture("streamed-word"),
+    });
+    let streamed = batch("streamed-word").await;
+    agent.emit(message("m1", &picture("answer-word")));
+    let answer = batch("answer-word").await;
+    agent.emit(AgentEvent::Request {
+        id: RequestId("plan-1".into()),
+        call: None,
+        kind: RequestKind::Plan {
+            text: picture("plan-word"),
+        },
+    });
+    for text in [streamed, answer, batch("plan-word").await] {
+        assert!(!text.contains("\"elsewhere\""), "{text}");
+        assert!(
+            text.contains("is on the device that runs this chat"),
+            "{text}"
+        );
+    }
+}
+
+/// The server finds the picture, and the Mac can ask for it. It learns no path
+/// of another device (#490, #698).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_picture_of_a_chat_elsewhere_can_be_asked_for() {
     use aitvaras_viewmodels::TranscriptItem;
     use aitvaras_viewmodels::markdown::{ImageSource, MdBlockKind};
     let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
@@ -474,13 +548,14 @@ async fn a_picture_of_a_chat_elsewhere_says_where_it_is() {
             _ => None,
         })
         .collect();
-    assert_eq!(
-        notes,
-        [
-            "is on the device that runs this chat",
-            "isn't in this chat's folder"
-        ]
+    assert_eq!(notes, ["isn't in this chat's folder"]);
+    let sent = serde_json::to_string(&answer).unwrap();
+    assert!(
+        sent.contains(r#""type":"elsewhere","reference":"a.png","width":3"#),
+        "{sent}"
     );
+    let there = folder.path().file_name().unwrap().to_string_lossy();
+    assert!(!sent.contains(&*there), "{sent}");
     assert!(matches!(
         &answer.blocks[2].kind,
         MdBlockKind::Paragraph { spans } if spans[0].file.is_none()
@@ -1999,6 +2074,18 @@ async fn eventually_within(limit: Duration, what: &str, done: impl Fn() -> bool)
     }
 }
 
+/// Sends a message to a device that is gone, which is kept. An answer it gave
+/// just before may still arrive after it was found gone and show it online
+/// again: then the next try finds it gone once more, and nothing is kept.
+async fn keep(remote: &aitvaras_viewmodels::RemoteDevice, chat: &str, text: &str) {
+    while let Err(error) = remote.send_message(chat, text).await {
+        assert!(
+            matches!(error, CoreError::Unreachable { .. }),
+            "{text}: {error:?}"
+        );
+    }
+}
+
 /// Messages for a chat whose device is offline wait on the Mac ("Queued,
 /// delivers when server is online"), show in the chat's queue, can be
 /// deleted there, and go out in order, once each, when it's back.
@@ -2034,14 +2121,14 @@ async fn messages_for_an_offline_device_wait_here_and_go_out_in_order() {
     let _sub = remote.subscribe_transcript(&chat, TAIL, mirror.clone());
     mirror.deliveries.until(|| mirror.window().total >= 1).await;
 
-    net.set_online(device(1), false);
     // The first try finds it gone: the message stays in the composer.
+    net.lose_at(device(1), "lost");
     assert!(matches!(
         remote.send_message(&chat, "lost").await,
         Err(CoreError::Unreachable { .. })
     ));
     for text in ["first", "second", "third"] {
-        remote.send_message(&chat, text).await.unwrap();
+        keep(&remote, &chat, text).await;
     }
     assert!(matches!(
         remote.send_message(&chat, "   ").await,
@@ -2104,19 +2191,18 @@ async fn messages_for_an_offline_device_wait_here_and_go_out_in_order() {
         .set_device_access(&me, false, None)
         .await
         .unwrap();
-    net.set_online(device(1), true);
+    // The mesh's back-off has its own tests; without it nothing here waits
+    // for a clock.
+    net.bring_back(device(1));
     let blocked = || {
         rows.lock()
             .unwrap()
             .iter()
             .any(|r: &DeviceRow| r.name == "server" && r.may_use == Some(false))
     };
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
-    while !blocked() {
-        assert!(tokio::time::Instant::now() < deadline, "the refusal shows");
-        let _ = remote.list_folder(None, false).await;
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
+    // Any contact sees it back.
+    let _ = remote.list_folder(None, false).await;
+    wait_on(&mut rx, blocked).await;
     let Err(CoreError::Invalid { message }) = remote
         .turn_action(
             &chat,
@@ -2133,17 +2219,6 @@ async fn messages_for_an_offline_device_wait_here_and_go_out_in_order() {
 
     // Allowed again: they go out in order, as separate turns.
     remote.set_access(&me, true).await.unwrap();
-    // Any contact sees it back (in the app: the subscription's keep-alive
-    // or the minute's check), once the mesh's back-off after the failed
-    // contact (OFFLINE_BACKOFF at most) is over.
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
-    while let Err(error @ CoreError::Unreachable { .. }) = remote.list_folder(None, false).await {
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "the server is back: {error:?}"
-        );
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
     eventually("the first kept message", || agent.sent().len() == 2).await;
     agent.emit(turn_ended(TurnOutcome::Completed));
     eventually("the second kept message", || agent.sent().len() == 3).await;
@@ -3782,7 +3857,7 @@ async fn a_message_kept_while_offline_replaces_a_retired_model() {
     // This contact finds it gone; from now on messages wait.
     let contact = remote.list_folder(None, false).await;
     assert!(matches!(contact, Err(CoreError::Unreachable { .. })));
-    remote.send_message(&chat, "Still there?").await.unwrap();
+    keep(&remote, &chat, "Still there?").await;
     assert_eq!(model_of(&server, &chat), "old-1");
 
     net.set_online(device(1), true);
@@ -5330,7 +5405,7 @@ async fn a_message_from_another_device_waits_and_goes_in_between() {
     net.set_online(device(1), false);
     let contact = remote.list_folder(None, false).await;
     assert!(matches!(contact, Err(CoreError::Unreachable { .. })));
-    remote.send_message(&chat, "kept").await.unwrap();
+    keep(&remote, &chat, "kept").await;
     net.set_online(device(1), true);
     let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
     while let Err(CoreError::Unreachable { .. }) = remote.list_folder(None, false).await {

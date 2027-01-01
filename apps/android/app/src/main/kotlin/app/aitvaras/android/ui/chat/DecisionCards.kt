@@ -209,6 +209,7 @@ internal fun WorkerStart(
                     choice?.online == false -> "${choice.name} is offline. The subchat starts when it is back."
                     else -> null
                 }
+                choice?.accountNote?.let { Text(it, color = T.Color.Text.secondary(), style = TypeRole.Footnote.style()) }
                 if (note != null) Text(note, color = if (tooLong) T.Color.Risk.text() else T.Color.Text.secondary(), style = TypeRole.Footnote.style())
             }
         },
@@ -226,8 +227,8 @@ private fun startSettings(card: WorkerCard, choice: WorkerChoice, device: Paired
         StartOffer.of(card.choices.filter { it.device == choice.device }, accounts, servers) { agent -> runCatching { device?.core?.agentModels(agent) }.getOrNull().orEmpty() }
     }
     val picks = StartPicks(card.choices)
-    fun pick(agent: ChatAgent, model: String?, effort: String) {
-        picks.index(choice.device, agent, model, effort)?.let(choose)
+    fun pick(agent: ChatAgent, model: String?, effort: String, account: String? = choice.account.takeIf { agent == choice.agent }) {
+        picks.index(choice.device, agent, account, model, effort)?.let(choose)
     }
     return RunSettings(
         device, emptyList(), choice.agent, choice.model, choice.effort, ChatMode.ASK, {},
@@ -235,7 +236,11 @@ private fun startSettings(card: WorkerCard, choice: WorkerChoice, device: Paired
         setModel = { pick(choice.agent, it.id, if (choice.effort in it.efforts) choice.effort else it.defaultEffort.orEmpty()) },
         setEffort = { pick(choice.agent, choice.model, it) }, setMode = {}, onlyAgent = true,
         setLocal = { pick(ChatAgent.PI, it, "") }, local = LocalModels.of(device, choice.agent, choice.model),
-        accounts = AccountChoice(offer.accounts, offer.accounts.firstOrNull { it.agent == choice.agent }?.id ?: choice.agent.id) { agent, _ -> pick(agent, null, choice.effort) },
+        accounts = AccountChoice(offer.accounts, StartOffer.accountOf(choice, accounts), choice.accountName) { agent, account ->
+            val id = account ?: agent.id
+            val same = picks.index(choice.device, agent, id, choice.model, choice.effort)
+            (same ?: picks.index(choice.device, agent, id, null, choice.effort))?.let(choose)
+        },
         agents = offer.agents, servers = offer.servers, sizes = sizes,
     )
 }

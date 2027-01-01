@@ -76,6 +76,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.semantics.Role
 import app.aitvaras.android.R
+import app.aitvaras.android.session.PictureOffer
 import app.aitvaras.android.session.RunOffer
 import app.aitvaras.android.ui.LineButton
 import app.aitvaras.android.ui.Symbol
@@ -102,11 +103,14 @@ val CODE = T.Chat.sizeTouch.value * 0.875f
 
 /** The core's Markdown blocks (transcript-and-cards.md, "Text"). */
 @Composable
-fun MarkdownView(blocks: List<MdBlock>, color: Color, modifier: Modifier = Modifier, offer: (String) -> RunOffer? = { null }) {
+fun MarkdownView(
+    blocks: List<MdBlock>, color: Color, modifier: Modifier = Modifier, picture: (ImageSource.Elsewhere) -> PictureOffer? = { null },
+    offer: (String) -> RunOffer? = { null },
+) {
     Column(modifier) {
         for ((index, block) in blocks.withIndex()) {
             blocks.getOrNull(index - 1)?.let { Spacer(Modifier.height(room(it, block))) }
-            Block(block, color, offer)
+            Block(block, color, picture, offer)
         }
     }
 }
@@ -120,7 +124,7 @@ private fun room(before: MdBlock, next: MdBlock): Dp = T.Chat.sizeTouch * when {
 }
 
 @Composable
-private fun Block(block: MdBlock, color: Color, offer: (String) -> RunOffer?) {
+private fun Block(block: MdBlock, color: Color, picture: (ImageSource.Elsewhere) -> PictureOffer?, offer: (String) -> RunOffer?) {
     val quotes = block.quote.toInt()
     val ink = if (quotes > 0) T.Color.Text.secondary() else color
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
@@ -140,12 +144,12 @@ private fun Block(block: MdBlock, color: Color, offer: (String) -> RunOffer?) {
                 color = T.Color.Text.secondary(), style = chatText(),
             )
         }
-        Box(Modifier.weight(1f)) { Kind(block.kind, ink, offer) }
+        Box(Modifier.weight(1f)) { Kind(block.kind, ink, picture, offer) }
     }
 }
 
 @Composable
-private fun Kind(kind: MdBlockKind, color: Color, offer: (String) -> RunOffer?) {
+private fun Kind(kind: MdBlockKind, color: Color, picture: (ImageSource.Elsewhere) -> PictureOffer?, offer: (String) -> RunOffer?) {
     when (kind) {
         is MdBlockKind.Paragraph -> Spans(kind.spans, color, chatText())
         is MdBlockKind.Heading -> Spans(
@@ -162,7 +166,10 @@ private fun Kind(kind: MdBlockKind, color: Color, offer: (String) -> RunOffer?) 
         is MdBlockKind.Code -> CodeCard(kind, if (kind.runs) offer(kind.code) else null)
         is MdBlockKind.Math -> MathBlock(kind.tex, color)
         is MdBlockKind.Table -> Table(kind)
-        is MdBlockKind.Image -> ImageLine(kind)
+        is MdBlockKind.Image -> when (val source = kind.source) {
+            is ImageSource.Elsewhere -> RemotePicture(kind.alt, source, kind.link, picture(source))
+            else -> ImageLine(kind)
+        }
         is MdBlockKind.Rule -> HorizontalDivider(Modifier.padding(vertical = T.Space.s), color = T.Color.Line.separator())
     }
 }
@@ -280,7 +287,7 @@ private fun Cell(spans: List<MdSpan>, header: Boolean, align: TextAlign) = Spans
     oneLine = true,
 )
 
-/** A picture isn't fetched: one on the web is a link, and one of the chat says why it doesn't show here. */
+/** A picture that doesn't show: one on the web is a link, and one of the chat says why. */
 @Composable
 private fun ImageLine(image: MdBlockKind.Image) {
     val source = image.source

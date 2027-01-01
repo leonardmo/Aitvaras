@@ -76,7 +76,7 @@ final class CardInputs {
 struct CardContent {
     enum Body {
         case request(RequestContent)
-        case plan(Markdown)
+        case plan(Markdown, picture: (RemotePicture) -> PictureOffer? = { _ in nil })
         case questions([QuestionView])
         /// A code to compare with another device's, and what to do with it.
         case code(String, note: String)
@@ -171,7 +171,7 @@ struct AskCard: View {
                 }
                 if let server = request.server, !server.asks.isEmpty { ServerChoices(server: server, inputs: inputs) }
             }
-        case .plan(let plan): MarkdownBlocks(markdown: plan)
+        case .plan(let plan, let picture): MarkdownBlocks(markdown: plan, picture: picture)
         case .code(let code, let note):
             VStack(alignment: .leading, spacing: AitvarasTokens.Space.md) {
                 Text(verbatim: note)
@@ -598,11 +598,12 @@ struct Well: ViewModifier {
 /// The transcript's own Markdown blocks inside a card.
 private struct MarkdownBlocks: NSViewRepresentable {
     let markdown: Markdown
+    let picture: (RemotePicture) -> PictureOffer?
 
     func makeNSView(context: Context) -> Stack { Stack() }
 
     func updateNSView(_ view: Stack, context: Context) {
-        view.show(MarkdownLayouts.parts(markdown, color: AitvarasTokens.Color.Text.primary))
+        view.show(MarkdownLayouts.parts(markdown, color: AitvarasTokens.Color.Text.primary, picture: picture))
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: Stack, context: Context) -> CGSize? {

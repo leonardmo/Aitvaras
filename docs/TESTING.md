@@ -22,7 +22,9 @@ suites run weekly instead.
    bogus IDs, approval racing Stop, partial writes. A happy-path-only test is
    incomplete.
 5. **Every test has a time limit.** A stuck test fails within a minute under
-   its own name. A whole suite never hangs.
+   its own name. A whole suite never hangs. The limit is only for stuck tests: a
+   machine that builds something else is ten times slower, so a test needs seconds
+   alone, and waits for what it expects, never for a certain time or order.
 6. **No leftovers.** Tests own their temp dirs and child processes and clean
    them up. A leftover check runs after every suite.
 
@@ -264,6 +266,12 @@ cargo-deny`) to run exactly what CI runs.
   listens is in `aitvaras-viewmodels/tests/listening.rs`. The Mac's half is
   `JoiningTests`: three sessions over loopback with a fake Touch ID, where
   a check that is closed or fails must change nothing.
+- **Pictures of a chat on another device** (#698):
+  `aitvaras-viewmodels/tests/pictures_elsewhere.rs` attacks the path between two
+  cores: an unpaired, a not allowed and a withdrawn device, a replay, another
+  device's lease, a picture the row doesn't show or that is outside the folder,
+  and a file replaced after it was asked for. An expired lease is a unit test in
+  `files.rs`.
 - **Suggested commands on another device** (D43, #692):
   `aitvaras-viewmodels/tests/commands_elsewhere.rs` runs real shells over an
   in-memory mesh. The attacks: an unpaired, a revoked and a not allowed device,

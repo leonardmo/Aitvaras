@@ -25,6 +25,10 @@ use crate::updates::{AgentCopy, UpdateTo};
 pub enum AppMessage {
     WorkerOptions {
         project: aitvaras_model::ProjectId,
+        /// The device that asks knows accounts (D47). An older one gets each
+        /// agent's oldest account only, which is what it starts on.
+        #[serde(default)]
+        accounts: bool,
     },
     OfferWorker {
         offer: crate::core::workers::Offer,
@@ -531,6 +535,10 @@ pub enum ScreenSpec {
         /// (`TranscriptItem::Handed`); an older one gets them as text.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         handed: bool,
+        /// Whether the app can ask for a picture there
+        /// (`ImageSource::Elsewhere`); an older one can't even read that.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pictures: bool,
         chat: String,
         window: WindowRequest,
     },
@@ -813,6 +821,15 @@ pub enum Action {
     OpenProjectFile {
         project: String,
         path: String,
+    },
+    /// Lets the asking device read a picture that the row `seq` shows;
+    /// answered with its lease, like a project's file.
+    OpenPicture {
+        chat: String,
+        seq: u64,
+        /// As the answer names it. No path is taken from here: the row has
+        /// to name it too.
+        reference: String,
     },
     ProjectFileChunk {
         lease: uuid::Uuid,

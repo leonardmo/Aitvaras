@@ -1685,6 +1685,10 @@ the project's remote (D31, "Git that needs more than the sandbox").
 - **These ask in every mode:** another repository, also one allowed for reading; a
   text that may give a bot an order, such as `/merge`; a push that changes what
   GitHub Actions runs; a push to a branch whose protection Aitvaras can't check.
+  This covers only Aitvaras's own GitHub tools. A `gh` or `git push` that an agent
+  runs itself is a command like any other (D14, D30, D31). Inside the sandbox it finds
+  no login, and leaving the sandbox for one command asks in every mode. Where Full
+  access has turned the sandbox off (D31), it asks nothing.
 - **A chat whose task an agent wrote asks below Full access,** since that task has
   none of the user's words for the reviewer to go by (D19).
 - **Left out:** approving, requesting changes, merging, closing, deleting, releases,
@@ -1853,3 +1857,23 @@ Delete: they left what they were doing to answer their own click.
 - **Now for deleting a chat.** Other actions that ask twice can follow; each is
   named here first. Changing this is security-relevant (AGENTS.md).
   → [features/chat.md](features/chat.md), "Sidebar"
+
+### D47: A subchat runs on the account its card names ✅
+The account decides which subscription and which provider account get the
+subchat's text, so it is never chosen without a word.
+- **The parent's account by default,** when the subchat uses the same agent on the
+  same device. Account ids belong to a device, so on another one it is the account
+  with the same name, if there is one: only the user's names say which accounts are
+  the same, and Aitvaras never claims to know it by itself. For one without a name the
+  card says that it may be another one.
+- **Another account is always said.** Where the parent's isn't available, or the
+  agent or the user picked a different one, the card names both.
+- **The agent may name an account,** by the user's name for it and with that
+  account's own limits. It never sees an account's id or sign-in. The user can
+  change it before Start.
+- **Start counts for that account only.** If it is gone when the subchat should
+  start, the start fails and the card says so. Nothing falls back after the click.
+- **Devices on an older version** know no accounts here: there a subchat runs on the
+  agent's oldest account, and the card says that it can't name it.
+- Changing this is security-relevant (AGENTS.md).
+  → [features/chat.md](features/chat.md), "Subchats"

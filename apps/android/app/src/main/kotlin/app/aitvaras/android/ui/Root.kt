@@ -188,7 +188,8 @@ internal fun Member(session: Session) {
             }
             Box(sides) { Dock(session, source, dock) }
             Box(Modifier.align(Alignment.BottomCenter).offset { IntOffset(0, -dock.room - T.Space.sm.roundToPx()) }.then(sides)) {
-                ErrorBar(Modifier.padding(horizontal = Dock.edge), source)
+                // The terminal covers it and has its own.
+                if (session.terminal == null) ErrorBar(Modifier.padding(horizontal = Dock.edge), source)
             }
         }
         BackHandlers(session, drag)

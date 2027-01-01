@@ -50,6 +50,7 @@ mod network;
 mod notify;
 mod outdated;
 pub mod permissions;
+pub mod pictures;
 pub mod programs;
 pub mod project_status;
 pub mod projects;

@@ -328,11 +328,19 @@ final class TableBlockView: NSView {
     }
 }
 
-/// A picture from the chat's folder, loaded off the main thread; its size
-/// came from the core, so the row's height never changes when it arrives.
+/// A picture of the chat, loaded off the main thread and first brought here if
+/// it is on another device. Its size came from the core, so the row's height
+/// never changes when it arrives.
 final class ImageBlockView: NSView {
+    /// What stands in the picture's place until it is there.
+    enum Waiting: Equatable { case loading, asks, failed(String) }
+
     let imageView = NSImageView()
+    private(set) var waiting: Waiting?
+    private let note = NSTextField(labelWithString: "")
+    private let symbol = NSImageView()
     private let file: MarkdownPart.ImageFile
+    private var path: String?
 
     override var isFlipped: Bool { true }
 
@@ -343,11 +351,109 @@ final class ImageBlockView: NSView {
         imageView.toolTip = alt.isEmpty ? nil : alt
         imageView.setAccessibilityLabel(alt.isEmpty ? "Image" : alt)
         addSubview(imageView)
-        let path = file.path
+        if let path = file.path {
+            show(path)
+            return
+        }
+        wantsLayer = true
+        note.lineBreakMode = .byTruncatingTail
+        note.maximumNumberOfLines = 3
+        note.cell?.wraps = true
+        symbol.contentTintColor = NSColor(AitvarasTokens.Color.Text.tertiary)
+        // The field itself speaks.
+        note.setAccessibilityElement(false)
+        symbol.setAccessibilityElement(false)
+        addSubview(note)
+        addSubview(symbol)
+        if let offer = file.offer {
+            if let path = offer.shelf.path(offer) {
+                show(path)
+            } else if offer.shelf.isComing(offer) {
+                load(asked: false)
+            } else if let why = offer.shelf.failure(offer) {
+                wait(.failed(why))
+            } else if offer.loadsItself {
+                load(asked: false)
+            } else {
+                wait(.asks)
+            }
+        }
+    }
+
+    private func show(_ path: String) {
+        self.path = path
+        wait(nil)
         Task.detached(priority: .userInitiated) {
             let image = Self.thumbnail(path: path)
-            await MainActor.run { [weak self] in self?.imageView.image = image }
+            await MainActor.run { [weak self] in self?.arrived(image) }
         }
+    }
+
+    private func arrived(_ image: NSImage?) {
+        imageView.image = image
+        // The cache may have made room for others since.
+        if image == nil, let offer = file.offer {
+            path = nil
+            wait(.failed(offer.shelf.unreadable(offer)))
+        }
+        needsDisplay = true
+    }
+
+    /// Brings the picture here. It goes on when this view is gone.
+    func load(asked: Bool) {
+        guard let offer = file.offer, waiting != .loading else { return }
+        wait(.loading)
+        Task { [weak self] in
+            do {
+                let path = try await offer.shelf.bring(offer, asked: asked)
+                self?.show(path)
+            } catch {
+                self?.wait(.failed(AppSession.describe(error)))
+            }
+        }
+    }
+
+    private func wait(_ now: Waiting?) {
+        waiting = now
+        let quiet = AitvarasTokens.Color.Text.tertiary
+        let text = NSMutableAttributedString()
+        switch waiting {
+        case .loading: text.append(RowStyle.caption("Loading picture…", color: quiet, centered: true))
+        case .asks:
+            text.append(RowStyle.caption("Show Picture", color: AitvarasTokens.Color.Text.link, centered: true))
+            let size = file.offer.map { Int64(clamping: $0.picture.bytes).formatted(.byteCount(style: .file)) }
+            text.append(RowStyle.caption(" (\(size ?? ""))", color: quiet, centered: true))
+        case .failed(let why):
+            text.append(RowStyle.caption(why + " ", color: quiet, centered: true))
+            text.append(RowStyle.caption("Try Again", color: AitvarasTokens.Color.Text.link, centered: true))
+        case nil: break
+        }
+        note.attributedStringValue = text
+        let failed = if case .failed = waiting { true } else { false }
+        symbol.image = NSImage(
+            systemSymbolName: failed ? "arrow.clockwise.circle" : "photo", accessibilityDescription: nil)
+        toolTip = waiting == nil ? nil : text.string
+        setAccessibilityElement(waiting != nil)
+        setAccessibilityRole(waiting == .loading ? .staticText : .button)
+        setAccessibilityLabel(text.string)
+        needsLayout = true
+        needsDisplay = true
+        window?.invalidateCursorRects(for: self)
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard waiting != nil, waiting != .loading else { return false }
+        load(asked: true)
+        return true
+    }
+
+    /// The field in the picture's place.
+    override func draw(_ dirtyRect: NSRect) {
+        guard file.path == nil, imageView.image == nil else { return }
+        NSColor(AitvarasTokens.Color.Fill.secondary).setFill()
+        NSBezierPath(
+            roundedRect: imageView.frame, xRadius: AitvarasTokens.Radius.sm, yRadius: AitvarasTokens.Radius.sm
+        ).fill()
     }
 
     /// Longest side decoded: twice the widest the column draws it, so a
@@ -379,20 +485,38 @@ final class ImageBlockView: NSView {
         super.layout()
         let size = MarkdownPart.imageSize(file.pixels, width: bounds.width)
         imageView.frame = NSRect(origin: .zero, size: size)
+        let room = imageView.frame.insetBy(dx: AitvarasTokens.Space.s, dy: AitvarasTokens.Space.xs)
+        let words = waiting == nil || room.width <= 0
+            ? .zero : note.sizeThatFits(NSSize(width: room.width, height: .greatestFiniteMagnitude))
+        let fits = room.width >= 120 && words.height <= room.height
+        note.isHidden = waiting == nil || !fits
+        symbol.isHidden = waiting == nil || waiting == .loading || fits
+        note.frame = NSRect(
+            x: room.minX, y: room.midY - words.height / 2, width: max(0, room.width), height: words.height)
+        let side = min(AitvarasTokens.Text.body, size.width, size.height)
+        symbol.frame = NSRect(
+            x: (size.width - side) / 2, y: (size.height - side) / 2, width: side, height: side)
     }
 
     override func resetCursorRects() {
+        guard path != nil || waiting == .asks || isFailed else { return }
         addCursorRect(imageView.frame, cursor: .pointingHand)
     }
+
+    private var isFailed: Bool { if case .failed = waiting { true } else { false } }
 
     /// A badge opens its link; a picture opens in Quick Look.
     override func mouseUp(with event: NSEvent) {
         guard imageView.frame.contains(convert(event.locationInWindow, from: nil))
         else { return super.mouseUp(with: event) }
-        if let link = file.link {
+        if let waiting {
+            if waiting != .loading { load(asked: true) }
+        } else if let link = file.link {
             open(link)
-        } else {
-            preview(file.path)
+        } else if let path, let offer = file.offer {
+            offer.show(path)
+        } else if let path {
+            preview(path)
         }
     }
 

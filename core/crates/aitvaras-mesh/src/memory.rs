@@ -45,6 +45,9 @@ struct Link {
     other: VersionCheck,
 }
 
+/// The device, and what the message it misses contains.
+type Loses = (DeviceId, Vec<u8>);
+
 #[derive(Clone, Default)]
 pub struct MemoryNetwork {
     nodes: Arc<Mutex<HashMap<DeviceId, Node>>>,
@@ -52,6 +55,8 @@ pub struct MemoryNetwork {
     links: Arc<Mutex<HashMap<(DeviceId, DeviceId), Link>>>,
     /// The devices that rest, connected to anyone or not.
     resting: Arc<watch::Sender<BTreeSet<DeviceId>>>,
+    /// See [`MemoryNetwork::lose_at`].
+    loses: Arc<Mutex<Option<Loses>>>,
 }
 
 impl std::fmt::Debug for MemoryNetwork {
@@ -133,6 +138,28 @@ impl MemoryNetwork {
         }
         if !online {
             self.drop_links(&id);
+        }
+    }
+
+    /// Takes a device offline at the next message to it that contains `text`,
+    /// which it doesn't get. So that message is certainly the first to find
+    /// it gone, whatever else devices tell each other meanwhile.
+    pub fn lose_at(&self, id: DeviceId, text: &str) {
+        if let Ok(mut loses) = self.loses.lock() {
+            *loses = Some((id, text.as_bytes().to_vec()));
+        }
+    }
+
+    fn lose(&self, to: &DeviceId, body: &[u8]) {
+        let found = self.loses.lock().is_ok_and(|mut loses| {
+            loses
+                .take_if(|(id, text)| {
+                    id == to && body.windows(text.len()).any(|part| part == &text[..])
+                })
+                .is_some()
+        });
+        if found {
+            self.set_online(*to, false);
         }
     }
 
@@ -374,6 +401,7 @@ impl MemoryMesh {
             return Err(MeshError::Offline(to));
         }
         self.offline.check(&to)?;
+        self.net.lose(&to, &body);
         let Some((inbox, their_trust, _)) = self.net.lookup(&to) else {
             self.offline
                 .mark_failed(to, MeshError::Offline(to), self.offline.look());

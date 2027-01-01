@@ -19329,6 +19329,11 @@ data class WorkerCard (
      * The user changed the agent's task before the start.
      */
     var `edited`: kotlin.Boolean = false 
+    , 
+    /**
+     * The account the chat was on then, which the notes compare with.
+     */
+    var `parentAccount`: kotlin.String? = null 
     
 ){
     
@@ -19354,6 +19359,7 @@ public object FfiConverterTypeWorkerCard: FfiConverterRustBuffer<WorkerCard> {
             FfiConverterTypeWorkerState.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterOptionalString.read(buf),
         )
     }
 
@@ -19366,7 +19372,8 @@ public object FfiConverterTypeWorkerCard: FfiConverterRustBuffer<WorkerCard> {
             FfiConverterTypeWorkerEdit.allocationSize(value.`edit`) +
             FfiConverterTypeWorkerState.allocationSize(value.`state`) +
             FfiConverterBoolean.allocationSize(value.`allowAuto`) +
-            FfiConverterBoolean.allocationSize(value.`edited`)
+            FfiConverterBoolean.allocationSize(value.`edited`) +
+            FfiConverterOptionalString.allocationSize(value.`parentAccount`)
     )
 
     override fun write(value: WorkerCard, buf: ByteBuffer) {
@@ -19379,6 +19386,7 @@ public object FfiConverterTypeWorkerCard: FfiConverterRustBuffer<WorkerCard> {
             FfiConverterTypeWorkerState.write(value.`state`, buf)
             FfiConverterBoolean.write(value.`allowAuto`, buf)
             FfiConverterBoolean.write(value.`edited`, buf)
+            FfiConverterOptionalString.write(value.`parentAccount`, buf)
     }
 }
 
@@ -19410,6 +19418,26 @@ data class WorkerChoice (
      * as `opus`, when this is that model (#637).
      */
     var `kind`: kotlin.String? = null 
+    , 
+    /**
+     * The account it runs on, by its id on that device (D47). `None` for a
+     * local model, and where the device doesn't say: then it takes the
+     * agent's oldest one.
+     */
+    var `account`: kotlin.String? = null 
+    , 
+    /**
+     * What the card and the agent call that account, unless it is the only
+     * one of its agent there and has no name. Between devices empty for one
+     * without a name.
+     */
+    var `accountName`: kotlin.String? = null 
+    , 
+    /**
+     * The account in a sentence for the card, and that it isn't the
+     * parent's where it isn't. `None` where there is only one, without a name.
+     */
+    var `accountNote`: kotlin.String? = null 
     
 ){
     
@@ -19435,6 +19463,9 @@ public object FfiConverterTypeWorkerChoice: FfiConverterRustBuffer<WorkerChoice>
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
         )
     }
 
@@ -19447,7 +19478,10 @@ public object FfiConverterTypeWorkerChoice: FfiConverterRustBuffer<WorkerChoice>
             FfiConverterBoolean.allocationSize(value.`worktrees`) +
             FfiConverterBoolean.allocationSize(value.`online`) +
             FfiConverterBoolean.allocationSize(value.`local`) +
-            FfiConverterOptionalString.allocationSize(value.`kind`)
+            FfiConverterOptionalString.allocationSize(value.`kind`) +
+            FfiConverterOptionalString.allocationSize(value.`account`) +
+            FfiConverterOptionalString.allocationSize(value.`accountName`) +
+            FfiConverterOptionalString.allocationSize(value.`accountNote`)
     )
 
     override fun write(value: WorkerChoice, buf: ByteBuffer) {
@@ -19460,6 +19494,9 @@ public object FfiConverterTypeWorkerChoice: FfiConverterRustBuffer<WorkerChoice>
             FfiConverterBoolean.write(value.`online`, buf)
             FfiConverterBoolean.write(value.`local`, buf)
             FfiConverterOptionalString.write(value.`kind`, buf)
+            FfiConverterOptionalString.write(value.`account`, buf)
+            FfiConverterOptionalString.write(value.`accountName`, buf)
+            FfiConverterOptionalString.write(value.`accountNote`, buf)
     }
 }
 
@@ -22144,6 +22181,28 @@ sealed class ImageSource {
     }
     
     /**
+     * The same on the device that runs the chat. `open_picture` brings it
+     * here, which the app does by itself when it is `small` and the
+     * connection isn't metered.
+     */
+    data class Elsewhere(
+        val `reference`: kotlin.String, 
+        val `width`: kotlin.UInt, 
+        val `height`: kotlin.UInt, 
+        val `bytes`: kotlin.ULong, 
+        /**
+         * Another one after the file changed.
+         */
+        val `version`: kotlin.String, 
+        val `small`: kotlin.Boolean) : ImageSource()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
      * On the web: never fetched by itself, shown as a link.
      */
     data class Remote(
@@ -22190,10 +22249,18 @@ public object FfiConverterTypeImageSource : FfiConverterRustBuffer<ImageSource>{
                 FfiConverterUInt.read(buf),
                 FfiConverterUInt.read(buf),
                 )
-            2 -> ImageSource.Remote(
+            2 -> ImageSource.Elsewhere(
+                FfiConverterString.read(buf),
+                FfiConverterUInt.read(buf),
+                FfiConverterUInt.read(buf),
+                FfiConverterULong.read(buf),
+                FfiConverterString.read(buf),
+                FfiConverterBoolean.read(buf),
+                )
+            3 -> ImageSource.Remote(
                 FfiConverterString.read(buf),
                 )
-            3 -> ImageSource.Unavailable(
+            4 -> ImageSource.Unavailable(
                 FfiConverterString.read(buf),
                 FfiConverterString.read(buf),
                 )
@@ -22209,6 +22276,18 @@ public object FfiConverterTypeImageSource : FfiConverterRustBuffer<ImageSource>{
                 + FfiConverterString.allocationSize(value.`path`)
                 + FfiConverterUInt.allocationSize(value.`width`)
                 + FfiConverterUInt.allocationSize(value.`height`)
+            )
+        }
+        is ImageSource.Elsewhere -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`reference`)
+                + FfiConverterUInt.allocationSize(value.`width`)
+                + FfiConverterUInt.allocationSize(value.`height`)
+                + FfiConverterULong.allocationSize(value.`bytes`)
+                + FfiConverterString.allocationSize(value.`version`)
+                + FfiConverterBoolean.allocationSize(value.`small`)
             )
         }
         is ImageSource.Remote -> {
@@ -22237,13 +22316,23 @@ public object FfiConverterTypeImageSource : FfiConverterRustBuffer<ImageSource>{
                 FfiConverterUInt.write(value.`height`, buf)
                 Unit
             }
-            is ImageSource.Remote -> {
+            is ImageSource.Elsewhere -> {
                 buf.putInt(2)
+                FfiConverterString.write(value.`reference`, buf)
+                FfiConverterUInt.write(value.`width`, buf)
+                FfiConverterUInt.write(value.`height`, buf)
+                FfiConverterULong.write(value.`bytes`, buf)
+                FfiConverterString.write(value.`version`, buf)
+                FfiConverterBoolean.write(value.`small`, buf)
+                Unit
+            }
+            is ImageSource.Remote -> {
+                buf.putInt(3)
                 FfiConverterString.write(value.`url`, buf)
                 Unit
             }
             is ImageSource.Unavailable -> {
-                buf.putInt(3)
+                buf.putInt(4)
                 FfiConverterString.write(value.`reference`, buf)
                 FfiConverterString.write(value.`note`, buf)
                 Unit
