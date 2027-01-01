@@ -284,8 +284,7 @@ jobs:
           scripts/mac-pi-check.sh "$app"
           plist="$app/Contents/Info.plist"
           [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist")" = "$VERSION" ]
-          [ "$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' "$plist")" = "$AITVARAS_UPDATE_PUBLIC_KEY" ]
-          [ "$(/usr/libexec/PlistBuddy -c 'Print :SURequireSignedFeed' "$plist")" = true ]
+          scripts/mac-update-settings-check.sh "$app" "$AITVARAS_UPDATE_PUBLIC_KEY"
 
       # The API key goes from the secret into one file in the runner's
       # temporary folder and is deleted right after.

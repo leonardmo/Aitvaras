@@ -305,8 +305,7 @@ install() {
         || die "the build's version is $(plist_get "$stage" CFBundleShortVersionString), not $marketing"
     [ "$(plist_get "$stage" CFBundleVersion)" = "$build" ] \
         || die "the build's version is $(plist_get "$stage" CFBundleVersion), not $build"
-    [ "$(plist_get "$stage" SUPublicEDKey)" = "$key" ] || die "the build's update key isn't the expected one"
-    [ "$(plist_get "$stage" SURequireSignedFeed)" = true ] || die "the build doesn't require a signed feed"
+    "$root/scripts/mac-update-settings-check.sh" "$stage" "$key" || die "the build can't be updated safely"
 
     say "Signing with the release certificate"
     # Locked again on every way out, also a failure or Ctrl-C.
@@ -327,7 +326,7 @@ install() {
     say "Checking it as a release"
     "$root/scripts/mac-sign-check.sh" "$stage" --self-signed "$expected" "$entitlements"
     [ "$(plist_get "$stage" CFBundleVersion)" = "$build" ] || die "the signed app's version changed"
-    [ "$(plist_get "$stage" SUPublicEDKey)" = "$key" ] || die "the signed app's update key changed"
+    "$root/scripts/mac-update-settings-check.sh" "$stage" "$key" || die "the signed app's update settings changed"
 
     [ -n "${AITVARAS_INSTALL_PREBUILT:-}" ] || "$root/scripts/mac-pi-check.sh" "$stage"
 
