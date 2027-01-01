@@ -109,6 +109,17 @@ final class UpdateTests: XCTestCase {
         XCTAssertNil(UpdateConfig.problem(in: info))
     }
 
+    /// The release workflow and `make install-mac` check a build for the
+    /// same settings the app asks for.
+    func testTheReleaseCheckHasEveryGuard() throws {
+        let script = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().appendingPathComponent("../../../../../scripts/mac-update-settings-check.sh")
+        let lines = try String(contentsOf: script, encoding: .utf8).split(separator: "\n").map(String.init)
+        let wanted = UpdateConfig.required.map { "\($0) bool \($1)" } + ["\(UpdateConfig.feedAlwaysSigned) integer 0"]
+        let checked = lines.filter { $0.hasPrefix("SU") }
+        XCTAssertEqual(Set(checked), Set(wanted))
+    }
+
     /// The test bundle has no update key: the section says so, and no
     /// button can start anything.
     func testNoKeyNoUpdateAndTheCoreAsksBeforeInstalling() async throws {

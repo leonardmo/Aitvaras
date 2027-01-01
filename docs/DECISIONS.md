@@ -785,7 +785,8 @@ command comes with something they can judge.
 
   Reads are allowed everywhere except keys and credentials (`~/.ssh`,
   `~/.gnupg`, cloud CLIs, `.netrc`, keyrings, package registries' tokens
-  such as `.npmrc`, `.pypirc`, `pip.conf`, `~/.gradle/gradle.properties` and
+  such as `.npmrc`, `.pypirc`, `pip.conf`, `~/.gradle/gradle.properties`,
+  `adb`'s key (`~/.android/adbkey`) and
   `~/.cargo/credentials.toml`, also where a variable such as `CARGO_HOME`
   in the account's settings or in Aitvaras's own environment moves them;
   `XDG_CONFIG_HOME` moves everything listed in `~/.config`), browser
@@ -925,9 +926,10 @@ command comes with something they can judge.
   folder. In the CLI's home: what a later launch
   loads, its settings (which also enable plugins; the managed ones
   included), commands, subagents,
-  skills, memory file, rules, workflows, output styles, hook scripts and
-  `loop.md` (Claude Code), and its config, `AGENTS.md`,
-  `AGENTS.override.md`, prompts, command rules, skills, subagents, hooks,
+  skills, memory file, rules, workflows, output styles, hook scripts,
+  `loop.md` and `daemon.json` (Claude Code), and its config, `AGENTS.md`,
+  `AGENTS.override.md`, prompts, command rules, skills, subagents, hooks with
+  the folder for their scripts,
   `.env` and `environments.toml` (Codex; #363), in every account's home.
   Pi's folder is new for every launch, and its settings, model list, MCP servers,
   sign-in file and instructions in it are read-only. It loads no extension
@@ -973,7 +975,10 @@ command comes with something they can judge.
   `PATH`. Codex's `tmp`,
   where it keeps a session's helper commands, is read-only as well: each
   launch gets its own `apply_patch` in its temp folder instead. So is Claude
-  Code's `rm-guard` folder, also except in container mode. Before
+  Code's `rm-guard` folder, also except in container mode, and so are the
+  folders a CLI acts on without asking and Aitvaras's launches don't use:
+  Claude Code's `jobs`, `daemon`, `seed-admin` and `dev-mods`, and Codex's
+  `packages` and `app-server-daemon`. Before
   every start of a CLI, a sign-in, status check or sign-out included,
   Aitvaras also takes `env` and `mcpServers` out of the first, refuses the
   second unless it is empty, and empties the third. If it can't, the CLI

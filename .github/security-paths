@@ -39,5 +39,5 @@
 # Defines the branch rules and required checks
 ^scripts/configure-github\.sh$
 # Release signing, publishing, and the versions updates compare (D32)
-^scripts/(android-(check|key|manifest|sign|version)|install-android|mac-sign|mac-sign-check|install-mac|mac-version|server-version|publish-release|release-environment|sign-update-manifest|update-key|mac-appcast|sparkle-tools)\.sh$
+^scripts/(android-(check|key|manifest|sign|version)|install-android|mac-sign|mac-sign-check|mac-update-settings-check|install-mac|mac-version|server-version|publish-release|release-environment|sign-update-manifest|update-key|mac-appcast|sparkle-tools)\.sh$
 ^\.github/workflows/(android|mac|server)-release\.yml$

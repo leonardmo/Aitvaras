@@ -172,8 +172,8 @@ release-mac: ## Release build of the Mac app into apps/macos/.build-release (to 
 			plist="$$app/Contents/Info.plist"; \
 			[ "$$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$$plist")" = '$(word 2,$(MAC_VERSION))' ] \
 				&& [ "$$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$$plist")" = '$(word 1,$(MAC_VERSION))' ] \
-				&& [ "$$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' "$$plist")" = '$(AITVARAS_UPDATE_PUBLIC_KEY)' ] \
-				|| { echo "The app's version or update key isn't what was built in."; exit 1; }; \
+				|| { echo "The app's version isn't what was built in."; exit 1; }; \
+			scripts/mac-update-settings-check.sh "$$app" '$(AITVARAS_UPDATE_PUBLIC_KEY)'; \
 		fi
 	@echo 'Built: $(MAC_DIR)/.build-release/Build/Products/Release/Aitvaras.app'
 

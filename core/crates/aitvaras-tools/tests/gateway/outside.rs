@@ -24,6 +24,15 @@ async fn output_and_exit_codes_come_back() {
     assert!(failed && said.contains("exit code 3"), "{said}");
 }
 
+/// `adb`'s key can't be read in the sandbox, so work on a phone goes here:
+/// in the user's home, and not with the key folder of a project's cache.
+#[tokio::test(flavor = "multi_thread")]
+async fn phone_work_uses_the_users_own_adb_folder() {
+    let (said, failed) = run("echo \"at $HOME [$ANDROID_USER_HOME]\"", 60).await;
+    let home = std::env::var("HOME").unwrap();
+    assert!(!failed && said.contains(&format!("at {home} []")), "{said}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_hung_command_is_stopped() {
     let (said, failed) = run("sleep 30", 1).await;
