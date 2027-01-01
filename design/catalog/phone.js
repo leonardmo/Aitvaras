@@ -120,6 +120,7 @@ const activityPlace = () => place('activity', 'Activity', `
     <div class="group-title">Waiting for you</div>
     ${card('terminal', 'Run a command', command('npm run build &amp;&amp; npm test'), btn('Deny', 'secondary', 'answer:Denied: npm run build && npm test') + btn('Allow once', 'primary', 'answer:Allowed: npm run build &amp;&amp; npm test'), { sub: 'Website, Draft release notes', cls: 'ask-notes' })}
     ${approval('week', 'Garden planner, Plan the week', 'Add 3 events', 'To the calendar “Garden”', 'calendar')}
+    <div class="group">${setting('Log of', '', next('This phone'))}</div>
     ${group('Today', actRow('check', 'ok', 'Ran 14 commands', 'Fix flaky sync test, without asking', '14:32'), actRow('check', 'ok', 'Commit 3 files', 'Fix flaky sync test, you allowed it once', '14:10'), actRow('x', '', 'Push to origin', 'Fix flaky sync test, you denied it', '13:58'), actRow('exclamation', 'bad', 'Add 3 calendar events', 'Plan the week, the server didn’t answer', '11:05'))}
     ${group('Yesterday', actRow('check', 'ok', 'Moved a chat to Home server', 'Draft release notes', '18:20'))}`,
 { actions: round('search', 'Search activity') });
@@ -327,7 +328,7 @@ export function addPhone(helpers) {
     () => page('Garden planner', '', `${group('Instructions', setting('Short answers. Metric units. Name plants in English.', '', next()))}
       ${group('Folders', setting('Home server', '~/projects/garden', next(), { lead: tile('server') }), setting('Mac', 'No folder yet', btn('Choose…'), { lead: tile('laptop') }))}
       ${group('New chats', setting('Model', '', next('Opus, Medium')), setting('Permissions', '', next('Auto')))}
-      ${group('Builds', setting('Setup command', 'npm ci', next()))}`, { caption: 'Project' })));
+      ${group('Builds', setting('Setup command', 'npm ci', next()), setting('Build caches', '1.2 GB on Home server', btn('Clear')))}`, { caption: 'Project' })));
 
   section('phone-devices', 'Devices and pairing', 'The first start is the dragon and one decision. A device’s page starts with how it is doing.', () => set(
     () => welcome(`<div class="ph-hero">${mark(132)}<h1>Aitvaras</h1><p>Your agents run on your Mac or server. Pair this phone to follow them, answer them and start new work.</p></div><div class="ph-foot">${btn(`${ic('qrCode', 20)}Scan Code`, 'primary')}${btn('Paste Link', 'plain')}</div>`, { caption: 'First start' }),

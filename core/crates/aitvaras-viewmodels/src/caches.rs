@@ -9,6 +9,10 @@ use async_trait::async_trait;
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::core::{RemoteDevice, unexpected};
+use crate::error::CoreError;
+use crate::remote::wire::{Action, Reply};
+
 pub(crate) const CLEAR_CACHES_TOOL: &str = "project.clear_caches";
 
 /// Deletes what builds in one project downloaded. All of it can be
@@ -67,5 +71,22 @@ impl Tool for ClearCachesTool {
             summary: "Cleared the build caches".into(),
             detail: None,
         })
+    }
+}
+
+impl RemoteDevice {
+    /// [`crate::Core::project_cache_size`] on that device.
+    pub async fn project_cache_size(&self, project: &str) -> Result<u64, CoreError> {
+        let project = project.to_owned();
+        match self.act(Action::ProjectCacheSize { project }).await? {
+            Reply::CacheSize { bytes } => Ok(bytes),
+            _ => Err(unexpected()),
+        }
+    }
+
+    /// [`crate::Core::clear_project_caches`] on that device.
+    pub async fn clear_project_caches(&self, project: &str) -> Result<(), CoreError> {
+        let project = project.to_owned();
+        self.done(Action::ClearProjectCaches { project }).await
     }
 }

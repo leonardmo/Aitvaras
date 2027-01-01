@@ -6688,6 +6688,11 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
      */
     func agentModels(agent: ChatAgent)  -> [ChatModel]
     
+    /**
+     * Lets chats on Pi run one exact command in the project's folder there.
+     */
+    func allowCommand(projectId: String, command: String) async throws 
+    
     func allowProposalAgain(id: String, revision: UInt32) async throws 
     
     /**
@@ -6720,6 +6725,11 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
     func cancelLogin(login: String) async throws 
     
     func cancelMessage(chatId: String, message: String) async throws 
+    
+    /**
+     * Deletes them. Refused while an agent works in the project there.
+     */
+    func clearProjectCaches(projectId: String) async throws 
     
     /**
      * Only for the user's own tap, with the row's `confirmable` as it was
@@ -6841,6 +6851,12 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
     func previewMove(chatId: String, device: String, folder: String?) async throws  -> MovePreview
     
     /**
+     * How much room the packages take there that agents' builds downloaded
+     * in this project, in bytes.
+     */
+    func projectCacheSize(projectId: String) async throws  -> UInt64
+    
+    /**
      * Listens on this device's `localhost:<port>` for the login's browser
      * callback and relays it. Fails when the port is taken.
      */
@@ -6873,6 +6889,11 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
      * after the user's click (D43).
      */
     func runCommand(click: RunCommand) async throws  -> CommandStart
+    
+    /**
+     * Searches that device's activity log.
+     */
+    func searchActivity(query: String, limit: UInt32) async throws  -> ActivitySearch
     
     /**
      * Sends a command's output to its chat there. Only the user's click
@@ -6971,6 +6992,11 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
      * Also when that device can't be reached: then it gets the Stop later.
      */
     func stopCommand(runId: String) async throws  -> CommandStop
+    
+    /**
+     * That device's own activity log, windowed like this device's.
+     */
+    func subscribeActivity(window: WindowRequest, listener: ActivityListener)  -> WindowScreenSubscription
     
     func subscribeApprovals(listener: ApprovalsListener)  -> ScreenSubscription
     
@@ -7178,6 +7204,25 @@ open func agentModels(agent: ChatAgent) -> [ChatModel]  {
 })
 }
     
+    /**
+     * Lets chats on Pi run one exact command in the project's folder there.
+     */
+open func allowCommand(projectId: String, command: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_allow_command(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(projectId),FfiConverterString.lower(command)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
 open func allowProposalAgain(id: String, revision: UInt32)async throws   {
     return
         try  await uniffiRustCallAsync(
@@ -7341,6 +7386,25 @@ open func cancelMessage(chatId: String, message: String)async throws   {
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_remotecore_cancel_message(
                         self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterString.lower(message)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Deletes them. Refused while an agent works in the project there.
+     */
+open func clearProjectCaches(projectId: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_clear_project_caches(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(projectId)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -7835,6 +7899,26 @@ open func previewMove(chatId: String, device: String, folder: String?)async thro
 }
     
     /**
+     * How much room the packages take there that agents' builds downloaded
+     * in this project, in bytes.
+     */
+open func projectCacheSize(projectId: String)async throws  -> UInt64  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_project_cache_size(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(projectId)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_u64,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_u64,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_u64,
+            liftFunc: FfiConverterUInt64.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
      * Listens on this device's `localhost:<port>` for the login's browser
      * callback and relays it. Fails when the port is taken.
      */
@@ -7999,6 +8083,25 @@ open func runCommand(click: RunCommand)async throws  -> CommandStart  {
             completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
             freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
             liftFunc: FfiConverterTypeCommandStart_lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Searches that device's activity log.
+     */
+open func searchActivity(query: String, limit: UInt32)async throws  -> ActivitySearch  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_search_activity(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(query),FfiConverterUInt32.lower(limit)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeActivitySearch_lift,
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -8421,6 +8524,20 @@ open func stopCommand(runId: String)async throws  -> CommandStop  {
             liftFunc: FfiConverterTypeCommandStop_lift,
             errorHandler: FfiConverterTypeCoreError_lift
         )
+}
+    
+    /**
+     * That device's own activity log, windowed like this device's.
+     */
+open func subscribeActivity(window: WindowRequest, listener: ActivityListener) -> WindowScreenSubscription  {
+    return try!  FfiConverterTypeWindowScreenSubscription_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_method_remotecore_subscribe_activity(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeWindowRequest_lower(window),
+        FfiConverterTypeActivityListener_lower(listener),uniffiCallStatus
+    )
+})
 }
     
 open func subscribeApprovals(listener: ApprovalsListener) -> ScreenSubscription  {
@@ -10533,6 +10650,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_agent_models() != 19273) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_allow_command() != 36948) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_allow_proposal_again() != 50972) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -10561,6 +10681,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_cancel_message() != 6567) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_clear_project_caches() != 35537) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_confirm_model_server() != 4339) {
@@ -10644,6 +10767,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_preview_move() != 29203) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_project_cache_size() != 23032) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_relay_login() != 31185) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -10672,6 +10798,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_run_command() != 3052) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_search_activity() != 9870) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_send_command_output() != 38077) {
@@ -10741,6 +10870,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_stop_command() != 3012) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_subscribe_activity() != 33131) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_subscribe_approvals() != 44576) {

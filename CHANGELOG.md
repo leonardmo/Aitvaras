@@ -28,6 +28,13 @@ Notable changes per release. The format follows
 - **Decided cards say how, and where:** "Allowed on Phone: npm test" instead of
   "Answered", on every device. Activity says it too, and for your servers what each
   one got.
+- **The log of every device:** Activity on the Mac and on the phone can show the log
+  of a server or another Mac, with search and Explain. Until now a server's log could
+  only be read on the server.
+- **Build caches of other devices:** a project's page shows what agents' builds
+  downloaded on each device, with Clear, on the Mac and on the phone.
+- **Allow Command for a server's folder:** a command for chats on Pi can be allowed for
+  a project whose folder is only on another device, now also from the phone.
 - **Activity names the chat** an action happened in.
 - **Notifications on the Mac** also come for chats on your other devices, and a click
   opens the chat.

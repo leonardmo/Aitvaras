@@ -183,6 +183,6 @@ extension DeviceRow {
     }
 }
 
-private extension String {
+extension String {
     var asSentence: String { hasSuffix("…") ? self : self + "." }
 }

@@ -45,7 +45,7 @@ struct SettingsPane: View {
         case .mcpServers:
             McpServersPage(model: model, projects: session.projects.rows)
         case .permissions:
-            PermissionsPage(model: model, projects: session.projects.rows)
+            PermissionsPage(session: session)
         case .thisMac:
             ThisMacPage(session: session)
         case .appearance:

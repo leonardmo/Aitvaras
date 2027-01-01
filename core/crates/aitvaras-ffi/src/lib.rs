@@ -2817,6 +2817,54 @@ impl RemoteCore {
             .await
     }
 
+    /// That device's own activity log, windowed like this device's.
+    pub fn subscribe_activity(
+        &self,
+        window: WindowRequest,
+        listener: Arc<dyn ActivityListener>,
+    ) -> Arc<WindowScreenSubscription> {
+        WindowScreenSubscription::start(&self.runtime, || {
+            self.remote.subscribe_activity(window, listener)
+        })
+    }
+
+    /// Searches that device's activity log.
+    pub async fn search_activity(
+        &self,
+        query: String,
+        limit: u32,
+    ) -> Result<ActivitySearch, CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.search_activity(query, limit).await })
+            .await
+    }
+
+    /// How much room the packages take there that agents' builds downloaded
+    /// in this project, in bytes.
+    pub async fn project_cache_size(&self, project_id: String) -> Result<u64, CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.project_cache_size(&project_id).await })
+            .await
+    }
+
+    /// Deletes them. Refused while an agent works in the project there.
+    pub async fn clear_project_caches(&self, project_id: String) -> Result<(), CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.clear_project_caches(&project_id).await })
+            .await
+    }
+
+    /// Lets chats on Pi run one exact command in the project's folder there.
+    pub async fn allow_command(
+        &self,
+        project_id: String,
+        command: String,
+    ) -> Result<(), CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.allow_command(&project_id, &command).await })
+            .await
+    }
+
     /// One folder of the project's files there; `path` is relative to the
     /// project's folder, empty for the folder itself.
     pub async fn list_project_files(

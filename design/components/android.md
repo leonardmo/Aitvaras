@@ -285,8 +285,9 @@ The one entry for everything the user wants done.
   with its usage, because a new subchat is a choice between them.
   When several wait, each says "1 of 3", also those below the transcript.
   A decided card becomes one quiet line; a plan's has **Show** for its text.
-- **Activity** has no **Explain**: the phone's own log has no commands of
-  agents, which run on other devices.
+- **Activity** opens with the phone's own log, which has no commands of agents:
+  they run on other devices. So **Explain** shows only in another device's log,
+  which the row above the days chooses (pages.md, "Activity").
 - **Activity panel, details and summary** are those of `activity-panel.md`, with
   the same rows, words and order as on the Mac. Two things differ:
   - The panel starts as the working pill and opens in place, because open it
@@ -471,8 +472,9 @@ own: beside the chat there is no room.
   its page with the sheet; what was written stays. A chat whose device has lost its
   last agent shows the same line in place of the composer.
 - **Worktree folder** is set on the device it belongs to, not on the phone.
-- **Builds** has only Setup command, for a Git project. Build caches belong to
-  a device that runs agents, so their size and Clear are on the Mac.
+- **Builds** has Setup command for a Git project, and for every project a row
+  per other device that runs chats with its build caches and **Clear** (pages.md,
+  "Builds"). The phone itself has none. With neither, the group is left out.
 
 ## Settings
 
@@ -491,8 +493,8 @@ own: beside the chat there is no room.
   updates, shortcuts, network addresses) is left out. While it can't be
   reached its rows are greyed, and the text below its state says why and what to do:
   it is offline, it can't be reached from here, or one side needs an update.
-- **Permissions** shows allowed commands as on the Mac, each with Remove. Adding
-  one is left to the Mac: an entry belongs to a folder there.
+- **Permissions** shows allowed commands as on the Mac, each with Remove, and **Allow
+  Command…** below them. The device is always another one: no chat runs here.
 - **Signing in an agent:** the page opens in the phone's browser. The phone
   passes the browser's answer to the device; when it can't, the account's row
   offers the code instead. Everything about it is in that row, as on the Mac, with
