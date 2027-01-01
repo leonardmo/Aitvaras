@@ -42,6 +42,8 @@ jobs:
         run: scripts/test-publish-release.sh
       - name: Update signature regression tests
         run: scripts/test-update-signature.sh
+      - name: Release environment regression tests
+        run: scripts/test-release-environment.sh
       - name: Hard rules
         env:
           BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before || 'origin/main' }}

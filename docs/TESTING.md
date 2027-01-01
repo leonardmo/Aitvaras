@@ -413,6 +413,10 @@ cargo-deny`) to run exactly what CI runs.
   throwaway keys, the release workflows write neither a manifest's
   signature nor the Mac feed when the signature doesn't hold against the
   public key built into the apps.
+- **Signing secrets** (`scripts/test-release-environment.sh`, in CI): with a stand-in
+  for `gh`, only the keys the apps trust are stored, only in an environment limited to
+  release tags, and no repository-wide copy goes before a release used the new one.
+  `scripts/test-workflows.sh` has the workflows that would read one elsewhere.
 - **The server image** is built and paired with a test peer by
   `.github/workflows/server-release.yml` on a tag or a manual run.
 - **The weekly workflow** runs most property tests with 20,000 cases. The

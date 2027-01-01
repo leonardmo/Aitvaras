@@ -19,7 +19,7 @@
 #                              is in a file beside it, named .sha256
 set -euo pipefail
 keystore=${AITVARAS_ANDROID_KEYSTORE:-$HOME/.aitvaras-signing/android.p12}
-environment=android-release
+environment=release
 die() { echo "✗ $*" >&2; exit 1; }
 say() { printf '\n== %s\n' "$*"; }
 case $keystore in /*) ;; *) die "AITVARAS_ANDROID_KEYSTORE must be an absolute path: $keystore" ;; esac
@@ -92,7 +92,7 @@ backup() {
 }
 
 github() {
-    local expected there repository rules
+    local expected there repository
     expected=$(pinned)
     repository=$(gh repo view --json nameWithOwner --jq .nameWithOwner)
     there=$(released) || die "Can't ask GitHub whether there is a key already (gh auth status)."
@@ -106,15 +106,7 @@ github() {
     read -r answer || answer=
     [ "$answer" = y ] || [ "$answer" = Y ] || die "Nothing was changed."
     # The limit first: no secret is there before it holds.
-    gh api --silent -X PUT "repos/$repository/environments/$environment" \
-        -F 'deployment_branch_policy[protected_branches]=false' -F 'deployment_branch_policy[custom_branch_policies]=true'
-    rules() { gh api "repos/$repository/environments/$environment/deployment-branch-policies" --jq '[.branch_policies[] | .type + " " + .name] | join(",")'; }
-    rules=$(rules)
-    if [ -z "$rules" ]; then
-        gh api --silent -X POST "repos/$repository/environments/$environment/deployment-branch-policies" -f name='v*' -f type=tag
-        rules=$(rules)
-    fi
-    [ "$rules" = "tag v*" ] || die "The environment $environment is open to '$rules', not only to tags v*. No secret was set."
+    "$(dirname "$0")/release-environment.sh" create || die "No secret was set."
     base64 < "$keystore" | tr -d '\n' | gh secret set ANDROID_SIGNING_P12 --env "$environment"
     say "The key's password, for the release workflow"
     gh secret set ANDROID_SIGNING_P12_PASSWORD --env "$environment"

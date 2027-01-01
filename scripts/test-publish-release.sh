@@ -312,7 +312,7 @@ workflow=$(sed 's/#.*//' "$root/.github/workflows/android-release.yml")
 job() { awk -v name="$1" '/^  [a-z_-]+:$/ { on = ($0 == "  " name ":") } on' <<< "$workflow"; }
 is "android-release.yml: its jobs" "$(grep -oE '^  [a-z_-]+:$' <<< "$(sed -n '/^jobs:/,$p' <<< "$workflow")" | tr -d ' :' | tr '\n' ' ')" "ready build sign publish "
 for name in ready sign; do
-    is "android-release.yml: $name has the key's environment" "$(job $name | grep -c '^    environment: android-release$')" 1
+    is "android-release.yml: $name has the key's environment" "$(job $name | grep -c '^    environment: release$')" 1
     is "android-release.yml: $name runs only for a pushed tag" "$(job $name | grep '^    if: ' | grep -c "github.event_name == 'push' && github.ref_type == 'tag'")" 1
     is "android-release.yml: $name builds nothing" "$(job $name | grep -cE 'make |gradle|cargo|npm|rust-toolchain' || true)" 0
 done

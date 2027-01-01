@@ -26,6 +26,11 @@
 #    reports, so every name in scripts/configure-github.sh must be the name
 #    of a job in a workflow that runs on every pull request.
 #
+# 4. Secrets. Every secret but those in OPEN_SECRETS is a signing key or its
+#    password, so only a job in the environment `release`, which GitHub opens
+#    for release tags alone, may name one (#357). Passing all of them on
+#    (`secrets: inherit`, toJSON(secrets), secrets[...]) is never allowed.
+#
 # If a rule blocks something legitimate, change the rule here with a test in
 # scripts/test-workflows.sh; don't rename things to dodge it.
 set -euo pipefail
@@ -38,6 +43,9 @@ SETTINGS=${2:-}
 # Workflows allowed to use privileged triggers. Adding one also needs the
 # maintainer to add it to the repository's Actions policy.
 PRIVILEGED=(publication-privacy.yml security-label.yml)
+
+# Secrets a workflow on any branch may read.
+OPEN_SECRETS="PRIVACY_DENYLIST GITHUB_TOKEN"
 
 FAILED=0
 REPORTED=""
@@ -82,6 +90,31 @@ for file in "$DIR"/*.yml "$DIR"/*.yaml; do
         fail "$name: untrusted event text expanded into a command (pass it through env:):"
         sed 's/^/    /' <<< "$hits" >&2
     fi
+
+    # 4. Secrets outside the release environment.
+    while IFS= read -r problem; do
+        [[ -n "$problem" ]] && fail "$name: $problem"
+    done < <(awk -v open="$OPEN_SECRETS" '
+        function out(  i) {
+            for (i = 1; i <= n; i++) if (!released) print "line " held[i] ": a secret outside a job with `environment: release`"
+            n = 0; released = 0
+        }
+        BEGIN { split(open, names, " "); for (i in names) free[names[i]] = 1 }
+        /^[^[:space:]]/ || /^  [^[:space:]]/ { out() }
+        /^    environment:[[:space:]]*release[[:space:]]*$/ { released = 1 }
+        {
+            low = tolower($0)
+            if (low ~ /secrets:[[:space:]]*["\047]?inherit/ || low ~ /(^|[^a-z0-9_.-])secrets[[:space:]]*[[)]/ || low ~ /(^|[^a-z0-9_.-])secrets[[:space:]]*[.][[:space:]]*[*]/)
+                print "line " NR ": passes all secrets on; name the one that is needed"
+            rest = $0
+            while (match(tolower(rest), /(^|[^a-z0-9_.-])secrets[[:space:]]*[.][[:space:]]*[a-z0-9_]+/)) {
+                secret = toupper(substr(rest, RSTART, RLENGTH)); sub(/.*[.][[:space:]]*/, "", secret)
+                if (!(secret in free)) held[++n] = NR
+                rest = substr(rest, RSTART + RLENGTH)
+            }
+        }
+        END { out() }
+    ' <<< "$body")
 
     privileged=0
     grep -qE '(^|[^a-z_])(pull_request_target|workflow_run)([^a-z_]|$)' <<< "$body" && privileged=1

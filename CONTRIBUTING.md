@@ -87,6 +87,38 @@ is refused: delete it and rerun. The container image is pushed before the
 server's files, so it can be out while the release is still a draft;
 `:latest` moves only to the highest version tagged.
 
+### Signing secrets
+
+Every signing key and its password is a secret of the GitHub environment `release`,
+which only tags named `v*` may use. A workflow on a branch or a pull request can't read
+them (#357). `make rules` refuses a workflow that uses one outside a job with
+`environment: release`. What stays possible: whoever may push a `v*` tag can start a
+workflow that reads them.
+
+**Moving them there** from the repository-wide secrets, once, by the maintainer, with
+`update-key.pem` and `signing.p12` from the backup, because GitHub never shows a secret
+again. No step breaks the Mac's or the server's release, so you can stop after any of
+them. One thing has to happen before the next tag: the Android key of step 5. A release
+tagged without it stays a draft until the key is there and all jobs of `Android release`
+ran again:
+
+1. Merge the change that gives the signing jobs `environment: release`. They still find
+   the repository-wide secrets.
+2. `scripts/release-environment.sh create` makes the environment and its rule.
+3. `scripts/release-environment.sh update-key <path to update-key.pem>` checks that it is
+   the key the installed apps trust, then stores it.
+4. `scripts/release-environment.sh mac <path to signing.p12>` checks its certificate, then
+   stores it and the password, which `gh` asks for.
+5. `scripts/android-key.sh github` stores the Android key ("Android releases").
+6. `scripts/release-environment.sh check` lists what is where. Nothing may be "not in the
+   environment yet".
+7. Cut the next release as usual. It uses the environment's secrets. If one of them is
+   wrong, the release stays a draft: store it again, delete the draft and rerun all jobs of
+   all three workflows.
+8. When that release is public: `scripts/release-environment.sh finish` deletes the
+   repository-wide copies. It refuses while the last release hasn't used the new ones.
+   **Only then can no branch read the keys.**
+
 ### Android releases
 
 The `Android release` workflow builds the app on the same tag, shrunk and with the
@@ -114,11 +146,12 @@ scripts/android-key.sh github
    there is a key here or on GitHub already.
 2. `backup` copies the key, opens the copy with the password and compares its
    certificate. Keep the password somewhere else than on that drive.
-3. `github` shows what it will change, asks, and then sets:
+3. `github` shows what it will change, asks, makes the environment if it is missing, and
+   then sets:
 
 | Name | Kind | What |
 |---|---|---|
-| `android-release` | environment | Only tags named `v*` may use it, so a workflow on a branch can't read its secrets. |
+| `release` | environment | Only tags named `v*` may use it ("Signing secrets"). |
 | `ANDROID_SIGNING_P12` | secret of the environment | The release key, a `.p12` in base64. |
 | `ANDROID_SIGNING_P12_PASSWORD` | secret of the environment | Its password. |
 | `ANDROID_SIGNING_CERT_SHA256` | variable | The certificate's SHA-256. The release fails if the `.p12` holds another one. |
@@ -221,15 +254,16 @@ synced anywhere (`brew install openssl@3` first: macOS's own LibreSSL has
 no Ed25519):
 
 ```sh
+scripts/release-environment.sh create
 OPENSSL=$(scripts/update-key.sh openssl)
 umask 077
 # Each part runs only once: a second update key would leave every installed
 # copy unable to update, a second certificate would cost every Mac the
 # permissions macOS gave the app. The checks skip a part that exists.
-if ! gh secret list --json name -q '.[].name' | grep -qx UPDATE_SIGNING_KEY; then
+if ! gh variable get AITVARASD_UPDATE_PUBLIC_KEY >/dev/null 2>&1; then
   # The update key.
   "$OPENSSL" genpkey -algorithm ed25519 -out update-key.pem
-  gh secret set UPDATE_SIGNING_KEY < update-key.pem
+  gh secret set UPDATE_SIGNING_KEY --env release < update-key.pem
   gh variable set AITVARASD_UPDATE_PUBLIC_KEY --body "$(scripts/update-key.sh public < update-key.pem)"
 fi
 if ! gh variable get MAC_SIGNING_CERT_SHA1 >/dev/null 2>&1; then
@@ -242,8 +276,8 @@ if ! gh variable get MAC_SIGNING_CERT_SHA1 >/dev/null 2>&1; then
   read -rs "P12_PASSWORD?.p12 password: "; echo; export P12_PASSWORD   # zsh; in bash: read -rsp
   "$OPENSSL" pkcs12 -export -legacy -inkey signing.key -in signing.crt \
     -name "Aitvaras Release" -out signing.p12 -passout env:P12_PASSWORD
-  base64 -i signing.p12 | gh secret set MAC_SIGNING_P12
-  printf '%s' "$P12_PASSWORD" | gh secret set MAC_SIGNING_P12_PASSWORD
+  base64 -i signing.p12 | gh secret set MAC_SIGNING_P12 --env release
+  printf '%s' "$P12_PASSWORD" | gh secret set MAC_SIGNING_P12_PASSWORD --env release
   gh variable set MAC_SIGNING_CERT_SHA1 --body \
     "$("$OPENSSL" x509 -in signing.crt -noout -fingerprint -sha1 | sed 's/.*=//; s/://g')"
 fi
@@ -358,8 +392,8 @@ and updates no longer ask for the login password.
    "$OPENSSL" pkcs12 -export -legacy -inkey developer-id.key -in developer-id.crt \
      -certfile developer-id-ca.crt -name "Aitvaras Developer ID" \
      -out developer-id.p12 -passout env:P12_PASSWORD
-   base64 -i developer-id.p12 | gh secret set MAC_DEVELOPER_ID_P12
-   printf '%s' "$P12_PASSWORD" | gh secret set MAC_DEVELOPER_ID_P12_PASSWORD
+   base64 -i developer-id.p12 | gh secret set MAC_DEVELOPER_ID_P12 --env release
+   printf '%s' "$P12_PASSWORD" | gh secret set MAC_DEVELOPER_ID_P12_PASSWORD --env release
    gh variable set MAC_TEAM_ID --body "<team id>"
    ```
 
@@ -370,17 +404,17 @@ and updates no longer ask for the login password.
    offers it only once) and note the issuer id shown above the keys:
 
    ```sh
-   gh secret set NOTARY_API_KEY < AuthKey_<key id>.p8
-   printf '%s' "<key id>" | gh secret set NOTARY_API_KEY_ID
-   printf '%s' "<issuer id>" | gh secret set NOTARY_API_ISSUER_ID
+   gh secret set NOTARY_API_KEY --env release < AuthKey_<key id>.p8
+   printf '%s' "<key id>" | gh secret set NOTARY_API_KEY_ID --env release
+   printf '%s' "<issuer id>" | gh secret set NOTARY_API_ISSUER_ID --env release
    ```
 
 5. **Offline backup:** `developer-id.p12` and its password; the `.p8` needs
    none (revoke it and make a new one). Revoke a Developer ID certificate
    only if its key leaked: Apple may then refuse to open copies signed with
    it. Once the Developer ID works, delete the self-signed setup, all three
-   parts (`gh secret delete MAC_SIGNING_P12`, `gh secret delete
-   MAC_SIGNING_P12_PASSWORD`, `gh variable delete MAC_SIGNING_CERT_SHA1`):
+   parts (`gh secret delete MAC_SIGNING_P12 --env release`, `gh secret delete
+   MAC_SIGNING_P12_PASSWORD --env release`, `gh variable delete MAC_SIGNING_CERT_SHA1`):
    a part left behind fails every release as an incomplete setup.
 
 Local builds then use the Developer ID on their own when it's in the

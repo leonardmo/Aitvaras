@@ -1439,8 +1439,9 @@ background process, or a job that runs on a schedule or a trigger.
   is a draft until the files of every platform are uploaded, and only then
   becomes the latest one, which all devices read.
 - **Signed:** every update is checked against one Ed25519 update key before
-  it installs; a failed check installs nothing. The key is a GitHub Actions
-  secret only the release workflow can use; the public key ships in the
+  it installs; a failed check installs nothing. The key and
+  every signing certificate are GitHub Actions secrets that only a release
+  tag's workflow can read (the environment `release`); the public key ships in the
   apps. The signed manifest names each archive's SHA-256, and a version
   that isn't newer than the running one is refused, so an old signed
   release can't be replayed as a downgrade.

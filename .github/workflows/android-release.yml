@@ -14,17 +14,17 @@ name: Android release
 #
 # The release key is used in one job that runs nothing but this repository's
 # scripts and the SDK's apksigner on the finished package: no Gradle, no
-# Cargo, no dependency. Its secrets are in the environment `android-release`,
+# Cargo, no dependency. Its secrets are in the environment `release`,
 # which only tags named v* may use, so no workflow on a branch can read them.
 #
 # Needs, added by the maintainer (CONTRIBUTING.md, "Android releases"):
-#   environment android-release, for tags v* only, with
+#   environment release, for tags v* only (#357), with
 #     secret ANDROID_SIGNING_P12           the release key (.p12, base64)
 #     secret ANDROID_SIGNING_P12_PASSWORD  its password
 #   variable ANDROID_SIGNING_CERT_SHA256   its certificate's SHA-256; the .p12
 #                                          must hold exactly this one: Android
 #                                          refuses an update from another
-#   secret UPDATE_SIGNING_KEY              the Ed25519 update key (PEM), shared
+#     secret UPDATE_SIGNING_KEY            the Ed25519 update key (PEM), shared
 #                                          with the other release workflows
 #   variable AITVARASD_UPDATE_PUBLIC_KEY   its public key (base64), built into
 #                                          the app
@@ -45,7 +45,7 @@ jobs:
     if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    environment: android-release
+    environment: release
     outputs:
       ready: ${{ steps.gate.outputs.ready }}
     steps:
@@ -157,7 +157,7 @@ jobs:
     if: ${{ !cancelled() && github.event_name == 'push' && github.ref_type == 'tag' && needs.ready.outputs.ready == 'true' && needs.build.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    environment: android-release
+    environment: release
     steps:
       - uses: actions/checkout@v7
         with:

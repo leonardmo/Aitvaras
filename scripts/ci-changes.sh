@@ -27,7 +27,7 @@ while IFS= read -r file; do
         .githooks/* | .claude/* | .agents | .github/* | CODEOWNERS) ;;
         scripts/check-*.sh | scripts/check-both-apps.py | scripts/test-both-apps.py | scripts/rules-regression.sh | scripts/security-paths.sh) ;;
         scripts/test-privacy.sh | scripts/test-workflows.sh | scripts/test-reviewed.sh | scripts/test-core-select.py | scripts/test-ci-changes.sh) ;;
-        scripts/install-hooks.sh | scripts/clean-worktrees.sh | scripts/configure-github.sh | scripts/sweep-test-leftovers.sh | scripts/live-gateway.sh) ;;
+        scripts/install-hooks.sh | scripts/clean-worktrees.sh | scripts/configure-github.sh | scripts/sweep-test-leftovers.sh | scripts/live-gateway.sh | scripts/release-environment.sh | scripts/test-release-environment.sh) ;;
         scripts/ci-core-select.py | scripts/ci-sandbox-profile.sh) core=true ;;
         # Pi for the Mac app and the server; the core's job tests the script.
         scripts/pi-bundle.sh | scripts/test-pi-bundle.sh) core=true; mac=true ;;

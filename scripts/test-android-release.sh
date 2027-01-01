@@ -206,7 +206,7 @@ expect fail "no secret while a branch may use it" "No secret was set" yes_key gi
 rm "$tmp/gh/rules"
 expect pass "GitHub gets the key" "✓" yes_key github
 is "the whole key" "$(base64 --decode < "$tmp/gh/ANDROID_SIGNING_P12" | "$openssl" dgst -sha256)" "$("$openssl" dgst -sha256 < "$made")"
-is "in the environment for release tags" "$(grep -c '^secret set ANDROID_SIGNING_P12.* --env android-release$' "$tmp/gh/log")" 2
+is "in the environment for release tags" "$(grep -c '^secret set ANDROID_SIGNING_P12.* --env release$' "$tmp/gh/log")" 2
 is "and its certificate" "$(cat "$tmp/gh/variable")" "$(cat "$made.sha256")"
 echo "$stranger" > "$tmp/gh/variable"
 expect fail "never over another key" "another release key" yes_key github

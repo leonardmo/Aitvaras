@@ -9,8 +9,9 @@ name: Mac release
 # release, which goes public once the server's and the Android app's files are there too
 # (scripts/publish-release.sh). Without this workflow it stays a draft. Only
 # tags, and no manual run (CI builds the app on every change), so this
-# workflow signs nothing but a release. The secrets themselves are still
-# repository-wide until they move to an environment limited to tags (#357).
+# workflow signs nothing but a release. Its secrets are
+# in the environment `release`, which only tags named v* may use (#357), so
+# no workflow on a branch can read them.
 # Never runs on pull requests.
 #
 # Two ways to sign, picked by which secrets exist (CONTRIBUTING.md,
@@ -25,7 +26,8 @@ name: Mac release
 # Moving from self-signed to Developer ID changes the designated
 # requirement once: Keychain items and permissions are asked for again.
 #
-# Needs, added by the maintainer:
+# Needs, added by the maintainer, the secrets in the environment `release`
+# (CONTRIBUTING.md, "Signing secrets"):
 #   secret UPDATE_SIGNING_KEY            the Ed25519 update key (PEM), shared
 #                                        with server-release.yml; both ways
 #   variable AITVARASD_UPDATE_PUBLIC_KEY its public key (base64), built into
@@ -60,6 +62,7 @@ permissions:
 jobs:
   build:
     name: Build and sign
+    environment: release
     runs-on: xcode-27
     timeout-minutes: 90
     env:
