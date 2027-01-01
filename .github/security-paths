@@ -24,6 +24,9 @@
 # The headless peer that listens on the network
 (^|/)aitvarasd/
 ^deploy/
+# What checks an update before it is installed (D32)
+^core/crates/aitvaras-updates/
+(^|/)(app_update\.rs|PackageUpdate\.kt)$
 # Native code that touches keys or the secret store
 (^|/)(Keychain|Keystore|SecretStore|secret_store)[^/]*$
 # This guard itself
@@ -36,4 +39,5 @@
 # Defines the branch rules and required checks
 ^scripts/configure-github\.sh$
 # Release signing, publishing, and the versions updates compare (D32)
-^scripts/(mac-sign|mac-sign-check|mac-update-settings-check|install-mac|mac-version|server-version|publish-release|sign-update-manifest|update-key|mac-appcast|sparkle-tools)\.sh$
+^scripts/(android-(check|key|manifest|sign|version)|install-android|mac-sign|mac-sign-check|mac-update-settings-check|install-mac|mac-version|server-version|publish-release|release-environment|sign-update-manifest|update-key|mac-appcast|sparkle-tools)\.sh$
+^\.github/workflows/(android|mac|server)-release\.yml$

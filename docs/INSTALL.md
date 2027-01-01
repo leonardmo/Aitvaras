@@ -273,6 +273,40 @@ would use the wrong folder.
 - A chat started on the Mac can move to the server from its device menu
   ("Move to …").
 
+## The Android app
+
+Android 13 or later on a 64-bit ARM phone or tablet. Download
+`Aitvaras-<version>-android-arm64.apk` from the project's GitHub Releases on the
+phone and open it. Android asks whether the browser may install apps; allow it for
+this once. Then pair it: **Add device** on the Mac, **Scan Code** on the phone.
+
+From a checkout: `make install-android`, with the release key
+([CONTRIBUTING.md](../CONTRIBUTING.md), "Android releases").
+
+In some countries Google asks for a registered developer before Android installs an
+app from outside a store, and it plans this for all countries in 2027. If Android refuses
+for this reason, "Google's developer verification" in
+[CONTRIBUTING.md](../CONTRIBUTING.md) says what is possible.
+
+### From a debug build to the release
+
+A debug build ("Aitvaras" with the package name `app.aitvaras.android.debug`) is
+another app for Android. The release is installed beside it and starts empty:
+
+- **Comes back after pairing:** everything that lives on or syncs with your other
+  devices: chats, projects, memory, their settings.
+- **Is lost:** what only this phone had: messages you typed and didn't send, this
+  phone's own settings (its name, appearance, backdrop, notifications), its own
+  activity log and the speech model, which is downloaded again.
+
+1. Send or copy what you still have in a message box on the phone.
+2. Install the release, open it and pair it.
+3. Allow notifications again, and "May use this device" on each device the phone
+   should use. Check that your chats are there.
+4. Remove the old app on the phone.
+5. On the Mac, Settings, Devices: the phone is there twice. Open the old entry, which
+   is offline now, and press **Unpair…**.
+
 ## Updates
 
 - **Mac:** a copy installed from a release, or built with the update key,
@@ -281,6 +315,10 @@ would use the wrong folder.
   The update is checked against the release's Ed25519 signature
   before anything is replaced (D32). Otherwise `git pull` and run the
   build-and-install lines again.
+- **Android from a release:** Settings, This phone, Version: **Update to X…**.
+  The app checks the package, then Android asks once more, closes the app and
+  replaces it. Open it again afterwards. The first time, Android wants to know whether
+  Aitvaras may install apps. Your data stays. A debug build doesn't update itself.
 - **Server from a release:** the Devices page offers its updates. The
   release archive updates itself after you approve its card, the `.deb`
   and the image show the command to run.

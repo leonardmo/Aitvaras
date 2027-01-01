@@ -4,6 +4,10 @@ plugins {
     alias(libs.plugins.roborazzi)
 }
 
+// "<version name> <version code>" of a release, from scripts/android-version.sh.
+// Without it (debug builds) the version says nothing.
+val version = providers.environmentVariable("AITVARAS_ANDROID_VERSION").orNull?.split(" ")
+
 android {
     namespace = "app.aitvaras.android"
     compileSdk {
@@ -13,8 +17,9 @@ android {
         applicationId = "app.aitvaras.android"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 100
-        versionName = "0.1.0"
+        versionCode = version?.get(1)?.toInt() ?: 100
+        versionName = version?.get(0) ?: "0.1.0"
+        manifestPlaceholders += mapOf("updateKey" to "", "testFeed" to "")
         // The core is built for arm64 only.
         ndk { abiFilters += "arm64-v8a" }
     }
@@ -23,6 +28,18 @@ android {
         release {
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            // Left unsigned on purpose: scripts/android-sign.sh signs the finished package, so no part of a build,
+            // such as a plugin, ever sees the release key or its password.
+            signingConfig = null
+            manifestPlaceholders["updateKey"] = providers.environmentVariable("AITVARAS_UPDATE_PUBLIC_KEY").orElse("").get()
+        }
+        // A release in all but its name and where it looks for updates, to try them with throwaway keys (docs/TESTING.md,
+        // "Android updates"). Only this one takes a feed; scripts/android-check.sh refuses a release that has one.
+        create("updateTest") {
+            initWith(getByName("release"))
+            matchingFallbacks += "release"
+            applicationIdSuffix = ".updatetest"
+            manifestPlaceholders["testFeed"] = providers.environmentVariable("AITVARAS_ANDROID_TEST_FEED").orElse("").get()
         }
     }
     buildFeatures {
