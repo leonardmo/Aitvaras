@@ -13,6 +13,7 @@ mod live_workers;
 pub mod mcp_connect;
 pub mod presence;
 pub mod subchats;
+pub mod work;
 pub mod workers;
 
 use crate::remote::client::run_subscription;
@@ -323,6 +324,8 @@ pub struct Core {
     /// The devices that asked for a sign-in here: whose sign-ins
     /// [`Core::idle`] looks at.
     sign_in_owners: std::sync::Mutex<BTreeSet<String>>,
+    /// Told when other devices open or close chats here.
+    served: tokio::sync::watch::Sender<()>,
     home: PathBuf,
     /// The projects' package caches.
     caches_dir: PathBuf,
@@ -466,19 +469,19 @@ async fn settle_agents(store: &Store, logins: &Logins) -> Result<(), CoreError> 
 
 /// See [`MeshLink::name`]. The name can change while the app runs.
 #[derive(Debug, Default)]
-pub(crate) struct Myself(std::sync::RwLock<Option<(String, Vec<String>)>>);
+pub(crate) struct Myself(std::sync::RwLock<Option<String>>);
 
 impl Myself {
-    pub(crate) fn get(&self) -> Option<(String, Vec<String>)> {
+    pub(crate) fn get(&self) -> Option<String> {
         self.0.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    fn set(&self, name: String, agents: Vec<String>) {
-        *self.0.write().unwrap_or_else(|e| e.into_inner()) = Some((name, agents));
+    fn set(&self, name: String) {
+        *self.0.write().unwrap_or_else(|e| e.into_inner()) = Some(name);
     }
 
     fn rename(&self, new: &str) {
-        if let Some((name, _)) = &mut *self.0.write().unwrap_or_else(|e| e.into_inner())
+        if let Some(name) = &mut *self.0.write().unwrap_or_else(|e| e.into_inner())
             && name != new
         {
             new.clone_into(name);
@@ -487,9 +490,10 @@ impl Myself {
 }
 
 pub(crate) struct MeshLink {
-    /// What this device calls itself and the agent CLIs it has, once its
-    /// status said.
+    /// What this device calls itself, once its status said.
     name: Arc<Myself>,
+    /// What it reports to others.
+    info: Arc<crate::remote::models::ReportingHost>,
     network: Arc<dyn Network>,
     client: Arc<RemoteClient>,
     host: Option<Arc<ScreenHost>>,
@@ -932,6 +936,7 @@ impl Core {
             search_service,
             dictation,
             sign_in_owners: std::sync::Mutex::default(),
+            served: tokio::sync::watch::Sender::new(()),
             installed_agents,
             worker_ready: Default::default(),
             worker_start: Default::default(),
@@ -1198,11 +1203,12 @@ impl Core {
                     message: format!("Other devices can't reach this one: {e}"),
                 })?;
         }
-        let info: Arc<dyn PeerHost> = Arc::new(crate::remote::models::ReportingHost {
+        let reporting = Arc::new(crate::remote::models::ReportingHost {
             inner: setup.info.clone(),
             store: self.store.clone(),
             logins: self.logins.clone(),
         });
+        let info: Arc<dyn PeerHost> = reporting.clone();
         let host = setup
             .serve_screens
             .then(|| ScreenHost::new(self, mesh.clone(), info.clone(), self.logins.clone()));
@@ -1266,14 +1272,7 @@ impl Core {
         {
             let name = name.clone();
             self.runtime.spawn_blocking(move || {
-                let report = info.status();
-                let agents = report
-                    .tools
-                    .iter()
-                    .filter(|tool| tool.found && crate::remote::models::is_agent(&tool.name))
-                    .map(|tool| tool.name.clone())
-                    .collect();
-                name.set(report.name, agents);
+                name.set(info.status().name);
             });
         }
         let mut tasks = vec![serve, background];
@@ -1299,6 +1298,7 @@ impl Core {
         }
         let link = MeshLink {
             name,
+            info: reporting,
             network: setup.network,
             client,
             host,
@@ -5620,7 +5620,7 @@ impl aitvaras_chat::TurnContext for DeviceFacts {
         let core = self.0.upgrade()?;
         let link = core.link.get();
         let name = link
-            .and_then(|l| l.name.get().map(|(name, _)| name))
+            .and_then(|l| l.name.get())
             .filter(|name| !name.trim().is_empty())
             .unwrap_or_else(|| "this device".to_owned());
         let others: Vec<String> = link
@@ -5664,10 +5664,11 @@ impl aitvaras_tools::devices::DeviceDirectory for DeviceFacts {
             }
         };
         let link = core.link.get();
-        let (name, agents) = link
+        let name = link
             .and_then(|l| l.name.get())
-            .unwrap_or_else(|| ("This device".to_owned(), Vec::new()));
-        let mine = models(agents);
+            .unwrap_or_else(|| "This device".to_owned());
+        // Read now: one installed or removed since the start counts (#565).
+        let mine = models(link.map(|l| l.info.agents()).unwrap_or_default());
         let mut devices = vec![DeviceInfo {
             name,
             this_device: true,

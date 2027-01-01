@@ -33,6 +33,8 @@ struct DeviceSection: View {
             }
             if device.row.link == .updateNeeded {
                 VersionMismatch(name: device.name, theirsIsNewer: device.row.newer, updateThisMac: session.showOwnUpdate)
+            } else if device.row.unread {
+                OwnUpdateLine(text: device.row.unreadNotice + ".", updateThisMac: session.showOwnUpdate)
             }
             if device.isOnline, let details = device.details {
                 UpdateLine(update: details.update)
@@ -74,13 +76,23 @@ private struct VersionMismatch: View {
 
     var body: some View {
         if theirsIsNewer {
-            HStack {
-                Label("\(name) runs a newer version. Update this Mac to sync with it.", systemImage: "arrow.down.circle")
-                Spacer()
-                Button("Update This Mac…", action: updateThisMac)
-            }
+            OwnUpdateLine(
+                text: "\(name) runs a newer version. Update this Mac to sync with it.", updateThisMac: updateThisMac)
         } else {
             Label("\(name) runs an older version and syncs nothing until it's updated there.", systemImage: "exclamationmark.triangle")
+        }
+    }
+}
+
+private struct OwnUpdateLine: View {
+    let text: String
+    let updateThisMac: () -> Void
+
+    var body: some View {
+        HStack {
+            Label(text, systemImage: "arrow.down.circle")
+            Spacer()
+            Button("Update This Mac…", action: updateThisMac)
         }
     }
 }
@@ -125,9 +137,19 @@ extension DeviceRow {
         newer ? "This Mac needs an update to sync with \(name)" : "\(name) needs an update"
     }
 
+    /// It sends something this version can't read.
+    var unreadNotice: String { "Update this Mac to see everything from \(name)" }
+
+    /// Said above the message box of a chat that is there only in part.
+    func unreadNote(_ chat: String) -> String? {
+        unreadChats.contains(chat) ? "Update this Mac to see all of this chat." : nil
+    }
+
     /// What a chat there that hasn't loaded yet waits for.
-    func loading(_ reach: DeviceReach) -> String {
-        guard let away = awayNote(reach) else { return "Getting the chat from \(name)…" }
+    func loading(_ reach: DeviceReach, chat: String = "") -> String {
+        guard let away = awayNote(reach) else {
+            return unreadChats.contains(chat) ? "Update this Mac to see this chat." : "Getting the chat from \(name)…"
+        }
         return link == .offline ? "\(name) can't be reached now. The chat comes when it's back." : away.asSentence
     }
 

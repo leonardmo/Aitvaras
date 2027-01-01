@@ -32,6 +32,12 @@ Mac…", or "Opening the chat…" for one that is on this device, over the flowi
 bar of the launch window. If nothing comes, it says why and the bar goes: the
 device can't be reached, doesn't allow this one, or one side needs an update.
 
+**A newer version sends something this app can't read.** It asks three times, then
+stops and says so: "Update this Mac to see this chat." in place of the loading line,
+without the bar. When a part is there already, it stays, and "Update this Mac to see
+all of this chat." stands above the message box in secondary text. Both go by
+themselves once the chat can be read. A phone says "this phone".
+
 ## Cards
 
 All cards are glass on the transcript: `surface.card`, `radius.lg`, a rim light
