@@ -264,9 +264,8 @@ The cases are in `design/turns.json`, "servers".
   "Outside the sandbox" does, and opens the list alone as a popover (phone: a sheet). On a chat of another device its title names that device. Two groups: what this chat got, and "All chats of Website may". The
   menu shows five rows and then scrolls. A row has glyph, what it may do, when it was last used, and **End** (plain). Leaving the
   sandbox, a port and what runs later are in `risk.text`. Below: Settings… (plain) and **End All** (secondary). Ending asks nothing.
-- **The dot** on the Mode chip's glyph, 6 pt in the text color, says that there is something. Its room is always kept, and a screen reader hears "Auto,
-  may also use 4 things". None in Full access without the sandbox, where the title is "After Full access, this chat may also …"; with the sandbox
-  both are as usual.
+- **The dot** on the Mode chip's glyph, 6 pt in the chip's text color, says that there is something. Its room is always kept, and a screen reader hears "Auto,
+  may also use 4 things". Dot and title are the same in every mode, Full access included.
 - An ended row keeps its place and says "Ended" until the menu closes. A row that is ending says "Ending"; one on a device that doesn't answer says "Ends when Home server answers", and a public host
   "Ends with the next message". In a chat that became restricted the rows say "Paused" and keep End.
 - The words come from the core, so every device says the same. `design/turns.json` gets a case for each card, the line and the
