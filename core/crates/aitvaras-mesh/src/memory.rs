@@ -394,7 +394,7 @@ impl MemoryMesh {
         check_size(&body)?;
         let me = self.id();
         if !self.trust.may_connect(&to) {
-            return Err(MeshError::NotPaired(to));
+            return Err(MeshError::NotTrusted(to));
         }
         // A device that's offline reaches nobody either.
         if self.net.lookup(&me).is_none() {

@@ -30,6 +30,10 @@ Notable changes per release. The format follows
 - **An MCP server that crashed starts again** with the next call, or half a minute
   after its last start if it crashed right away. Until now it stayed away from every
   chat until Aitvaras was restarted.
+- **Pairing and unpairing leave nothing half done.** A pairing that fails no longer
+  shows the device as removed, a device you unpair while it lets this one in isn't
+  removed for all your devices, and when Stop Waiting can't be stored, the device says
+  so and goes on waiting.
 
 ## [0.3.1] - 2026-12-31
 

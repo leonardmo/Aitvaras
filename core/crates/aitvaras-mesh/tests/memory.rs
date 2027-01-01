@@ -55,7 +55,7 @@ async fn wrong_secret_reused_link_and_unpaired_calls_fail() {
 
     // Not paired: nothing goes through.
     let err = b.request(a.local_id(), vec![], DEADLINE).await;
-    assert_eq!(err, Err(MeshError::NotPaired(a.local_id())));
+    assert_eq!(err, Err(MeshError::NotTrusted(a.local_id())));
 
     let link = a.open_pairing();
     let err = b.pair(&link.with_random_secret()).await;

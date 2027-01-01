@@ -512,6 +512,19 @@ impl MeshLink {
         self.client.forget_all()
     }
 
+    /// Drops the device's copies and screens, and its saved pairing.
+    fn forget(&self, id: &DeviceId) -> Result<(), CoreError> {
+        self.mirrorer.forget(id);
+        if let Some(host) = &self.host {
+            host.forget(id);
+        }
+        if self.client.paired().contains(id) {
+            self.client.remove_device(id)
+        } else {
+            Ok(())
+        }
+    }
+
     /// The old key doesn't count any more, but the mesh couldn't take the
     /// new one yet. With the old key's pairings still in memory, the
     /// server's next save would write them back to the file (#333).
@@ -1228,7 +1241,7 @@ impl Core {
                     match standing {
                         Ok(Ok(devices::Standing::Removed)) => {
                             if let Some(core) = core.upgrade() {
-                                let _ = core.cut_off(&incoming.from, None).await;
+                                let _ = core.cut_off(&incoming.from).await;
                             }
                             network.revoke(&incoming.from);
                             return;
@@ -1648,36 +1661,32 @@ async move {
         }
         let mut result = Ok(());
         for id in removed {
-            result = result.and(self.cut_off(&id, None).await);
+            result = result.and(self.cut_off(&id).await);
         }
         result
     }
 
-    /// Stops trusting `id`, forgets it and its screens, and records its
-    /// removal. `by` is this device's name if the user removed it here;
-    /// otherwise the record says which device did. `id` is told that name
-    /// if it's connected, without waiting for it.
-    async fn cut_off(&self, id: &DeviceId, by: Option<&str>) -> Result<(), CoreError> {
+    /// Stops trusting `id`, which was removed on some device, forgets it and
+    /// its screens, and records its removal for every device (they stop
+    /// taking its chat mirrors, D9). `id` is told which device removed it if
+    /// it's connected, without waiting for it. Not trusted any more before
+    /// that is stored, so a storage failure can't keep it trusted.
+    async fn cut_off(&self, id: &DeviceId) -> Result<(), CoreError> {
         let mesh = self.mesh_link()?;
-        let name = match by {
-            Some(name) => name.to_owned(),
-            None => {
-                let hex = id.to_hex();
-                self.store
-                    .read(move |conn| accepted::remover(conn, &hex))
-                    .ok()
-                    .flatten()
-                    .unwrap_or_default()
-            }
-        };
+        let hex = id.to_hex();
+        let name = self
+            .store
+            .read(move |conn| accepted::remover(conn, &hex))
+            .ok()
+            .flatten()
+            .unwrap_or_default();
         mesh.network.dismiss(id, &name);
-        let removed = if mesh.client.paired().contains(id) {
-            mesh.client.remove_device(id)
-        } else {
-            Ok(())
-        };
-        self.forget_device(id, by.is_some()).await?;
-        removed
+        let forgotten = mesh.forget(id);
+        let peer = id.to_hex();
+        self.store
+            .write(move |ctx| record_removal(ctx, &peer, None))
+            .await?;
+        forgotten
     }
 
     /// Starts this device's mesh the way an app does: its identity from the
@@ -1911,6 +1920,12 @@ async move {
         if let Err(e) = mesh.joiner.exchange(parsed.listener, true).await {
             if !mesh.network.pinned().contains(&parsed.listener) {
                 mesh.network.revoke(&parsed.listener);
+                // Nor does it wait there any more since an earlier pairing.
+                let listener = parsed.listener.to_hex();
+                let _ = self
+                    .store
+                    .write(move |ctx| crate::remote::join::stop_waiting_for(ctx, &listener))
+                    .await;
             }
             return Err(e.for_user());
         }
@@ -2029,10 +2044,44 @@ async move {
         let mesh = self.mesh_link()?;
         let me = mesh.network.local_id().to_hex();
         if !self.store.read(move |conn| belongs(conn, &me))? {
-            return self.forget_here(&id).await;
+            // Let in while that was stored: forgetting doesn't count for a
+            // device that belongs, and a removal for every device isn't
+            // what the user asked for.
+            if self.forget_here(&id).await? {
+                return Err(CoreError::Invalid {
+                    message: "This device was let in just now, so that one is still paired. \
+                              Remove it again to remove it for all your devices."
+                        .into(),
+                });
+            }
+            return Ok(());
         }
         let name = mesh.joiner.own_name().await;
-        self.cut_off(&id, Some(&name)).await
+        let _trusting = self.trusting.lock().await;
+        let (network, peer, by) = (mesh.network.clone(), id.to_hex(), name.clone());
+        let stored = self
+            .store
+            .write(move |ctx| {
+                // Read in the write: this device may have been removed
+                // since. Then it only forgets, like above.
+                let me = network.local_id().to_hex();
+                if belongs(ctx.conn(), &me)? {
+                    network.dismiss(&id, &by);
+                    record_removal(ctx, &peer, Some(&me))
+                } else {
+                    network.revoke(&id);
+                    ctx.set_forgotten(&peer, true)?;
+                    crate::remote::join::stop_waiting_for(ctx, &peer)
+                }
+            })
+            .await;
+        if stored.is_err() {
+            // A storage failure can't keep it trusted.
+            mesh.network.dismiss(&id, &name);
+        }
+        let forgotten = mesh.forget(&id);
+        stored?;
+        forgotten
     }
 
     /// Stop Waiting: this device no longer waits for the user's OK. It
@@ -2052,74 +2101,61 @@ async move {
         // answer makes it wait again, whichever links it pasted.
         let me = mesh.network.local_id().to_hex();
         let mut forget = vec![on];
-        if !self.store.read(move |conn| belongs(conn, &me))? {
+        let member = self.store.read(move |conn| belongs(conn, &me))?;
+        if !member {
             forget.extend(mesh.network.pinned());
             forget.extend(mesh.network.waiting());
         }
         forget.sort_unstable();
         forget.dedup();
+        let mut let_in = false;
         for device in forget {
-            self.forget_here(&device).await?;
+            let_in |= self.forget_here(&device).await?;
+        }
+        if let_in && !member {
+            return Err(CoreError::Invalid {
+                message: "This device was let in just now, so it doesn't wait any more.".into(),
+            });
         }
         Ok(())
     }
 
     /// For a device that doesn't belong to the user's devices, yet or any
-    /// more: forgets
-    /// `id` on this one only. A removal in its log would reach the others
-    /// once it's let in, and it was never this device's to make; the key
-    /// may be paired again later.
-    async fn forget_here(&self, id: &DeviceId) -> Result<(), CoreError> {
+    /// more: forgets `id` on this one only. A removal in its log would reach
+    /// the others once it's let in, and it was never this device's to make;
+    /// the key may be paired again later. When that can't be stored, nothing
+    /// changes. Whether this device belongs by now.
+    async fn forget_here(&self, id: &DeviceId) -> Result<bool, CoreError> {
         let mesh = self.mesh_link()?;
         let _trusting = self.trusting.lock().await;
+        let waited = mesh.network.waiting().contains(id);
+        // Before the write is even queued: an answer from it that is stored
+        // first joins nothing (`Joiner::absorb`).
         mesh.network.revoke(id);
-        mesh.mirrorer.forget(id);
-        if let Some(host) = &mesh.host {
-            host.forget(id);
-        }
-        let removed = if mesh.client.paired().contains(id) {
-            mesh.client.remove_device(id)
-        } else {
-            Ok(())
-        };
-        let peer = id.to_hex();
-        self.store
-            .write(move |ctx| {
-                ctx.set_forgotten(&peer, true)?;
-                crate::remote::join::stop_waiting_for(ctx, &peer)
-            })
-            .await?;
-        removed
-    }
-
-    /// Drops the device's screens, records its removal for every device
-    /// (they stop taking its chat mirrors, D9) and the explicit unpair for
-    /// ready Move recovery. Called after mesh revocation so a storage
-    /// failure cannot keep the device trusted.
-    /// `here`: the user removed it on this device.
-    async fn forget_device(&self, device: &DeviceId, here: bool) -> Result<(), CoreError> {
-        let me = self.mesh_link()?.network.local_id().to_hex();
-        if let Some(link) = self.link.get() {
-            link.network.remove(device);
-            link.mirrorer.forget(device);
-            if let Some(host) = &link.host {
-                host.forget(device);
+        let (network, device, peer) = (mesh.network.clone(), *id, id.to_hex());
+        let me = network.local_id().to_hex();
+        let stored = self.store.write_queued(move |ctx| {
+            ctx.set_forgotten(&peer, true)?;
+            crate::remote::join::stop_waiting_for(ctx, &peer)?;
+            belongs(ctx.conn(), &me)
+        });
+        // On its own, so the key comes back also when this call is dropped
+        // meanwhile. A trusted one is trusted again in the next round.
+        let stored = self.runtime.spawn(async move {
+            let stored = match stored {
+                Ok(stored) => stored.await,
+                Err(e) => Err(e),
+            };
+            if stored.is_err() && waited {
+                network.wait(device);
             }
-        }
-        let peer = device.to_hex();
-        self.store
-            .write(move |ctx| {
-                if devices::standing(ctx.conn(), &peer)? != devices::Standing::Removed {
-                    if here {
-                        ctx.record_removed_by(&peer, &me)?;
-                    }
-                    ctx.record_removed(&peer)?;
-                }
-                crate::remote::join::stop_waiting_for(ctx, &peer)?;
-                aitvaras_store::moves::request_recovery(ctx, &peer)
-            })
-            .await?;
-        Ok(())
+            stored
+        });
+        let belongs = stored
+            .await
+            .map_err(|_| aitvaras_store::StoreError::Closed)??;
+        mesh.forget(id)?;
+        Ok(belongs)
     }
 
     /// The paired devices and how they're reached.
@@ -6825,6 +6861,23 @@ fn trust_paired(
         result = result.and(client.learn_device(id, &name, has_screen).map(drop));
     }
     result
+}
+
+/// Records that `peer` was removed, `by` this device if the user did it
+/// here, and the explicit unpair for ready Move recovery.
+fn record_removal(
+    ctx: &mut aitvaras_store::WriteCtx<'_>,
+    peer: &str,
+    by: Option<&str>,
+) -> Result<(), aitvaras_store::StoreError> {
+    if devices::standing(ctx.conn(), peer)? != devices::Standing::Removed {
+        if let Some(by) = by {
+            ctx.record_removed_by(peer, by)?;
+        }
+        ctx.record_removed(peer)?;
+    }
+    crate::remote::join::stop_waiting_for(ctx, peer)?;
+    aitvaras_store::moves::request_recovery(ctx, peer)
 }
 
 /// Whether this device belongs to the user's devices: it accepts another
