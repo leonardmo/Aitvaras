@@ -499,7 +499,7 @@ public final class TranscriptListController: NSObject {
             if let before, let index = row(ofPanel: key) {
                 setTop(tableView.rect(ofRow: index).maxY - before)
             }
-            let opened = detailRows(of: key)
+            let opened = work(of: key)
             if let first = opened.first, !opened.contains(where: { tableView.rect(ofRow: $0).intersects(scrollView.contentView.bounds) }) {
                 setTop(tableView.rect(ofRow: first).minY)
             }
@@ -510,19 +510,25 @@ public final class TranscriptListController: NSObject {
         tableView.showSelection()
     }
 
-    /// A turn's details in the window, while they are open.
-    private func detailRows(of key: UInt64) -> [Int] {
+    /// A turn's details in the window, while they are open: those above its
+    /// answer, if there are any.
+    private func work(of key: UInt64) -> [Int] {
         guard openDetails.contains(key) else { return [] }
         var turn: UInt64?
-        return window.rows.indices.filter { index in
+        var answer = 0
+        let details = window.rows.indices.filter { index in
             let row = window.rows[index]
             if let activity = row.activity {
                 turn = activity.first == 0 ? row.seq : activity.first
             } else if HandedWords.startsTurn(row.item) {
                 turn = nil
             }
-            return turn == key && row.details
+            guard turn == key else { return false }
+            if !row.details, placements[row.seq]?.hidden == false { answer = index }
+            return row.details
         }
+        let above = details.filter { $0 < answer }
+        return above.isEmpty ? details : above
     }
 
     // MARK: Cards below the transcript

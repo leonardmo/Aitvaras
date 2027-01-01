@@ -57,13 +57,16 @@ class Transcript(private val request: (WindowRequest) -> Unit) {
         openDetails = if (turn in openDetails) openDetails - turn else openDetails + turn
     }
 
-    /** The keys of a turn's details that show, oldest first. */
-    fun detailsOf(turn: ULong): List<Any> {
+    /** The keys of a turn's details that show, oldest first: those above its answer, if there are any. */
+    fun workOf(turn: ULong): List<Any> {
         if (turn !in openDetails) return emptyList()
         val before = entries.takeWhile { (it as? Placed.Panel)?.turn != turn }
         // The row with the activity is the turn's first.
         val from = before.indexOfLast { it is Placed.Row && it.row.activity != null }
-        return before.drop(maxOf(from, 0)).mapNotNull { entry -> (entry as? Placed.Row)?.takeIf { it.row.details }?.key }
+        val rows = before.drop(maxOf(from, 0)).filterIsInstance<Placed.Row>()
+        val answer = rows.indexOfLast { !it.row.details }
+        val above = rows.take(maxOf(answer, 0)).filter { it.row.details }
+        return above.ifEmpty { rows.filter { it.row.details } }.map { it.key }
     }
 
     val hasOlder get() = rows.isNotEmpty() && rows.first().seq > 1uL

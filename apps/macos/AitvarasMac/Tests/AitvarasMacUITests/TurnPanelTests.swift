@@ -620,8 +620,12 @@ final class TurnPanelTests: XCTestCase {
     /// details are above it.
     func testDetailsThatOpenOutOfSightAreScrolledTo() throws {
         let h = TranscriptHarness()
-        var turn = work(1...6, below: 7, .finished)
+        var turn = work(1...6, below: 8, .finished)
         turn.append(message(7, lines: 120))
+        // A memory saved after the answer is right above the box.
+        var memory = tool(8, outputLines: 1)
+        memory.details = true
+        turn.append(memory)
         h.apply([reset(turn, state: .finished)])
         XCTAssertTrue(h.controller.state.isFollowing)
         h.controller.toggleDetails(1)

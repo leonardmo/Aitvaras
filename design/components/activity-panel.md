@@ -135,8 +135,9 @@ sentences, Aitvaras adds what it knows from the calls.
   ended so. When there is nothing more to say, the head is all, and its title is
   "Finished".
 - **The agent's two or three sentences** (the paragraph that starts with "In
-  short:" or "Still open:", without these words), in full, selectable, and with
-  its formatting ("Formatting", below).
+  short:" or "Still open:"), in full, selectable, and with its formatting
+  ("Formatting", below). "In short:" is the title already and left out; "Still
+  open:" stays, so the color isn't all that says it.
 - **Files changed:** the count and `+added −removed`, then each file. A number
   that isn't known is left out, and so is a total with an unknown part.
 - **Checks:** each test, lint or build command that was recognized, with
@@ -359,7 +360,9 @@ them: each call with its state, its warning and its output on Show, the agent's
 messages between them, answered cards, and approved proposals with the answer.
 They stand where they happened: above the panel, and once the turn is over between
 the question and the answer. A long answer can push them out of sight, so opening
-them from the box scrolls to the first one when none is on screen.
+them from the box scrolls to the first one when none of those above the answer is
+on screen. A memory saved after the answer stands right above the box and doesn't
+count.
 A turned-down proposal isn't among them: its line stays in the chat, above the
 panel, with **Allow Again** under it, so a no can always be taken back. In a
 subchat the line says when the no came from the parent chat's agent and not

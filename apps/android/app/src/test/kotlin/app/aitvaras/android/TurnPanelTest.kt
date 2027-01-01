@@ -108,14 +108,16 @@ class TurnPanelTest {
     /** The box is below a long answer, the details are above it. */
     @Test
     fun detailsThatOpenOutOfSightAreScrolledTo() {
-        val turn = TurnActivity(TurnPhase.FINISHED, true, emptyList(), emptyList(), 1u, 0u, "Watered.", null, 1uL, 7_001uL, 0uL, first = 1uL, below = 4uL)
+        val turn = TurnActivity(TurnPhase.FINISHED, true, emptyList(), emptyList(), 1u, 0u, "Watered.", null, 1uL, 7_001uL, 0uL, first = 1uL, below = 5uL)
         val transcript = Transcript { }
         fun line(seq: Int, text: String, details: Boolean) = TranscriptRow(seq.toULong(), TranscriptItem.Marker(text, MarkerTone.INFO), details = details)
         val rows = listOf(
             TranscriptRow(1uL, TranscriptItem.User("Go", true, emptyList()), activity = turn), line(2, "the first call", true), line(3, "the last call", true),
             line(4, (1..120).joinToString("\n") { "line $it" }, false),
+            // A memory saved after the answer is right above the box.
+            line(5, "a saved memory", true),
         )
-        transcript.apply(listOf(TranscriptPatch.Reset(rows, 4uL, 0uL, TranscriptLive(state = ChatState.FINISHED, queue = emptyList(), stop = null, nextWakeupMs = null), null)))
+        transcript.apply(listOf(TranscriptPatch.Reset(rows, 5uL, 0uL, TranscriptLive(state = ChatState.FINISHED, queue = emptyList(), stop = null, nextWakeupMs = null), null)))
         compose.setContent { AitvarasTheme(dark = false) { Rows(transcript, null, { CardInputs() }, FollowTest.None) } }
         compose.onNodeWithText("Details").performClick()
         compose.waitForIdle()

@@ -18,7 +18,8 @@ const MAX_SAID: usize = 800;
 /// A reply's words for the box, and the answer without them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Lead<'a> {
-    /// Without its "In short:".
+    /// Without its "In short:". A "Still open:" stays: it says more than the
+    /// box's color does.
     pub(crate) said: &'a str,
     /// The answer. Empty when the words are all there is.
     pub(crate) rest: &'a str,
@@ -83,8 +84,12 @@ fn at_end(text: &str, streaming: bool) -> Option<Lead<'_>> {
     {
         (at, from) = (before, start);
     }
-    let said = text[from..].trim();
-    (is_up_to(said, MAX_SAID) && (streaming || !said.is_empty())).then(|| Lead {
+    let words = text[from..].trim();
+    let said = match marked(index) {
+        Some((start, _, true)) if start == at => text[at..].trim(),
+        _ => words,
+    };
+    (is_up_to(said, MAX_SAID) && (streaming || !words.is_empty())).then(|| Lead {
         said,
         rest: text[..at].trim_end(),
         open: open || goes_on_open(said),
@@ -363,14 +368,24 @@ mod tests {
                 "fixed it.",
                 false,
             ),
-            ("A.\n\nStill open: one test.\n", "A.", "one test.", true),
+            (
+                "A.\n\nStill open: one test.\n",
+                "A.",
+                "Still open: one test.",
+                true,
+            ),
             ("A.\n\n**In short:** b", "A.", "b", false),
             ("A.\n\n**In short**: b", "A.", "b", false),
             ("A.\n\n## In short:\nb", "A.", "b", false),
             ("A.\n\nin short: b\nc", "A.", "b\nc", false),
             ("In short: done.", "", "done.", false),
             // A list, and both paragraphs.
-            ("A.\n\nStill open:\n\n- b\n\n- c", "A.", "- b\n\n- c", true),
+            (
+                "A.\n\nStill open:\n\n- b\n\n- c",
+                "A.",
+                "Still open:\n\n- b\n\n- c",
+                true,
+            ),
             (
                 "A.\n\nIn short: b.\n\nStill open: c.",
                 "A.",

@@ -338,7 +338,7 @@ private fun TranscriptList(
     suspend fun showDetails(turn: ULong) {
         // The next frame has the rows that opened.
         withFrameNanos { }
-        val details = transcript.detailsOf(turn)
+        val details = transcript.workOf(turn)
         val shown = list.layoutInfo.visibleItemsInfo
         if (details.isEmpty() || shown.any { it.key in details }) return
         follows = false
