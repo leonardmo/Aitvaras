@@ -80,13 +80,14 @@ PY
 chmod +x "$tmp/bin/gh"
 export PATH="$tmp/bin:$PATH"
 
-files() { # <version> → server and mac
-    server=() mac=()
+files() { # <version> → server, mac and android
+    server=() mac=() android=()
     local n
     for n in "aitvarasd-$1-linux-x86_64.tar.gz" "aitvarasd-$1-linux-aarch64.tar.gz" "aitvarasd_$1_amd64.deb" \
         "aitvarasd_$1_arm64.deb" aitvarasd-update.json aitvarasd-update.json.sig; do server+=("$tmp/files/$n"); done
     for n in "Aitvaras-$1-macos-arm64.zip" aitvaras-mac-appcast.xml; do mac+=("$tmp/files/$n"); done
-    for n in "${server[@]}" "${mac[@]}"; do echo x > "$n"; done
+    for n in "Aitvaras-$1-android-arm64.apk" aitvaras-android-update.json aitvaras-android-update.json.sig; do android+=("$tmp/files/$n"); done
+    for n in "${server[@]}" "${mac[@]}" "${android[@]}"; do echo x > "$n"; done
 }
 release() { # <id> <tag> <draft> [<body>]
     jq -cn --argjson id "$1" --arg t "$2" --argjson d "$3" --arg b "${4:-}" \
@@ -109,18 +110,22 @@ first=$(release 1 v0.1.0 false)
 
 echo "publishing"
 files 0.2.0
-for order in "server mac" "mac server"; do
+part_files() { # <platform> → part
+    case $1 in server) part=("${server[@]}") ;; mac) part=("${mac[@]}") ;; android) part=("${android[@]}") ;; esac
+}
+for order in "server mac android" "server android mac" "mac server android" "mac android server" "android server mac" "android mac server"; do
     reset "$first"
-    for part in $order; do
-        if [ "$part" = server ]; then run v0.2.0 "${server[@]}"; else run v0.2.0 "${mac[@]}"; fi
-        is "$order: $part uploads" "$status" 0
-        if [ "$part" = "${order% *}" ]; then
-            is "$order: a draft after $part" "$(of v0.2.0 .draft)" true
+    for name in $order; do
+        part_files "$name"
+        run v0.2.0 "${part[@]}"
+        is "$order: $name uploads" "$status" 0
+        if [ "$name" != "${order##* }" ]; then
+            is "$order: a draft after $name" "$(of v0.2.0 .draft)" true
             is "$order: latest hasn't moved" "$(state .latest)" v0.1.0
         fi
     done
-    is "$order: public with both" "$(of v0.2.0 .draft)" false
-    is "$order: latest with both" "$(state .latest)" v0.2.0
+    is "$order: public with all" "$(of v0.2.0 .draft)" false
+    is "$order: latest with all" "$(state .latest)" v0.2.0
     is "$order: one release" "$(state '[.releases[] | select(.tag_name == "v0.2.0")] | length')" 1
 done
 run v0.2.0 "${server[@]}"
@@ -130,18 +135,26 @@ reset "$first"
 run v0.2.0 "${mac[@]}"
 run v0.2.0 "${mac[@]}"
 is "a rerun of one platform stays a draft" "$status $(of v0.2.0 .draft)" "0 true"
+for skip in 0 1 2; do
+    reset "$first"
+    run v0.2.0 "${mac[@]}" "${server[@]}"
+    part=("${android[@]}"); unset "part[$skip]"
+    run v0.2.0 "${part[@]}"
+    is "still a draft without $(basename "${android[$skip]}")" "$(of v0.2.0 .draft)" true
+done
 for skip in 0 1 2 3 4 5; do
     reset "$first"
-    run v0.2.0 "${mac[@]}"
+    run v0.2.0 "${mac[@]}" "${android[@]}"
     part=("${server[@]}"); unset "part[$skip]"
     run v0.2.0 "${part[@]}"
     is "still a draft without $(basename "${server[$skip]}")" "$(of v0.2.0 .draft)" true
 done
 reset "$first"
-run v0.2.0 "${server[@]}"
+run v0.2.0 "${server[@]}" "${android[@]}"
 run v0.2.0 "${mac[0]}"
 is "still a draft without the appcast" "$(of v0.2.0 .draft)" true
 reset "$first"
+run v0.2.0 "${android[@]}"
 run v0.2.0 "${mac[@]}"
 jq '(.releases[] | select(.draft) | .assets[0].state) = "starter"' "$STATE" > "$STATE.new" && mv "$STATE.new" "$STATE"
 run v0.2.0 "${server[@]}"
@@ -149,30 +162,34 @@ is "an upload that broke off doesn't count" "$(of v0.2.0 .draft)" true
 reset "$first"
 old=$tmp/files/Aitvaras-Next-0.2.0-macos-arm64.zip; echo x > "$old"
 run v0.2.0 "$old" "${mac[1]}"
+run v0.2.0 "${android[@]}"
 run v0.2.0 "${server[@]}"
 is "the archive's name before the app's rename" "$(of v0.2.0 .draft)" false
 
 echo "reruns"
-build() { local n; for n in "${server[@]}" "${mac[@]}"; do echo "$1" > "$n"; done; }
+build() { local n; for n in "${server[@]}" "${mac[@]}" "${android[@]}"; do echo "$1" > "$n"; done; }
 builds() { of v0.2.0 '[.assets[].build] | unique | join(" ")'; } # which ones the draft's files are from
 reset "$first"
 build one; run v0.2.0 "${server[@]}"
-build two; run v0.2.0 "${server[@]:0:4}" # no manifest: the signing key is gone
+build two; run v0.2.0 "${android[@]}"; run v0.2.0 "${server[@]:0:4}" # no manifest: the signing key is gone
 is "a server rerun without the key stays a draft" "$status $(of v0.2.0 .draft)" "0 true"
 is "and leaves no old manifest or signature" "$(of v0.2.0 '[.assets[].name | select(startswith("aitvarasd-update"))] | length')" 0
 run v0.2.0 "${mac[@]}"
 is "the Mac upload after it doesn't publish" "$status $(of v0.2.0 .draft) $(state .latest)" "0 true v0.1.0"
 run v0.2.0 "${server[@]}"
 is "a rerun with the key does" "$(of v0.2.0 .draft) $(builds)" "false two"
-for part in server mac; do
-    if [ "$part" = server ]; then again=("${server[@]}") other=("${mac[@]}"); else again=("${mac[@]}") other=("${server[@]}"); fi
+for name in server mac android; do
+    part_files "$name"; again=("${part[@]}") other=()
+    for rest in server mac android; do
+        [ "$rest" = "$name" ] || { part_files "$rest"; other+=("${part[@]}"); }
+    done
     for count in 0 1; do
         reset "$first"
         build one; run v0.2.0 "${again[@]}"
         build two; UPLOADS=$count run v0.2.0 "${again[@]}"
-        refused "a $part rerun that breaks off after $count files" "broke off"
+        refused "a $name rerun that breaks off after $count files" "broke off"
         run v0.2.0 "${other[@]}"
-        is "the other platform doesn't publish the rest" "$(of v0.2.0 .draft) $(state .latest) $(builds)" "true v0.1.0 two"
+        is "the other platforms don't publish the rest" "$(of v0.2.0 .draft) $(state .latest) $(builds)" "true v0.1.0 two"
         run v0.2.0 "${again[@]}"
         is "the next rerun publishes one build" "$(of v0.2.0 .draft) $(builds)" "false two"
     done
@@ -198,11 +215,11 @@ done
 echo "older versions"
 reset "$first" "$(release 2 v0.2.0 false)"
 files 0.1.1
-run v0.1.1 "${server[@]}"; run v0.1.1 "${mac[@]}"
+run v0.1.1 "${server[@]}"; run v0.1.1 "${mac[@]}"; run v0.1.1 "${android[@]}"
 is "an older version is published" "$(of v0.1.1 .draft)" false
 is "but not as latest" "$(of v0.1.1 .make_latest)" false
 reset "$first" "$(release 2 v0.2.0 true)"
-run v0.1.1 "${server[@]}"; run v0.1.1 "${mac[@]}"
+run v0.1.1 "${server[@]}"; run v0.1.1 "${mac[@]}"; run v0.1.1 "${android[@]}"
 is "latest although a higher version is still a draft" "$(state .latest)" v0.1.1
 
 echo "image tags"
@@ -243,7 +260,7 @@ run v0.2.0 "${server[@]}"
 refused "files that didn't reach the draft" "didn't reach the draft"
 for call in commits/tags "releases?per_page" "--method POST" "release upload" "/assets" "--method PATCH"; do
     reset "$first"
-    run v0.2.0 "${mac[@]}"
+    run v0.2.0 "${mac[@]}" "${android[@]}"
     if [ "$call" = "--method POST" ]; then reset "$first"; fi
     FAIL=$call run v0.2.0 "${server[@]}"
     is "gh fails at '$call'" "$([ "$status" -ne 0 ] && echo failed) $(state .latest)" "failed v0.1.0"
@@ -267,7 +284,7 @@ fi
 
 echo "workflows"
 # Every job that may write must need the push of a tag, never a manual run.
-for file in "$root"/.github/workflows/{mac,server}-release.yml; do
+for file in "$root"/.github/workflows/{mac,server,android}-release.yml; do
     name=$(basename "$file")
     while IFS='|' read -r job writes condition group; do
         [ "$writes" = yes ] || continue
@@ -289,12 +306,29 @@ is "server-release.yml: --image-tags comes before the first push" "$(grep -oE --
 is "server-release.yml: a manifest needs both halves of the key" "$(grep -c "HAS_SIGNING_KEY: .*secrets.UPDATE_SIGNING_KEY != '' && vars.AITVARASD_UPDATE_PUBLIC_KEY != ''" <<< "$workflow")" 1
 is "server-release.yml: one image job at a time, for all tags" "$(grep -c '^      group: publish-image$' <<< "$workflow")" 1
 is "server-release.yml: the files wait for the image" "$(awk '/^  publish:/ { on = 1 } on && /^    needs:/ { print; exit }' <<< "$workflow")" "    needs: [build, image]"
+# Android's release key: only in jobs that a manual run and a branch can't
+# start, and none of them builds anything.
+workflow=$(sed 's/#.*//' "$root/.github/workflows/android-release.yml")
+job() { awk -v name="$1" '/^  [a-z_-]+:$/ { on = ($0 == "  " name ":") } on' <<< "$workflow"; }
+is "android-release.yml: its jobs" "$(grep -oE '^  [a-z_-]+:$' <<< "$(sed -n '/^jobs:/,$p' <<< "$workflow")" | tr -d ' :' | tr '\n' ' ')" "ready build sign publish "
+for name in ready sign; do
+    is "android-release.yml: $name has the key's environment" "$(job $name | grep -c '^    environment: android-release$')" 1
+    is "android-release.yml: $name runs only for a pushed tag" "$(job $name | grep '^    if: ' | grep -c "github.event_name == 'push' && github.ref_type == 'tag'")" 1
+    is "android-release.yml: $name builds nothing" "$(job $name | grep -cE 'make |gradle|cargo|npm|rust-toolchain' || true)" 0
+done
+for name in build publish; do
+    is "android-release.yml: $name has no secret" "$(job $name | grep -c 'secrets\.\|environment:' || true)" 0
+done
+is "android-release.yml: the package is checked before its manifest is signed" \
+    "$(job sign | grep -oE 'android-sign|android-check|android-manifest|sign-update-manifest|upload-artifact' | tr '\n' ' ')" \
+    "android-sign android-check android-manifest sign-update-manifest upload-artifact "
+is "android-release.yml: against the pinned certificate" "$(job sign | grep -c 'PINNED: ${{ vars.ANDROID_SIGNING_CERT_SHA256 }}')" 1
 is "mac-release.yml has no manual run" "$(sed 's/#.*//' "$root/.github/workflows/mac-release.yml" | grep -c workflow_dispatch || true)" 0
 
 echo "changelog"
 # Each workflow's own Version step, run in the repository made above.
 mkdir -p "$tmp/repo/scripts"
-cp "$root"/scripts/{check-changelog,mac-version,server-version}.sh "$tmp/repo/scripts/"
+cp "$root"/scripts/{check-changelog,mac-version,server-version,android-version}.sh "$tmp/repo/scripts/"
 cd "$tmp/repo"
 version_step() { # <workflow>: the step's script
     awk '/^      - / { on = ($0 ~ /name: Version$/); body = 0 }
@@ -305,9 +339,9 @@ tag_run() { # <workflow> [<tag> [<event>]] → the version it goes on with, or "
     : > "$tmp/output"
     version_step "$1" > "$tmp/version.sh"
     REF_TYPE=tag REF_NAME=${2:-v1.2.3} EVENT=${3:-push} GITHUB_OUTPUT="$tmp/output" \
-        bash -e "$tmp/version.sh" > "$tmp/out" 2>&1 && sed 's/^version=//' "$tmp/output" || echo stops
+        bash -e "$tmp/version.sh" > "$tmp/out" 2>&1 && sed -n 's/^version=//p' "$tmp/output" || echo stops
 }
-for name in mac-release.yml server-release.yml; do
+for name in mac-release.yml server-release.yml android-release.yml; do
     printf '## [Unreleased]\n\n### Fixed\n\n## [1.2.3] - 2026-01-31\n\n- A bug.\n\n## [1.2.2] - 2026-01-01\n' > CHANGELOG.md
     is "$name: a version with its heading" "$(tag_run "$name")" 1.2.3
     while IFS='|' read -r what text; do
@@ -328,8 +362,11 @@ CASES
     rm CHANGELOG.md
     is "$name: no changelog at all" "$(tag_run "$name")" stops
     is "$name: the check comes before anything is built" \
-        "$(sed 's/#.*//' "$root/.github/workflows/$name" | grep -oE 'check-changelog|cargo build|brew install|xcodebuild|docker build|make ' | head -n 1)" check-changelog
+        "$(sed 's/#.*//' "$root/.github/workflows/$name" | grep -oE 'check-changelog|cargo build|brew install|xcodebuild|docker build|make [a-z]' | head -n 1)" check-changelog
 done
+: > "$tmp/output"
+is "android-release.yml: a manual run has the checkout's version" "$(tag_run android-release.yml main workflow_dispatch)" 0.1.0
+is "android-release.yml: and its code counts the commits" "$(sed -n 's/^code=//p' "$tmp/output")" 1000002
 is "server-release.yml: a manual run needs no heading" "$(tag_run server-release.yml main workflow_dispatch)" 0.1.0+2
 # The file's own headings; what waits under Unreleased is fine between releases.
 for released in $(sed -n 's/^## \[\([0-9.]*\)\].*/\1/p' "$root/CHANGELOG.md"); do

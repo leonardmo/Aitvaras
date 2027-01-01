@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Signs the server's update manifest (D32, #148) and checks the signature
-# with the public key each server was built with, as they will. Writes
+# Signs an update manifest, the server's or the Android app's (D32, #148),
+# and checks the signature with the public key each build carries, as they will. Writes
 # <manifest>.sig only when it holds: two key halves that don't belong
-# together would publish a release every server refuses, and a published
+# together would publish a release every device refuses, and a published
 # release isn't changed (#386).
 #
 #   UPDATE_SIGNING_KEY=<PEM> scripts/sign-update-manifest.sh <manifest> <key file>...
@@ -12,7 +12,7 @@
 # reads its new value, while the binaries keep the old one.
 #
 # The signed message is a fixed context line, then the manifest's exact
-# bytes (core/bins/aitvarasd/src/update.rs, SIGNING_CONTEXT).
+# bytes (core/crates/aitvaras-updates/src/lib.rs, SIGNING_CONTEXT).
 set -euo pipefail
 [ $# -ge 2 ] || { echo "usage: $0 <manifest> <key file>..." >&2; exit 64; }
 manifest=$1
@@ -34,7 +34,7 @@ signature=$(base64 < "$work/raw" | tr -d '\n')
 for file in "$@"; do
     built=$(cat "$file")
     "$scripts/update-key.sh" verify "$built" "$signature" "$work/message" || {
-        echo "::error::the servers were built with another update key than the one that signs ($(basename "$file")). Correct UPDATE_SIGNING_KEY or AITVARASD_UPDATE_PUBLIC_KEY, delete the draft and rerun all jobs of both release workflows." >&2
+        echo "::error::this was built with another update key than the one that signs ($(basename "$file")). Correct UPDATE_SIGNING_KEY or AITVARASD_UPDATE_PUBLIC_KEY, delete the draft and rerun all jobs of every release workflow." >&2
         exit 1
     }
 done

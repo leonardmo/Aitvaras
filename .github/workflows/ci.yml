@@ -336,6 +336,10 @@ jobs:
           make dictate-android
           make app-android -o bindings-android
           scripts/android-dictate-check.sh apps/android/app/build/outputs/apk/debug/app-debug.apk
+      # What signs, checks and installs a release (D32), with throwaway keys.
+      - name: Release scripts
+        if: env.ANDROID == 'true'
+        run: make test-android-release
 
   # The Mac app (apps/macos): binding drift, its package tests against
   # the real core, and the app build. Success without work when neither the

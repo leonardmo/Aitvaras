@@ -1,0 +1,241 @@
+name: Android release
+
+# Builds the Android app (apps/android) for one-button updates (D32), signs
+# it and publishes it with its signed update manifest on the tag's release.
+#
+# - A tag push (git tag v0.4.0 && git push origin v0.4.0) builds, signs and
+#   uploads the APK, `aitvaras-android-update.json` and its signature to the
+#   tag's draft release, which goes public once the Mac app's and the
+#   server's files are there too (scripts/publish-release.sh). Without this
+#   workflow it stays a draft.
+# - A manual run builds the same and checks it with a throwaway key. It can't
+#   reach the release key and publishes nothing, also when it runs on a tag.
+# Never runs on pull requests.
+#
+# The release key is used in one job that runs nothing but this repository's
+# scripts and the SDK's apksigner on the finished package: no Gradle, no
+# Cargo, no dependency. Its secrets are in the environment `android-release`,
+# which only tags named v* may use, so no workflow on a branch can read them.
+#
+# Needs, added by the maintainer (CONTRIBUTING.md, "Android releases"):
+#   environment android-release, for tags v* only, with
+#     secret ANDROID_SIGNING_P12           the release key (.p12, base64)
+#     secret ANDROID_SIGNING_P12_PASSWORD  its password
+#   variable ANDROID_SIGNING_CERT_SHA256   its certificate's SHA-256; the .p12
+#                                          must hold exactly this one: Android
+#                                          refuses an update from another
+#   secret UPDATE_SIGNING_KEY              the Ed25519 update key (PEM), shared
+#                                          with the other release workflows
+#   variable AITVARASD_UPDATE_PUBLIC_KEY   its public key (base64), built into
+#                                          the app
+# Without any of Android's three, this workflow builds nothing and says so.
+# A partly set up key fails.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ready:
+    name: Signing secrets
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: android-release
+    outputs:
+      ready: ${{ steps.gate.outputs.ready }}
+    steps:
+      - id: gate
+        env:
+          UPDATE_KEY: ${{ secrets.UPDATE_SIGNING_KEY != '' && vars.AITVARASD_UPDATE_PUBLIC_KEY != '' }}
+          SET: >-
+            ${{ secrets.ANDROID_SIGNING_P12 != '' }} ${{ secrets.ANDROID_SIGNING_P12_PASSWORD != '' }}
+            ${{ vars.ANDROID_SIGNING_CERT_SHA256 != '' }}
+        run: |
+          set -euo pipefail
+          set=$(printf '%s\n' $SET | grep -c '^true$' || true)
+          if [ "$set" -ne 0 ] && [ "$set" -ne 3 ]; then
+            echo "::error::The Android key's setup is incomplete ($set of ANDROID_SIGNING_P12, its password, ANDROID_SIGNING_CERT_SHA256)."
+            exit 1
+          fi
+          ready=false
+          if [ "$set" -eq 3 ] && [ "$UPDATE_KEY" = true ]; then ready=true; fi
+          if [ "$ready" = false ]; then
+            echo "::warning::Android release skipped: the release key or the update key isn't set up yet, so this release stays a draft (CONTRIBUTING.md, \"Android releases\")."
+          fi
+          echo "ready=$ready" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build
+    needs: ready
+    # A manual run skips `ready`, which has the secrets' environment.
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || needs.ready.outputs.ready == 'true') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      code: ${{ steps.version.outputs.code }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          # The version of a manual run counts commits since the last tag.
+          fetch-depth: 0
+
+      - name: Version
+        id: version
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          # One version per release for every platform: the tag's.
+          if [ "$EVENT" = push ]; then
+            version=${REF_NAME#v}
+            both=$(scripts/android-version.sh "${version:?}")
+            scripts/check-changelog.sh "$version"
+          else
+            both=$(scripts/android-version.sh)
+          fi
+          echo "$both"
+          echo "version=${both% *}" >> "$GITHUB_OUTPUT"
+          echo "code=${both#* }" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      # No cache: a release is built from its sources alone.
+      - name: Build (Release)
+        env:
+          AITVARAS_ANDROID_VERSION: ${{ steps.version.outputs.version }} ${{ steps.version.outputs.code }}
+          AITVARAS_UPDATE_PUBLIC_KEY: ${{ vars.AITVARASD_UPDATE_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+          make release-android
+          [ -z "$(git status --porcelain -- apps/android/core)" ] \
+            || { echo "::error::the Kotlin bindings don't match the core"; exit 1; }
+          mkdir dist
+          cp apps/android/app/build/outputs/apk/release/app-release-unsigned.apk dist/unsigned.apk
+
+      # Everything the signing job does, with a key made here: what is wrong
+      # with the package shows before the release key is used, and a manual
+      # run has the whole way.
+      - name: Try signing with a throwaway key
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          CODE: ${{ steps.version.outputs.code }}
+          UPDATE_PUBLIC_KEY: ${{ vars.AITVARASD_UPDATE_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+          THROWAWAY=$(uuidgen); export THROWAWAY
+          key="$RUNNER_TEMP/throwaway.p12"
+          keytool -genkeypair -keystore "$key" -storetype PKCS12 -storepass:env THROWAWAY -alias throwaway \
+            -keyalg RSA -keysize 2048 -validity 2 -dname "CN=Throwaway" 2>/dev/null
+          certificate=$(keytool -list -v -keystore "$key" -storepass:env THROWAWAY 2>/dev/null | sed -n 's/^.*SHA256: //p')
+          ANDROID_SIGNING_PASSWORD_VARIABLE=THROWAWAY scripts/android-sign.sh dist/unsigned.apk "$RUNNER_TEMP/tried.apk" "$key"
+          scripts/android-check.sh "$RUNNER_TEMP/tried.apk" "$VERSION" "$CODE" "$certificate" "$UPDATE_PUBLIC_KEY"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: aitvaras-android-unsigned
+          path: dist/
+          retention-days: 1
+
+  sign:
+    name: Sign
+    needs: [ready, build]
+    # Only the push of a tag: a manual run on a tag has the same ref.
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref_type == 'tag' && needs.ready.outputs.ready == 'true' && needs.build.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: android-release
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: aitvaras-android-unsigned
+          path: unsigned
+
+      # The key's file is the only copy on disk and goes right after.
+      - name: Sign
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          ANDROID_SIGNING_P12: ${{ secrets.ANDROID_SIGNING_P12 }}
+          ANDROID_SIGNING_P12_PASSWORD: ${{ secrets.ANDROID_SIGNING_P12_PASSWORD }}
+          ANDROID_SIGNING_PASSWORD_VARIABLE: ANDROID_SIGNING_P12_PASSWORD
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/android.p12"
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$ANDROID_SIGNING_P12" | base64 --decode > "$key"
+          mkdir -p dist
+          scripts/android-sign.sh unsigned/unsigned.apk "dist/Aitvaras-$VERSION-android-arm64.apk" "$key"
+
+      # Against the pinned certificate, not the one the .p12 holds.
+      - name: Check the package
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          CODE: ${{ needs.build.outputs.code }}
+          PINNED: ${{ vars.ANDROID_SIGNING_CERT_SHA256 }}
+          UPDATE_PUBLIC_KEY: ${{ vars.AITVARASD_UPDATE_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+          scripts/android-check.sh "dist/Aitvaras-$VERSION-android-arm64.apk" "$VERSION" "$CODE" "$PINNED" "$UPDATE_PUBLIC_KEY"
+          # The key this package carries, which the check just read from it.
+          printf '%s' "$UPDATE_PUBLIC_KEY" > built-update-key-android.txt
+
+      - name: Update manifest
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          scripts/android-manifest.sh "$VERSION" "dist/Aitvaras-$VERSION-android-arm64.apk" > dist/aitvaras-android-update.json
+          scripts/sign-update-manifest.sh dist/aitvaras-android-update.json built-update-key-android.txt
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: aitvaras-android
+          path: dist/
+          retention-days: 1
+
+  publish:
+    name: Publish
+    needs: sign
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref_type == 'tag' && needs.sign.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # Shared with the other release workflows, so only one touches the draft.
+    concurrency:
+      group: publish-release-${{ github.ref_name }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: aitvaras-android
+          path: dist
+      - name: Upload to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          COMMIT: ${{ github.sha }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          scripts/publish-release.sh dist/*.apk dist/aitvaras-android-update.json dist/aitvaras-android-update.json.sig
