@@ -237,12 +237,14 @@ The cases are in `design/turns.json`, "servers".
 | Card | Actions |
 |---|---|
 | Areas: "Let this chat use these?" (one: "Let this chat use Phone “Test phone”?"), then one well per area: glyph, name, what becomes possible, and a checkbox; a server has its menu instead. Then the agent's reason, and a line that says how long Once and For this chat last | Don't allow (secondary), Once (secondary), For this chat (primary); the last two greyed while nothing is picked |
+| A program that already runs: "Let this chat use Postgres on port 5432?", risk color, what its rights mean | For this chat (plain), Don't allow (secondary), Once (primary); as one row among several it has the risk strip, and Once is the card's primary |
 | Outside the sandbox: as today | Let the reviewer decide… (plain; left out where it isn't offered), Deny (secondary), Once (primary) |
 | "Let the reviewer decide in this chat?", in place of that card: what it means, then what still asks | Back (secondary), Allow in this chat (primary) |
 | What runs later: "Change what your terminal runs at its start?", the file, the command, the risk strip | For this chat (plain), Deny (secondary), Once (primary) |
 | An approval that has Always allow today | For this chat (plain; the line above it says for what), Deny (secondary), Once (primary) |
 
-- Whatever asks every time (below) keeps Deny and its one yes, now called Once, and never gets For this chat.
+- Whatever asks every time (below) keeps Deny and its one yes, and never gets For this chat. Allow once is
+  called Once then; a yes with words of its own, such as Allow in this chat for sensitive memories, keeps them.
 - **After For this chat:** one quiet line in the transcript, "This chat may now use …", with **Undo** (plain).
   Once undone or ended it says "Ended" and has no button.
 - **The view "This chat may also …"** is a popover, on the phone a sheet. Title, the device, then two groups: "Until you end it" and

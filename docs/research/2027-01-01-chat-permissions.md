@@ -34,6 +34,12 @@ Real `adb` client, a server of its own on another port, two stand-in phones.
 - **Not for a phone with Aitvaras on it.** `shell` can read the screen and tap, so an agent could answer its own cards. The review of
   this design found that; it wasn't tried.
 
+### A program that already runs
+
+The sandbox can open its port alone, but not limit what the program does. A database that runs as the user can usually start programs and
+read files for whoever may use it. In the container below SQL alone did; for one that runs directly on the computer it follows from how Postgres
+works and wasn't tried.
+
 ### A database in a container
 
 Postgres 17.
@@ -87,6 +93,7 @@ measured:** nothing of it is built.
 | Long chat: 4 areas, 8 messages | 19 | 1 | **4** | 8 |
 | **Most in one chat** | **19** | **2** | **4** | **8** |
 
+- The counts are for Auto and assume that the reviewer stops nothing. In Ask every command that changes something is a card, as today.
 - The goal of 1 to 3 holds except for a long chat whose areas come up one after another. Most ordinary jobs need none.
 - The two rows with a server of their own drop to 0 because of `run_with_ports`, which exists on macOS. On Linux they stay as they are
   until it is there.

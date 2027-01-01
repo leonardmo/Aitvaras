@@ -1884,12 +1884,15 @@ sandbox is clicked away. So a chat gets things it may use, in plain words, and o
 *Designed and tested, not built: until then D14, D31, D33 and D42 hold as written.*
 - **Areas grow from servers (D42) to** a folder, a port of this device, one port of another computer, one
   phone, and a service Aitvaras starts. Nobody sorts commands: the command runs in the sandbox with only
-  what the card named opened, so a wrong name fails instead of allowing more.
+  what the card named opened. Naming a thing never weakens the check: the reviewer asks its full question, and only
+  steps on a server keep D42's narrower one.
 - **Only what Aitvaras can hold alone is offered,** per platform. So adb's port is never opened (a gate for one
   phone is), control over Docker is no area, and Linux offers ports, computers, phones and services only
   once each launch has its network namespace (D31).
 - **Cards say Once or For this chat.** Nothing is allowed for the whole project from a card; that is in the view
   and in Settings. Changes D14's three choices and D42's checkbox. Stored permissions stay as they are.
+- **A program that already runs is a way out of the sandbox,** because it has the user's rights, and its card says so. Only a service
+  Aitvaras starts is limited.
 - **A phone with Aitvaras on it is never one:** the agent could answer its own cards there.
 - **Outside the sandbox asks each time,** or, if the user picks it for this chat, the reviewer decides. It counts only in Auto, in a
   chat the user started, while there is a reviewer. Changes D31's "always asks" and D33. The reviewer sees the command, not the
