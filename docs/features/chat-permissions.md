@@ -57,8 +57,13 @@ mode), so it offers folders and servers only.
 - **What is never offered as one kind isn't as another either.** Docker's, adb's or a debugger's port on another computer, or a phone
   reached by its address, is refused there too.
 - **Port.** A program that already runs isn't in the sandbox, and a database run by the user can start
-  programs and read keys for whoever may use it. So this is a way out of the sandbox, as running a command outside is: risk color, Once as the main
-  button, and For this chat as the quiet one. Only a service that Aitvaras starts is limited, and the
+  programs and read keys for whoever may use it. So **a port follows the rules of "Outside the sandbox"**, not those of the other areas:
+  - risk color, Once as the main button, For this chat as the quiet one, and never for the whole project;
+  - For this chat only in a chat the user started, and never with Pi or in a subchat: there each command that uses it is a card of its
+    own, also in Full access inside the sandbox, and Once is that command;
+  - the longer fixed list below.
+
+  Only a service that Aitvaras starts is limited, and the
   agent is told to ask for that first. Never offered: a port that gives control over the computer, such as Docker's,
   adb's, a debugger's, remote login's or Aitvaras's own. The yes belongs to the port and the
   program that listens there; another program on it asks again. Where Aitvaras can't see which program it is (another user's, or Docker passing
@@ -66,8 +71,9 @@ mode), so it offers folders and servers only.
 - **Another computer.** The yes belongs to name, port and the address it had; a new address
   asks again. Nothing proves that it is still the same machine, as a server's key does, so the
   card never says "your". A name that leads back to this device is a port. Public
-  hosts over HTTPS keep `run_with_hosts` (D31). For this chat then means
-  that its next `run_with_hosts` for that host doesn't ask for the host again. It is never added to the running agent, so End works at once.
+  hosts over HTTPS keep `run_with_hosts` (D31). For this chat does for one chat what
+  "Always allow this host" does for a project today: from the next message on all its commands reach the host, and the card says that they can send
+  data there without asking. So it also ends with the next message.
 - **Phone.** Never offered: a phone with Aitvaras on it. Whoever controls that phone can tap the answers on its
   cards, write in its chats and pick Full access, so the agent could approve itself. Aitvaras looks for its app in every
   profile of the phone before each command, and can't tell whether it is paired, so any installed one counts. An emulator
@@ -86,13 +92,13 @@ mode), so it offers folders and servers only.
 - **One tool, one card.** The agent names everything its task needs, up to eight, with a reason.
   Each has a row with its own answer. Push isn't an area: it stays as it is (D38).
 - **A command names what it uses.** Aitvaras then starts that command with exactly those open. The
-  running agent's own sandbox can't change, so nothing is added to it. That is also why End works at once.
+  running agent's own sandbox can't change, so nothing is added to it. That is also why End works at once. Only public
+  hosts work differently (above).
 - **When something was refused,** Aitvaras can tell the agent what: on the Mac from the system's
   reports (files and ports), on both platforms from its own proxy (host names). On Linux an
   ordinary user gets no such report for files and ports. It is a hint for the agent and allows nothing.
 - **Turned down means turned down:** as for servers, no second card for the same until the user
   writes again.
-
 - **Who can't ask:** the Aitvaras chat, background jobs, and restricted chats without web access. They don't have the
   tool, for any kind of area. A chat that becomes
   restricted later can't use what it had; it closes at once, and the view says "Paused".
@@ -101,14 +107,15 @@ mode), so it offers folders and servers only.
 
 | | Ask | Auto | Full access |
 |---|---|---|---|
-| A command that uses an area | a card | the reviewer decides, by its **full** question (D33); it is told what the user allowed, so using that needs no further words of theirs | runs |
+| A command that uses an area (a port: see above) | a card | the reviewer decides, by its **full** question (D33); it is told what the user allowed, so using that needs no further words of theirs | runs |
 | A step on a server | as in D42 | as in D42, by the narrower question: it can't touch this computer | runs |
 | On the fixed list | a card | a card | runs, and is logged |
 
+- **Without a reviewer,** or when it fails, a command in Auto that uses an area is a card.
 - **In Ask, a yes for commands doesn't reach areas.** "All commands in the project's sandbox", for this chat or stored for the
   project, covers commands that use none.
-- The fixed list for areas is D42's: deleting data, security settings, passwords and keys, sending data
-  on. For a phone also wiping it, removing apps and clearing their data. It reads the command, so a
+- **The fixed list** for a command on this computer is D30's, as without an area, plus D42's: deleting data, security settings, passwords and keys,
+  sending data on. A command its rules can't check to the end is a card, as today. D42's list alone is for steps on a server. For a phone also wiping it, removing apps and clearing their data. It reads the command, so a
   script can hide something from it, as on a server.
 - **Full access inside the sandbox** (chats Aitvaras started, subchats, Pi) still shows the card for
   opening an area, as leaving the sandbox does today. Servers keep D42's rule.
@@ -155,7 +162,8 @@ entries. A change there has effect outside the sandbox, long after the chat.
 
 - Its card says so, "Change what your terminal runs at its start?", with the file and the change. **Once** is the main
   button. **For this chat** is a quiet second one, for that one file.
-- In the view it is an entry of its own, in the risk color. No folder and no reviewer's choice includes it.
+- In the view it is an entry of its own, in the risk color. No folder and no reviewer's choice includes it. A
+  program on a port, or a build outside the sandbox, can still reach such a file unseen, which their cards mean by "run commands" and "anything you can".
 
 ## This chat may also …
 
@@ -168,17 +176,17 @@ entries. A change there has effect outside the sandbox, long after the chat.
 - **End** ends one, **End all** all of them, both without a question: the agent can only ask again. Ending something the project allows
   ends it for this chat only.
 - **For the whole project** is in a row's menu, "Allow in all chats of Website…", with a question, and in Settings → Permissions. It is offered
-  for areas, an agent's tool, an MCP tool and a command of Pi's, not for leaving the sandbox or for what runs later.
+  for areas, a public host, an agent's tool, an MCP tool and a command of Pi's, not for a port, leaving the sandbox or what runs later.
 - **Full access** says "Full access: nothing asks" on top, with its own End. What the chat had before is listed below it.
 
 ### What End does to something that runs
 
 | | At once | What stays |
 |---|---|---|
-| Folder, port, other computer | the command that uses it is stopped, the way in closes | what it already wrote or sent |
+| Port | the command that uses it is stopped, the way in closes | what the program did, and what it started, which may go on |
+| Folder, other computer | the command that uses it is stopped, the way in closes | what it already wrote or sent |
 | Phone | the same; the gate closes | apps it installed; what it started there may go on |
-| A public host allowed for this chat | the command that uses it is stopped | what was sent |
-| A public host allowed for the project | nothing: a launch keeps its hosts (D31). It ends with the next message, and the row says so | what was sent |
+| A public host | nothing: a launch keeps its hosts (D31). It ends with the next message, and the row says so | what was sent |
 | Service | the container stops | its data, until the user deletes it |
 | Server | the connection closes | what it started there may go on |
 | Let the reviewer decide | commands that run outside are stopped; the next one asks | what they did, and a process that detached itself |

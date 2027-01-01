@@ -1884,15 +1884,16 @@ sandbox is clicked away. So a chat gets things it may use, in plain words, and o
 *Designed and tested, not built: until then D14, D31, D33 and D42 hold as written.*
 - **Areas grow from servers (D42) to** a folder, a port of this device, one port of another computer, one
   phone, and a service Aitvaras starts. Nobody sorts commands: the command runs in the sandbox with only
-  what the card named opened. Naming a thing never weakens the check: the reviewer asks its full question, and only
-  steps on a server keep D42's narrower one.
+  what the card named opened. Naming a thing never weakens the check: the reviewer asks its full question, D30's list
+  always asks, and only steps on a server keep D42's narrower rules.
 - **Only what Aitvaras can hold alone is offered,** per platform. So adb's port is never opened (a gate for one
   phone is), control over Docker is no area, and Linux offers ports, computers, phones and services only
   once each launch has its network namespace (D31).
 - **Cards say Once or For this chat.** Nothing is allowed for the whole project from a card; that is in the view
   and in Settings. Changes D14's three choices and D42's checkbox. Stored permissions stay as they are.
-- **A program that already runs is a way out of the sandbox,** because it has the user's rights, and its card says so. Only a service
-  Aitvaras starts is limited.
+- **A program that already runs is a way out of the sandbox,** because it has the user's rights, and its card says so. It follows the rules
+  for "outside" below, not those of an area: never for the whole project, the longer fixed list, and with Pi or in a subchat a card for each command.
+  For this chat changes D31's "always asks" here too. Only a service Aitvaras starts is limited.
 - **A phone with Aitvaras on it is never one:** the agent could answer its own cards there.
 - **Outside the sandbox asks each time,** or, if the user picks it for this chat, the reviewer decides. It counts only in Auto, in a
   chat the user started, while there is a reviewer. Changes D31's "always asks" and D33. The reviewer sees the command, not the
@@ -1901,7 +1902,7 @@ sandbox is clicked away. So a chat gets things it may use, in plain words, and o
 - **What runs later** (a terminal's startup files, autostart) asks each time. The user may allow one file for a chat on purpose;
   no folder and no reviewer's choice includes it.
 - **One view, "This chat may also …",** with End for each and for all. End stops what Aitvaras runs with it at once; only a
-  host allowed for the project ends with the next message. What was done stays done.
+  public host ends with the next message. What was done stays done.
 - **The device that runs the chat** holds and enforces it. Devices that may use it (D35) show it and can end it.
 - Changing it is security-relevant (AGENTS.md).
   → [features/chat-permissions.md](features/chat-permissions.md)

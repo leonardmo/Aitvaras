@@ -450,8 +450,8 @@ own: beside the chat there is no room.
 
 *D49, designed and not built: `transcript-and-cards.md`, "What a chat may do".*
 
-- **The card** has its three answers in one row, For this chat at the right; they stack when a label doesn't
-  fit. A quiet one ("Let the reviewer decide…") is a row below them. An area's whole row is the target of its checkbox.
+- **The card** has its three answers in one row, the main one at the right; they stack when a label doesn't
+  fit. Where Once is the main one, For this chat is a quiet row below. A quiet one ("Let the reviewer decide…") is a row below them. An area's whole row is the target of its checkbox.
 - **The line above the composer** opens "This chat may also …" as a sheet. The chat's menu has it too.
 - In the sheet End is a button of its own, never a swipe. End all stands at the bottom right.
 - A notification opens the chat and allows nothing ("Notifications").
