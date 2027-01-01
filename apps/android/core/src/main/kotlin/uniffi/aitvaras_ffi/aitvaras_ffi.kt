@@ -16841,6 +16841,8 @@ public object FfiConverterSequenceTypeWaitingPlace: FfiConverterRustBuffer<List<
 
 
 
+
+
 object CoreExceptionExternalErrorHandler : UniffiRustCallStatusErrorHandler<CoreException> {
     override fun lift(error_buf: RustBuffer.ByValue): CoreException =
         uniffi.aitvaras_viewmodels.CoreException.ErrorHandler.lift(
