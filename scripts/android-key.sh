@@ -23,15 +23,19 @@ environment=release
 die() { echo "✗ $*" >&2; exit 1; }
 say() { printf '\n== %s\n' "$*"; }
 case $keystore in /*) ;; *) die "AITVARAS_ANDROID_KEYSTORE must be an absolute path: $keystore" ;; esac
+[ ! -t 0 ] || [ -t 1 ] || die "Run this without a pipe or a file behind it: the password would be shown while you type."
 keytool -help > /dev/null 2>&1 || die "No keytool: install a JDK (brew install openjdk@21)."
 
-# Asks for the password; fails if it doesn't open the key.
-certificate() { # <keystore> → its certificate's SHA-256
+# Asks for the password; fails if it doesn't open the key. keytool hides what is
+# typed only while it writes to the terminal, so nothing may capture its output:
+# the certificate's SHA-256 is in `found`, not printed.
+certificate() { # <keystore>
     local der
     der=$(mktemp "${TMPDIR:-/tmp}/aitvaras-certificate.XXXXXX")
-    if keytool -exportcert -keystore "$1" -storetype PKCS12 -alias aitvaras -file "$der" > /dev/null && [ -s "$der" ]; then
-        openssl dgst -sha256 "$der" | sed 's/^.*= *//'
+    if keytool -exportcert -keystore "$1" -storetype PKCS12 -alias aitvaras -file "$der" && [ -s "$der" ]; then
+        found=$(openssl dgst -sha256 "$der" | sed 's/^.*= *//')
         rm -f "$der"
+        [[ "$found" =~ ^[0-9a-f]{64}$ ]]
     else
         rm -f "$der"
         return 1
@@ -68,7 +72,7 @@ create() {
     chmod 600 "$keystore"
     say "The password once more, from the password manager: it must open the key"
     local found
-    found=$(certificate "$keystore") || die "The password doesn't open the key; nothing was kept."
+    certificate "$keystore" || die "The password doesn't open the key; nothing was kept."
     printf '%s\n' "$found" > "$keystore.sha256"
     trap - EXIT
     echo "✓ $keystore"
@@ -86,7 +90,7 @@ backup() {
     (umask 077 && cp "$keystore" "$copy" && cp "$keystore.sha256" "$copy.sha256")
     cmp "$keystore" "$copy" || die "the copy differs"
     say "The key's password, to check the copy"
-    found=$(certificate "$copy") || die "the copy doesn't open with that password"
+    certificate "$copy" || die "the copy doesn't open with that password"
     [ "$found" = "$expected" ] || die "the copy holds another certificate"
     echo "✓ $copy opens and holds the release key. Keep its password somewhere else than on this drive."
 }

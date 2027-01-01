@@ -9,6 +9,7 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 tmp=$(cd "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$tmp"' EXIT
 FAILED=0
+exec < /dev/null # so no script asks in the terminal this runs in
 ok() { echo "  ok    $1"; }
 wrong() { echo "  WRONG $1" >&2; FAILED=1; }
 is() { if [ "$2" = "$3" ]; then ok "$1"; else wrong "$1: '$2', not '$3'"; fi; }
@@ -213,6 +214,16 @@ is "in the environment for release tags" "$(grep -c '^secret set ANDROID_SIGNING
 is "and its certificate" "$(cat "$tmp/gh/variable")" "$(cat "$made.sha256")"
 echo "$stranger" > "$tmp/gh/variable"
 expect fail "never over another key" "another release key" yes_key github
+
+# The same with the real keytool in a terminal, where it asks: it must hide what is typed.
+mkdir "$tmp/asks" "$tmp/drive2"
+ln -s "$tmp/bin/gh" "$tmp/asks/gh"
+rm "$tmp/gh/variable"
+typed() { PATH="$tmp/asks:$PATH" JAVA_TOOL_OPTIONS=-Duser.language=en TYPED="$THROWAWAY" AITVARAS_ANDROID_KEYSTORE="$tmp/typed/android.p12" "$root/scripts/test-hidden-input.py" "$@"; }
+expect pass "a typed password of a new key is never shown" "none shown" typed 3 "$root/scripts/android-key.sh" create
+expect pass "nor that of a backup" "none shown" typed 1 "$root/scripts/android-key.sh" backup "$tmp/drive2"
+expect fail "nor by a pipe behind it" "without a pipe" typed 1 bash -c "'$root/scripts/android-key.sh' backup '$tmp/drive2' | cat; exit \${PIPESTATUS[0]}"
+expect pass "nor when signing at the cable" "none shown" typed 1 env -u ANDROID_SIGNING_PASSWORD_VARIABLE "$root/scripts/android-sign.sh" "$tmp/unsigned.apk" "$tmp/typed.apk" "$tmp/typed/android.p12"
 
 echo "install over the cable"
 # A repository of its own, with an origin that has the release's tag.
