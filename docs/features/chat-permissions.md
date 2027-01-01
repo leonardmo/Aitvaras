@@ -196,17 +196,17 @@ Aitvaras starts a command outside the sandbox, or with something opened, itself.
 1. It pauses everything else that runs in a sandbox that can write these files, the agent and other chats included. Nothing there can change a file now.
 2. It puts the whole list together again: the scripts and what the chat changed. If a file differs, **is new or is gone**, the command doesn't start and is checked again. So in a project with Git a
    file put beside a script while the card waited counts too. Elsewhere Aitvaras has no such list, and the card says that the folder isn't shown.
-3. It starts the command, and lets the others go on after one second. By then a program has read its script. What changes in that second comes from the command itself, so it stops nothing.
-4. **Only for a command the sandbox doesn't hold,** outside it or using a program that already runs: until it ends, Aitvaras watches **the scripts it names**. When one changes after that second, or a folder above it is replaced, it stops the command and tells the
+3. It starts the command, and lets the others go on after one second. By then a program has read its script. What changes in that second comes from the command itself (or from the user's own programs), so it stops nothing.
+4. **Only for a command the sandbox doesn't hold,** outside it or using a program that already runs: until it ends, Aitvaras watches **every script on the list**, those the command names and those these name. When one is no longer as it was after that second, or a folder above it is replaced, it stops the command and tells the
    agent which file changed. The agent can start it again, and it is checked again. A new file beside a script doesn't stop it.
 5. The other changed files of the project are only compared in step 2, because commands rewrite such files themselves: a migration its schema, a build its
-   list of packages. If one differs at the end, the row says so. With a folder, another
+   list of packages. If one differs at the end, the row says so. With **only** a folder, another
    computer, a phone or a service opened, this goes for scripts too: nothing is stopped, because changing files is ordinary work there. The price: with another computer or a phone opened, a
    script swapped after the first second could send out what the sandbox can read.
 
 - There is no exception for a command that says it rewrites a script it names, such as a long formatter run: outside it is stopped.
   Work like that belongs in the sandbox, where nothing is stopped, and the agent's tool says so.
-- So a command may not change its own scripts and then run them, and a server outside the sandbox stops when the agent edits the script it was started with. Commands that
+- So a command may not change its own scripts later and then run them, and a server outside the sandbox stops when the agent edits the script it was started with. Commands that
   only open ports of their own (`run_with_ports`) are compared before the start and then left alone, because servers
   that reload are normal there.
 - **A yes of the user's is held the same way:** if a file on the card changed before the command starts, the card comes again and says so.
