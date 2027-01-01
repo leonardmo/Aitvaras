@@ -8,6 +8,7 @@
     "AgentsView": "Agents of this device: none runs on the phone, which reads each device's DeviceDetails instead",
     "BackendSessionView": "Goes to the core as it is, whose switchNotes says what each account gets",
     "ChangedFileRow.staged": "Neither app shows it: Commit takes every change, staged or not (changes-and-worktrees.md)",
+    "ChangesView.behind": "Neither app shows it: the Mac's match is the opacity WaitingOverlay.behind",
     "DeviceDetails.network": "What only a Mac or a server does, such as network addresses, is left out on the phone (android.md, \"Settings\")",
     "DeviceDetails.update": "What only a Mac or a server does, such as its updates, is left out on the phone (android.md, \"Settings\")",
     "McpSignIn.host": "A phone runs no chats, so it signs in to no server itself (mcp-servers.md, \"On a phone\")",
