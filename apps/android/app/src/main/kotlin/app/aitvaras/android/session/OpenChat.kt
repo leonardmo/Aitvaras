@@ -6,6 +6,7 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import uniffi.aitvaras_ffi.WindowScreenSubscription
+import uniffi.aitvaras_viewmodels.ChatAgent
 import uniffi.aitvaras_viewmodels.ChatState
 import uniffi.aitvaras_viewmodels.ChatSummary
 import uniffi.aitvaras_viewmodels.DraftPlace
@@ -70,7 +71,7 @@ class OpenChat(val id: String, val device: PairedDevice?, private val session: S
         val text = message.text.trim()
         val attachments = message.attachments
         val files = attachments.ready.map { it.id }
-        if ((text.isEmpty() && files.isEmpty()) || attachments.adding || sending) return
+        if ((text.isEmpty() && files.isEmpty()) || attachments.adding || sending || lacksModel) return
         session.sending[id] = Unit
         session.act {
             try {
@@ -83,6 +84,43 @@ class OpenChat(val id: String, val device: PairedDevice?, private val session: S
                 session.sending.remove(id)
             }
         }
+    }
+
+    /** Another model or agent was picked during this turn: the next one has it. */
+    var modelWaits by mutableStateOf(false)
+
+    /** What it ran on is gone from its device: it goes on once another is picked. */
+    /** Null until the chat's state was seen once. */
+    private var worked: Boolean? = null
+
+    /** What the running turn, or the last one seen, began on. */
+    private var ranOn: Pair<ChatAgent?, String> = null to ""
+
+    /** What the chat runs on was changed; a turn that runs still ends on the old one. */
+    fun modelChanged() {
+        if (working) modelWaits = true
+        session.contextSizes.changed(id, working)
+    }
+
+    /** A turn began or ended. The CLI tells how large the context is as one ends, for the model it began on. */
+    fun turnMoved() {
+        val live = transcript.live ?: return
+        val before = worked
+        worked = working
+        if (before == working) return
+        if (working || before == null) ranOn = summary?.agent to summary?.model.orEmpty()
+        if (working) return
+        modelWaits = false
+        if (before == true) session.contextSizes.turnEnded(id)
+        session.contextSizes.note(id, live.context?.windowTokens, ranOn.first, ranOn.second)
+    }
+
+    val lacksModel get() = ChatModels.holdsSend(device, summary)
+
+    /** Compact Now. While a turn runs it waits its turn, and the details say so. */
+    fun compact() {
+        val core = device?.core ?: return
+        session.act { core.sendMessage(id, "/compact") }
     }
 
     /** A turn runs, also while it waits for the user. */

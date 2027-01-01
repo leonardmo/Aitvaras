@@ -7,7 +7,7 @@ import app.aitvaras.android.session.SavedPlace
 import app.aitvaras.android.session.Session
 import app.aitvaras.android.ui.DockFace
 import app.aitvaras.android.ui.chat.AccountChoice
-import app.aitvaras.android.ui.chat.holding
+import app.aitvaras.android.session.holding
 import java.io.File
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope

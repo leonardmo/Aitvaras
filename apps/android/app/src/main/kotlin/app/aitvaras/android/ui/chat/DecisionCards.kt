@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import app.aitvaras.android.R
 import app.aitvaras.android.session.Approvals
 import app.aitvaras.android.session.CardInputs
+import app.aitvaras.android.session.ContextSizes
 import app.aitvaras.android.session.PairedDevice
 import app.aitvaras.android.session.Session
 import app.aitvaras.android.session.Transcript
@@ -137,7 +138,7 @@ fun DecisionCards(session: Session, device: PairedDevice, chat: String, transcri
     ) {
         for (card in starts) key(card.id) {
             Counted(card.id) {
-                WorkerStart(card, session.allChats.firstOrNull { it.chat.id == card.id }?.chat?.title, { session.startsOn(device, it) }, { session.openChat(card.id) }) {
+                WorkerStart(card, session.allChats.firstOrNull { it.chat.id == card.id }?.chat?.title, { session.startsOn(device, it) }, { session.openChat(card.id) }, session.contextSizes) {
                     session.act { core.decideWorker(card.creator, card.id, it) }
                 }
             }
@@ -179,7 +180,9 @@ internal fun countedBelow(device: PairedDevice, chat: String, transcript: Transc
 
 /** The draft stays editable until the user presses Start, which counts for this one subchat only. */
 @Composable
-internal fun WorkerStart(card: WorkerCard, subchat: String?, device: (String) -> PairedDevice?, open: () -> Unit, decide: (WorkerEdit?) -> Unit) {
+internal fun WorkerStart(
+    card: WorkerCard, subchat: String?, device: (String) -> PairedDevice?, open: () -> Unit, sizes: ContextSizes = ContextSizes(), decide: (WorkerEdit?) -> Unit,
+) {
     val start = SubchatStart(card, subchat)
     if (!start.waits) return Started(card, start, device, open) { decide(null) }
     var edit by remember { mutableStateOf(card.edit) }
@@ -200,7 +203,7 @@ internal fun WorkerStart(card: WorkerCard, subchat: String?, device: (String) ->
                     brief = it
                     edit = edit.copy(brief = it.text)
                 }
-                if (choice != null) StartChips(card, choice, edit, device(choice.device)) { edit = it }
+                if (choice != null) StartChips(card, choice, edit, device(choice.device), sizes) { edit = it }
                 val note = when {
                     tooLong -> "This text is too long for a subchat. Shorten it to start."
                     choice?.online == false -> "${choice.name} is offline. The subchat starts when it is back."
@@ -217,7 +220,7 @@ private enum class Pick(val title: String) { Device("Runs on"), Mode("Permission
 
 /** The composer's settings for a subchat that waits for Start: only what the core offers for it. */
 @Composable
-private fun startSettings(card: WorkerCard, choice: WorkerChoice, device: PairedDevice?, choose: (Int) -> Unit = {}): RunSettings {
+private fun startSettings(card: WorkerCard, choice: WorkerChoice, device: PairedDevice?, sizes: ContextSizes = ContextSizes(), choose: (Int) -> Unit = {}): RunSettings {
     val accounts = device?.details?.accounts.orEmpty()
     val servers = device?.details?.modelServers
     val offer = remember(card.choices, choice.device, device, accounts, servers) {
@@ -238,12 +241,12 @@ private fun startSettings(card: WorkerCard, choice: WorkerChoice, device: Paired
             val same = picks.index(choice.device, agent, id, choice.model, choice.effort)
             (same ?: picks.index(choice.device, agent, id, null, choice.effort))?.let(choose)
         },
-        agents = offer.agents, servers = offer.servers,
+        agents = offer.agents, servers = offer.servers, sizes = sizes,
     )
 }
 
 @Composable
-private fun StartChips(card: WorkerCard, choice: WorkerChoice, edit: WorkerEdit, device: PairedDevice?, change: (WorkerEdit) -> Unit) {
+private fun StartChips(card: WorkerCard, choice: WorkerChoice, edit: WorkerEdit, device: PairedDevice?, sizes: ContextSizes, change: (WorkerEdit) -> Unit) {
     var choosing by remember { mutableStateOf<Pick?>(null) }
     var model by remember { mutableStateOf(false) }
     val picks = remember(card.choices) { StartPicks(card.choices) }
@@ -252,7 +255,7 @@ private fun StartChips(card: WorkerCard, choice: WorkerChoice, edit: WorkerEdit,
         change(edit.copy(choice = index.toUInt(), worktree = edit.worktree && card.choices[index].worktrees))
         close()
     }
-    val settings = startSettings(card, choice, device, ::choose)
+    val settings = startSettings(card, choice, device, sizes, ::choose)
 
     @Composable
     fun Choice(pick: Pick, text: String, symbol: Int) = Chip(text, Modifier.semantics { contentDescription = "${pick.title}: $text" }, symbol) { choosing = pick }

@@ -57,6 +57,7 @@ import app.aitvaras.android.session.ChatSet
 import app.aitvaras.android.session.Draft
 import app.aitvaras.android.session.NewChat
 import app.aitvaras.android.session.OpenChat
+import app.aitvaras.android.session.MoveRequest
 import app.aitvaras.android.session.PairedDevice
 import app.aitvaras.android.session.Session
 import app.aitvaras.android.session.Usage
@@ -73,6 +74,7 @@ import app.aitvaras.android.ui.IconAction
 import app.aitvaras.android.ui.LineButton
 import app.aitvaras.android.ui.Motion
 import app.aitvaras.android.ui.SendThenStop
+import app.aitvaras.android.ui.SwitchRow
 import app.aitvaras.android.ui.Symbol
 import app.aitvaras.android.ui.TypeRole
 import app.aitvaras.android.ui.WellField
@@ -88,6 +90,8 @@ import java.util.Date
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import uniffi.aitvaras_viewmodels.ChatAgent
+import uniffi.aitvaras_viewmodels.ChatState
+import uniffi.aitvaras_viewmodels.ChatSummary
 import uniffi.aitvaras_viewmodels.DeviceLink
 import uniffi.aitvaras_viewmodels.HandoverCardView
 import uniffi.aitvaras_viewmodels.QueuedMessage
@@ -112,6 +116,7 @@ fun Composer(session: Session, chat: OpenChat) {
     val settings = runSettings(session, chat)
     val summary = chat.summary
     var choosing by remember { mutableStateOf(false) }
+    LaunchedEffect(chat, chat.working, live?.context?.windowTokens) { chat.turnMoved() }
     Column(Modifier.fillMaxWidth()) {
         if (session.showsLocalModelWarning && summary?.agent == ChatAgent.PI) LocalModelNotice(session::readLocalModelWarning)
         summary?.servers?.takeIf { it.isNotEmpty() }?.let { servers ->
@@ -121,7 +126,12 @@ fun Composer(session: Session, chat: OpenChat) {
             NewerModelNotice(
                 newer.name,
                 remember(device, device.details, summary.agent, summary.account, summary.model) { device.models(summary.agent, summary.account).firstOrNull { it.id == summary.model }?.name } ?: summary.model,
-                { session.act { device.core.setChatModel(chat.id, newer.id, summary.effort) } },
+                {
+                    session.act {
+                        device.core.setChatModel(chat.id, newer.id, summary.effort)
+                        chat.modelChanged()
+                    }
+                },
                 { session.act { device.core.keepChatModel(chat.id) } },
             )
         }
@@ -139,7 +149,7 @@ fun Composer(session: Session, chat: OpenChat) {
             chat.draft, { chat.draft = it }, if (chat.working) "Message for after this turn" else "Message", chat.attachments, { AttachButton(session, chat.attachments) },
             { settings?.let { ModelChip(it) { choosing = true } } }, rememberVoice(session.dictation, chat.written, !chat.sending),
         ) {
-            UsagePill(remember(device.details?.usage, summary?.agent, summary?.account, summary?.model) { Usage.of(device, summary?.agent, summary?.account, summary?.model.orEmpty()) }, live?.context)
+            UsagePill(remember(device.details?.usage, summary?.agent, summary?.account, summary?.model) { Usage.of(device, summary?.agent, summary?.account, summary?.model.orEmpty()) }, live?.context, { chat.compact() }.takeIf { summary?.state != ChatState.MOVING })
             settings?.let { ModeChip(it) { choosing = true } }
         }
     }
@@ -291,7 +301,7 @@ internal fun UnreadNote() = Text(
 @Composable
 private fun Notes(session: Session, chat: OpenChat, device: PairedDevice) {
     fun turn(action: TurnAction) = session.act { device.core.turnAction(chat.id, action) }
-    NoteLines(chat.transcript.live ?: return, ::turn) { live ->
+    NoteLines(chat.transcript.live ?: return, ::turn, LimitWays.of(session, device, chat.summary)) { live ->
         Queue(
             live.queue, live.queuePaused, ::turn, working = chat.working, card = live.handover?.card,
             // Renewing and giving back an edit is nothing the user asked for, so a failure says nothing: Save does.
@@ -320,14 +330,14 @@ private fun Notes(session: Session, chat: OpenChat, device: PairedDevice) {
 
 /** Everything that stands there at once, in its order. */
 @Composable
-internal fun NoteLines(live: TranscriptLive, turn: (TurnAction) -> Unit, queue: @Composable (TranscriptLive) -> Unit) {
+internal fun NoteLines(live: TranscriptLive, turn: (TurnAction) -> Unit, limits: LimitWays = LimitWays(), queue: @Composable (TranscriptLive) -> Unit) {
     val handover = live.handover?.takeIf { it.card == null }
     if (live.reviewing.isEmpty() && live.servers.isEmpty() && live.queue.isEmpty() && live.stop == null && !live.automationPaused && handover == null) return
     Column(Modifier.fillMaxWidth().padding(start = T.Space.lg, end = T.Space.sm, top = T.Space.md), verticalArrangement = Arrangement.spacedBy(T.Space.xs)) {
         for (one in live.reviewing) QuietLine(R.drawable.sym_visibility, reviewText("Reviewing ${one.title}", one.reviewing))
         for (one in live.servers) ServerLine(one) { turn(TurnAction.StopServer(one.id)) }
         if (live.queue.isNotEmpty()) queue(live)
-        live.stop?.let { StopRow(it, turn) }
+        live.stop?.let { StopRow(it, limits, turn) }
         if (live.automationPaused) Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Automation paused until you resume or send a message.", Modifier.weight(1f), color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
             LineButton("Resume") { turn(TurnAction.Resume) }
@@ -501,7 +511,7 @@ internal fun Queue(
 
 /** What the last stopped turn offers (chat.md, "Stopped turns", "Usage limits"). */
 @Composable
-private fun StopRow(stop: StopActions, turn: (TurnAction) -> Unit) {
+private fun StopRow(stop: StopActions, ways: LimitWays, turn: (TurnAction) -> Unit) = Column {
     val limit = stop.usageLimit
     FlowRow(horizontalArrangement = Arrangement.spacedBy(T.Space.xs), itemVerticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.padding(end = T.Space.xs), horizontalArrangement = Arrangement.spacedBy(T.Space.sm), verticalAlignment = Alignment.CenterVertically) {
@@ -512,9 +522,24 @@ private fun StopRow(stop: StopActions, turn: (TurnAction) -> Unit) {
             if (stop.canRetry) LineButton("Retry") { turn(TurnAction.Retry(stop.afterSeq)) }
             LineButton("Continue") { turn(TurnAction.Continue(stop.afterSeq)) }
         } else {
+            // Moving on is the better answer, so it comes first (DS37).
+            ways.server?.let { LineButton("Move to $it", onClick = ways.move) }
             for (agent in limit.continueWith) LineButton("Continue with ${agent.title}") { turn(TurnAction.ContinueWith(stop.afterSeq, agent)) }
-            if (limit.continuesAtMs != null || limit.autoContinue) {
-                LineButton(if (limit.autoContinue) "Don't continue then" else "Continue then") { turn(TurnAction.AutoContinue(!limit.autoContinue)) }
+        }
+    }
+    if (limit != null) {
+        SwitchRow("Continue then", "", limit.autoContinue, limit.continuesAtMs != null || limit.autoContinue) { turn(TurnAction.AutoContinue(it)) }
+        if (ways.mac != null) SwitchRow("Keep ${ways.mac} awake until then", "", limit.keepAwake, limit.autoContinue) { turn(TurnAction.KeepAwake(it)) }
+    }
+}
+
+/** What a usage limit offers besides waiting: the server the chat can move to, and the Mac it runs on, which may sleep before then. */
+class LimitWays(val server: String? = null, val mac: String? = null, val move: () -> Unit = {}) {
+    companion object {
+        fun of(session: Session, device: PairedDevice, chat: ChatSummary?): LimitWays {
+            val server = session.moveTargets(device).firstOrNull { it.row.hasScreen == false }
+            return LimitWays(server?.row?.name.takeIf { chat != null }, device.row.name.takeIf { device.row.hasScreen != false }) {
+                if (server != null && chat != null) session.moving = MoveRequest(chat, device, server)
             }
         }
     }
