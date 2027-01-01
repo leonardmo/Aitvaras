@@ -1301,9 +1301,8 @@ async fn an_answer_for_an_earlier_codex_process_reaches_no_question() {
             }] }
         }));
         let request = loop {
-            match agent.next_event().await.unwrap() {
-                AgentEvent::Request { id, .. } => break id,
-                _ => {}
+            if let AgentEvent::Request { id, .. } = agent.next_event().await.unwrap() {
+                break id;
             }
         };
         asked.push((agent, sink, request));

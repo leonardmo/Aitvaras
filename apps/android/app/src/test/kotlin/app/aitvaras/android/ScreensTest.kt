@@ -45,6 +45,7 @@ import app.aitvaras.android.ui.chat.RequestCard
 import app.aitvaras.android.ui.chat.RequestContent
 import app.aitvaras.android.ui.chat.cardRoom
 import app.aitvaras.android.ui.chat.shortened
+import app.aitvaras.android.ui.settings.needsThisPhoneNewer
 import app.aitvaras.android.ui.settings.outOfReach
 import app.aitvaras.android.ui.settings.status
 import app.aitvaras.tokens.AitvarasTokens as T
@@ -248,6 +249,8 @@ class ScreensTest {
         assertEquals("Needs an update" to "Mac runs an older version and syncs nothing until it's updated there.", old.status to old.outOfReach)
         val new = old.copy(newer = true)
         assertEquals("This phone needs an update" to "Mac runs a newer version. Update this phone to sync with it.", new.status to new.outOfReach)
+        assertEquals("only an update of this phone helps", listOf(false, false, true), listOf(mac, old, new).map { it.needsThisPhoneNewer })
+        assertTrue(mac.copy(link = DeviceLink.ONLINE, unread = true).needsThisPhoneNewer)
     }
 
     /** After a restart the Keystore can be busy: that must not switch "Stay connected" off, which nothing but the open app would undo. */

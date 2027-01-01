@@ -3,7 +3,7 @@
 
 use crate::{StoreError, activity, find, restricted::HIDDEN_TITLE, settings};
 use aitvaras_model::{ChatId, ProjectId, handed, settings::id};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::time::{Duration, Instant};
@@ -15,15 +15,24 @@ const STEP: Duration = Duration::from_millis(50);
 /// Makes sure the index exists. What it has to read again only goes on the
 /// backlog, so the app starts at once however long its chats are, and what
 /// was found before is found meanwhile. An update that must hide something
-/// from agents deletes it from `history_docs` in its migration.
+/// from agents deletes it from `history_docs` here.
 pub(crate) fn ensure(conn: &mut Connection) -> Result<(), StoreError> {
-    let tx = conn.transaction()?;
-    let (current, exists): (bool, bool) = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM meta WHERE key='history_index_v3'),
-                EXISTS(SELECT 1 FROM sqlite_schema WHERE name='history_fts')",
-        [],
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )?;
+    let state = |conn: &Connection| {
+        conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM meta WHERE key='history_index_v3'),
+                    EXISTS(SELECT 1 FROM sqlite_schema WHERE name='history_fts'),
+                    EXISTS(SELECT 1 FROM history_dirty)",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+    };
+    if state(conn)? == (true, true, false) {
+        return Ok(());
+    }
+    // A store that is still closing may be writing: a transaction that reads
+    // first fails then, and this one waits.
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let (current, exists, _): (bool, bool, bool) = state(&tx)?;
     if !exists {
         tx.execute_batch("CREATE VIRTUAL TABLE history_fts USING fts5(
           body,files,message,output,thinking,names,content='history_content',content_rowid='id',tokenize='unicode61 remove_diacritics 2');
@@ -37,6 +46,13 @@ pub(crate) fn ensure(conn: &mut Connection) -> Result<(), StoreError> {
              INSERT OR IGNORE INTO history_backlog SELECT 0,chat,seq FROM transcript;
              INSERT OR IGNORE INTO history_backlog SELECT 1,chat,seq FROM mirror_rows;
              INSERT OR REPLACE INTO meta(key,value) VALUES ('history_index_v3',x'01');",
+        )?;
+        // An earlier version called these the user's words (D19): not found
+        // until they are read again.
+        tx.execute(
+            "DELETE FROM history_docs WHERE kind='user'
+             AND (body=?1 OR substr(body,1,length(?2))=?2)",
+            [handed::CONTINUE, handed::START],
         )?;
     }
     // Every commit empties it, so these are rows a migration changed.
@@ -62,7 +78,7 @@ pub(crate) fn behind(conn: &Connection) -> Result<bool, StoreError> {
 /// calls after it.
 pub(crate) fn catch_up(conn: &mut Connection) -> Result<(), StoreError> {
     let started = Instant::now();
-    let tx = conn.transaction()?;
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     while started.elapsed() < STEP {
         let next: Option<(bool, Vec<u8>, i64)> = tx
             .prepare_cached(

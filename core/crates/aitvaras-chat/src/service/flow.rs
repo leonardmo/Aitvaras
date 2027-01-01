@@ -789,11 +789,8 @@ impl ChatService {
                     .read(move |store| store.read(|conn| usage::limits(conn, &agent)))
                     .await
                     .unwrap_or_default();
-                let found = match limit.as_deref() {
-                    Some(name) => known.called(name, now),
-                    None => known.fullest(running_model(&record), now),
-                };
-                if let Some(found) = found {
+                let model = running_model(&record);
+                if let Some(found) = known.stopped_at(limit.as_deref(), model, now) {
                     *resets_at = found.resets_at;
                     *limit = Some(found.stop_name());
                 }
@@ -1192,6 +1189,63 @@ impl Drop for QueueHold {
     }
 }
 
+/// The model the chat's last turn ran with. `None`: the CLI's own default.
+fn running_model(record: &ChatRecord) -> Option<&str> {
+    let switched = !record.ran.is_empty() && record.ran != record.agent;
+    let model = if switched {
+        &record.ran_model
+    } else {
+        &record.model
+    };
+    (!model.is_empty()).then_some(model.as_str())
+}
+
+/// When a chat goes on after a limit that resets at `resets_at` (Unix
+/// seconds).
+fn due_ms(resets_at: Option<u64>, now_ms: u64, shortest_wait_ms: u64) -> Option<u64> {
+    let due = resets_at?
+        .saturating_mul(1000)
+        .saturating_add(RESET_MARGIN_MS);
+    Some(due.max(now_ms.saturating_add(shortest_wait_ms)))
+}
+
+/// The plans of every chat that waits for a limit of `agent`, by its newest
+/// figures: another limit may be the one that is used up, or its reset moved.
+pub(super) fn replan(
+    ctx: &mut aitvaras_store::WriteCtx<'_>,
+    agent: &str,
+) -> Result<(), StoreError> {
+    let limits = usage::limits(ctx.conn(), agent)?;
+    let now_ms = ctx.now_ms();
+    for trigger in turns::all_triggers(ctx.conn())? {
+        // One that is due already goes on now.
+        if !matches!(trigger.kind, TriggerKind::AutoContinue { .. })
+            || trigger.due_ms.is_some_and(|due| due <= now_ms)
+        {
+            continue;
+        }
+        let Some(record) = chats::get(ctx.conn(), trigger.chat)? else {
+            continue;
+        };
+        if record.running_agent() != agent {
+            continue;
+        }
+        let limit = limits.replanned(
+            trigger.limit.as_deref(),
+            trigger.due_ms.is_some(),
+            running_model(&record),
+            now_ms / 1000,
+        );
+        if let Some(limit) = limit
+            && limit.resets_at.is_some()
+        {
+            let due = due_ms(limit.resets_at, now_ms, SHORTEST_WAIT_MS);
+            turns::plan_auto_continue(ctx, trigger.chat, due, Some(&limit.stop_name()))?;
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
@@ -1337,61 +1391,4 @@ mod tests {
             Err(StoreError::Refused(_))
         ));
     }
-}
-
-/// The model the chat's last turn ran with. `None`: the CLI's own default.
-fn running_model(record: &ChatRecord) -> Option<&str> {
-    let switched = !record.ran.is_empty() && record.ran != record.agent;
-    let model = if switched {
-        &record.ran_model
-    } else {
-        &record.model
-    };
-    (!model.is_empty()).then_some(model.as_str())
-}
-
-/// When a chat goes on after a limit that resets at `resets_at` (Unix
-/// seconds).
-fn due_ms(resets_at: Option<u64>, now_ms: u64, shortest_wait_ms: u64) -> Option<u64> {
-    let due = resets_at?
-        .saturating_mul(1000)
-        .saturating_add(RESET_MARGIN_MS);
-    Some(due.max(now_ms.saturating_add(shortest_wait_ms)))
-}
-
-/// The plans of every chat that waits for a limit of `agent`, by its newest
-/// figures: another limit may be the one that is used up, or its reset moved.
-pub(super) fn replan(
-    ctx: &mut aitvaras_store::WriteCtx<'_>,
-    agent: &str,
-) -> Result<(), StoreError> {
-    let limits = usage::limits(ctx.conn(), agent)?;
-    let now_ms = ctx.now_ms();
-    for trigger in turns::all_triggers(ctx.conn())? {
-        // One that is due already goes on now.
-        if !matches!(trigger.kind, TriggerKind::AutoContinue { .. })
-            || trigger.due_ms.is_some_and(|due| due <= now_ms)
-        {
-            continue;
-        }
-        let Some(record) = chats::get(ctx.conn(), trigger.chat)? else {
-            continue;
-        };
-        if record.running_agent() != agent {
-            continue;
-        }
-        let limit = limits.replanned(
-            trigger.limit.as_deref(),
-            trigger.due_ms.is_some(),
-            running_model(&record),
-            now_ms / 1000,
-        );
-        if let Some(limit) = limit
-            && limit.resets_at.is_some()
-        {
-            let due = due_ms(limit.resets_at, now_ms, SHORTEST_WAIT_MS);
-            turns::plan_auto_continue(ctx, trigger.chat, due, Some(&limit.stop_name()))?;
-        }
-    }
-    Ok(())
 }

@@ -326,7 +326,7 @@ fn a_servers_line_and_address_hold_no_credential() {
             headers: vec![],
         })
     };
-    let lines: [&[&str]; 17] = [
+    let lines: [&[&str]; 30] = [
         &["--api-key", "made-up"],
         &["--api-key=made-up"],
         &["-token", "made-up"],
@@ -344,6 +344,22 @@ fn a_servers_line_and_address_hold_no_credential() {
         &["https://example.com/mcp?api_key=made-up"],
         &["--url=https://example.com/mcp?token=made-up"],
         &["--token=https://example.com"],
+        &["--config", r#"{"apiKey":"made-up"}"#],
+        &[r#"--config={"a": {"api_key" : "made-up"}}"#],
+        &["--config", r#"{"url":"https://user:made-up@example.com"}"#],
+        &["--config", "{'apiKey': 'made-up'}"],
+        &[
+            "--config",
+            r#"{"auth":{"type":"basic","password":"made-up"}}"#,
+        ],
+        &["--config", r#"{"tokens": ["made-up"]}"#],
+        &["--env=SERVER_URL=https://example.com/mcp?token=made-up"],
+        &["--header=Accept:json,X-Api-Key:made-up"],
+        &["--header", "Authorization:Bearer made-up"],
+        &["postgres://user:made,made-up@db.example.com/app"],
+        &["--password", "$ecret-made-up"],
+        &["--token", "12345678"],
+        &["-c", "example-server --api-key \"made-up\""],
     ];
     for args in lines {
         let refused = stage(&store, chat, &args.concat(), local("example-server", args));
@@ -354,12 +370,28 @@ fn a_servers_line_and_address_hold_no_credential() {
     }
     let command = stage(&store, chat, "command", local("TOKEN=made-up server", &[]));
     assert!(matches!(command, Err(StoreError::Refused(_))));
-    let fine: [&[&str]; 9] = [
+    let fine: [&[&str]; 25] = [
         &["-y", "@example/server@1.2", "--stdio"],
         &["--key-file", "key.pem", "--token-path=token"],
         &["--credentials", "/home/user/key.json"],
         &["--credentials=~/key.json"],
         &["--auth", "--verbose"],
+        &["--token=", "--verbose"],
+        &["-c", "exec example-server --api-key \"$API_KEY\""],
+        &["--header", "Authorization:${AUTH_HEADER}"],
+        &["--header", "Authorization: Bearer ${TOKEN}"],
+        &["--header", "Authorization:Bearer ${TOKEN}"],
+        &["--config", r#"{"Authorization":"Bearer ${TOKEN}"}"#],
+        &["--config", r#"{"auth": {"type":"none"}}"#],
+        &["--auth", "none"],
+        &["--auth=false"],
+        &["--pass-environment", "uvx", "mcp-server-fetch"],
+        &["-c", "{ export TOKEN=\"$TOKEN\"; example-server; }"],
+        &["--max-tokens", "4096"],
+        &["--auth-type", "none"],
+        &["--api-key-env", "API_KEY"],
+        &["--no-auth", "/data"],
+        &["--config", r#"{"apiKey":"${API_KEY}","region":"eu"}"#],
         &["run", "-e", "API_KEY", "example/server"],
         &["run", "keycloak:25.0", "author:latest"],
         &["monkey", "token-server", "https://example.com/token/"],
