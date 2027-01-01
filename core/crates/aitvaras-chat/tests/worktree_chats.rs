@@ -146,9 +146,31 @@ async fn a_chat_in_a_worktree_works_on_its_own_branch() {
         facts.contains("fresh git worktree") && facts.contains(&branch),
         "{facts}"
     );
+    assert!(facts.contains("propose it"), "{facts}");
 
     // The checkout itself is untouched.
     assert_eq!(sh(&g.repo, &["branch", "--show-current"]), "main");
+
+    // A chat that can't propose the setup command isn't told to.
+    s.store
+        .write(move |ctx| {
+            let id = chat.to_string().replace('-', "");
+            let sql = format!("UPDATE chats SET user_started = 0 WHERE id = x'{id}'");
+            ctx.conn().execute(&sql, ())?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let fake = Arc::new(FakeLauncher::default());
+    let s = s.restart(fake.clone()).await;
+    s.service.send(chat, "go on").await.unwrap();
+    s.wait_until("the next turn", |_| {
+        (fake.launched() == 1 && !fake.latest().catch_ups().is_empty()).then_some(())
+    })
+    .await;
+    let facts = fake.latest().catch_ups()[0].clone().unwrap();
+    assert!(facts.contains("fresh git worktree"), "{facts}");
+    assert!(!facts.contains("propose"), "{facts}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

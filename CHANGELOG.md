@@ -24,6 +24,13 @@ Notable changes per release. The format follows
 - **Decided cards say how, and where:** "Allowed on Phone: npm test" instead of
   "Answered", on every device. Activity says it too, and for your servers what each
   one got.
+- **The log of every device:** Activity on the Mac and on the phone can show the log
+  of a server or another Mac, with search and Explain. Until now a server's log could
+  only be read on the server.
+- **Build caches of other devices:** a project's page shows what agents' builds
+  downloaded on each device, with Clear, on the Mac and on the phone.
+- **Allow Command for a server's folder:** a command for chats on Pi can be allowed for
+  a project whose folder is only on another device, now also from the phone.
 - **Activity names the chat** an action happened in.
 - **Notifications on the Mac** also come for chats on your other devices, and a click
   opens the chat.
@@ -65,6 +72,21 @@ Notable changes per release. The format follows
   shows the device as removed, a device you unpair while it lets this one in isn't
   removed for all your devices, and when Stop Waiting can't be stored, the device says
   so and goes on waiting.
+
+### Security
+
+- **More of the agents' own folders are read-only in the sandbox,** except part of it
+  in the Docker image: what Claude Code keeps for background sessions, uploads and
+  mods, and Codex's folder for hook scripts and the programs it installs. After
+  updating the Docker image, prepare two more entries in its volume as root, or its
+  agents won't run (`deploy/README.md`, "After updating").
+- **An agent in the sandbox can't read `adb`'s key.** Work on a connected phone goes
+  through a command you approve outside the sandbox, as before.
+- **An agent that proposes an MCP server leaves more fields for you to fill in:** every
+  one whose name sounds like a credential, such as `APIKEY` or `PGPASSWORD`, and an
+  address with a login in it.
+- **Mac:** a release and `make install-mac` check every setting that keeps updates
+  signed, not only some of them.
 
 ## [0.3.1] - 2026-12-31
 

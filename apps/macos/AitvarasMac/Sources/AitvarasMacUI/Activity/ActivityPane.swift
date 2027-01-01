@@ -10,13 +10,28 @@ struct ActivityPane: View {
     @State private var query = ""
     @State private var results: ActivitySearch?
     @FocusState private var searchFocused: Bool
+    /// The other device whose log is chosen; `nil` is this Mac.
+    @State private var chosen: String?
 
     private struct SearchRequest: Equatable {
         let query: String
+        let device: String?
         let retentionRevision: UInt64
     }
 
-    private var follow: ActivityFollowState { session.activity.state }
+    /// The chosen device, while it is still paired.
+    private var device: PairedDevice? { chosen.flatMap(session.device) }
+    /// The chosen device's log, once it can be shown.
+    private var log: DeviceLog? { session.deviceLog.flatMap { $0.device === device ? $0 : nil } }
+    /// The list on screen; `nil` while the chosen device can't show its log.
+    private var list: ActivityListController? { device == nil ? session.activity : log?.list }
+    /// The chosen device is newer, and nothing of its log can be read here.
+    private var unreadNote: String? {
+        guard let device, device.row.unread, log?.list.state.hasLoaded != true else { return nil }
+        return "Update this Mac to see its log."
+    }
+    /// What can be searched and shown now.
+    private var reachable: String? { device.flatMap { $0.takesUpkeep ? $0.id : nil } }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -25,39 +40,49 @@ struct ActivityPane: View {
                 ApprovalCardsView(session: session, title: "Waiting for you")
             }
             ZStack(alignment: .bottomTrailing) {
-                ActivityListView(controller: session.activity)
-                if !follow.isFollowing {
-                    JumpToLatest(newer: follow.newer, up: true) { session.activity.jumpToLatest() }
-                        .padding(AitvarasTokens.Space.lg)
-                        .transition(.opacity)
+                if let list {
+                    // A list is one scroll view, so another log is another view.
+                    ActivityListView(controller: list).id(ObjectIdentifier(list))
+                    if !list.state.isFollowing {
+                        JumpToLatest(newer: list.state.newer, up: true) { list.jumpToLatest() }
+                            .padding(AitvarasTokens.Space.lg)
+                            .transition(.opacity)
+                    }
+                } else {
+                    Color.clear
                 }
             }
             .overlay(alignment: .top) {
                 if let results, searchFocused || !query.isEmpty {
                     SearchResults(results: results) { hit in
-                        session.activity.reveal(hit.seq)
+                        list?.reveal(hit.seq)
                         searchFocused = false
                     }
                     .padding(.horizontal, AitvarasTokens.Space.lg)
                 }
             }
             .overlay {
-                if follow.total == 0 {
+                if let device, let note = device.logNote ?? unreadNote {
+                    EmptyState(title: "No log from \(device.name)", text: note, look: .gray)
+                } else if let list, list.state.hasLoaded, list.state.total == 0 {
                     EmptyState(title: "Nothing yet", text: "What agents do shows up here.", look: .gray)
                 }
             }
         }
-        .animation(Motion.allowsMovement ? AitvarasTokens.Spring.snappy : nil, value: follow.isFollowing)
-        .task(id: SearchRequest(query: query, retentionRevision: session.activityRetentionRevision)) {
+        .onChange(of: reachable, initial: true) { session.showLog(of: reachable) }
+        .onChange(of: session.devices.map(\.id)) { if device == nil { chosen = nil } }
+        .onDisappear { session.showLog(of: nil) }
+        .animation(Motion.allowsMovement ? AitvarasTokens.Spring.snappy : nil, value: list?.state.isFollowing)
+        .task(id: SearchRequest(query: query, device: reachable, retentionRevision: session.activityRetentionRevision)) {
             results = nil
             let text = query.trimmingCharacters(in: .whitespaces)
-            guard !text.isEmpty else {
+            guard !text.isEmpty, chosen == nil || reachable != nil else {
                 return
             }
             // Wait for a pause in typing; a new keystroke cancels this.
             try? await Task.sleep(for: .milliseconds(120))
             guard !Task.isCancelled else { return }
-            let matches = await session.search(text)
+            let matches = await session.search(text, on: device)
             guard !Task.isCancelled else { return }
             results = matches
         }
@@ -67,8 +92,18 @@ struct ActivityPane: View {
         PaneHeader {
             PaneTitle(
                 title: "Activity",
-                detail: follow.total == 1 ? "1 entry" : "\(follow.total.formatted()) entries")
+                detail: list.map { $0.state.total == 1 ? "1 entry" : "\($0.state.total.formatted()) entries" } ?? "")
             Spacer()
+            if !session.devicesWithLog.isEmpty {
+                Picker("Log of", selection: $chosen) {
+                    Text("This Mac").tag(String?.none)
+                    ForEach(session.devicesWithLog, id: \.id) { Text(verbatim: $0.name).tag(String?.some($0.id)) }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .fixedSize()
+                .help("Each device keeps its own log")
+            }
             TextField("Search activity", text: $query)
                 .textFieldStyle(.roundedBorder)
                 .frame(maxWidth: 260)

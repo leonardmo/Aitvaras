@@ -57,7 +57,7 @@ sidebar shows where a setting applies:
 |---|---|---|
 | All devices | Chats | defaults for new chats and user-only access switch for General history (off by default) and for web access (on by default, D36) |
 | | MCP servers | servers, on or off |
-| | Permissions | what the user always allowed, per project, with Remove, servers and their confirmed identity included ([areas.md](areas.md)); on the Mac also adds a command for chats on Pi ([local-models.md](local-models.md)) |
+| | Permissions | what the user always allowed, per project, with Remove, servers and their confirmed identity included ([areas.md](areas.md)); also adds a command for chats on Pi, for a project's folder on a device that can be reached ([local-models.md](local-models.md)) |
 | Devices | one page per device | updates, notifications, agents and sign-ins, network, what other devices may use, activity |
 | | Add device | pairing |
 
@@ -166,7 +166,9 @@ chat's owner. An offline peer's decisions are never put in the chat outbox.
 
 Server definitions show the exact command and arguments or HTTP address,
 their project scope, and where they run. Public header and environment values
-are visible in the diff. Credentials go into secure fields and stay in the
+are visible in the diff. Credentials go into secure fields (an agent can't
+give a value for a field whose name sounds like one, such as `APIKEY`, or an
+address with a login in it) and stay in the
 executing device's secret store, in the same entry as its device key (on
 the Mac one Keychain item, so a self-signed update asks once, D32). They
 are available once the app has read that entry with the user's OK; until

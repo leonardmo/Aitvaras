@@ -236,6 +236,10 @@ Decisions: D1, D5, D7, D8, D9, D11.
     cancelled read leaves other devices unreachable with Try Again (the
     dialog and Settings → Add device); the app never takes it for a missing
     key and never makes a new one, so paired devices keep knowing this Mac.
+- **Each device's activity log stays on it.** Another device with a screen that may
+  use it can read, search and explain it while both are online, in Activity; nothing of it
+  is stored there. Long details are cut on the way, since a message between
+  devices is at most 1 MiB. The log can't be changed or cleared from elsewhere.
 - **Remote capability calls**
   - **Policy:** the owning device's policy applies. Approval cards appear on
     whichever device the user is at.
