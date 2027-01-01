@@ -71,6 +71,10 @@ Notable changes per release. The format follows
 - **A chat from a newer version of Aitvaras says so.** An app that can't read what
   another device sends asked for it again without end and showed nothing. It now tells
   you to update this device.
+- **Pairing and unpairing leave nothing half done.** A pairing that fails no longer
+  shows the device as removed, a device you unpair while it lets this one in isn't
+  removed for all your devices, and when Stop Waiting can't be stored, the device says
+  so and goes on waiting.
 
 ### Security
 

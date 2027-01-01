@@ -671,7 +671,7 @@ impl RemoteClient {
                 self.ask_again.notify_one();
                 format!("{name} is waiting for your OK to let this device in.")
             }
-            ProtocolError::Mesh(MeshError::NotPaired(_)) => {
+            ProtocolError::Mesh(MeshError::NotPaired(_) | MeshError::NotTrusted(_)) => {
                 format!("{name} isn't paired with this device any more.")
             }
             ProtocolError::Mesh(_) => {
