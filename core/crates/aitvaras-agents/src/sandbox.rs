@@ -53,6 +53,9 @@ pub const DENIED: &[&str] = &[
     ".cargo/credentials",
     ".gem/credentials",
     ".gradle/gradle.properties",
+    // The key a phone or emulator trusts this computer by for `adb`. Work
+    // on a connected phone goes outside the sandbox.
+    ".android/adbkey",
     ".password-store",
     ".local/share/keyrings",
     ".mozilla",
@@ -70,9 +73,9 @@ pub const DENIED: &[&str] = &[
     "Library/Application Support/Arc",
 ];
 
-/// The variables that move a registry's or git host's credentials file of
-/// [`DENIED`] elsewhere, each with the files in the folder it names, or
-/// none when it names the file itself.
+/// The variables that move a credentials file of [`DENIED`] elsewhere, each
+/// with the files in the folder it names, or none when it names the file
+/// itself.
 const MOVED: &[(&str, &[&str])] = &[
     ("NPM_CONFIG_USERCONFIG", &[]),
     ("npm_config_userconfig", &[]),
@@ -80,6 +83,8 @@ const MOVED: &[(&str, &[&str])] = &[
     ("CARGO_HOME", &["credentials.toml", "credentials"]),
     ("GRADLE_USER_HOME", &["gradle.properties"]),
     ("GH_CONFIG_DIR", &["hosts.yml"]),
+    ("ANDROID_USER_HOME", &["adbkey"]),
+    ("ANDROID_SDK_HOME", &[".android/adbkey"]),
 ];
 
 /// Where `env` moves such credentials to: no agent may read them there
@@ -352,9 +357,12 @@ pub fn git_protected(dir: &Path) -> Vec<(PathBuf, Missing)> {
 /// whose hooks run even when the settings can't be fetched; inside the
 /// sandbox it fetches them without updating the copy), rules, workflows,
 /// output styles, `loop.md` (what a bare `/loop` runs) and
-/// `hooks`, where it tells users to keep the scripts their settings name;
-/// and Codex's `AGENTS.override.md` (read instead of `AGENTS.md`), hooks,
-/// subagents, `.env` (loaded into its environment) and `environments.toml`
+/// `hooks`, where it tells users to keep the scripts their settings name,
+/// and `daemon.json`, which names what its service for background sessions
+/// starts;
+/// and Codex's `AGENTS.override.md` (read instead of `AGENTS.md`), hooks
+/// with the folder for their scripts, subagents, `.env` (loaded into its
+/// environment) and `environments.toml`
 /// (programs it starts to run commands in). The skills folder has no
 /// writable part (#184): Claude Code syncs the account's skills into
 /// `skills/synced` and Codex installs its own into `skills/.system`, but
@@ -389,10 +397,12 @@ fn protected_in_cli_home(kind: AgentKind) -> &'static [(&'static str, Missing)] 
             ("hooks", Missing::Folder),
             ("CLAUDE.md", Missing::File("")),
             ("loop.md", Missing::File("")),
+            ("daemon.json", Missing::File("{}")),
         ],
         AgentKind::Codex => &[
             ("config.toml", Missing::File("")),
             ("hooks.json", Missing::File("{}")),
+            ("hooks", Missing::Folder),
             ("environments.toml", Missing::File("")),
             (".env", Missing::File("")),
             ("AGENTS.md", Missing::File("")),
@@ -430,6 +440,11 @@ fn protected_in_cli_home(kind: AgentKind) -> &'static [(&'static str, Missing)] 
 /// launch gets its own in its temp folder ([`crate::transport`]).
 ///
 /// Also Claude Code's `rm-guard` folder; Claude Code runs without writing it.
+/// And what Claude Code keeps for its background sessions (`jobs`, `daemon`),
+/// the git folders of its uploads (`seed-admin`) and the code of its mods
+/// (`dev-mods`), and the programs Codex installs for its own service
+/// (`packages`, `app-server-daemon`): each CLI acts on what is there
+/// without asking, and Aitvaras's launches use none of it.
 fn written_outside(kind: AgentKind) -> &'static [(&'static str, Missing)] {
     match kind {
         AgentKind::Claude => &[
@@ -438,6 +453,10 @@ fn written_outside(kind: AgentKind) -> &'static [(&'static str, Missing)] {
             ("shell-snapshots", Missing::Folder),
             ("session-env", Missing::Folder),
             ("rm-guard", Missing::Folder),
+            ("jobs", Missing::Folder),
+            ("daemon", Missing::Folder),
+            ("seed-admin", Missing::Folder),
+            ("dev-mods", Missing::Folder),
         ],
         AgentKind::Codex => &[
             (
@@ -446,6 +465,8 @@ fn written_outside(kind: AgentKind) -> &'static [(&'static str, Missing)] {
             ),
             ("shell_snapshots", Missing::Folder),
             ("tmp", Missing::Folder),
+            ("packages", Missing::Folder),
+            ("app-server-daemon", Missing::Folder),
         ],
         AgentKind::Pi => &[],
     }
@@ -1145,8 +1166,10 @@ mod tests {
                 ".aitvaras/claude/hooks",
                 ".aitvaras/claude/CLAUDE.md",
                 ".aitvaras/claude/loop.md",
+                ".aitvaras/claude/daemon.json",
                 ".aitvaras/codex/config.toml",
                 ".aitvaras/codex/hooks.json",
+                ".aitvaras/codex/hooks",
                 ".aitvaras/codex/environments.toml",
                 ".aitvaras/codex/.env",
                 ".aitvaras/codex/AGENTS.md",
@@ -1305,6 +1328,7 @@ mod tests {
             ".gradle/gradle.properties",
             ".config/gh/hosts.yml",
             ".config/git/credentials",
+            ".android/adbkey",
         ] {
             assert!(
                 sandbox.policy.is_read_denied(&f.home.join(token)),
@@ -1333,6 +1357,8 @@ mod tests {
             ("CARGO_HOME", at("tools/cargo")),
             ("GRADLE_USER_HOME", at("tools/gradle")),
             ("GH_CONFIG_DIR", at("tools/gh")),
+            ("ANDROID_USER_HOME", at("tools/android")),
+            ("ANDROID_SDK_HOME", at("tools/sdk")),
             ("XDG_CONFIG_HOME", at("cfg")),
             ("EDITOR", at("editor")),
         ]
@@ -1345,6 +1371,8 @@ mod tests {
             "tools/cargo/credentials",
             "tools/gradle/gradle.properties",
             "tools/gh/hosts.yml",
+            "tools/android/adbkey",
+            "tools/sdk/.android/adbkey",
             "cfg/pip/pip.conf",
             "cfg/gh/hosts.yml",
             "cfg/git/credentials",
