@@ -96,7 +96,7 @@ final class WaitingMessageTests: XCTestCase {
         XCTAssertTrue(host.performKeyEquivalent(with: key))
         try await until("the end of the recording") { core.finished == [true] }
         XCTAssertEqual(core.sent, [], "nothing goes out before the text is there")
-        show([DictationRecording(id: "r1", place: place, seconds: 3, stage: .text(text: "said", send: true))])
+        show([DictationRecording(id: "r1", place: place, seconds: 3, stage: .text(text: "said", changes: [], send: true))])
         try await until("the send") { !core.sent.isEmpty }
         XCTAssertEqual(core.sent, [NotingCore.Sent(text: "said", timing: .afterTurn)])
     }

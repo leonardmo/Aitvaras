@@ -343,6 +343,9 @@ private struct ProjectGroups: View {
                 last = await session.newChatModel(in: project.id)
             }
             .onDisappear { own?.close() }
+        if let words = own?.words {
+            WordsGroup(row: words) { id, json in session.settings.set(id, json, project: project.id) }
+        }
         BuildsGroup(session: session, project: project, setup: project.storage == .git ? own?.setup : nil)
         servers
         links

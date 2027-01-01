@@ -9317,6 +9317,79 @@ public func FfiConverterTypeDeviceRow_lift(_ buf: RustBuffer) throws -> DeviceRo
 }
 
 
+/**
+ * A term in a dictated text, in place of what the engine heard.
+ */
+public struct DictatedTerm: Equatable, Hashable {
+    /**
+     * Where it is in the text, in UTF-16 units.
+     */
+    public var start: UInt32
+    public var length: UInt32
+    /**
+     * What undoing it puts back.
+     */
+    public var heard: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Where it is in the text, in UTF-16 units.
+         */start: UInt32, length: UInt32, 
+        /**
+         * What undoing it puts back.
+         */heard: String) {
+        self.start = start
+        self.length = length
+        self.heard = heard
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension DictatedTerm: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeDictatedTerm: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> DictatedTerm {
+        return
+            try DictatedTerm(
+                start: FfiConverterUInt32.read(from: &buf), 
+                length: FfiConverterUInt32.read(from: &buf), 
+                heard: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: DictatedTerm, into buf: inout [UInt8]) {
+        FfiConverterUInt32.write(value.start, into: &buf)
+        FfiConverterUInt32.write(value.length, into: &buf)
+        FfiConverterString.write(value.heard, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDictatedTerm_lift(_ buf: RustBuffer) throws -> DictatedTerm {
+    return try FfiConverterTypeDictatedTerm.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeDictatedTerm_lower(_ value: DictatedTerm) -> RustBuffer {
+    return FfiConverterTypeDictatedTerm.lower(value)
+}
+
+
 public struct DictationRecording: Equatable, Hashable {
     public var id: String
     /**
@@ -20574,7 +20647,10 @@ public enum DictationStage: Equatable, Hashable {
      * The app puts it into the message, sends that if `send`, and then
      * discards the recording. Empty when nothing was said.
      */
-    case text(text: String, send: Bool
+    case text(text: String, 
+        /**
+         * What was written as a term of the chat, in the order of the text.
+         */changes: [DictatedTerm], send: Bool
     )
 
 
@@ -20605,7 +20681,7 @@ public struct FfiConverterTypeDictationStage: FfiConverterRustBuffer {
         case 3: return .failed(problem: try FfiConverterTypeDictationProblem.read(from: &buf)
         )
         
-        case 4: return .text(text: try FfiConverterString.read(from: &buf), send: try FfiConverterBool.read(from: &buf)
+        case 4: return .text(text: try FfiConverterString.read(from: &buf), changes: try FfiConverterSequenceTypeDictatedTerm.read(from: &buf), send: try FfiConverterBool.read(from: &buf)
         )
         
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -20630,9 +20706,10 @@ public struct FfiConverterTypeDictationStage: FfiConverterRustBuffer {
             FfiConverterTypeDictationProblem.write(problem, into: &buf)
             
         
-        case let .text(text,send):
+        case let .text(text,changes,send):
             writeInt(&buf, Int32(4))
             FfiConverterString.write(text, into: &buf)
+            FfiConverterSequenceTypeDictatedTerm.write(changes, into: &buf)
             FfiConverterBool.write(send, into: &buf)
             
         }
@@ -24935,6 +25012,11 @@ public enum SettingControl: Equatable, Hashable {
      * This device's addresses to answer on; [`crate::NetworkView`] lists them.
      */
     case addresses
+    /**
+     * A list the user adds words to and removes them from.
+     */
+    case words(most: UInt32, maxLength: UInt32
+    )
     case port
     case action
 
@@ -24970,9 +25052,12 @@ public struct FfiConverterTypeSettingControl: FfiConverterRustBuffer {
         
         case 5: return .addresses
         
-        case 6: return .port
+        case 6: return .words(most: try FfiConverterUInt32.read(from: &buf), maxLength: try FfiConverterUInt32.read(from: &buf)
+        )
         
-        case 7: return .action
+        case 7: return .port
+        
+        case 8: return .action
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -25004,12 +25089,18 @@ public struct FfiConverterTypeSettingControl: FfiConverterRustBuffer {
             writeInt(&buf, Int32(5))
         
         
-        case .port:
+        case let .words(most,maxLength):
             writeInt(&buf, Int32(6))
+            FfiConverterUInt32.write(most, into: &buf)
+            FfiConverterUInt32.write(maxLength, into: &buf)
+            
+        
+        case .port:
+            writeInt(&buf, Int32(7))
         
         
         case .action:
-            writeInt(&buf, Int32(7))
+            writeInt(&buf, Int32(8))
         
         }
     }
@@ -25264,6 +25355,7 @@ public func FfiConverterTypeSettingsGroup_lift(_ buf: RustBuffer) throws -> Sett
 public enum SettingsPage: Equatable, Hashable {
     
     case chats
+    case dictation
     case mcpServers
     case permissions
     case device
@@ -25294,19 +25386,21 @@ public struct FfiConverterTypeSettingsPage: FfiConverterRustBuffer {
         
         case 1: return .chats
         
-        case 2: return .mcpServers
+        case 2: return .dictation
         
-        case 3: return .permissions
+        case 3: return .mcpServers
         
-        case 4: return .device
+        case 4: return .permissions
         
-        case 5: return .appearance
+        case 5: return .device
         
-        case 6: return .addDevice
+        case 6: return .appearance
         
-        case 7: return .project
+        case 7: return .addDevice
         
-        case 8: return .memory
+        case 8: return .project
+        
+        case 9: return .memory
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -25320,32 +25414,36 @@ public struct FfiConverterTypeSettingsPage: FfiConverterRustBuffer {
             writeInt(&buf, Int32(1))
         
         
-        case .mcpServers:
+        case .dictation:
             writeInt(&buf, Int32(2))
         
         
-        case .permissions:
+        case .mcpServers:
             writeInt(&buf, Int32(3))
         
         
-        case .device:
+        case .permissions:
             writeInt(&buf, Int32(4))
         
         
-        case .appearance:
+        case .device:
             writeInt(&buf, Int32(5))
         
         
-        case .addDevice:
+        case .appearance:
             writeInt(&buf, Int32(6))
         
         
-        case .project:
+        case .addDevice:
             writeInt(&buf, Int32(7))
         
         
-        case .memory:
+        case .project:
             writeInt(&buf, Int32(8))
+        
+        
+        case .memory:
+            writeInt(&buf, Int32(9))
         
         }
     }
@@ -30226,6 +30324,31 @@ fileprivate struct FfiConverterSequenceTypeDeviceRow: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeDeviceRow.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeDictatedTerm: FfiConverterRustBuffer {
+    typealias SwiftType = [DictatedTerm]
+
+    public static func write(_ value: [DictatedTerm], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeDictatedTerm.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [DictatedTerm] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [DictatedTerm]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeDictatedTerm.read(from: &buf))
         }
         return seq
     }

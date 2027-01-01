@@ -124,6 +124,9 @@ fun SettingsScreen(session: Session, page: String?) {
     when (page) {
         null -> Pages(session) { session.settingsPage = it }
         CHATS -> RegistryPage(session, "Chats", listOf(SettingsPage.CHATS), leave)
+        DICTATION -> SubPage("Dictation", leave) {
+            for (row in session.settings.rows.filter { it.page == SettingsPage.DICTATION }) item(key = row.id) { WordsGroup(row, row.id == session.markedSetting) { session.set(row, it) } }
+        }
         PERMISSIONS -> Permissions(session, leave)
         PHONE -> RegistryPage(session, "This phone", listOf(SettingsPage.DEVICE, SettingsPage.APPEARANCE), leave) {
             session.dictation.view?.model?.let { model -> item(key = "dictation") { DictationGroup(session.dictation, model) } }
@@ -137,6 +140,7 @@ fun SettingsScreen(session: Session, page: String?) {
 }
 
 internal const val CHATS = "chats"
+internal const val DICTATION = "dictation"
 private const val DEVICE_NAME = "device.name"
 private const val NOTIFICATIONS = "device.notifications"
 internal const val PERMISSIONS = "permissions"
@@ -194,6 +198,7 @@ private fun LazyListScope.places(session: Session, open: (String) -> Unit) {
         val servers = session.servers.rows.count { server -> server.projects.any { it.on } }
         Group(title = "All devices") {
             ListRow("Chats", startsWith(session), symbol = R.drawable.sym_chat_bubble, onClick = { open(CHATS) }) { Next() }
+            ListRow("Dictation", "Your words", symbol = R.drawable.sym_mic, onClick = { open(DICTATION) }) { Next() }
             ListRow("Permissions", if (grants == 0) "Nothing allowed for good" else "$grants allowed for good", symbol = R.drawable.sym_shield, onClick = { open(PERMISSIONS) }) { Next() }
             ListRow("MCP servers", if (servers == 0) "None on" else "$servers on", symbol = R.drawable.sym_auto_awesome, onClick = { open(SERVERS) }) { Next() }
         }
@@ -269,7 +274,7 @@ fun SettingRow.isForPhone() = id !in setOf(
     Backdrop.SETTING, "appearance.backdropColors", "appearance.chatTextSize",
 ) && when (control) {
     is SettingControl.Toggle, is SettingControl.Choice, is SettingControl.Text -> true
-    is SettingControl.ColorPair, is SettingControl.Addresses, is SettingControl.Port, is SettingControl.Action -> false
+    is SettingControl.ColorPair, is SettingControl.Addresses, is SettingControl.Port, is SettingControl.Words, is SettingControl.Action -> false
 }
 
 /** The core names the Mac's setting; Android calls it something else. */

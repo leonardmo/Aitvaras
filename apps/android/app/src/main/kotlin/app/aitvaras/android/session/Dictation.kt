@@ -99,6 +99,9 @@ class Dictation(
     private var hiding: Job? = null
     private var closed = false
 
+    /** The message written at [place], for what was corrected in it. */
+    fun message(place: DraftPlace) = drafts[place]
+
     /** The composer on screen. */
     private var shownPlace: DraftPlace? = null
 
@@ -320,7 +323,7 @@ class Dictation(
                 discard(one.id)
                 continue
             }
-            draft.insert(stage.text)
+            draft.insert(stage.text, stage.changes)
             keep(one.id)
             send?.invoke(draft)
         }

@@ -338,7 +338,7 @@ final class Dictation {
         for one in new.recordings where one.stage != .recording { stopped.remove(one.id) }
         guard !closed else { return }
         for one in new.recordings {
-            guard case .text(let text, let send) = one.stage, placed.insert(one.id).inserted else { continue }
+            guard case .text(let text, let changes, let send) = one.stage, placed.insert(one.id).inserted else { continue }
             let draft = messages[one.id]?.current ?? drafts[one.place]
             let work = send ? sends[one.id] : nil
             if text.isEmpty {
@@ -346,7 +346,7 @@ final class Dictation {
                 discard(one.id)
                 continue
             }
-            draft.insert(text)
+            draft.insert(text, changes: changes)
             // The sound goes once its text can't be lost any more.
             let before = saving
             saving = Task {

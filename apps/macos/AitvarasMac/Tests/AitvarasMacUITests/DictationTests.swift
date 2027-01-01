@@ -61,11 +61,11 @@ final class DictationTests: XCTestCase {
         XCTAssertTrue(microphone.stopped)
         show(.ready, [recording(.transcribing(send: false))])
         XCTAssertEqual(dictation.field(in: chat), .transcribing(id: "r1"))
-        show(.ready, [recording(.text(text: "flaky test", send: false))])
+        show(.ready, [recording(.text(text: "flaky test", changes: [], send: false))])
         XCTAssertEqual(draft.text, "Fix the flaky test, please")
         XCTAssertEqual(draft.takeCaret(), 18)
         // The same view again adds nothing.
-        show(.ready, [recording(.text(text: "flaky test", send: false))])
+        show(.ready, [recording(.text(text: "flaky test", changes: [], send: false))])
         XCTAssertEqual(draft.text, "Fix the flaky test, please")
         await until("the recording goes") { core.calls.last == "discard r1" }
         XCTAssertEqual(errors, [])
@@ -82,7 +82,7 @@ final class DictationTests: XCTestCase {
         })
         await until("it ends") { core.calls.contains("finish r1 true") }
         dictation.shows(.chat(id: "other"))
-        show(.ready, [recording(.text(text: "run the tests", send: true))])
+        show(.ready, [recording(.text(text: "run the tests", changes: [], send: true))])
         await until("it is sent") { sent == ["Please: run the tests"] }
         await until("the message is gone") { draft.text.isEmpty }
         XCTAssertEqual(drafts[.chat(id: "other")].text, "")
@@ -97,7 +97,7 @@ final class DictationTests: XCTestCase {
             return true
         })
         await until("it ends") { core.calls.contains("finish r1 true") }
-        show(.ready, [recording(.text(text: "", send: true))])
+        show(.ready, [recording(.text(text: "", changes: [], send: true))])
         XCTAssertEqual(draft.text, "Typed")
         XCTAssertEqual(dictation.note?.text, "Nothing was said.")
         XCTAssertFalse(draft.sending)
@@ -126,7 +126,7 @@ final class DictationTests: XCTestCase {
         show(.ready, [recording(.transcribing(send: false), place: place)])
         XCTAssertEqual(dictation.field(in: chat), .transcribing(id: "r1"))
         XCTAssertEqual(dictation.field(in: place), .text)
-        show(.ready, [recording(.text(text: "Hello", send: false), place: place)])
+        show(.ready, [recording(.text(text: "Hello", changes: [], send: false), place: place)])
         XCTAssertEqual(drafts[chat].text, "Hello")
     }
 
@@ -187,7 +187,7 @@ final class DictationTests: XCTestCase {
         dictation.press(in: draft)
         await until("it ends") { core.calls.contains("finish r1 false") }
         saves.hold = true
-        show(.ready, [recording(.text(text: "said", send: false))])
+        show(.ready, [recording(.text(text: "said", changes: [], send: false))])
         XCTAssertEqual(draft.text, "said")
         await until("the message is being saved") { saves.waiting }
         XCTAssertFalse(core.calls.contains("discard r1"))
@@ -206,7 +206,7 @@ final class DictationTests: XCTestCase {
             draft.choose(.mode(.ask), on: .mac, onPi: false)
             return draft.pick
         }
-        show(.ready, [recording(.text(text: "said", send: false))])
+        show(.ready, [recording(.text(text: "said", changes: [], send: false))])
         await until("the recording goes") { core.calls.contains("discard r1") }
     }
 
@@ -276,7 +276,7 @@ final class DictationTests: XCTestCase {
     func testTheSoundStaysWhenTheMovedMessageCannotBeSaved() async {
         let new = drafts[.newChat(project: nil)]
         saves.hold = true
-        show(.ready, [recording(.text(text: "said", send: false), place: new.place)])
+        show(.ready, [recording(.text(text: "said", changes: [], send: false), place: new.place)])
         await until("the message is being saved") { saves.waiting }
         drafts.move(new, to: chat)
         saves.failsAfter = 1
@@ -289,7 +289,7 @@ final class DictationTests: XCTestCase {
 
     func testTheSoundStaysWhenItsTextCannotBeSaved() async {
         saves.fails = true
-        show(.ready, [recording(.text(text: "said", send: false))])
+        show(.ready, [recording(.text(text: "said", changes: [], send: false))])
         await until("it was tried") { saves.tries == 1 }
         await drafts.close()
         await dictation.close()
@@ -306,7 +306,7 @@ final class DictationTests: XCTestCase {
         await until("it ends") { core.calls.contains("finish r1 false") }
         await dictation.close()
         await drafts.close()
-        show(.ready, [recording(.text(text: "said", send: false))])
+        show(.ready, [recording(.text(text: "said", changes: [], send: false))])
         try? await Task.sleep(for: .milliseconds(50))
         XCTAssertEqual(draft.text, "")
         XCTAssertFalse(core.calls.contains("discard r1"))
@@ -333,7 +333,7 @@ final class DictationTests: XCTestCase {
         XCTAssertEqual(core.calls, ["begin"])
         dictation.press(in: other)
         await until("it ends") { core.calls.last == "finish r1 false" }
-        show(.ready, [recording(.text(text: "hello", send: false), place: other.place)])
+        show(.ready, [recording(.text(text: "hello", changes: [], send: false), place: other.place)])
         XCTAssertEqual(other.text, "hello")
         XCTAssertEqual(draft.text, "")
         XCTAssertEqual(errors, [])

@@ -57,6 +57,7 @@ import app.aitvaras.android.ui.chat.runs
 import app.aitvaras.android.ui.chat.title
 import app.aitvaras.android.ui.chats.icon
 import app.aitvaras.android.ui.drawable
+import app.aitvaras.android.ui.settings.WordsGroup
 import app.aitvaras.android.ui.settings.status
 import app.aitvaras.tokens.AitvarasGlyph
 import app.aitvaras.tokens.AitvarasTokens as T
@@ -98,6 +99,7 @@ private fun LazyListScope.groups(session: Session, project: ProjectRow, own: Pro
     item(key = "instructions") { Instructions(session, project) }
     item(key = "folders") { Folders(session, project) }
     item(key = "new chats") { StartGroup(session, project, own) }
+    own.words?.let { row -> item(key = "words") { WordsGroup(row) { session.act { core.setSetting(ProjectStart.WORDS, project.id, it) } } } }
     if (project.storage == ProjectStorage.Git) item(key = "builds") { Builds(session, project, own) }
     if (!project.isGeneral) item(key = "files") { Files(session, project) }
     item(key = "servers") {

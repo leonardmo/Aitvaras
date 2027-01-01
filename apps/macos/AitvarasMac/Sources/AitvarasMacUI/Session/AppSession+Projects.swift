@@ -373,6 +373,9 @@ final class ProjectSettings {
     /// The command that sets up each new worktree; it has a row when empty too.
     var setup: SettingRow? { rows.rows.first { $0.id == SettingIds.projectSetup } }
 
+    /// Its words for dictation, on top of those for all projects.
+    var words: SettingRow? { rows.rows.first { $0.id == SettingIds.projectWords } }
+
     var mode: ChatMode? {
         value(SettingIds.projectMode).flatMap { SettingJSON.string($0.valueJson) }.map { $0 == "ask" ? .ask : .auto }
     }

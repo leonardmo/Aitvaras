@@ -8,7 +8,15 @@ import Observation
 @Observable
 final class Draft {
     @ObservationIgnored let place: DraftPlace
-    var text = "" { didSet { if text != oldValue { changed(self) } } }
+    var text = "" {
+        didSet {
+            guard text != oldValue else { return }
+            corrected = corrected.following(oldValue, to: text)
+            changed(self)
+        }
+    }
+    /// The dictated words in it that were written as terms of the chat.
+    private(set) var corrected: [CorrectedTerm] = []
     /// Files on their way into the message.
     var staged: [StagedAttachment] = [] { didSet { if staged != oldValue { changed(self) } } }
     /// Where and on what a new chat's first message goes.
@@ -41,19 +49,28 @@ final class Draft {
 
     /// Puts dictated text at the cursor, or over what is selected, with a
     /// space where two words would touch.
-    func insert(_ dictated: String) {
+    func insert(_ dictated: String, changes: [DictatedTerm] = []) {
         let before = text as NSString
         let end = NSRange(location: before.length, length: 0)
         let place = selected.flatMap { NSMaxRange($0) <= before.length ? $0 : nil } ?? end
         let left = before.substring(to: place.location)
         let right = before.substring(from: NSMaxRange(place))
-        var added = dictated
-        if let last = left.last, !last.isWhitespace, !"([{\"„“‚‘".contains(last) { added = " " + added }
+        var (added, start) = (dictated, place.location)
+        if let last = left.last, !last.isWhitespace, !"([{\"„“‚‘".contains(last) { (added, start) = (" " + added, start + 1) }
         if let next = right.first, next.isLetter || next.isNumber { added += " " }
         let after = place.location + (added as NSString).length
         (selected, caret) = (NSRange(location: after, length: 0), after)
-        text = left + added + right
+        let whole = left + added + right
+        let kept = corrected.replacing(place, with: (added as NSString).length, in: whole as NSString)
+        text = whole
+        corrected = kept + changes.map {
+            CorrectedTerm(
+                range: NSRange(location: start + Int($0.start), length: Int($0.length)), heard: $0.heard)
+        }
     }
+
+    /// Takes over what stood in front of this text in another message.
+    fileprivate func takeCorrected(from draft: Draft) { corrected = draft.corrected + corrected }
 
     /// Where the field puts the cursor when its text was changed from
     /// outside; `nil` is the end.
@@ -192,6 +209,7 @@ final class Drafts {
         let target = self[place]
         guard target !== draft else { return }
         target.prepend(draft.text)
+        target.takeCorrected(from: draft)
         target.staged = draft.staged + target.staged
         draft.text = ""
         draft.staged = []
