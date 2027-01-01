@@ -166,7 +166,8 @@ chat's owner. An offline peer's decisions are never put in the chat outbox.
 
 Server definitions show the exact command and arguments or HTTP address,
 their project scope, and where they run. Public header and environment values
-are visible in the diff. Credentials go into secure fields and stay in the
+are visible in the diff. Credentials go into secure fields (an agent can't
+give a value for a field whose name sounds like one, however it is written) and stay in the
 executing device's secret store, in the same entry as its device key (on
 the Mac one Keychain item, so a self-signed update asks once, D32). They
 are available once the app has read that entry with the user's OK; until

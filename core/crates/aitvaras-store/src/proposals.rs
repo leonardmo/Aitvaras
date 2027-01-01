@@ -839,21 +839,41 @@ fn describe(conn: &Connection, request: &ChangeRequest) -> Result<Diff, StoreErr
     })
 }
 
+/// Whether a field's name says it holds a credential, also where the name
+/// runs its words together (`APIKEY`, `PGPASSWORD`). In doubt it does: then
+/// the user fills it in, and nothing else is lost.
 pub fn credential_field(name: &str) -> bool {
-    let name = name.to_ascii_lowercase();
-    name.split(['_', '-']).any(|word| {
-        matches!(
-            word,
-            "authorization"
-                | "cookie"
-                | "credential"
-                | "credentials"
-                | "key"
-                | "password"
-                | "secret"
-                | "token"
-        )
-    })
+    const ANYWHERE: &[&str] = &[
+        "accesskey",
+        "apikey",
+        "authorization",
+        "cookie",
+        "credential",
+        "passphrase",
+        "passwd",
+        "password",
+        "privatekey",
+        "secret",
+        "token",
+    ];
+    /// Too short to look for inside another word.
+    const LAST: &[&str] = &["auth", "jwt", "pass", "pat"];
+    // Words that only look like one: `TOKENIZERS_PARALLELISM`, `HOTKEY`.
+    let name = name.to_ascii_lowercase().replace("tokeniz", "");
+    let joined = name.replace(['_', '-'], "");
+    if ANYWHERE.iter().any(|word| joined.contains(word)) {
+        return true;
+    }
+    let words = || {
+        name.split(['_', '-'])
+            .map(|word| word.trim_end_matches(|c: char| c.is_ascii_digit()))
+            .filter(|word| !word.is_empty())
+    };
+    words().any(|word| {
+        (word.ends_with("key") || word.ends_with("keys"))
+            && !matches!(word.trim_end_matches('s'), "hotkey" | "monkey" | "turkey")
+    }) || words().any(|word| word.ends_with("pwd") || word == "sshpass")
+        || words().next_back().is_some_and(|word| LAST.contains(&word))
 }
 
 fn describe_batch(conn: &Connection, requests: &[ChangeRequest]) -> Result<Vec<Diff>, StoreError> {

@@ -203,6 +203,95 @@ fn rejects_user_only_settings_and_repeated_rejected_proposals() {
     );
 }
 
+/// An agent can't put a value into a field whose name says it is secret,
+/// however the name is written. Without the value the user fills it in.
+#[test]
+fn a_secret_looking_field_takes_no_value_from_an_agent() {
+    let (_dir, store, chat) = fixture();
+    let server = |name: &str, value: Option<&str>, header: bool| {
+        let field = proposals::Field {
+            name: name.into(),
+            public_value: value.map(Into::into),
+        };
+        let mut changes = changes();
+        let Some(ChangeRequest::AddMcpServer { transport, .. }) = changes.last_mut() else {
+            panic!("a server");
+        };
+        *transport = match header {
+            true => Transport::Http {
+                url: "https://example.com/mcp".into(),
+                headers: vec![field],
+            },
+            false => Transport::Stdio {
+                command: "example-server".into(),
+                args: vec![],
+                environment: vec![field],
+            },
+        };
+        changes
+    };
+    let secret = [
+        "APIKEY",
+        "apiKey",
+        "EXAMPLEAPIKEY",
+        "API_KEY",
+        "API_KEYS",
+        "APIKEY2",
+        "APIKEY_VALUE",
+        "PGPASSWORD",
+        "MYSQL_PWD",
+        "DBPASSWD",
+        "DB_PASS",
+        "SSHPASS",
+        "GITHUB_PAT",
+        "ACCESSTOKEN",
+        "ACCESS_TOKENS",
+        "AUTHTOKEN",
+        "TOKEN_2",
+        "CLIENTSECRET",
+        "PRIVATEKEYFILE",
+        "AWS_ACCESS_KEY_ID",
+        "Authorization",
+        "Proxy-Authorization",
+        "X-Auth",
+        "Cookies",
+        "CREDENTIALS",
+    ];
+    for name in secret {
+        for header in [false, true] {
+            let refused = stage(&store, chat, name, server(name, Some("example"), header));
+            assert!(
+                matches!(refused, Err(StoreError::Refused(_))),
+                "{name} {header}"
+            );
+        }
+        assert!(proposals::credential_field(name), "{name}");
+    }
+    for name in [
+        "REGION",
+        "AUTH_TYPE",
+        "KEYBOARD",
+        "HOTKEY",
+        "MONKEY_2",
+        "PATH",
+        "PATTERN",
+        "COMPASS",
+        "PASSIVE",
+        "TOKENIZERS_PARALLELISM",
+        "X-Tenant",
+    ] {
+        assert!(!proposals::credential_field(name), "{name}");
+    }
+    stage(
+        &store,
+        chat,
+        "public",
+        server("KEYBOARD", Some("us"), false),
+    )
+    .unwrap();
+    stage(&store, chat, "secure", server("PGPASSWORD", None, false)).unwrap();
+}
+
 #[test]
 fn a_failed_secret_write_rolls_back_the_whole_approval() {
     let (_dir, store, chat) = fixture();
