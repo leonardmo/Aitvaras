@@ -1,4 +1,5 @@
 import AitvarasCore
+import AitvarasTokens
 import AppKit
 import Observation
 
@@ -11,24 +12,25 @@ public final class ActivityFollowState {
     public internal(set) var total: UInt64 = 0
 }
 
-/// The activity list: a windowed list of fixed-height rows.
+/// The activity list: a windowed list of fixed-height rows, newest first,
+/// under a title per day.
 ///
-/// The scroll rule (docs/features/chat.md, "Following"):
-/// - At the bottom, the list follows: after every update and every resize
+/// The scroll rule (docs/features/chat.md, "Following", turned over):
+/// - At the top, the list follows: after every update and every resize
 ///   the newest row is fully visible.
 /// - Scrolled anywhere else, nothing moves: after every update the first
-///   visible row sits at exactly the same pixel, whatever was added or
+///   visible entry sits at exactly the same pixel, whatever was added or
 ///   removed above or below it.
 ///
-/// Only the user leaves or rejoins the bottom. Every scroll the controller
+/// Only the user leaves or rejoins the top. Every scroll the controller
 /// doesn't make itself (trackpad, wheel, scroller, keyboard) counts as the
 /// user's; resizes and the controller's own scrolls don't.
 ///
-/// Rows have one fixed height, so a resize never measures anything and
-/// positions are arithmetic.
+/// Rows have two fixed heights, so a resize never measures anything.
 @MainActor
 public final class ActivityListController: NSObject {
     public static let rowHeight: CGFloat = 44
+    static let dayHeight = AitvarasTokens.Control.heightLg + AitvarasTokens.Space.sm
     /// Rows kept while following.
     public static let tailRows: UInt32 = 200
     /// Rows kept on each side of the viewport while scrolled back.
@@ -41,11 +43,19 @@ public final class ActivityListController: NSObject {
     let tableView: NSTableView
     public let state = ActivityFollowState()
     public private(set) var window = ActivityWindow()
+    /// The table's rows: the window's, newest first, and the days' titles.
+    enum Item: Hashable {
+        case day(Date)
+        /// An entry's sequence ID.
+        case entry(UInt64)
+    }
+    private(set) var items: [Item] = []
 
     private let request: (WindowRequest) -> Void
     /// What explains an entry's command; nil where nothing does.
     var explain: @MainActor (ActivityRow) -> AskExplanation? = { _ in nil }
     private var lastRequest: WindowRequest
+    private var bySeq: [UInt64: ActivityRow] = [:]
     /// Inside the controller's own scroll or table update.
     private var adjusting = 0
     private var lastViewportSize: NSSize = .zero
@@ -99,6 +109,9 @@ public final class ActivityListController: NSObject {
             self, selector: #selector(resized),
             name: NSView.frameDidChangeNotification, object: scroll.contentView
         )
+        // "Today" becomes "Yesterday".
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(dayChanged), name: .NSCalendarDayChanged, object: nil)
     }
 
     // MARK: Patches
@@ -106,42 +119,20 @@ public final class ActivityListController: NSObject {
     /// Applies one batch from the core.
     public func apply(_ patches: [ActivityPatch]) {
         let anchor = state.isFollowing ? nil : captureAnchor()
-        let before = window.rows.count
         let change = window.apply(patches)
         state.newer = window.newer
         state.total = window.total
 
         adjust {
-            if change.reset {
-                tableView.reloadData()
-            } else if change.touchesRows {
-                tableView.beginUpdates()
-                if change.removedFront > 0 {
-                    tableView.removeRows(at: IndexSet(0..<change.removedFront), withAnimation: [])
-                }
-                let kept = before - change.removedFront
-                if change.removedBack > 0 {
-                    tableView.removeRows(
-                        at: IndexSet((kept - change.removedBack)..<kept), withAnimation: [])
-                }
-                if change.prepended > 0 {
-                    tableView.insertRows(at: IndexSet(0..<change.prepended), withAnimation: [])
-                }
-                if change.appended > 0 {
-                    let count = window.rows.count
-                    tableView.insertRows(
-                        at: IndexSet((count - change.appended)..<count), withAnimation: [])
-                }
-                tableView.endUpdates()
-            }
+            if change.touchesRows { update(reset: change.reset) }
             tableView.tile()
 
             if state.isFollowing {
-                scrollToBottom()
-            } else if let seq = pendingReveal, let index = window.index(of: seq) {
+                setTop(0)
+            } else if let seq = pendingReveal, let index = index(of: seq) {
                 pendingReveal = nil
                 center(index)
-            } else if let anchor, let index = window.index(of: anchor.seq) {
+            } else if let anchor, let index = index(of: anchor.seq) {
                 setTop(tableView.rect(ofRow: index).minY + anchor.offset)
             }
         }
@@ -150,15 +141,75 @@ public final class ActivityListController: NSObject {
         }
     }
 
+    /// Brings the table to the window's rows. Both are windows on the same
+    /// log, so what they share is one run; everything around it changes.
+    private func update(reset: Bool) {
+        let old = items
+        let calendar = Calendar.current
+        bySeq = Dictionary(window.rows.map { ($0.seq, $0) }, uniquingKeysWith: { $1 })
+        items = []
+        var day: Date?
+        for row in window.rows.reversed() {
+            let its = calendar.startOfDay(for: Date(timeIntervalSince1970: TimeInterval(row.createdMs) / 1000))
+            if its != day { items.append(.day(its)) }
+            day = its
+            items.append(.entry(row.seq))
+        }
+        let first = old.firstIndex { if case .entry(let seq) = $0 { bySeq[seq] != nil } else { false } }
+        guard !reset, let first, let start = items.firstIndex(of: old[first]) else {
+            tableView.reloadData()
+            return
+        }
+        let shared = zip(old[first...], items[start...]).prefix { $0 == $1 }.count
+        tableView.beginUpdates()
+        tableView.removeRows(
+            at: IndexSet(0..<first).union(IndexSet((first + shared)..<old.count)), withAnimation: [])
+        tableView.insertRows(
+            at: IndexSet(0..<start).union(IndexSet((start + shared)..<items.count)), withAnimation: [])
+        tableView.endUpdates()
+        // A neighbour that came or went changes where a day's group ends.
+        tableView.enumerateAvailableRowViews { _, index in
+            (tableView.view(atColumn: 0, row: index, makeIfNecessary: false) as? ActivityRowView)?.ends = ends(index)
+        }
+    }
+
+    /// Where an entry is in the table.
+    func index(of seq: UInt64) -> Int? {
+        bySeq[seq] == nil ? nil : items.firstIndex(of: .entry(seq))
+    }
+
+    /// Whether an entry is the first and the last of its day.
+    private func ends(_ index: Int) -> GroupEnds {
+        func isDay(_ index: Int) -> Bool {
+            guard items.indices.contains(index) else { return true }
+            if case .day = items[index] { return true } else { return false }
+        }
+        return .init(top: isDay(index - 1), bottom: isDay(index + 1))
+    }
+
+    @objc private func dayChanged(_ note: Notification) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            let anchor = state.isFollowing ? nil : captureAnchor()
+            adjust {
+                tableView.reloadData()
+                tableView.tile()
+                if let anchor, let index = index(of: anchor.seq) {
+                    setTop(tableView.rect(ofRow: index).minY + anchor.offset)
+                }
+            }
+        }
+    }
+
     // MARK: User actions
 
-    /// "Jump to latest": follow the end again.
+    /// "Jump to latest": follow the newest again.
     public func jumpToLatest() {
         pendingReveal = nil
         highlighted = nil
         state.isFollowing = true
         send(.tail(rows: Self.tailRows))
-        adjust { scrollToBottom() }
+        adjust { setTop(0) }
         refreshVisibleRows() // drops the highlight
     }
 
@@ -176,7 +227,7 @@ public final class ActivityListController: NSObject {
     public func reveal(_ seq: UInt64) {
         state.isFollowing = false
         highlighted = seq
-        if let index = window.index(of: seq) {
+        if let index = index(of: seq) {
             adjust { center(index) }
             refreshVisibleRows()
             loadMoreIfNearEdge()
@@ -189,11 +240,11 @@ public final class ActivityListController: NSObject {
     // MARK: Scrolling
 
     /// The viewport changed size (a window resize, a card above appearing).
-    /// That is never the user leaving the bottom.
+    /// That is never the user leaving the top.
     @objc private func resized(_ note: Notification) {
         lastViewportSize = scrollView.contentView.bounds.size
         if state.isFollowing {
-            adjust { scrollToBottom() }
+            adjust { setTop(0) }
         }
     }
 
@@ -207,17 +258,17 @@ public final class ActivityListController: NSObject {
         }
     }
 
-    /// The user moved the list: follow if they're at the very end,
+    /// The user moved the list: follow if they're at the very top,
     /// otherwise hold still and keep rows loaded around the viewport.
     func userScrolled() {
-        let follow = isAtBottom && window.reachesEnd
+        let follow = isAtTop && window.reachesEnd
         if follow != state.isFollowing {
             state.isFollowing = follow
             if follow {
                 highlighted = nil
                 send(.tail(rows: Self.tailRows))
             } else if let seq = firstVisibleSeq {
-                // Stop the tail trimming rows above the viewport: from now
+                // Stop the tail trimming rows below the viewport: from now
                 // on new entries only raise the "new" count.
                 send(.around(seq: seq, before: Self.span, after: Self.span))
             }
@@ -230,11 +281,11 @@ public final class ActivityListController: NSObject {
     private func loadMoreIfNearEdge() {
         let visible = tableView.rows(in: scrollView.contentView.bounds)
         guard visible.length > 0, !window.rows.isEmpty else { return }
-        let nearTop = visible.location < Self.edgeRows && !window.reachesStart
-        let nearBottom = visible.location + visible.length > window.rows.count - Self.edgeRows
-            && !window.reachesEnd
-        guard nearTop || nearBottom else { return }
-        let center = window.rows[min(visible.location + visible.length / 2, window.rows.count - 1)].seq
+        let nearTop = visible.location < Self.edgeRows && !window.reachesEnd
+        let nearBottom = visible.location + visible.length > items.count - Self.edgeRows
+            && !window.reachesStart
+        guard nearTop || nearBottom,
+              let center = entry(from: visible.location + visible.length / 2)?.seq else { return }
         if case .around(let seq, _, _) = lastRequest,
            seq.distance(to: center).magnitude < UInt64(Self.edgeRows) {
             return // already asked for about this window
@@ -248,14 +299,16 @@ public final class ActivityListController: NSObject {
         request(window)
     }
 
-    var isAtBottom: Bool {
-        let bounds = scrollView.contentView.bounds
-        return bounds.maxY >= tableView.frame.height - 1
-    }
+    var isAtTop: Bool { scrollView.contentView.bounds.minY <= 1 }
 
-    private var firstVisibleSeq: UInt64? {
-        let row = tableView.row(at: NSPoint(x: 0, y: scrollView.contentView.bounds.minY))
-        return row >= 0 && row < window.rows.count ? window.rows[row].seq : nil
+    private var firstVisibleSeq: UInt64? { captureAnchor()?.seq }
+
+    /// The entry at a row, or the next one below a day's title.
+    private func entry(from index: Int) -> (seq: UInt64, index: Int)? {
+        for index in max(0, index)..<max(0, index, items.count) {
+            if case .entry(let seq) = items[index] { return (seq, index) }
+        }
+        return nil
     }
 
     private struct Anchor {
@@ -267,12 +320,8 @@ public final class ActivityListController: NSObject {
     private func captureAnchor() -> Anchor? {
         let top = scrollView.contentView.bounds.minY
         let row = tableView.row(at: NSPoint(x: 0, y: top))
-        guard row >= 0, row < window.rows.count else { return nil }
-        return Anchor(seq: window.rows[row].seq, offset: top - tableView.rect(ofRow: row).minY)
-    }
-
-    private func scrollToBottom() {
-        setTop(tableView.frame.height - scrollView.contentView.bounds.height)
+        guard row >= 0, let (seq, index) = entry(from: row) else { return nil }
+        return Anchor(seq: seq, offset: top - tableView.rect(ofRow: index).minY)
     }
 
     private func center(_ index: Int) {
@@ -298,18 +347,31 @@ public final class ActivityListController: NSObject {
 
 extension ActivityListController: NSTableViewDataSource, NSTableViewDelegate {
     public func numberOfRows(in tableView: NSTableView) -> Int {
-        window.rows.count
+        items.count
+    }
+
+    public func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+        if case .day = items[row] { Self.dayHeight } else { Self.rowHeight }
     }
 
     public func tableView(
         _ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int
     ) -> NSView? {
-        let view = tableView.makeView(withIdentifier: ActivityRowView.identifier, owner: nil)
-            as? ActivityRowView ?? ActivityRowView()
-        let entry = window.rows[row]
-        view.explain = explain(entry)
-        view.show(entry, highlighted: entry.seq == highlighted)
-        return view
+        switch items[row] {
+        case .day(let day):
+            let view = tableView.makeView(withIdentifier: ActivityDayView.identifier, owner: nil)
+                as? ActivityDayView ?? ActivityDayView()
+            view.show(ActivityWords.day(day))
+            return view
+        case .entry(let seq):
+            guard let entry = bySeq[seq] else { return nil }
+            let view = tableView.makeView(withIdentifier: ActivityRowView.identifier, owner: nil)
+                as? ActivityRowView ?? ActivityRowView()
+            view.explain = explain(entry)
+            view.ends = ends(row)
+            view.show(entry, highlighted: entry.seq == highlighted)
+            return view
+        }
     }
 }
 

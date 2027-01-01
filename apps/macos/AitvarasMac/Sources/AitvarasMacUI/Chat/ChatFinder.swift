@@ -15,6 +15,8 @@ final class ChatFinder {
     /// The quick input over the window is open (searching all chats).
     var presented = false
     private(set) var hits: [String: ChatMatches] = [:]
+    /// The text around each chat's first match, in a search over all chats.
+    private(set) var excerpts: [String: String] = [:]
     private(set) var error: String?
     private(set) var selected: UInt64?
     private(set) var searching = false
@@ -68,6 +70,7 @@ final class ChatFinder {
         task = nil
         searching = false
         hits = [:]
+        excerpts = [:]
         error = nil
         selected = nil
         pendingStep = nil
@@ -106,6 +109,8 @@ final class ChatFinder {
                         transcript?.refreshMatch(selected, preview: results.first?.preview ?? "")
                     }
                 }
+                if request.chatId == nil { try await readExcerpts(of: results, request) }
+                guard !Task.isCancelled else { return }
             } catch {
                 guard !Task.isCancelled, let self else { return }
                 self.error = AppSession.describe(error)
@@ -123,6 +128,54 @@ final class ChatFinder {
                 refresh()
             }
         }
+    }
+}
+
+extension ChatFinder {
+    /// How many of the chats found show what was found in them.
+    private static let mostExcerpts = 40
+    /// How much of an excerpt may come before the match.
+    private static let before = 16
+
+    /// A search over all chats says only where. The text around each first
+    /// match comes one by one.
+    private func readExcerpts(of results: [ChatMatches], _ request: ChatSearch) async throws {
+        for match in results.prefix(Self.mostExcerpts) {
+            guard let first = match.rows.first else { continue }
+            var one = request
+            (one.chatId, one.selected) = (match.chatId, first)
+            let text = try await core.searchChats(request: one).first?.preview ?? ""
+            guard !Task.isCancelled else { return }
+            excerpts[match.chatId] = Self.around(text, request.query)
+        }
+    }
+
+    func isTitleMatch(_ title: String) -> Bool {
+        active && title.localizedStandardContains(query.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    /// `text` on one line, starting shortly before the first place that
+    /// matches `query`, so that it is in view.
+    static func around(_ text: String, _ query: String) -> String {
+        let line = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let match = line.localizedStandardRange(of: query),
+              let start = line.index(match.lowerBound, offsetBy: -before, limitedBy: line.startIndex),
+              start > line.startIndex else { return line }
+        let word = line[start..<match.lowerBound].firstIndex(of: " ").map { line.index(after: $0) } ?? match.lowerBound
+        return "…" + line[word...]
+    }
+
+    /// `text` with every place that matches `query` marked.
+    static func marked(_ text: String, _ query: String) -> AttributedString {
+        var out = AttributedString(text)
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        var rest = text[...]
+        while !query.isEmpty, let match = rest.localizedStandardRange(of: query), !match.isEmpty {
+            if let range = Range(match, in: out) { out[range].backgroundColor = AitvarasTokens.Color.State.needsYouRow }
+            rest = rest[match.upperBound...]
+        }
+        return out
     }
 }
 

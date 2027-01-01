@@ -27,6 +27,41 @@ final class ContextSizesTests: XCTestCase {
         XCTAssertTrue(sizes.tokens.isEmpty)
     }
 
+    /// The CLI says how large the context is as a turn ends, for the model
+    /// that turn began on.
+    func testASizeBelongsToTheModelItsTurnBeganOn() {
+        let sizes = ContextSizes(defaults: defaults())
+        func shows(_ working: Bool, _ window: UInt64?, _ model: String) {
+            sizes.shows(("c", working, window, .claudeCode, model))
+        }
+        func size(_ model: String) -> UInt64? { sizes.size(of: model, agent: .claudeCode) }
+        shows(true, nil, "opus")
+        shows(true, 200_000, "opus")
+        XCTAssertNil(size("opus"), "not before it ended")
+        shows(false, 200_000, "opus")
+        XCTAssertEqual(size("opus"), 200_000)
+
+        // Changed between turns: the old window stays until the next turn's.
+        sizes.changed("c", working: false)
+        shows(false, 200_000, "haiku")
+        sizes.shows(nil)
+        shows(false, 200_000, "haiku")
+        XCTAssertNil(size("haiku"), "also after the chat was closed and opened again")
+        shows(true, 200_000, "haiku")
+        shows(false, 1_000_000, "haiku")
+        XCTAssertEqual(size("haiku"), 1_000_000)
+
+        // Changed during a turn: that one still ends on the old model.
+        shows(true, 1_000_000, "haiku")
+        sizes.changed("c", working: true)
+        shows(true, 1_000_000, "sonnet")
+        shows(false, 1_000_000, "sonnet")
+        XCTAssertNil(size("sonnet"))
+        shows(true, 1_000_000, "sonnet")
+        shows(false, 500_000, "sonnet")
+        XCTAssertEqual(size("sonnet"), 500_000)
+    }
+
     func testGarbageInTheStoreIsIgnored() {
         let defaults = defaults()
         defaults.set("not a dictionary", forKey: "modelContextSizes")

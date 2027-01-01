@@ -77,6 +77,8 @@ import uniffi.aitvaras_viewmodels.QuestionAnswer
 import uniffi.aitvaras_viewmodels.ReviewStage
 import uniffi.aitvaras_viewmodels.ReviewingView
 import uniffi.aitvaras_viewmodels.ToolRowState
+import uniffi.aitvaras_viewmodels.SettledMark
+import uniffi.aitvaras_viewmodels.SettledView
 import uniffi.aitvaras_viewmodels.TranscriptItem
 import uniffi.aitvaras_viewmodels.TranscriptRow
 
@@ -149,7 +151,7 @@ fun TranscriptRowView(row: TranscriptRow, inputs: (String) -> CardInputs, action
                     CardButton("Approve plan", ButtonKind.Primary) { actions.answerPlan(item.request, true) },
                 ),
                 inputs(item.request),
-            ) { plan() } else Opens(resolvedGlyph(item.answered), resolvedLine(item.answered, "plan"), found, content = plan)
+            ) { plan() } else Opens(resolvedGlyph(item.answered, item.settled), resolvedLine(item.answered, item.settled, "plan"), found, content = plan)
         }
         is TranscriptItem.Questions -> Questions(item, inputs(item.request), actions)
         is TranscriptItem.Marker -> when (item.tone) {
@@ -220,7 +222,7 @@ private fun Approval(item: TranscriptItem.Approval, inputs: (String) -> CardInpu
     }
     val card = item.cardId
     if (!item.actionable || card == null) {
-        Resolved(item.answered, RequestContent.visible(listOfNotNull(item.label, if (item.label == null) item.summary.ifEmpty { item.tool } else item.summary).filter { it.isNotEmpty() }.joinToString(": ")))
+        Resolved(item.answered, item.settled, RequestContent.visible(listOfNotNull(item.label, if (item.label == null) item.summary.ifEmpty { item.tool } else item.summary).filter { it.isNotEmpty() }.joinToString(": ")))
         return
     }
     val request = RequestContent.of(item.tool, item.summary, item.detail, item.warnings, item.blocked, title = item.label).copy(unreviewed = item.unreviewed)
@@ -273,7 +275,7 @@ fun reviewText(what: String, reviewing: ReviewingView): String {
 @Composable
 private fun Questions(item: TranscriptItem.Questions, inputs: CardInputs, actions: RowActions) {
     if (!item.actionable) {
-        Resolved(item.answered, item.questions.joinToString("; ") { it.prompt })
+        Resolved(item.answered, item.settled, item.questions.joinToString("; ") { it.prompt })
         return
     }
     AskCard(
@@ -287,12 +289,17 @@ private fun Questions(item: TranscriptItem.Questions, inputs: CardInputs, action
     }
 }
 
+/** What became of a card: "Allowed on Phone: npm test". A device before this version says only that it was answered. */
 @Composable
-private fun Resolved(answered: Boolean, what: String) = QuietLine(resolvedGlyph(answered), resolvedLine(answered, what), wraps = true)
+private fun Resolved(answered: Boolean, settled: SettledView?, what: String) = QuietLine(resolvedGlyph(answered, settled), resolvedLine(answered, settled, what), wraps = true)
 
-private fun resolvedGlyph(answered: Boolean) = if (answered) R.drawable.sym_check else R.drawable.sym_schedule
+private fun resolvedGlyph(answered: Boolean, settled: SettledView?) = when (settled?.mark ?: if (answered) SettledMark.YES else SettledMark.GONE) {
+    SettledMark.YES -> R.drawable.sym_check
+    SettledMark.NO -> R.drawable.sym_close
+    SettledMark.GONE -> R.drawable.sym_schedule
+}
 
-private fun resolvedLine(answered: Boolean, what: String) = (if (answered) "Answered: " else "No longer waiting: ") + what
+private fun resolvedLine(answered: Boolean, settled: SettledView?, what: String) = "${settled?.words ?: if (answered) "Answered" else "No longer waiting"}: $what"
 
 /** One quiet row: a glyph and secondary text (transcript-and-cards.md, "Quiet rows"). */
 @Composable

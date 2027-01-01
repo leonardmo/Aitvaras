@@ -656,6 +656,9 @@ that of the project used last.
 - **A command's card starts with the agent's reason**, marked as the agent's own
   words that nobody checked. A long command shows its first lines with Show all;
   its warnings always show (`design/components/transcript-and-cards.md`).
+- **A decided card says how, and on which device:** the core keeps the answer with
+  the card and words its one line, "Allowed on Phone: npm test"
+  (`design/components/transcript-and-cards.md`, "Once decided").
 - **Command warnings** (D30) come from fixed rules in the core
   (`aitvaras-commands`) that parse the command as a shell would, so
   `grep rm` raises nothing and `sh -c "rm …"` does. They're found when the

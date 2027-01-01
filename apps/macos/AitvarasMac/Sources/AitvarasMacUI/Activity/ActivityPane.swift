@@ -22,12 +22,12 @@ struct ActivityPane: View {
         VStack(spacing: 0) {
             header
             if !session.allApprovals.isEmpty {
-                ApprovalCardsView(session: session)
+                ApprovalCardsView(session: session, title: "Waiting for you")
             }
             ZStack(alignment: .bottomTrailing) {
                 ActivityListView(controller: session.activity)
                 if !follow.isFollowing {
-                    JumpToLatest(newer: follow.newer) { session.activity.jumpToLatest() }
+                    JumpToLatest(newer: follow.newer, up: true) { session.activity.jumpToLatest() }
                         .padding(AitvarasTokens.Space.lg)
                         .transition(.opacity)
                 }
@@ -88,12 +88,14 @@ struct ActivityListView: NSViewRepresentable {
 
 struct JumpToLatest: View {
     let newer: UInt64
+    /// The newest is at the top of the list.
+    var up = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: AitvarasTokens.Space.s) {
-                Image(systemName: "arrow.down")
+                Image(systemName: up ? "arrow.up" : "arrow.down")
                 Text("Jump to Latest")
                 if newer > 0 {
                     Text("(\(newer.formatted()) new)").foregroundStyle(AitvarasTokens.Color.Text.secondary)
@@ -106,8 +108,8 @@ struct JumpToLatest: View {
         .buttonStyle(.plain)
         .foregroundStyle(AitvarasTokens.Color.Text.primary)
         .glassPanel(radius: AitvarasTokens.Radius.full)
-        .help("⌘↓")
-        .keyboardShortcut(.downArrow, modifiers: [.command])
+        .help(up ? "⌘↑" : "⌘↓")
+        .keyboardShortcut(up ? .upArrow : .downArrow, modifiers: [.command])
     }
 }
 

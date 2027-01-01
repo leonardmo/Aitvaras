@@ -128,7 +128,7 @@ private struct SidebarSection: View {
             VStack(spacing: 0) {
                 SidebarContent(
                     model: GallerySample.sidebar, actions: SidebarActions(), appearance: GallerySample.appearance,
-                    folded: GallerySample.folded, projectMenu: { _, _ in EmptyView() }, collapsed: ["recipes", "photos", "travel"])
+                    folded: GallerySample.folded, projectMenu: { _, _, _ in EmptyView() }, collapsed: ["recipes", "photos", "travel"])
                 SidebarBottomRow(
                     model: GallerySample.sidebar, actions: SidebarActions(), appearance: GallerySample.appearance)
             }
