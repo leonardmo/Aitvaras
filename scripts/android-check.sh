@@ -54,6 +54,7 @@ metadata() {
 grep -q '"app.aitvaras.test-feed"' <<< "$manifest" || die "it doesn't say where it looks for updates"
 [ -z "$(metadata app.aitvaras.test-feed)" ] || die "it looks for updates at a test feed"
 
-unzip -l "$apk" | grep -q ' lib/arm64-v8a/libaitvaras_ffi.so$' || die "without the core"
+files=$(unzip -Z1 "$apk") || die "can't be read"
+grep -qxF lib/arm64-v8a/libaitvaras_ffi.so <<< "$files" || die "without the core"
 "$scripts/android-dictate-check.sh" "$apk" > /dev/null || die "without a speech engine Android can start"
 echo "✓ $(basename "$apk"): $name ($code), certificate $certificate"

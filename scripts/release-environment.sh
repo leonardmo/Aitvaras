@@ -101,7 +101,7 @@ finish() {
     read -r tag published <<< "$(gh release view --json tagName,publishedAt --jq '.tagName + " " + .publishedAt')"
     for name in mac server; do
         gh api "repos/$repository/contents/.github/workflows/$name-release.yml?ref=$tag" --jq .content | base64 --decode \
-            | grep -q "^    environment: $environment\$" || die "Nothing was deleted: $tag was made before the workflows used the environment. Release once more first."
+            | grep "^    environment: $environment\$" > /dev/null || die "Nothing was deleted: $tag was made before the workflows used the environment. Release once more first."
     done
     newer=$(gh secret list --env "$environment" --json name,updatedAt --jq ".[] | select(.updatedAt > \"$published\") | .name" | signing_only)
     [ -z "$newer" ] || die "Nothing was deleted: set after $tag, so no release has used them yet: $(tr '\n' ' ' <<< "$newer")"

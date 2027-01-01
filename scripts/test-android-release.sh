@@ -72,6 +72,9 @@ XML
     [[ "$libraries" != *engine* ]] || { printf "\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x03\x00$machine"; head -c 5000 /dev/zero; } > "$work/lib/arm64-v8a/libaitvaras-dictate.so"
     [[ "$libraries" != *intel* ]] || { mkdir "$work/lib/x86_64"; head -c 5000 /dev/zero > "$work/lib/x86_64/libother.so"; }
     [ -z "$(ls "$work/lib/arm64-v8a")" ] || (cd "$work" && zip -q -r out.apk lib)
+    # Many files after them, as in a real package: a check that stops reading early fails on them.
+    mkdir "$work/res"
+    (cd "$work/res" && touch a_rather_long_name_of_a_resource_{1..3000} && cd .. && zip -q -r out.apk res)
     "$zipalign" -f -P 16 4 "$work/out.apk" "$1"
 }
 sign() { "$root/scripts/android-sign.sh" "$1" "$2" "${3:-$tmp/release.p12}"; }
