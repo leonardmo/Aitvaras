@@ -32,6 +32,10 @@ Notable changes per release. The format follows
 
 ### Changed
 
+- **The whole answer first, then a short box:** an answer is no longer cut in two. What
+  the agent did in short, the changed files and the checks stand in a box below it,
+  which is amber when something is still open. Its links, lists and code are formatted,
+  and each link names the site it goes to.
 - **Activity on the Mac** starts with the newest, grouped by day, as on the phone. A
   denied action no longer looks like a failed one.
 - An answered plan is one line; Show opens its text.
@@ -40,6 +44,8 @@ Notable changes per release. The format follows
 
 ### Fixed
 
+- **A memory saved after an answer** no longer makes the chat say that the turn ended
+  without one (#683).
 - **A subchat runs on its parent's account.** Until now it took the oldest account of
   its agent, also when the chat ran on another one. Where the parent's account isn't
   available, the card says which one is used instead.
