@@ -160,6 +160,36 @@ async fn a_stop_before_the_message_reaches_an_agent_at_work() {
     assert_eq!(wait_sent(&agent, 2).await, ["first", "third"]);
 }
 
+/// The same with both at once: whichever comes first, the agent doesn't work
+/// on below the stopped turn.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_while_the_agent_starts_its_own_turn_reaches_it() {
+    for step in 0..40 {
+        let fake = Arc::new(FakeLauncher::default());
+        let s = setup(fake.clone()).await;
+        let (chat, agent) = running(&s, &fake).await;
+        agent.end_turn();
+        wait_status(&s, chat, ChatStatus::Idle).await;
+        let held = hold(&s);
+        s.service.send(chat, "second").await.unwrap();
+        poll("the turn to be held", || held.waits.load(SeqCst)).await;
+        let starts = async {
+            tokio::time::sleep(Duration::from_micros(step * 100)).await;
+            agent.emit(AgentEvent::TurnStarted {
+                origin: TurnOrigin::Autonomous(WakeReason::BackgroundTask),
+            });
+        };
+        let (stopped, ()) = tokio::join!(s.service.stop(chat), starts);
+        stopped.unwrap();
+        poll("the Stop to reach it", || {
+            agent.interrupted.load(SeqCst) || agent.shut_down.load(SeqCst)
+        })
+        .await;
+        held.let_go();
+        assert_eq!(agent.sent(), ["first"]);
+    }
+}
+
 /// It goes on talking while its time runs out: nothing of it stays below the
 /// stopped turn.
 #[tokio::test(flavor = "multi_thread")]

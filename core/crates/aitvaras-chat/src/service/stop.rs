@@ -130,11 +130,17 @@ impl ChatService {
         }
         let outside = session.runs_outside();
         // First the process, so nothing it still says follows the end.
-        if let (Some(agent), Some(_)) = (&stopped.agent, stopped.turn) {
+        // It may have begun a turn of its own, which joined this one, after the
+        // Stop looked.
+        let at_work = match &stopped.agent {
+            Some(agent) => Some(Arc::clone(agent)),
+            None => session.stopped(stopped.number).await.agent,
+        };
+        if let (Some(agent), Some(_)) = (at_work, stopped.turn) {
             let runs = || {
                 session
                     .agent()
-                    .is_some_and(|current| Arc::ptr_eq(&current, agent))
+                    .is_some_and(|current| Arc::ptr_eq(&current, &agent))
             };
             // Not when another one starts already: that holds the lock for
             // long.
