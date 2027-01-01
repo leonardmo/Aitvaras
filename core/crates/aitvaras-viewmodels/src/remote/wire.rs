@@ -557,6 +557,10 @@ pub enum ScreenSpec {
     CommandOutput {
         run: String,
     },
+    /// The device's own activity log (D8).
+    Activity {
+        window: WindowRequest,
+    },
 }
 
 /// The user's answer in the dialog that asks before a chat is deleted (D46).
@@ -842,6 +846,24 @@ pub enum Action {
     CreateProjectFolder {
         project: String,
     },
+    /// How much room a project's build caches take there (D31).
+    ProjectCacheSize {
+        project: String,
+    },
+    ClearProjectCaches {
+        project: String,
+    },
+    /// Chats on Pi may run one command in the project's folder there, as the
+    /// user typed it.
+    AllowCommand {
+        project: String,
+        command: String,
+    },
+    /// Searches the device's activity log.
+    SearchActivity {
+        query: String,
+        limit: u32,
+    },
     StartLogin {
         cli: SignInCli,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1058,6 +1080,12 @@ pub enum Reply {
     },
     Folder {
         listing: FolderListing,
+    },
+    CacheSize {
+        bytes: u64,
+    },
+    ActivityHits {
+        search: crate::ActivitySearch,
     },
     AgentCopies {
         copies: Vec<AgentCopy>,

@@ -41,6 +41,8 @@ pub struct Wire {
     pub deaf: AtomicBool,
     /// Like `deaf`, but the asking side waits for as long as this is on.
     pub held: AtomicBool,
+    /// Requests with one of these are unknown here, as to an older version.
+    pub unknown: Mutex<Vec<&'static str>>,
     /// Every request for a picture gets these bytes instead.
     pub lies: Mutex<Option<Vec<u8>>>,
 }
@@ -99,6 +101,15 @@ pub async fn peer(net: &MemoryNetwork, n: u64, role: DeviceRole) -> Peer {
     tokio::spawn(async move {
         while let Some(incoming) = all.recv().await {
             seen.seen.lock().unwrap().push(incoming.body.clone());
+            let unknown = seen.unknown.lock().unwrap().clone();
+            if unknown
+                .iter()
+                .any(|part| String::from_utf8_lossy(&incoming.body).contains(part))
+            {
+                let message = "malformed app message".to_owned();
+                incoming.reply(Envelope::new(Response::Error { message }).encode());
+                continue;
+            }
             let lies = seen.lies.lock().unwrap().clone();
             if let Some(answer) = lies.and_then(|bytes| lie(&incoming.body, &bytes)) {
                 incoming.reply(answer);

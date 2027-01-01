@@ -200,6 +200,11 @@ pub struct DeviceDetails {
     #[serde(default)]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub programs: Option<Vec<crate::AgentProgram>>,
+    /// It shows its activity log and its build caches to devices that may
+    /// use it, and takes commands for Pi from them. An older peer doesn't.
+    #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default = false))]
+    pub shows_activity: bool,
 }
 
 impl DeviceDetails {
@@ -246,6 +251,7 @@ impl DeviceDetails {
             model_servers: Vec::new(),
             programs: None,
             web_search: None,
+            shows_activity: true,
         }
     }
 }
@@ -294,6 +300,7 @@ mod tests {
         .unwrap();
         assert!(details.may_use);
         assert_eq!(details.pi, None, "0.1.0 came without Pi");
+        assert!(!details.shows_activity);
         let mut shown = details;
         shown.name_programs();
         let said = shown.programs.unwrap().remove(0).status.unwrap();

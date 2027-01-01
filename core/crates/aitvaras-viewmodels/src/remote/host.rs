@@ -196,6 +196,12 @@ impl Forward {
     }
 }
 
+impl super::activity::Parts for Forward {
+    fn part(&self, part: super::activity::LogPart) {
+        self.push(vec![part]);
+    }
+}
+
 impl ProjectsListener for Forward {
     fn on_patches(&self, patches: Vec<ProjectsPatch>) {
         self.push(patches);
@@ -612,6 +618,9 @@ impl ScreenHost {
                 Err(error) => return failed(error),
             },
             ScreenSpec::Settings => Handle::Plain(core.subscribe_device_settings(forward)),
+            ScreenSpec::Activity { window } => Handle::Window(
+                core.subscribe_activity(window, Arc::new(super::activity::ForwardLog(forward))),
+            ),
             ScreenSpec::Device => {
                 let withdrawn = Arc::new(Withdrawn::default());
                 opening = withdrawn.round.clone().try_lock_owned().ok();
@@ -1069,6 +1078,25 @@ impl ScreenHost {
             Action::ListFolder { path, hidden } => Reply::Folder {
                 listing: core.list_folder(path, hidden).await?,
             },
+            Action::ProjectCacheSize { project } => Reply::CacheSize {
+                bytes: core.project_cache_size(&project).await?,
+            },
+            Action::ClearProjectCaches { project } => {
+                core.clear_project_caches_for(&project, Some(&from)).await?;
+                Reply::Done
+            }
+            Action::AllowCommand { project, command } => {
+                super::commands::needs_screen(&core, from).await?;
+                core.allow_command_for(&project, &command, Some(&from))
+                    .await?;
+                Reply::Done
+            }
+            Action::SearchActivity { query, limit } => {
+                super::commands::needs_screen(&core, from).await?;
+                Reply::ActivityHits {
+                    search: super::activity::search(&core, query, limit).await?,
+                }
+            }
             Action::CreateProjectFolder { project } => {
                 core.create_project_folder(&project, &from).await?;
                 Reply::Done

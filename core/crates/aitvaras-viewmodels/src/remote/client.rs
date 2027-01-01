@@ -49,6 +49,8 @@ const MOVE_MARGIN: Duration = Duration::from_secs(5 * 60);
 /// Deadline for relaying a sign-in callback: longer than the peer's own
 /// wait for the CLI (20 s).
 const CALLBACK_DEADLINE: Duration = Duration::from_secs(30);
+/// Deadline for a look at a project's build caches, which can be many files.
+const CACHES_DEADLINE: Duration = Duration::from_secs(120);
 /// Deadline for a sync round with one device.
 const SYNC_DEADLINE: Duration = Duration::from_secs(20);
 /// How often a remote subscription checks it's still served.
@@ -620,6 +622,10 @@ impl RemoteClient {
                 self.set_link(device, DeviceLink::Offline);
                 format!("{name} is offline.")
             }
+            // It is of an older version that doesn't know what was asked.
+            ProtocolError::Remote(said) if said == super::UNKNOWN_MESSAGE => {
+                format!("{name} needs an update for this.")
+            }
             other => format!("{name} didn't answer: {other}"),
         };
         CoreError::Unreachable { message }
@@ -1179,8 +1185,10 @@ pub(crate) async fn run_subscription<P, F>(
             sub,
         };
         let mut screen = spec.clone();
-        if let (ScreenSpec::Transcript { window: w, .. }, Some(current)) =
-            (&mut screen, &mut window)
+        if let (
+            ScreenSpec::Transcript { window: w, .. } | ScreenSpec::Activity { window: w },
+            Some(current),
+        ) = (&mut screen, &mut window)
         {
             *w = *current.borrow_and_update();
         }
@@ -1266,6 +1274,10 @@ fn deadline(message: &AppMessage) -> Duration {
         AppMessage::Action {
             action: Action::SetWebSearch { .. },
         } => aitvaras_tools::search::SEARCH_WITHIN + CALL_DEADLINE,
+        // It looks at every file, or deletes each.
+        AppMessage::Action {
+            action: Action::ProjectCacheSize { .. } | Action::ClearProjectCaches { .. },
+        } => CACHES_DEADLINE,
         // It may have to stop the chat first.
         AppMessage::Action {
             action: Action::DeleteChat {
