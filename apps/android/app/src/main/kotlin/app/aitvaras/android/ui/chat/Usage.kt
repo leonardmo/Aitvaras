@@ -2,6 +2,7 @@ package app.aitvaras.android.ui.chat
 
 import androidx.compose.ui.geometry.Size
 import android.content.Context
+import android.text.format.Formatter
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -30,6 +31,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -43,6 +45,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import app.aitvaras.android.session.Usage
 import app.aitvaras.android.session.UsageReading
+import app.aitvaras.android.ui.AitvarasButton
 import app.aitvaras.android.ui.SHEET_TEXT
 import app.aitvaras.android.ui.Sheet
 import app.aitvaras.android.ui.TypeRole
@@ -72,7 +75,7 @@ private fun UsageReading.fill(): Brush = when (level) {
 
 /** The limits above, the context below, in one small capsule that opens the numbers. */
 @Composable
-fun UsagePill(usage: Usage?, context: ContextGauge?) {
+fun UsagePill(usage: Usage?, context: ContextGauge?, compact: (() -> Unit)? = null) {
     var open by remember { mutableStateOf(false) }
     var now by remember { mutableStateOf(Instant.now()) }
     LaunchedEffect(Unit) {
@@ -94,17 +97,31 @@ fun UsagePill(usage: Usage?, context: ContextGauge?) {
         Column(
             Modifier.size(46.dp, 26.dp).clip(CircleShape).background(T.Color.Fill.pressed()).border(0.5.dp, T.Color.Surface.glassShade(), CircleShape),
         ) {
-            if (readings.isNotEmpty()) Row(Modifier.weight(1f)) {
-                for (reading in readings) Box(Modifier.weight(1f).fillMaxHeight().background(reading.fill()))
-            }
+            if (readings.isNotEmpty()) Limits(readings, Modifier.weight(1f))
             if (context != null) Box(Modifier.weight(1f).fillMaxWidth()) { Bar(context.share ?: 0.0, T.Gradient.dusk().horizontal(), Modifier.fillMaxHeight()) }
         }
     }
-    if (open) Sheet("Usage", { open = false }, title = usage?.let { if (it.agent == ChatAgent.CODEX) "Codex usage" else "Claude usage" } ?: "Usage") { UsageBody(UsageReading.of(usage?.limits.orEmpty(), now), context, now) }
+    if (open) Sheet("Usage", { open = false }, title = usage?.let { if (it.agent == ChatAgent.CODEX) "Codex usage" else "Claude usage" } ?: "Usage") { UsageBody(UsageReading.of(usage?.limits.orEmpty(), now), context, now, compact) }
 }
 
 @Composable
-internal fun UsageBody(readings: List<UsageReading>, context: ContextGauge?, now: Instant) {
+private fun Limits(readings: List<UsageReading>, modifier: Modifier) = Row(modifier) {
+    for (reading in readings) Box(Modifier.weight(1f).fillMaxHeight().background(reading.fill()))
+}
+
+/** What an account has used of its limits, at the end of its row in the picker. [spoken]: for TalkBack, in numbers. */
+@Composable
+internal fun LimitsCapsule(readings: List<UsageReading>, spoken: Boolean = false) {
+    val text = readings.joinToString(", ", "Used: ") { "${it.name} ${it.text}" }
+    Limits(
+        readings,
+        Modifier.size(T.Space.s4xl, T.Space.md).clip(CircleShape).background(T.Color.Fill.pressed()).border(0.5.dp, T.Color.Surface.glassShade(), CircleShape)
+            .then(if (spoken) Modifier.semantics { contentDescription = text } else Modifier),
+    )
+}
+
+@Composable
+internal fun UsageBody(readings: List<UsageReading>, context: ContextGauge?, now: Instant, compact: (() -> Unit)? = null) {
     val zone = ZoneId.systemDefault()
     val locale = Locale.current.platformLocale
     for (reading in readings) Meter(
@@ -117,11 +134,15 @@ internal fun UsageBody(readings: List<UsageReading>, context: ContextGauge?, now
         Meter(
             "Context", context.share?.let(::percent) ?: "–", context.share ?: 0.0, T.Gradient.dusk().horizontal(),
             "How full this chat is" + if (used != null && window != null) ", ${HandoverWords.tokens(used)} of ${HandoverWords.tokens(window)} tokens" else ". Not reported yet",
+            "Aitvaras added ${Formatter.formatShortFileSize(LocalContext.current, context.addedBytes.toLong())} since the last reset",
         )
         // A local model has no limits; how fast it is stands in their place.
         context.tokensPerSecond?.let {
             Text("Last answer: ${speed(it)}", Modifier.padding(start = SHEET_TEXT, end = SHEET_TEXT, bottom = T.Space.xl), color = T.Color.Text.secondary(), style = TypeRole.Body.style())
         }
+        if (compact != null && (context.canCompact || context.compactQueued)) AitvarasButton(
+            if (context.compactQueued) "Compact Queued" else "Compact Now", Modifier.fillMaxWidth(), enabled = !context.compactQueued, onClick = compact,
+        )
     }
 }
 

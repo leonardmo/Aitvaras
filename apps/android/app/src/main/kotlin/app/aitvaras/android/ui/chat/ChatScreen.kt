@@ -206,7 +206,7 @@ private fun Header(session: Session, chat: OpenChat, modifier: Modifier) {
         Row(horizontalArrangement = Arrangement.spacedBy(T.Space.sm), verticalAlignment = Alignment.CenterVertically) {
             GlassAction(R.drawable.sym_chevron_left, "Back", null) { session.closeChat() }
             ChatName(
-                summary, if (summary == null || large) null else session.whereabouts(summary, device?.row?.name ?: session.copy(chat.id)?.ownerName ?: "Another device"),
+                summary, listOfNotNull(summary?.doing.takeIf { device != null }, if (summary == null || large) null else session.whereabouts(summary, device?.row?.name ?: session.copy(chat.id)?.ownerName ?: "Another device")).joinToString(", ").ifEmpty { null },
                 openMenu = { menu = true }.takeIf { can }, rename = { renaming = true }.takeIf { can && summary?.state != ChatState.MOVING },
             )
             GlassAction(R.drawable.sym_search, "Find in chat", null) { if (chat.finds) chat.endFind() else chat.find() }
@@ -222,6 +222,14 @@ private fun Header(session: Session, chat: OpenChat, modifier: Modifier) {
     if (menu && summary != null && device != null) ChatMenu(session, device, summary) { menu = false }
     if (renaming && summary != null && device != null) RenameChat(session, device, summary) { renaming = false }
 }
+
+/** What its turn does, in the panel's words: the panel may be out of sight. */
+internal val ChatSummary.doing: String?
+    get() = when (state) {
+        ChatState.RUNNING -> if (stuck == null) "Working" else "Not responding"
+        ChatState.NEEDS_YOU -> "Waiting for you"
+        else -> null
+    }
 
 /** The glyph opens the chat's menu, the title renames the chat, and the pencil says so. Neither in a copy. */
 @Composable
