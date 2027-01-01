@@ -82,6 +82,57 @@ final class CorrectedTermTests: XCTestCase {
         XCTAssertEqual(draft.text, "the Uni FFI part", "what the field shows is what Send takes")
     }
 
+    /// The mouse, from the button going down on the word to Undo.
+    func testAClickOnTheWordShowsWhatWasHeardAndUndoes() async throws {
+        _ = NSApplication.shared
+        let draft = Draft(.chat(id: "c"))
+        draft.insert("the UniFFI part", changes: [change])
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let host = NSHostingView(rootView: Field(draft: draft))
+        window.contentView = host
+        window.orderFrontRegardless()
+        host.layoutSubtreeIfNeeded()
+        let view = try XCTUnwrap(find(in: host))
+        func middle(of range: NSRange) -> NSPoint {
+            let word = window.convertFromScreen(view.firstRect(forCharacterRange: range, actualRange: nil))
+            return NSPoint(x: word.midX, y: word.midY)
+        }
+
+        click(at: middle(of: NSRange(location: 0, length: 3)), in: window, on: view)
+        XCTAssertLessThan(view.selectedRange().location, 4, "the click arrived")
+        XCTAssertNil(window.childWindows?.first, "an ordinary word says nothing")
+        click(at: middle(of: NSRange(location: 4, length: 6)), in: window, on: view)
+        let shown = try XCTUnwrap(window.childWindows?.first)
+        let content = try XCTUnwrap(shown.contentView)
+        content.layoutSubtreeIfNeeded()
+        // Undo is at the right, before the padding.
+        let inside = content.convert(content.bounds, to: nil)
+        for _ in 0..<100 where draft.text == "the UniFFI part" {
+            click(at: NSPoint(x: inside.maxX - 40, y: inside.midY), in: shown)
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(draft.text, "the Uni FFI part")
+        XCTAssertEqual(draft.corrected, [])
+    }
+
+    /// `view` gets it directly: a window of an app that isn't active keeps the
+    /// first click for itself.
+    private func click(at point: NSPoint, in window: NSWindow, on view: NSView? = nil) {
+        func event(_ type: NSEvent.EventType) -> NSEvent {
+            NSEvent.mouseEvent(
+                with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        }
+        // A text field waits for the button to come up before it returns.
+        NSApp.postEvent(event(.leftMouseUp), atStart: false)
+        let down = event(.leftMouseDown)
+        if let view { view.mouseDown(with: down) } else { window.sendEvent(down) }
+        if let up = NSApp.nextEvent(matching: .leftMouseUp, until: .now, inMode: .default, dequeue: true) { window.sendEvent(up) }
+    }
+
     private struct Field: View {
         @Bindable var draft: Draft
         var body: some View {
