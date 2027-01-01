@@ -29,6 +29,7 @@ import app.aitvaras.android.ui.settings.SettingsScreen
 import app.aitvaras.android.ui.settings.SettingsSearch
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Rule
@@ -36,6 +37,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import uniffi.aitvaras_viewmodels.DeviceLink
 import uniffi.aitvaras_viewmodels.DeviceRow
@@ -140,6 +142,9 @@ class SettingsSearchTest {
             hit(null, "Model servers", SettingsPage.DEVICE, "This device › Model servers").copy(runsAgents = true),
             hit(null, "Dictation", SettingsPage.DEVICE, "This device › Dictation"),
         )
+        shadowOf(app).grantPermissions("android.permission.ACCESS_LOCAL_NETWORK", "android.permission.NEARBY_WIFI_DEVICES")
+        phone.remotes["server"] = SilentRemote()
+        runBlocking { session.connect(NoKeys, java.io.File("peers"), "Phone", "0") }
         fun hits() = SettingsSearch.hits(session, "x")
         fun device(link: DeviceLink, mayUse: Boolean) =
             phone.devices.onPatches(listOf(DevicesPatch.Reset(listOf(DeviceRow("server", "Server", false, link, null, false, null, mayUse)))))
