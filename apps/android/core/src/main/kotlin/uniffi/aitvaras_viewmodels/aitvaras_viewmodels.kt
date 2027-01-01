@@ -18871,6 +18871,10 @@ data class TurnActivity (
      */
     var `files`: kotlin.UInt
     , 
+    /**
+     * The newest sentence, or the agent's words in the box of a turn that is
+     * over. Without Markdown's marks.
+     */
     var `narration`: kotlin.String?
     , 
     /**
@@ -18944,6 +18948,19 @@ data class TurnActivity (
      * is no Details button.
      */
     var `hasDetails`: kotlin.Boolean = true 
+    , 
+    /**
+     * `narration` and `thinking` with their formatting: paragraphs and list
+     * items only, each link with its host. An older peer sends none.
+     */
+    var `said`: List<MdBlock> = listOf() 
+    , 
+    var `thought`: List<MdBlock> = listOf() 
+    , 
+    /**
+     * The turn is over, and something in it is open or waits for the user.
+     */
+    var `open`: kotlin.Boolean = false 
     
 ){
     
@@ -18981,6 +18998,9 @@ public object FfiConverterTypeTurnActivity: FfiConverterRustBuffer<TurnActivity>
             FfiConverterUInt.read(buf),
             FfiConverterOptionalTypeTurnStuck.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterSequenceTypeMdBlock.read(buf),
+            FfiConverterSequenceTypeMdBlock.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -19005,7 +19025,10 @@ public object FfiConverterTypeTurnActivity: FfiConverterRustBuffer<TurnActivity>
             FfiConverterOptionalString.allocationSize(value.`warned`) +
             FfiConverterUInt.allocationSize(value.`memories`) +
             FfiConverterOptionalTypeTurnStuck.allocationSize(value.`stuck`) +
-            FfiConverterBoolean.allocationSize(value.`hasDetails`)
+            FfiConverterBoolean.allocationSize(value.`hasDetails`) +
+            FfiConverterSequenceTypeMdBlock.allocationSize(value.`said`) +
+            FfiConverterSequenceTypeMdBlock.allocationSize(value.`thought`) +
+            FfiConverterBoolean.allocationSize(value.`open`)
     )
 
     override fun write(value: TurnActivity, buf: ByteBuffer) {
@@ -19030,6 +19053,9 @@ public object FfiConverterTypeTurnActivity: FfiConverterRustBuffer<TurnActivity>
             FfiConverterUInt.write(value.`memories`, buf)
             FfiConverterOptionalTypeTurnStuck.write(value.`stuck`, buf)
             FfiConverterBoolean.write(value.`hasDetails`, buf)
+            FfiConverterSequenceTypeMdBlock.write(value.`said`, buf)
+            FfiConverterSequenceTypeMdBlock.write(value.`thought`, buf)
+            FfiConverterBoolean.write(value.`open`, buf)
     }
 }
 

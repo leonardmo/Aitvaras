@@ -159,9 +159,11 @@ class SharedTurnsTest {
                 warned = if (case.has("warned")) case.getString("warned") else null,
                 changes = case.optJSONArray("changes").map { change -> (change as JSONArray).let { FileChange(it.getString(0), it.number(1), it.number(2)) } },
                 checks = case.optJSONArray("checks").map { check -> (check as JSONArray).let { CheckResult(it.getString(0), if (it.isNull(1)) null else it.getBoolean(1)) } },
+                open = case.optBoolean("open"),
             )
             assertEquals(name, case.getString("title"), TurnWords.title(turn, 0))
-            assertEquals(name, if (case.isNull("said")) null else case.getString("said"), TurnWords.narration(turn))
+            assertEquals(name, if (case.isNull("said")) null else case.getString("said"), turn.narration)
+            assertEquals(name, case.getString("color"), TurnFacts.tint(turn).name.lowercase())
             assertEquals(name, case.getString("meta"), TurnFacts.meta(turn, 0))
             assertEquals(name, case.getJSONArray("facts").map { it as String }, TurnFacts.of(turn).map(::line))
         }

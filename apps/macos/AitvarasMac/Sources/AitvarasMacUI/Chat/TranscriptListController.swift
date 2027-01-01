@@ -479,8 +479,8 @@ public final class TranscriptListController: NSObject {
         }
     }
 
-    /// Shows or hides a turn's rows above its panel. The panel stays where
-    /// it is on screen, so the button does too.
+    /// Shows or hides a turn's rows. The panel stays where it is on screen,
+    /// so the button does too, unless a long answer hides all that opened.
     func toggleDetails(_ key: UInt64) {
         reading = nil
         openDetails.formSymmetricDifference([key])
@@ -499,11 +499,30 @@ public final class TranscriptListController: NSObject {
             if let before, let index = row(ofPanel: key) {
                 setTop(tableView.rect(ofRow: index).maxY - before)
             }
+            let opened = detailRows(of: key)
+            if let first = opened.first, !opened.contains(where: { tableView.rect(ofRow: $0).intersects(scrollView.contentView.bounds) }) {
+                setTop(tableView.rect(ofRow: first).minY)
+            }
         }
         // The list may end elsewhere now.
         userScrolled()
         fillViewport()
         tableView.showSelection()
+    }
+
+    /// A turn's details in the window, while they are open.
+    private func detailRows(of key: UInt64) -> [Int] {
+        guard openDetails.contains(key) else { return [] }
+        var turn: UInt64?
+        return window.rows.indices.filter { index in
+            let row = window.rows[index]
+            if let activity = row.activity {
+                turn = activity.first == 0 ? row.seq : activity.first
+            } else if HandedWords.startsTurn(row.item) {
+                turn = nil
+            }
+            return turn == key && row.details
+        }
     }
 
     // MARK: Cards below the transcript

@@ -273,19 +273,17 @@ final class TurnPanelModel {
         switch activity.phase {
         case .working: "Working"
         case .waiting: "Waiting for you"
-        case .finished: "Finished"
+        case .finished: saysMore ? "In short" : "Finished"
         case .stopped: "Stopped"
         case .failed: "Failed"
         }
     }
 
-    /// The newest sentence. The heading says "Finished" already.
-    var narration: String? {
-        guard let text = activity.narration else { return nil }
-        guard activity.phase == .finished, text.hasPrefix("Finished:") else { return text }
-        let rest = text.dropFirst("Finished:".count).trimmingCharacters(in: .whitespaces)
-        return rest.prefix(1).uppercased() + rest.dropFirst()
-    }
+    /// The newest sentence, or the agent's words in the box.
+    var narration: String? { activity.narration }
+
+    /// The box has more than its head.
+    var saysMore: Bool { narration != nil || !TurnSummary.facts(activity).isEmpty }
 
     /// The last calls, oldest first, for the stage while the model tells
     /// nothing of its thinking.
