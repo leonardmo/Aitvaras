@@ -3280,6 +3280,7 @@ impl ChatService {
             // model. Unreadable counts as restricted.
             mark: current.as_ref().map_or(Mark::UNKNOWN, |now| now.mark),
             subchat: record.parent.is_some(),
+            user_started: record.user_started,
         };
         // As the sandbox knows it: the hook guard and the overlap warnings
         // compare with it.
