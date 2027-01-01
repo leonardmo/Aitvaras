@@ -120,7 +120,7 @@ impl Op {
 /// Field names. Kept in one place so a typo can't create a second field.
 pub(crate) mod field {
     /// The fields of device records ([`crate::devices`]).
-    pub const OF_DEVICES: [&str; 8] = [
+    pub const OF_DEVICES: [&str; 9] = [
         MESH_ID,
         PAIRED_MS,
         REVOKED_MS,
@@ -129,6 +129,7 @@ pub(crate) mod field {
         ADDRS,
         SIGNED,
         REMOVED_BY,
+        AGENT_KEYS,
     ];
     pub const DELETED: &str = "deleted";
     pub const NAME: &str = "name";
@@ -162,6 +163,8 @@ pub(crate) mod field {
     pub const ADDRS: &str = "addrs";
     pub const SIGNED: &str = "signed";
     pub const REMOVED_BY: &str = "removedBy";
+    /// What a device says about the agents' SSH keys ([`crate::agent_keys`]).
+    pub const AGENT_KEYS: &str = "agentKeys";
     pub const SETTING: &str = "setting";
     pub const SETTING_PROJECT: &str = "settingProject";
     pub const SETTING_VALUE: &str = "settingValue";

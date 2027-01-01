@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 use aitvaras_model::{ChatId, ProjectId, ServerGrant};
 use rusqlite::{Connection, OptionalExtension, params};
 
+use crate::agent_keys;
 use crate::error::StoreError;
 use crate::ops;
 use crate::store::{Change, WriteCtx};
@@ -189,6 +190,7 @@ pub fn end(
          ON CONFLICT (chat, server) DO UPDATE SET changes = 0, basis = 'ended'",
         params![chat.as_bytes().as_slice(), server, area.place],
     )?;
+    agent_keys::drop_certificates(ctx, chat, Some(server))?;
     changed(ctx, chat);
     Ok(true)
 }
@@ -219,6 +221,7 @@ pub fn forget(
             "DELETE FROM chat_servers WHERE chat = ?1 AND server = ?2",
             params![chat.as_bytes().as_slice(), area.server],
         )?;
+        agent_keys::drop_certificates(ctx, *chat, Some(&area.server))?;
         changed(ctx, *chat);
     }
     for (project, grant) in grants(ctx.conn(), me)? {
@@ -319,7 +322,7 @@ pub(crate) fn end_all(ctx: &mut WriteCtx<'_>, chat: ChatId) -> Result<(), StoreE
         "DELETE FROM chat_servers WHERE chat = ?1",
         [chat.as_bytes().as_slice()],
     )?;
-    Ok(())
+    agent_keys::drop_certificates(ctx, chat, None)
 }
 
 fn changed(ctx: &mut WriteCtx<'_>, chat: ChatId) {

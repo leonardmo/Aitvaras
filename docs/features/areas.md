@@ -333,7 +333,7 @@ Written before the code; each is a regression test.
 | 14 | The certificate ended but the connection is open | Aitvaras closes it at that time, also after sleep |
 | 15 | "Only this command" runs twice, or another text | the server runs only the signed text; Aitvaras uses it once |
 | 16 | A new fingerprint on a stolen phone | the key ends |
-| 17 | Private keys or certificates in logs, the database, sync or a traffic capture | keys never leave their device; certificates only go over the encrypted connection between paired devices |
+| 17 | Private keys in logs, the database, sync or a traffic capture, or certificates in logs, sync or a capture | keys never leave their device; certificates only go over the encrypted connection between paired devices, and the device that uses one keeps it in its own database, where it is worth nothing without the login key |
 
 **Not stopped:** somebody who controls the Mac's user account completely can change Aitvaras itself and
 what it shows. A phone as the approval device is the stronger choice. Before other people rely on
