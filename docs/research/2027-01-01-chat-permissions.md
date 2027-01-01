@@ -138,8 +138,8 @@ Files it couldn't see, each case five times per model:
 
 - **Time:** nothing that could be measured for a command that is allowed: 2 s with Claude's model and 5 s with Codex's, with and without the files. A stop takes
   6 s and 10 s, because it asks a second time.
-- **Tokens:** about one for four characters. In 3,323 recorded commands, roughly three in ten started a script. The text was still there for 1,270 of these files: half were
-  under 1.7 KB (about 450 tokens), nine in ten under 5.4 KB (about 1,400), and 3 over 60,000 bytes. Counted with simple patterns, so these are rough numbers.
+- **Tokens:** about one for four characters. In a sample of recorded commands roughly three in ten started a script. Half of the scripts
+  were under 1.7 KB (about 450 tokens), nine in ten under 5.4 KB (about 1,400), and very few over 60,000 bytes. Counted with simple patterns, so these are rough numbers.
 - **Limits:** six kinds of harm that are plain to see once the text is there, two small models, few runs. Cleverly hidden harm wasn't tried, nor larger models.
 
 ## Can what was checked be swapped before it runs?
@@ -157,7 +157,8 @@ A second program changed the script up to 60 ms after the check: written into, r
 - On the busy Mac and in the last two rows, some changes were undone after 0.3 or 2 ms, and some came from a program that had the file open from before.
 - On Linux the system itself refused 32 of the starts, because the file was open for writing.
 - bash reads a script while it runs, so a change long after the start counts too. That is why the files are watched until the command ends.
-- The pause stops a program of its own here, not a real launch of Aitvaras's. What a pause of a second does to an agent's CLI or a server wasn't tried.
+- The pause stops a program of its own here, not a real launch of Aitvaras's. What a pause of a second does to an agent's CLI or a server wasn't tried,
+  nor a command that rewrites a listed file itself.
 
 ## Not tested
 

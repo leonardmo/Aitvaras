@@ -1890,9 +1890,9 @@ sandbox is clicked away. So a chat gets things it may use, in plain words, and o
 *Designed and tested, not built: until then D14, D31, D33 and D42 hold as written.*
 - **The reviewer reads scripts too,** because agents do much of their work with scripts they write: every script file a command names, the ones these name,
   and, when it runs outside the sandbox or with something opened for it, what the chat changed in the project. Changes D33's "never files". Too long, not
-  readable, or outside the sandbox a program the agent could have built: a card, without asking it. What stays unseen is on the card.
+  readable, or outside the sandbox a program the agent could have built or anything in another folder it can write: a card, without asking it. What stays unseen is on the card.
 - **What was checked is what runs.** For commands Aitvaras starts outside or with something opened, it pauses the project's other sandboxed programs, compares the
-  files, starts the command, lets the others go on after a second, and stops the command when a file changes later. In tests comparing or watching alone let swapped scripts through; this didn't.
+  files, starts the command, lets the others go on after a second, and stops the command when a script it runs changes later. Other changed files are only compared before the start, because commands rewrite those themselves. In tests comparing or watching alone let swapped scripts through; this didn't.
 - **No new rules that name commands.** What should always stop is an effect in the reviewer's question. Whether D30's and D42's lists stay is decided by a
   test that compares them with general approaches on real approvals and harmful commands. Until then they hold as they are.
 - **Mac, Android and Linux get it together.** Each launch's own network on Linux (D31) comes first or in the same change.
@@ -1911,7 +1911,7 @@ sandbox is clicked away. So a chat gets things it may use, in plain words, and o
 - **A phone with Aitvaras on it is never one:** the agent could answer its own cards there.
 - **Outside the sandbox asks each time,** or, if the user picks it for this chat, the reviewer decides. It counts only in Auto, in a
   chat the user started, while there is a reviewer. Changes D31's "always asks" and D33. It is a model and doesn't
-  see installed packages or files Git ignores, so what it misses can do anything the user can, and the card says so. Its question for these always stops more: D42's effects, plus phones,
+  see installed packages, files Git ignores or, in a build, files outside the project, so what it misses can do anything the user can, and the card says so. Its question for these always stops more: D42's effects, plus phones,
   admin rights, Docker and what runs later.
 - **What runs later** (a terminal's startup files, autostart) asks each time. The user may allow one file for a chat on purpose;
   no folder and no reviewer's choice includes it.

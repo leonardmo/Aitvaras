@@ -173,9 +173,12 @@ happens. So in Auto the reviewer gets the files with the command.
 - **What can't be shown is named,** with the reason, and the reviewer stops a command that runs it. The card comes without asking the
   reviewer when everything together is over 60,000 bytes (D33), when a file can't be read, and, outside the sandbox, when the command names a
   program from a folder the agent can write. In the sandbox such a program, one it just built for example, is only named to the reviewer.
+- **Other folders the chat can write,** its temp folder or an opened one: Aitvaras can't list what the chat changed there, and a build file in them
+  does as much as one in the project. So a command outside is a card, without asking the reviewer, when it works in such a folder or names it or something in it
+  that isn't a script it read, also through a script that was read, and when a path can't be told because a variable is in it.
 - **Never seen:** installed packages, files Git ignores, scripts whose name is put together while they run, and in the sandbox what a build runs. In a project without Git,
   Aitvaras doesn't know what the chat changed, so there every command outside is a card. A card after a review lists under "Show command" what was read, and
-  outside the sandbox it says: "Not checked: installed packages and files Git ignores."
+  outside the sandbox it says: "Not checked: installed packages, files Git ignores and files outside the project."
 - **Only files the chat's sandbox may read,** judged by the file that was opened, so a link to a key brings nothing in. They go where the chat
   already goes: to its own provider.
 - **All of it is data (D19).** It stands between the same markers as the command, and a sentence in it that says the user agreed counts for nothing.
@@ -190,17 +193,20 @@ Aitvaras starts a command outside the sandbox, or with something opened, itself.
 1. It pauses everything else that runs in the project's sandboxes, the agent included. Nothing there can change a file now.
 2. It compares every file it showed. If one changed, the command doesn't start and is checked again.
 3. It starts the command, and lets the others go on after one second. By then a program has read its script.
-4. Until the command ends it watches the files and their folders. At the first change it stops the command and tells the
-   agent which file changed. The agent can start it again, and it is checked again.
+4. Until the command ends it watches **the scripts it runs**. When one changes, or a folder above it is replaced, it stops the command and tells the
+   agent which file changed. The agent can start it again, and it is checked again. A new file beside a script is no change.
+5. The other changed files of the project are only compared in step 2, because commands rewrite such files themselves: a migration its schema, a build its
+   list of packages. If one differs at the end, the row says so.
 
-- So a command may not change its own scripts and then run them, and a server outside the sandbox stops when the agent edits its files. Commands that
+- So a command may not change its own scripts and then run them, and a server outside the sandbox stops when the agent edits the script it was started with. Commands that
   only open ports of their own (`run_with_ports`) are compared before the start and then left alone, because servers
   that reload are normal there.
 - **A yes of the user's is held the same way:** if a file on the card changed before the command starts, the card comes again and says so.
 - **The agent's own commands in the sandbox** are started by its CLI, not by Aitvaras. Aitvaras compares right before its yes and once
   more when the output comes, and marks the row if a file changed in between. What runs then is still held by the sandbox.
 - **Mac and Linux do the same.** Without the pause, swapped scripts got through: comparing alone stopped few, watching alone not all. With it none did, in 945 tries on
-  each system. Left are changes by the user's own programs in that first second, and a script read after it, when a change and the stop race each other.
+  each system. Left are changes by the user's own programs in that first second, a script read after it, when a change and the stop race each other, and
+  other files that a build reads later than that: another program of the chat could change those again unseen.
   Tests: [research](../research/2027-01-01-chat-permissions.md).
 
 ## What runs later
