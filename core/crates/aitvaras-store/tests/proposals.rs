@@ -326,7 +326,7 @@ fn a_servers_line_and_address_hold_no_credential() {
             headers: vec![],
         })
     };
-    let lines: [&[&str]; 30] = [
+    let lines: [&[&str]; 42] = [
         &["--api-key", "made-up"],
         &["--api-key=made-up"],
         &["-token", "made-up"],
@@ -357,6 +357,24 @@ fn a_servers_line_and_address_hold_no_credential() {
         &["--header=Accept:json,X-Api-Key:made-up"],
         &["--header", "Authorization:Bearer made-up"],
         &["postgres://user:made,made-up@db.example.com/app"],
+        &["--config", r#"{"apiKeys":{"openai":"made-up"}}"#],
+        &["--config", r#"{"apiKey": {"value":"made-up"}}"#],
+        &[
+            "--config",
+            r#"{"env":[{"name":"API_KEY","value":"made-up"}]}"#,
+        ],
+        &["--config", r#"{"auth":{"pin":"made-up","type":"none"}}"#],
+        &["--config", "{apiKey: \"made-up\"}"],
+        &[
+            "--config",
+            r#"{"headers":{"Authorization":"OAuth made-up"}}"#,
+        ],
+        &["--config", r#"{"args":["--api-key","made-up"]}"#],
+        &["--header", "Authorization: OAuth made-up"],
+        &["--header=Authorization: OAuth made-up"],
+        &["run", "--env=AUTH_HEADER=Bearer made-up", "example/server"],
+        &["--env=MCP_HEADERS=Authorization:Bearer made-up"],
+        &["--env=API_TOKEN=Bearer made-up"],
         &["--password", "$ecret-made-up"],
         &["--token", "12345678"],
         &["-c", "example-server --api-key \"made-up\""],
@@ -370,7 +388,7 @@ fn a_servers_line_and_address_hold_no_credential() {
     }
     let command = stage(&store, chat, "command", local("TOKEN=made-up server", &[]));
     assert!(matches!(command, Err(StoreError::Refused(_))));
-    let fine: [&[&str]; 25] = [
+    let fine: [&[&str]; 31] = [
         &["-y", "@example/server@1.2", "--stdio"],
         &["--key-file", "key.pem", "--token-path=token"],
         &["--credentials", "/home/user/key.json"],
@@ -385,6 +403,15 @@ fn a_servers_line_and_address_hold_no_credential() {
         &["--config", r#"{"auth": {"type":"none"}}"#],
         &["--auth", "none"],
         &["--auth=false"],
+        &["--auth", "oauth"],
+        &["--auth=bearer", "--port", "8080"],
+        &["--auth", "basic", "--port", "80"],
+        &["--env=AUTH_HEADER=Bearer ${TOKEN}"],
+        &["--config", r#"{"auth":{"enabled":true},"maxTokens":4096}"#],
+        &[
+            "--config",
+            r#"{"servers":[{"name":"monkey","command":"npx"}]}"#,
+        ],
         &["--pass-environment", "uvx", "mcp-server-fetch"],
         &["-c", "{ export TOKEN=\"$TOKEN\"; example-server; }"],
         &["--max-tokens", "4096"],
