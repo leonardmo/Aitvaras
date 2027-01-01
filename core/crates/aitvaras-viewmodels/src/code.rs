@@ -192,6 +192,8 @@ pub(crate) struct Keeper {
     once_more: Mutex<HashSet<ProjectId>>,
     /// When a download is tried again, and how often it was.
     due: Mutex<HashMap<ProjectId, (Instant, u32)>>,
+    /// Those of them that wait for a Move into the same folder.
+    moving: Mutex<HashSet<ProjectId>>,
     slots: tokio::sync::Semaphore,
     look_again: Arc<tokio::sync::Notify>,
     tell_again: Arc<tokio::sync::Notify>,
@@ -228,6 +230,7 @@ impl Keeper {
             running: Mutex::default(),
             once_more: Mutex::default(),
             due: Mutex::default(),
+            moving: Mutex::default(),
             slots: tokio::sync::Semaphore::new(AT_ONCE),
             look_again: Arc::default(),
             tell_again: Arc::default(),
@@ -313,6 +316,20 @@ impl Keeper {
     /// Looks at every folder again at once.
     pub(crate) fn look_now(&self) {
         self.look_again.notify_one();
+    }
+
+    /// A Move ended here: what waited for one is looked at again at once,
+    /// not when its time comes.
+    pub(crate) fn move_ended(&self) {
+        let waited = std::mem::take(&mut *lock(&self.moving));
+        let mut due = lock(&self.due);
+        for project in waited {
+            if let Some((at, _)) = due.get_mut(&project) {
+                *at = Instant::now();
+            }
+        }
+        drop(due);
+        self.look_now();
     }
 
     /// The mesh is there: other devices can be asked and told.
@@ -567,7 +584,7 @@ impl Keeper {
                 Some((CodeState::InsideRepository, text.as_str(), false))
             }
             Found::Arriving => {
-                self.soon(project);
+                self.after_move(project).await;
                 if wanted {
                     self.progress(project, CodeState::Downloading, MOVING.into(), true)
                         .await?;
@@ -958,6 +975,16 @@ impl Keeper {
             .or_insert((at, 0));
     }
 
+    /// Looks again when the Move into the folder ended, or soon.
+    async fn after_move(&self, project: ProjectId) {
+        lock(&self.moving).insert(project);
+        self.soon(project);
+        // It may have ended since it was seen.
+        if matches!(self.git_arriving(project).await, Ok(false)) {
+            self.move_ended();
+        }
+    }
+
     fn again_in(&self, project: ProjectId, wait: Duration) {
         let mut due = lock(&self.due);
         let tries = due.get(&project).map_or(0, |(_, tries)| *tries);
@@ -998,7 +1025,11 @@ impl Keeper {
             None
         };
         if let Some(why) = busy {
-            self.soon(project);
+            if why == MOVING {
+                self.after_move(project).await;
+            } else {
+                self.soon(project);
+            }
             return self
                 .progress(project, CodeState::Downloading, why.into(), true)
                 .await;

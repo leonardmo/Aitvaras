@@ -497,6 +497,102 @@ async fn cancel_after_a_stopped_summary_returns_the_message() {
     assert_eq!(returned.text, "go on");
 }
 
+/// As if another device had deleted the chat's project meanwhile.
+async fn its_project_is_deleted(s: &Setup, chat: ChatId) {
+    s.store
+        .write(move |ctx| {
+            let project = ctx.create_project("Example")?.id;
+            ctx.conn().execute(
+                "UPDATE chats SET project = ?1 WHERE id = ?2",
+                (project.as_bytes().as_slice(), chat.as_bytes().as_slice()),
+            )?;
+            ctx.delete_project(project)
+        })
+        .await
+        .unwrap();
+}
+
+fn queue_paused(s: &Setup, chat: ChatId) -> bool {
+    s.store
+        .read(|c| aitvaras_store::turns::queue_paused(c, chat))
+        .unwrap()
+}
+
+/// #489: the queue was paused for the summary. Cancel after it failed lets
+/// what waits behind the returned message go on.
+#[tokio::test(flavor = "multi_thread")]
+async fn cancel_after_a_failed_summary_lets_the_queue_go_on() {
+    let (s, fake) = with_models().await;
+    let chat = long_chat(&s, &fake).await;
+    s.service.set_agent(chat, CODEX, "m-1", "").await.unwrap();
+    s.service.send(chat, "go on").await.unwrap();
+    s.service
+        .answer_handover(chat, HandoverAnswer::Send(Choice::Summarize))
+        .await
+        .unwrap();
+    let (claude, _) = got(&fake, |text| text.contains("structured handover")).await;
+    s.service.send(chat, "second").await.unwrap();
+    // It ends without a word.
+    claude.end_turn();
+    idle(&s, chat, ChatStatus::NeedsYou).await;
+    let returned = s
+        .service
+        .answer_handover(chat, HandoverAnswer::Cancel)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(returned.text, "go on");
+    // The next message gets the card, and is sent once.
+    s.wait_until("the next card", |s| card(s, chat)).await;
+    assert!(!queue_paused(&s, chat));
+    let waits = s
+        .store
+        .read(|c| aitvaras_store::turns::queue(c, chat))
+        .unwrap();
+    assert_eq!(waits.len(), 1);
+    assert_eq!(waits[0].text, "second");
+}
+
+/// #489: a summary that couldn't even start gives the queue back as it was.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_summary_that_cant_start_leaves_the_queue_as_it_was() {
+    let (s, fake) = with_models().await;
+    let chat = long_chat(&s, &fake).await;
+    s.service.set_agent(chat, CODEX, "m-1", "").await.unwrap();
+    s.service.send(chat, "go on").await.unwrap();
+    idle(&s, chat, ChatStatus::NeedsYou).await;
+    its_project_is_deleted(&s, chat).await;
+    let refused = s
+        .service
+        .answer_handover(chat, HandoverAnswer::Send(Choice::Summarize))
+        .await;
+    assert!(refused.is_err(), "{refused:?}");
+    assert!(!queue_paused(&s, chat));
+    assert!(card(&s, chat).unwrap().failed.is_some());
+}
+
+/// #494: a message another device kept for a chat whose project was deleted
+/// isn't taken for the card, where it could never be sent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delivery_for_a_deleted_project_is_refused_before_the_card() {
+    let (s, fake) = with_models().await;
+    let chat = long_chat(&s, &fake).await;
+    s.service.set_agent(chat, CODEX, "m-1", "").await.unwrap();
+    its_project_is_deleted(&s, chat).await;
+    let id = uuid::Uuid::from_u128(5);
+    let refused = s.service.deliver(chat, id, "from the phone").await;
+    assert!(
+        matches!(
+            refused,
+            Err(ChatError::NotFound("project")
+                | ChatError::Store(aitvaras_store::StoreError::NotFound("project")))
+        ),
+        "{refused:?}"
+    );
+    assert!(card(&s, chat).is_none());
+    queue_empty(&s, chat).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_old_agent_again_after_a_stopped_summary_sends_the_message() {
     let (s, gated, chat) = lost_summary().await;

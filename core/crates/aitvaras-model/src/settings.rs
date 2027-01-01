@@ -756,12 +756,69 @@ impl SettingDef {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SearchHit {
     Setting(&'static SettingDef),
+    Group(&'static ListedGroup),
     Page(Page),
 }
 
-/// Settings and pages matching every word of `query`, each word as the
+/// A group on a page that the apps fill themselves, with more than one value
+/// (agents, dictation), so none of it is in the registry. Search finds it by
+/// its heading and by what is in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ListedGroup {
+    pub page: Page,
+    pub title: &'static str,
+    pub search: &'static [&'static str],
+}
+
+/// Every one of them, in the order of the page.
+pub const LISTED_GROUPS: &[ListedGroup] = &[
+    ListedGroup {
+        page: Page::Device,
+        title: "Agents",
+        search: &[
+            "accounts",
+            "account",
+            "sign in",
+            "sign out",
+            "login",
+            "log in",
+            "add agent",
+            "usage",
+        ],
+    },
+    ListedGroup {
+        page: Page::Device,
+        title: "Agent versions",
+        search: &["update", "cli", "newest", "previous"],
+    },
+    ListedGroup {
+        page: Page::Device,
+        title: "Model servers",
+        search: &["local models", "add server", "address"],
+    },
+    ListedGroup {
+        page: Page::Device,
+        title: "Web search",
+        search: &["internet", "search engine", "provider", "key"],
+    },
+    ListedGroup {
+        page: Page::Device,
+        title: "Dictation",
+        search: &[
+            "speech",
+            "voice",
+            "microphone",
+            "language",
+            "transcribe",
+            "speak",
+            "talk",
+        ],
+    },
+];
+
+/// Settings, groups and pages matching every word of `query`, each word as the
 /// start of a word in the name, hint, search words or place. Settings first,
-/// in registry order, then pages. An empty query finds nothing.
+/// in registry order, then groups, then pages. An empty query finds nothing.
 pub fn search(query: &str) -> Vec<SearchHit> {
     let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
     if words.is_empty() {
@@ -779,6 +836,14 @@ pub fn search(query: &str) -> Vec<SearchHit> {
         .filter(|def| matches(&def.haystack()))
         .map(SearchHit::Setting)
         .collect();
+    hits.extend(
+        (LISTED_GROUPS.iter())
+            .filter(|group| {
+                let words = group.search.join(" ");
+                matches(&format!("{} {words}", group.title.to_lowercase()))
+            })
+            .map(SearchHit::Group),
+    );
     for page in Page::ALL {
         let mut haystack = page.title().to_lowercase();
         for word in page.search_words() {

@@ -308,7 +308,8 @@ impl Screen for SettingsScreen {
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct SettingsSearchHit {
-    /// The setting to jump to; `None` for a page.
+    /// The setting to jump to; `None` for a page and for a group the apps
+    /// fill themselves, which `place` names after the page.
     pub setting_id: Option<String>,
     pub title: String,
     pub page: SettingsPage,
@@ -329,6 +330,13 @@ pub fn search(query: &str) -> Vec<SettingsSearchHit> {
                 page: def.place.page.into(),
                 group: def.place.page.group().into(),
                 place: format!("{} › {}", def.place.page.title(), def.place.group),
+            },
+            SearchHit::Group(group) => SettingsSearchHit {
+                setting_id: None,
+                title: group.title.to_owned(),
+                page: group.page.into(),
+                group: group.page.group().into(),
+                place: format!("{} › {}", group.page.title(), group.title),
             },
             SearchHit::Page(page) => SettingsSearchHit {
                 setting_id: None,

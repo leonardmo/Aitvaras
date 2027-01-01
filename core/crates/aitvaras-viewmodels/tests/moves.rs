@@ -2614,7 +2614,7 @@ async fn chats_and_downloads_wait_for_a_git_move_that_is_arriving() {
     moving.abort();
 }
 
-/// The folder is emptied when a Move fails, so its code is downloaded.
+/// What the Move wrote goes again when it fails, so the code is downloaded.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_chat_that_waited_for_a_move_that_failed_starts_with_the_downloaded_code() {
     let (server, mac, _net, project) = pair_with(Duration::from_secs(5)).await;
@@ -2663,9 +2663,9 @@ async fn a_chat_that_waited_for_a_move_that_failed_starts_with_the_downloaded_co
     moving.await.unwrap().unwrap_err();
     server.mesh.rules.lock().unwrap().clear();
     eventually(|| !server.arriving(&chat)).await;
-    // The Mac still has the code, so the server gets it from there.
-    // A busy folder is looked at again every 10 seconds.
-    within(Duration::from_secs(30), || queued(&server) == 0).await;
+    // The Mac still has the code, so the server gets it from there, as soon
+    // as the Move ended: a busy folder is only looked at every 10 seconds.
+    within(Duration::from_secs(8), || queued(&server) == 0).await;
     eventually(|| server.launcher.launched() == launched + 1).await;
     assert!(target.join("app.txt").exists());
 }
