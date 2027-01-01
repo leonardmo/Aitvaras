@@ -7,7 +7,9 @@
 //! - it writes `ready` and a line's end once the model is loaded;
 //! - then, as often as asked: it reads the number of bytes (8, little-endian)
 //!   and a piece of sound from its input, and writes one line of JSON,
-//!   `{"text": "…"}`;
+//!   `{"text": "…", "parts": [{"text": " Hel", "sure": 0.98}, …]}`. The parts
+//!   make up the text, each with how sure the engine is of it, from 0 to 1.
+//!   An answer without them is one that is sure;
 //! - it ends with its input.
 //!
 //! `engine/main.cpp` is the real one, on whisper.cpp. Another engine only has
@@ -31,9 +33,31 @@ pub const NOTICES: &str = include_str!("../engine/NOTICES.txt");
 const MAX_ANSWER: u64 = 1 << 20;
 
 /// What the engine answers.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
 pub struct Answer {
     pub text: String,
+    #[serde(default)]
+    pub parts: Vec<Part>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct Part {
+    pub text: String,
+    pub sure: f32,
+}
+
+/// Without what was said.
+impl std::fmt::Debug for Answer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Answer")
+    }
+}
+
+/// Without what was said.
+impl std::fmt::Debug for Part {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Part")
+    }
 }
 
 /// How to start it.
@@ -161,16 +185,16 @@ fn shader_cache() -> Option<PathBuf> {
 
 impl Loaded {
     /// The text of the sound in `file`, which may be empty.
-    pub async fn transcribe(self, file: &Path, limit: Duration) -> Result<String, EngineError> {
+    pub async fn transcribe(self, file: &Path, limit: Duration) -> Result<Answer, EngineError> {
         tokio::time::timeout(limit, self.answer(file))
             .await
             .map_err(|_| EngineError::Slow)?
             .map_err(|_| EngineError::Stopped)
     }
 
-    async fn answer(mut self, file: &Path) -> std::io::Result<String> {
+    async fn answer(mut self, file: &Path) -> std::io::Result<Answer> {
         let mut pieces = Pieces::new(std::fs::File::open(file)?);
-        let mut text = String::new();
+        let mut all = Answer::default();
         // Each is read from the disk in a few milliseconds.
         while let Some(piece) = pieces.next()? {
             self.input
@@ -185,14 +209,39 @@ impl Loaded {
                 .await?;
             let answer: Answer = serde_json::from_slice(&line)?;
             let said = answer.text.trim();
-            if !text.is_empty() && !said.is_empty() {
-                text.push(' ');
+            if !all.text.is_empty() && !said.is_empty() {
+                all.text.push(' ');
+                // The next one may begin without a space.
+                all.parts.push(Part {
+                    text: " ".to_owned(),
+                    sure: 1.0,
+                });
             }
-            text.push_str(said);
+            all.text.push_str(said);
+            all.parts.extend(trimmed(answer.parts));
         }
         drop(self.input);
         // Killed if it doesn't end by itself.
         let _ = tokio::time::timeout(Duration::from_secs(1), self.child.wait()).await;
-        Ok(text)
+        Ok(all)
     }
+}
+
+/// The parts without the space around all of them, as the text is.
+fn trimmed(mut parts: Vec<Part>) -> Vec<Part> {
+    while let Some(first) = parts.first_mut() {
+        first.text = first.text.trim_start().to_owned();
+        if !first.text.is_empty() {
+            break;
+        }
+        parts.remove(0);
+    }
+    while let Some(last) = parts.last_mut() {
+        last.text = last.text.trim_end().to_owned();
+        if !last.text.is_empty() {
+            break;
+        }
+        parts.pop();
+    }
+    parts
 }

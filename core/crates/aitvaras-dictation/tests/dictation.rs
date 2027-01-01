@@ -377,7 +377,7 @@ async fn an_engine_that_never_answers_is_given_up() {
     };
     let loaded = engine.load(&file).await.unwrap();
     let answer = loaded.transcribe(&file, Duration::from_millis(200)).await;
-    assert_eq!(answer, Err(EngineError::Slow));
+    assert_eq!(answer.unwrap_err(), EngineError::Slow);
 }
 
 /// A script in the engine's place tries what a broken into engine would.
@@ -437,5 +437,5 @@ echo "{{\"text\":\"$t\"}}"
         .transcribe(&sound, Duration::from_secs(20))
         .await
         .unwrap();
-    assert_eq!(reached, "model");
+    assert_eq!(reached.text, "model");
 }

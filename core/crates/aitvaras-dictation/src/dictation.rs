@@ -443,7 +443,7 @@ impl Work {
             .map_or(0, |meta| meta.len());
         // Far more than any device that can hold the model needs.
         let limit = Duration::from_secs(60 + 2 * bytes / BYTES_PER_SECOND);
-        Ok(loaded?.transcribe(&self.sound, limit).await?)
+        Ok(loaded?.transcribe(&self.sound, limit).await?.text)
     }
 
     /// The file is checked each time it is loaded, not only once it was

@@ -4,6 +4,7 @@
 
 #include "parakeet.h"
 
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <string>
@@ -18,9 +19,9 @@ constexpr uint64_t kMostBytes = 60 * 2 * PARAKEET_SAMPLE_RATE;
 // Less than this is filled up with silence.
 constexpr size_t kLeastSamples = PARAKEET_SAMPLE_RATE;
 
-// As one line of JSON. Whether it is valid UTF-8 is for the reader to check.
+// A string of JSON. Whether it is valid UTF-8 is for the reader to check.
 std::string json(const std::string & text) {
-    std::string line = "{\"text\":\"";
+    std::string line = "\"";
     for (const char c : text) {
         if (static_cast<unsigned char>(c) < 0x20) {
             line += ' ';
@@ -31,14 +32,25 @@ std::string json(const std::string & text) {
             line += c;
         }
     }
-    return line + "\"}\n";
+    return line + "\"";
 }
 
 bool say(const std::string & line) {
     return fwrite(line.data(), 1, line.size(), stdout) == line.size() && fflush(stdout) == 0;
 }
 
-bool transcribe(parakeet_context * context, std::vector<float> & samples, std::string & text) {
+// A part of a word as it is in the text: the model writes a space as "▁".
+std::string part(const char * token) {
+    static const std::string space = "\xe2\x96\x81";
+    std::string text = token;
+    for (size_t at = 0; (at = text.find(space, at)) != std::string::npos; at++) {
+        text.replace(at, space.size(), " ");
+    }
+    return text;
+}
+
+// The answer, one line of JSON (src/engine.rs).
+bool transcribe(parakeet_context * context, std::vector<float> & samples, std::string & answer) {
     if (samples.size() < kLeastSamples) {
         samples.resize(kLeastSamples, 0.0f);
     }
@@ -48,9 +60,20 @@ bool transcribe(parakeet_context * context, std::vector<float> & samples, std::s
     if (parakeet_full(context, params, samples.data(), static_cast<int>(samples.size())) != 0) {
         return false;
     }
+    std::string text;
+    std::string parts;
     for (int i = 0; i < parakeet_full_n_segments(context); i++) {
         text += parakeet_full_get_segment_text(context, i);
+        for (int j = 0; j < parakeet_full_n_tokens(context, i); j++) {
+            const parakeet_token_data token = parakeet_full_get_token_data(context, i, j);
+            char sure[16];
+            snprintf(sure, sizeof sure, "%.3f", std::isfinite(token.p) ? token.p : 0.0f);
+            parts += parts.empty() ? "" : ",";
+            parts += "{\"text\":" + json(part(parakeet_token_to_str(context, token.id))) +
+                     ",\"sure\":" + sure + "}";
+        }
     }
+    answer = "{\"text\":" + json(text) + ",\"parts\":[" + parts + "]}\n";
     return true;
 }
 
@@ -88,8 +111,8 @@ int run(const char * model) {
             const auto sample = static_cast<int16_t>(sound[2 * i] | sound[2 * i + 1] << 8);
             samples[i] = static_cast<float>(sample) / 32768.0f;
         }
-        std::string text;
-        if (!transcribe(context, samples, text) || !say(json(text))) {
+        std::string answer;
+        if (!transcribe(context, samples, answer) || !say(answer)) {
             return 1;
         }
     }
