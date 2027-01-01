@@ -22,7 +22,9 @@
 #   (scripts/check-workflows.sh);
 # - tests never reach the user's Keychain items: test scripts name their own
 #   keychain file, app tests use a stub (scripts/rules-regression.sh
-#   tests this).
+#   tests this);
+# - no new or longer hard-coded list of programs, services or words, and no
+#   new rule about a single command (scripts/check-word-lists.py).
 #
 # The other hard rules (policy, memory discipline) need
 # judgment and stay with the reviewer agent. If a check is wrong, fix the
@@ -162,6 +164,9 @@ CALLS=$(awk '
         }' <<< "$HITS") || { echo "✗ the test-script Keychain check failed to run" >&2; FAILED=1; }
 refuse "a security or sign_update call in a test script that may reach the user's Keychain" "$CALLS"
 refuse "security run through a variable in a test script (call it by name)" "$HITS_VAR"
+
+# General, never one program's case: lists of names only shrink.
+scripts/check-word-lists.py --base "$BASE" || FAILED=1
 
 # Store migrations (core): they run in the order of the MIGRATIONS
 # list in migrate.rs, and a database records how many it has applied. So

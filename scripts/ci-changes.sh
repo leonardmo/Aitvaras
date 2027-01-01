@@ -25,7 +25,7 @@ while IFS= read -r file; do
         # Rules, hooks and tools for agents. No build reads them, and the
         # "Privacy & commit hygiene" job always tests the scripts it runs.
         .githooks/* | .claude/* | .agents | .github/* | CODEOWNERS) ;;
-        scripts/check-*.sh | scripts/check-both-apps.py | scripts/test-both-apps.py | scripts/rules-regression.sh | scripts/security-paths.sh) ;;
+        scripts/check-*.sh | scripts/check-word-lists.py | scripts/word-lists.txt | scripts/check-both-apps.py | scripts/test-both-apps.py | scripts/rules-regression.sh | scripts/security-paths.sh) ;;
         scripts/test-privacy.sh | scripts/test-workflows.sh | scripts/test-reviewed.sh | scripts/test-core-select.py | scripts/test-ci-changes.sh) ;;
         scripts/install-hooks.sh | scripts/clean-worktrees.sh | scripts/configure-github.sh | scripts/sweep-test-leftovers.sh | scripts/live-gateway.sh) ;;
         scripts/ci-core-select.py | scripts/ci-sandbox-profile.sh) core=true ;;

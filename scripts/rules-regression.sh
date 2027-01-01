@@ -17,7 +17,7 @@ cleanup() {
 trap cleanup EXIT
 git worktree add --detach -q "$tree" HEAD
 # The checks under test come from this checkout, uncommitted edits included.
-cp scripts/check-rules.sh "$tree/scripts/check-rules.sh"
+cp scripts/check-rules.sh scripts/check-word-lists.py scripts/word-lists.txt "$tree/scripts/"
 FAILED=0
 
 # expect <pass|fail> <description> <file>  (file text on stdin)
@@ -82,6 +82,40 @@ expect pass "a provider's name without an address" core/crates/aitvaras-chat/src
 expect fail "an SMTP client in the core" core/crates/aitvaras-chat/src/zz.rs <<< 'use lettre::Message;'
 expect fail "a mail composer in the Mac app" apps/macos/AitvarasMac/Sources/AitvarasMacUI/ZZ.swift <<< 'let s = NSSharingService(named: .composeEmail)'
 expect fail "an SMTP address in the Android app" apps/android/app/src/main/kotlin/ZZ.kt <<< 'val s = "smtp://mail.example.org"'
+
+echo "Hard-coded lists"
+expect fail "a list of services in the core" core/crates/aitvaras-chat/src/zz.rs <<< 'const S: &[&str] = &["a", "b", "c", "d", "e", "f", "g", "h"];'
+expect fail "a long match over names" core/crates/aitvaras-chat/src/zz.rs <<< 'fn f(s: &str) -> bool { matches!(s, "a" | "b" | "c" | "d" | "e" | "f" | "g" | "h") }'
+expect fail "a list with comments in between" apps/android/app/src/main/kotlin/ZZ.kt <<< $'val s = setOf("a", "b", "c", "d", // more\n "e", "f", "g", "h")'
+expect fail "one more rule about a command" core/crates/aitvaras-commands/src/zz.rs <<< 'fn f(s: &str) -> bool { s == "tool" }'
+# The list file against its base, in a small repository of its own.
+lists="$tmp/lists"
+git init -q "$lists"
+mkdir -p "$lists/scripts" "$lists/core/crates/aitvaras-commands/src"
+cp scripts/check-word-lists.py "$lists/scripts/"
+# lists_are <pass|fail> <description> <number of rules> <entry>
+lists_are() {
+    local got file=core/crates/aitvaras-commands/src/zz.rs
+    printf '"rule"; %.0s' $(seq "$3") > "$lists/$file"
+    echo "$3 $file $4" > "$lists/scripts/word-lists.txt"
+    if (cd "$lists" && scripts/check-word-lists.py --base HEAD) > /dev/null 2>&1; then got=pass; else got=fail; fi
+    if [[ "$got" == "$1" ]]; then
+        echo "  ok    $2"
+    else
+        echo "  WRONG $2 (expected $1, got $got)" >&2
+        FAILED=1
+    fi
+}
+lists_are pass "the first version of the list file" 2 "command: rules"
+git -C "$lists" add -A
+git -C "$lists" -c user.name=test -c user.email=test@example.invalid -c commit.gpgsign=false commit -q -m base
+lists_are fail "a raised number for a list that only shrinks" 3 "command: rules"
+lists_are pass "a raised number for a fixed list" 3 "fixed: a format"
+lists_are pass "a lowered number" 1 "command: rules"
+expect pass "a short list" core/crates/aitvaras-chat/src/zz.rs <<< 'const S: &[&str] = &["a", "b", "c"];'
+expect pass "a list in a comment" core/crates/aitvaras-chat/src/zz.rs <<< '// "a", "b", "c", "d", "e", "f", "g", "h"'
+expect pass "a list in a test module" core/crates/aitvaras-chat/src/zz.rs <<< $'#[cfg(test)]\nmod tests {\n    const S: &[&str] = &["a", "b", "c", "d", "e", "f", "g", "h"];\n}'
+expect pass "a list in an integration test" core/crates/aitvaras-chat/tests/zz.rs <<< 'const S: &[&str] = &["a", "b", "c", "d", "e", "f", "g", "h"];'
 
 echo "Migrations"
 # expect_change <description> <command run in the tree>: must fail the check.

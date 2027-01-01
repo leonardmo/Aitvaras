@@ -1263,6 +1263,14 @@ readable diff that the user approves or rejects.
   learning platform, homelab product, transit API or messenger bot.
   Integrations like these are made by agents using MCP servers, APIs with the
   user's own keys, or the terminal.
+- **General, never one program's case.** The same holds for features and rules:
+  nothing is built for one program, service or command, such as a starter for
+  one database, a gate that knows one tool's commands or a list of commands that
+  are fine. They differ per system, are never complete and get outdated. What
+  Aitvaras itself is built on is no such case: the agent CLIs, git and its
+  hosts, SSH, protocols and formats. The rules about single commands (D30, D33,
+  D42) are from before this and get replaced by a general approach, measured
+  first; until then none is added.
 - One MCP gateway gives every agent the same Aitvaras tools and the user's
   MCP servers, with Aitvaras's policy in front.
 
