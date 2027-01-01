@@ -9,13 +9,19 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.platform.createLifecycleAwareWindowRecomposer
+import androidx.compose.runtime.snapshotFlow
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import app.aitvaras.android.device.PhoneNotifier
 import app.aitvaras.android.session.SavedPick
 import app.aitvaras.android.session.SavedPlace
 import app.aitvaras.android.session.Session
 import app.aitvaras.android.ui.AitvarasTheme
 import app.aitvaras.android.ui.Root
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.launch
 
 // A FragmentActivity, because the system's user check (biometric) needs one.
 class MainActivity : FragmentActivity() {
@@ -37,6 +43,12 @@ class MainActivity : FragmentActivity() {
                 onDispose {}
             }
             AitvarasTheme(dark) { Root(app.session, app.start, app.crashed, app::readCrash) }
+        }
+        // Android's question about an update, as soon as the app is in front to show it.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                snapshotFlow { app.session?.updates?.question }.filterNotNull().collect { app.session?.updates?.takeQuestion()?.let(::startActivity) }
+            }
         }
         // Not again after a rotation: the user may have left the chat since.
         if (savedInstanceState == null) openFrom(intent) else app.restore(savedInstanceState.place())
@@ -86,6 +98,7 @@ class MainActivity : FragmentActivity() {
     override fun onResume() {
         super.onResume()
         val app = application as AitvarasApp
+        app.session?.updates?.returned()
         app.session?.dictation?.inFront = true
         // The data opens slower than the screen after a cold start: Android said all this before.
         app.whenOpened = {

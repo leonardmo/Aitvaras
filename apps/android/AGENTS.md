@@ -29,6 +29,9 @@ For something new on the screen, look first at how the Mac shows it.
 - `make bindings-android` builds the core and its bindings (needs the NDK).
 - `make dictate-android` builds the speech engine; without it the app has no mic.
 - `make test-android`, `make app-android`.
+- `make release-android` builds the shrunk release, unsigned. The release key is the
+  maintainer's: never run `scripts/android-key.sh` or `make install-android`; test with
+  throwaway keys (`docs/TESTING.md`, "Android updates").
 - `AITVARAS_ANDROID_BUILD_DIR` and `CARGO_TARGET_DIR` move the build output
   elsewhere.
 - Try it on an emulator with a throwaway server: `aitvarasd` with its own

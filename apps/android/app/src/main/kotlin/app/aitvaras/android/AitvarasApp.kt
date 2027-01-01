@@ -17,6 +17,7 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
+import app.aitvaras.android.device.AndroidInstaller
 import app.aitvaras.android.device.Crashes
 import app.aitvaras.android.device.KeystoreBox
 import app.aitvaras.android.device.KeystoreKeyStore
@@ -26,11 +27,13 @@ import app.aitvaras.android.device.Reopen
 import app.aitvaras.android.device.SharedFiles
 import app.aitvaras.android.device.SpeechEngine
 import app.aitvaras.android.device.StayConnected
+import app.aitvaras.android.device.UpdateSource
 import app.aitvaras.android.session.SavedPlace
 import app.aitvaras.android.session.ContextSizes
 import app.aitvaras.android.session.Session
 import app.aitvaras.android.session.SettingValues
 import app.aitvaras.android.session.Start
+import app.aitvaras.android.session.UpdateParts
 import app.aitvaras.android.session.contained
 import app.aitvaras.android.ui.MotionScale
 import java.io.File
@@ -41,6 +44,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 
@@ -64,10 +68,18 @@ class AitvarasApp : Application() {
     val start = Start(
         main,
         {
-            Session.open(File(state, "aitvaras.sqlite"), PhoneNotifier(this), SharedFiles(this), PhoneMicrophone(this), SpeechEngine.of(applicationInfo.nativeLibraryDir), ContextSizes(getSharedPreferences("contextSizes", MODE_PRIVATE)), main)
+            Session.open(File(state, "aitvaras.sqlite"), PhoneNotifier(this), SharedFiles(this), PhoneMicrophone(this), SpeechEngine.of(applicationInfo.nativeLibraryDir), ContextSizes(getSharedPreferences("contextSizes", MODE_PRIVATE)), main, version = BuildConfig.VERSION_NAME, updateParts = updateParts())
         },
         ::opened,
     )
+
+    private fun updateParts(): UpdateParts {
+        val kept = getSharedPreferences("updates", MODE_PRIVATE)
+        return UpdateParts(
+            UpdateSource.of(this), AndroidInstaller(this), File(cacheDir, "updates"),
+            lastLook = { kept.getLong("looked", 0) }, looked = { kept.edit().putLong("looked", it).apply() },
+        )
+    }
 
     private val crashes by lazy { Crashes(this) }
 
@@ -105,12 +117,14 @@ class AitvarasApp : Application() {
         show(opened)
         main.launch { rememberLook() }
         main.launch { stayConnected(opened) }
+        main.launch { snapshotFlow { opened.settings.hasLoaded }.filter { it }.collect { opened.updates.lookDaily() } }
         followStateWithoutScreen()
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStart(owner: LifecycleOwner) {
                 opened.inFront = true
                 resting?.cancel()
                 opened.rest(false)
+                opened.updates.lookDaily()
                 main.launch { connectAfterProblem(opened) }
             }
 
