@@ -70,7 +70,8 @@ const ROUTE_QUEUE: usize = 64;
 /// so and stops asking at once (#744).
 const UNREAD_TRIES: u32 = 3;
 /// How often it still asks then, while nothing else says it could differ.
-/// The screens that notify the user ask as often as for a device out of reach.
+/// The screens that notify the user, and one that could be read in part, ask
+/// as often as for a device out of reach.
 const UNREAD_AGAIN: Duration = Duration::from_secs(10 * 60);
 /// How long an equal start counts as the same one after its answer stayed
 /// out. Later, the same words are more likely a new wish.
@@ -1302,6 +1303,8 @@ pub(crate) async fn run_subscription<P, F>(
             .call(device, &AppMessage::Subscribe { sub, screen })
             .await;
         let mut missed = false;
+        // Whether any of it could be read.
+        let mut delivered = false;
         if matches!(subscribed, Ok(Reply::Done)) {
             retry = RETRY_FIRST;
             let mut expected = 1u64;
@@ -1312,7 +1315,10 @@ pub(crate) async fn run_subscription<P, F>(
                         Some(Event::Batch { seq, patches }) if seq == expected => {
                             expected += 1;
                             match serde_json::from_value::<Vec<P>>(patches) {
-                                Ok(patches) => deliver(patches),
+                                Ok(patches) => {
+                                    deliver(patches);
+                                    delivered = true;
+                                }
                                 Err(_) => {
                                     missed = true;
                                     break;
@@ -1344,7 +1350,11 @@ pub(crate) async fn run_subscription<P, F>(
                     _ = nudge.changed() => keep_at = Instant::now(),
                     () = tokio::time::sleep_until(keep_at) => {
                         match client.call(device, &AppMessage::Keep { subs: vec![sub] }).await {
-                            Ok(Reply::Kept { unknown }) if unknown.is_empty() => unread.reads(),
+                            Ok(Reply::Kept { unknown }) if unknown.is_empty() => {
+                                if delivered {
+                                    unread.reads();
+                                }
+                            }
                             _ => break,
                         }
                         keep_at = Instant::now() + if client.rests() { KEEP_RESTING } else { KEEP_EVERY };
@@ -1360,8 +1370,9 @@ pub(crate) async fn run_subscription<P, F>(
             retry = RETRY_FIRST * 2u32.pow(unread.in_a_row.min(UNREAD_TRIES));
         }
         if missed && unread.gave_up() {
-            // What notifies the user mustn't be late once it can be read.
-            let again = match (always, client.rests()) {
+            // What notifies the user mustn't be late once it can be read,
+            // and a chat that is there but for an update goes on.
+            let again = match (always || delivered, client.rests()) {
                 (false, _) => UNREAD_AGAIN,
                 (true, true) => RETRY_RESTING,
                 (true, false) => RETRY_MAX,

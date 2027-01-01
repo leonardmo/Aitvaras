@@ -370,8 +370,9 @@ Within D32. M1 has the Mac's; the server's is in `aitvarasd update`.
   device) is asked for three times, then only every ten minutes, when the app
   looks for its devices, when the other device runs another version, or when
   the user scrolls to another part. What notifies the user (the chats, the
-  cards, the device's page) is asked for every ten seconds instead, and every
-  five minutes while the app rests. The user is told to update this device
+  cards, the device's page), and a chat that shows but for some updates, is
+  asked for every ten seconds instead, and every five minutes while the app
+  rests. The user is told to update this device
   (`transcript-and-cards.md`, "While a chat loads").
 
 ## Chats across devices

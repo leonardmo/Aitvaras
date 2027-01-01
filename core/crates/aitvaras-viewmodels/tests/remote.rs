@@ -277,15 +277,23 @@ async fn peer_with(
                         requests.lock().unwrap().push(incoming.body.clone());
                     }
                     Intercept::Newer(screen, left, came)
-                        if body.contains(screen) && body.contains("\"type\":\"reset\"") =>
+                        if body.contains(screen)
+                            && (*screen == STREAM || body.contains("\"type\":\"reset\"")) =>
                     {
                         use std::sync::atomic::Ordering::SeqCst;
                         // Only this task counts down.
                         if left.load(SeqCst) > 0 {
                             left.fetch_sub(1, SeqCst);
                             came.fetch_add(1, SeqCst);
-                            let newer = body.replace("\"type\":\"reset\"", "\"type\":\"later\"");
+                            let kind = if *screen == STREAM {
+                                STREAM
+                            } else {
+                                "\"type\":\"reset\""
+                            };
+                            let newer = body.replace(kind, "\"type\":\"later\"");
                             incoming.body = newer.into_bytes();
+                            // Time for a check-in to overtake it.
+                            tokio::time::sleep(Duration::from_millis(20)).await;
                         }
                     }
                     Intercept::Slow(requests, slow) => {
@@ -6590,6 +6598,8 @@ async fn a_device_with_an_older_cli_says_which_update_it_needs() {
 /// What only the updates of an open chat, or of a list of chats, contain.
 const TRANSCRIPT: &str = "\"newer\":";
 const CHATS: &str = "\"unseen\":";
+/// A running answer, after the screen itself could be read.
+const STREAM: &str = "\"type\":\"stream\"";
 
 /// A paired Mac that gets the first `left` of these in a form it can't read,
 /// and a chat on the server. Gives how many of them came.
@@ -6628,6 +6638,17 @@ async fn with_newer_server(
         .await
         .unwrap();
     (server, mac, chat, left, came)
+}
+
+/// Longer than the ten seconds between two tries.
+async fn within_a_retry(what: &str, done: impl Fn() -> bool) {
+    for _ in 0..1_000 {
+        if done() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("{what} never came");
 }
 
 /// The Mac's row of the server, kept up to date.
@@ -6714,6 +6735,84 @@ async fn one_unreadable_screen_is_just_asked_for_again() {
     assert!(rows.lock().unwrap().iter().all(|row| !row.unread));
 }
 
+/// Only a running answer can't be read: the chat is there, and goes on soon
+/// after that ended.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_chat_that_shows_in_part_goes_on_by_itself() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let (server, mac, chat, left, _came) = with_newer_server(STREAM, usize::MAX).await;
+    let (rows, _devices) = watch_row(&mac);
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let transcript = TranscriptMirror::new();
+    let _open = remote.subscribe_transcript(&chat, TAIL, transcript.clone());
+    eventually("the chat", || transcript.deliveries.count() > 0).await;
+    let agent = Arc::new(server.launcher.latest().await);
+    let writes = tokio::spawn({
+        let agent = agent.clone();
+        async move {
+            loop {
+                agent.emit(aitvaras_agents::AgentEvent::TextDelta {
+                    item: None,
+                    text: "more ".into(),
+                });
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }
+    });
+    eventually("the row says so", || {
+        let rows = rows.lock().unwrap();
+        rows.first()
+            .is_some_and(|row| row.unread_chats == [chat.clone()])
+    })
+    .await;
+    writes.abort();
+    let _ = writes.await;
+    left.store(0, SeqCst);
+    agent.emit(message("m1", "The answer"));
+    agent.emit(aitvaras_agents::AgentEvent::TurnEnded {
+        inputs: Vec::new(),
+        outcome: aitvaras_agents::TurnOutcome::Completed,
+        without_answer: false,
+        fork_point: None,
+    });
+    let has_answer = || format!("{:?}", transcript.window()).contains("The answer");
+    within_a_retry("the answer", has_answer).await;
+}
+
+/// Counts how often the notice about an unreadable device went away.
+#[derive(Default)]
+struct Notice(Mutex<(bool, usize)>);
+
+impl aitvaras_viewmodels::DevicesListener for Notice {
+    fn on_patches(&self, patches: Vec<DevicesPatch>) {
+        for DevicesPatch::Reset { devices } in patches {
+            let unread = devices.first().is_some_and(|row| row.unread);
+            let mut now = self.0.lock().unwrap();
+            now.1 += usize::from(now.0 && !unread);
+            now.0 = unread;
+        }
+    }
+}
+
+/// A check-in that comes before the next try said anything is no sign that
+/// it can be read: the notice stays.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn looking_twice_doesnt_hide_that_a_chat_cant_be_read() {
+    let (_server, mac, chat, _left, _came) = with_newer_server(TRANSCRIPT, usize::MAX).await;
+    let notice = Arc::new(Notice::default());
+    let _devices = mac.core.subscribe_devices(notice.clone());
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let _open = remote.subscribe_transcript(&chat, TAIL, TranscriptMirror::new());
+    eventually("the notice", || notice.0.lock().unwrap().0).await;
+    for n in 0..60u64 {
+        mac.core.look_for_devices().await;
+        tokio::time::sleep(Duration::from_millis(n % 6)).await;
+        mac.core.look_for_devices().await;
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    assert_eq!(*notice.0.lock().unwrap(), (true, 0));
+}
+
 /// The chat list notifies the user, so it is back soon after it can be read,
 /// without a look or another version.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -6739,14 +6838,10 @@ async fn the_list_of_chats_comes_back_by_itself() {
         .start_chat(&general(), ChatAgent::ClaudeCode, "Another")
         .await
         .unwrap();
-    tokio::time::timeout(
-        Duration::from_secs(20),
-        chats
-            .deliveries
-            .until(|| chats.get(&chat).is_some() && chats.get(&second).is_some()),
-    )
-    .await
-    .expect("both chats");
+    within_a_retry("both chats", || {
+        chats.get(&chat).is_some() && chats.get(&second).is_some()
+    })
+    .await;
 }
 
 /// Agents that ask which devices there are hear of the ones that can run
