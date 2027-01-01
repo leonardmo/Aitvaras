@@ -1280,6 +1280,8 @@ pub(crate) async fn run_subscription<P, F>(
         key: client.next_sub.fetch_add(1, Ordering::Relaxed),
         in_a_row: 0,
     };
+    // Whether the app shows any of it, from this try or an earlier one.
+    let mut shown = false;
     loop {
         if !always && rests.wait_for(|rests| !rests).await.is_err() {
             return;
@@ -1303,7 +1305,7 @@ pub(crate) async fn run_subscription<P, F>(
             .call(device, &AppMessage::Subscribe { sub, screen })
             .await;
         let mut missed = false;
-        // Whether any of it could be read.
+        // Whether any of this try could be read.
         let mut delivered = false;
         if matches!(subscribed, Ok(Reply::Done)) {
             retry = RETRY_FIRST;
@@ -1318,6 +1320,7 @@ pub(crate) async fn run_subscription<P, F>(
                                 Ok(patches) => {
                                     deliver(patches);
                                     delivered = true;
+                                    shown = true;
                                 }
                                 Err(_) => {
                                     missed = true;
@@ -1372,7 +1375,7 @@ pub(crate) async fn run_subscription<P, F>(
         if missed && unread.gave_up() {
             // What notifies the user mustn't be late once it can be read,
             // and a chat that is there but for an update goes on.
-            let again = match (always || delivered, client.rests()) {
+            let again = match (always || shown, client.rests()) {
                 (false, _) => UNREAD_AGAIN,
                 (true, true) => RETRY_RESTING,
                 (true, false) => RETRY_MAX,

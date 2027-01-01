@@ -277,20 +277,22 @@ async fn peer_with(
                         requests.lock().unwrap().push(incoming.body.clone());
                     }
                     Intercept::Newer(screen, left, came)
-                        if body.contains(screen)
-                            && (*screen == STREAM || body.contains("\"type\":\"reset\"")) =>
+                        if body.contains(STREAM) && matches!(*screen, STREAM | ANSWER)
+                            || body.contains(RESET)
+                                && (body.contains(screen)
+                                    || *screen == ANSWER && body.contains(TRANSCRIPT)) =>
                     {
                         use std::sync::atomic::Ordering::SeqCst;
                         // Only this task counts down.
                         if left.load(SeqCst) > 0 {
                             left.fetch_sub(1, SeqCst);
                             came.fetch_add(1, SeqCst);
-                            let kind = if *screen == STREAM {
-                                STREAM
-                            } else {
-                                "\"type\":\"reset\""
+                            let later = "\"type\":\"later\"";
+                            let newer = match *screen {
+                                STREAM => body.replace(STREAM, later),
+                                ANSWER => body.replace(STREAM, later).replace(RESET, later),
+                                _ => body.replace(RESET, later),
                             };
-                            let newer = body.replace(kind, "\"type\":\"later\"");
                             incoming.body = newer.into_bytes();
                             // Time for a check-in to overtake it.
                             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -6600,6 +6602,9 @@ const TRANSCRIPT: &str = "\"newer\":";
 const CHATS: &str = "\"unseen\":";
 /// A running answer, after the screen itself could be read.
 const STREAM: &str = "\"type\":\"stream\"";
+const RESET: &str = "\"type\":\"reset\"";
+/// The same, and the screen while the answer runs, which contains it.
+const ANSWER: &str = "answer";
 
 /// A paired Mac that gets the first `left` of these in a form it can't read,
 /// and a chat on the server. Gives how many of them came.
@@ -6739,13 +6744,25 @@ async fn one_unreadable_screen_is_just_asked_for_again() {
 /// after that ended.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_chat_that_shows_in_part_goes_on_by_itself() {
+    goes_on_after(STREAM).await;
+}
+
+/// Also when the next tries can't read anything, as the whole screen has the
+/// running answer in it: the chat already shows.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_chat_that_was_shown_goes_on_by_itself() {
+    goes_on_after(ANSWER).await;
+}
+
+async fn goes_on_after(unreadable: &'static str) {
     use std::sync::atomic::Ordering::SeqCst;
-    let (server, mac, chat, left, _came) = with_newer_server(STREAM, usize::MAX).await;
+    let (server, mac, chat, left, _came) = with_newer_server(unreadable, 0).await;
     let (rows, _devices) = watch_row(&mac);
     let remote = mac.core.on(&device(1).to_hex()).unwrap();
     let transcript = TranscriptMirror::new();
     let _open = remote.subscribe_transcript(&chat, TAIL, transcript.clone());
     eventually("the chat", || transcript.deliveries.count() > 0).await;
+    left.store(usize::MAX, SeqCst);
     let agent = Arc::new(server.launcher.latest().await);
     let writes = tokio::spawn({
         let agent = agent.clone();
