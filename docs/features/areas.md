@@ -231,7 +231,9 @@ else in this file stays as it is.
 
 A yes is an **OpenSSH certificate**: the approval key signs that this login key may sign in
 on this one server until a certain time. The server checks it with what OpenSSH brings,
-version 7.6 or later. Aitvaras adds no program there and has no cryptography of its own.
+version 7.6 or later. Aitvaras adds no program there and has no cryptography of its own. The
+device that runs the chat needs OpenSSH 8.9 or later, because Aitvaras hands over the login key only
+when `ssh` says which server it talks to.
 
 ### The check
 
