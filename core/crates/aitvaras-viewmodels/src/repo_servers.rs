@@ -189,44 +189,6 @@ const SWITCHES: [&str; 17] = [
     "--stdio",
     "--yes",
 ];
-/// Parts of a name that mean something secret. Harmless texts with one of
-/// them ("keyboard") are refused too.
-const SECRET_PARTS: [&str; 14] = [
-    "key",
-    "token",
-    "secret",
-    "pass",
-    "pwd",
-    "auth",
-    "cred",
-    "login",
-    "bearer",
-    "cookie",
-    "jwt",
-    "dsn",
-    "signature",
-    "private",
-];
-/// The same, too short to look for inside other words.
-const SECRET_WORDS: [&str; 5] = ["pw", "pat", "pin", "psk", "otp"];
-
-fn names_a_secret(text: &str) -> bool {
-    let lower = text.to_ascii_lowercase();
-    // `dbPw` is two words.
-    let mut words = String::new();
-    for c in text.chars() {
-        if c.is_ascii_uppercase() {
-            words.push(' ');
-        }
-        words.push(c.to_ascii_lowercase());
-    }
-    let word = |text: &str| {
-        text.split(|c: char| !c.is_ascii_alphanumeric())
-            .any(|word| SECRET_WORDS.contains(&word))
-    };
-    SECRET_PARTS.iter().any(|part| lower.contains(part)) || word(&lower) || word(&words)
-}
-
 /// A card and the database hold the arguments in full, so a server is offered
 /// only if each one is a known flag or a plain value.
 fn plain_args(args: &[String], env: &BTreeMap<String, Value>) -> bool {
@@ -242,7 +204,7 @@ fn plain_args(args: &[String], env: &BTreeMap<String, Value>) -> bool {
         } else if arg.starts_with("--") && args.peek().is_none_or(|next| next.starts_with('-')) {
             // Alone it can only be a switch.
             arg.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
-                && !names_a_secret(arg)
+                && !credential_field(arg)
                 && !generated(arg)
         } else if arg.starts_with('-') {
             SWITCHES.contains(&arg) || VALUE_FLAGS.contains(&arg)
@@ -303,7 +265,7 @@ fn is_version(text: &str) -> bool {
 fn plain_path(path: &str) -> bool {
     path.chars()
         .all(|c| c.is_ascii_alphanumeric() || "-_./+~".contains(c))
-        && !names_a_secret(path)
+        && !credential_field(path)
         && !path.split('/').any(generated)
 }
 
@@ -320,7 +282,7 @@ fn plain_address(url: &str) -> bool {
     host.chars()
         .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
         && port.chars().all(|c| c.is_ascii_digit())
-        && !names_a_secret(host)
+        && !credential_field(host)
         && !host.split('.').any(generated)
         && plain_path(path)
 }
@@ -352,7 +314,7 @@ fn generated(part: &str) -> bool {
 fn fields(values: BTreeMap<String, Value>) -> Vec<Field> {
     let field = |(name, value): (String, Value)| Field {
         // An empty one that isn't a secret needs no value from the user.
-        public_value: (value == "" && !names_a_secret(&name)).then(String::new),
+        public_value: (value == "" && !credential_field(&name)).then(String::new),
         name,
     };
     values.into_iter().map(field).collect()
@@ -380,7 +342,7 @@ mod tests {
     fn commands_and_web_servers_are_listed() {
         let found = listed(json!({
             "files": {"command": "example-mcp", "args": ["--root", "."],
-                      "env": {"REGION": "eu", "PGPASSWORD": "", "EXAMPLE_API_KEY": "", "N": 3, "EXTRA": ""}},
+                      "env": {"REGION": "eu", "PGPASSWORD": "", "EXAMPLE_API_KEY": "", "N": 3, "EXTRA": "", "GITHUB_PAT2": ""}},
             "tracker": {"type": "http", "url": "https://mcp.example.com/mcp",
                         "headers": {"Authorization": "Bearer abc", "X-Api-Key": ""}},
         }));
@@ -397,7 +359,14 @@ mod tests {
         for (fields, names) in [
             (
                 &environment[..],
-                &["EXAMPLE_API_KEY", "EXTRA", "N", "PGPASSWORD", "REGION"][..],
+                &[
+                    "EXAMPLE_API_KEY",
+                    "EXTRA",
+                    "GITHUB_PAT2",
+                    "N",
+                    "PGPASSWORD",
+                    "REGION",
+                ][..],
             ),
             (found[1].transport.fields(), &["Authorization", "X-Api-Key"]),
         ] {

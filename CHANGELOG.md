@@ -74,6 +74,21 @@ Notable changes per release. The format follows
   another device sends asked for it again without end and showed nothing. It now tells
   you to update this device.
 
+### Security
+
+- **More of the agents' own folders are read-only in the sandbox,** except part of it
+  in the Docker image: what Claude Code keeps for background sessions, uploads and
+  mods, and Codex's folder for hook scripts and the programs it installs. After
+  updating the Docker image, prepare two more entries in its volume as root, or its
+  agents won't run (`deploy/README.md`, "After updating").
+- **An agent in the sandbox can't read `adb`'s key.** Work on a connected phone goes
+  through a command you approve outside the sandbox, as before.
+- **An agent that proposes an MCP server leaves more fields for you to fill in:** every
+  one whose name sounds like a credential, such as `APIKEY` or `PGPASSWORD`, and an
+  address with a login in it.
+- **Mac:** a release and `make install-mac` check every setting that keeps updates
+  signed, not only some of them.
+
 ## [0.3.1] - 2026-12-31
 
 ### Added

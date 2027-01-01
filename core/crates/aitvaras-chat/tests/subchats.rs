@@ -392,6 +392,65 @@ async fn the_longest_report_still_fits_a_message() {
     assert!(report.draft.valid(report.source));
 }
 
+/// A subchat proposes through its parent. Once that is deleted nobody would
+/// see it, so the next launch says that it can't propose.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_subchat_proposes_only_while_it_has_a_parent() {
+    for deleted in [false, true] {
+        let p = pair(Mode::Ask).await;
+        p.ends(TurnOutcome::Completed).await;
+        if deleted {
+            p.s.service.stop_all(p.parent).await.unwrap();
+            p.s.wait_until("the parent ends", |s| {
+                (!s.chat(p.parent).status.is_active()).then_some(())
+            })
+            .await;
+            p.s.service.delete(p.parent).await.unwrap();
+        }
+        let fake = Arc::new(FakeLauncher::default());
+        let s = p.s.restart(fake.clone()).await;
+        s.service.send(p.child, "go on").await.unwrap();
+        s.wait_until("the child's agent", |_| {
+            (!fake.proposes.lock().unwrap().is_empty()).then_some(())
+        })
+        .await;
+        assert_eq!(s.chat(p.child).parent.is_none(), deleted);
+        // The parent, woken by the report, launches too.
+        let proposes = fake.proposes.lock().unwrap().clone();
+        assert!(proposes.iter().all(|proposes| *proposes != deleted));
+    }
+}
+
+/// An agent that stayed up between turns doesn't keep the tool either.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_waiting_agent_loses_the_proposal_tool_with_its_parent() {
+    let p = pair(Mode::Ask).await;
+    p.ends(TurnOutcome::Completed).await;
+    // Launched as a subchat, and it waits.
+    let before = p.fake.launched();
+    p.s.service.send(p.child, "go on").await.unwrap();
+    poll("the subchat's agent", || p.fake.launched() > before).await;
+    assert_eq!(p.fake.proposes.lock().unwrap().last(), Some(&true));
+    let agent = p.fake.latest();
+    common::wait_sent(&agent, 1).await;
+    agent.emit(turn_ended(TurnOutcome::Completed));
+    p.s.wait_until("its turn ends", |s| {
+        (!s.chat(p.child).status.is_active()).then_some(())
+    })
+    .await;
+    p.s.service.stop_all(p.parent).await.unwrap();
+    p.s.wait_until("the parent ends", |s| {
+        (!s.chat(p.parent).status.is_active()).then_some(())
+    })
+    .await;
+    p.s.service.delete(p.parent).await.unwrap();
+    p.s.service.send(p.child, "go on").await.unwrap();
+    p.s.wait_until("a new agent", |_| {
+        (p.fake.proposes.lock().unwrap().last() == Some(&false)).then_some(())
+    })
+    .await;
+}
+
 /// A refused "New subchat" stores nothing.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_refused_new_subchat_leaves_no_chat() {

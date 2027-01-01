@@ -56,6 +56,9 @@ pub struct ChatLaunch {
     pub mark: Mark,
     /// It stands under another chat, so it gets no tool to start subchats.
     pub subchat: bool,
+    /// It can propose configuration changes
+    /// ([`aitvaras_store::chats::ChatRecord::proposes`]).
+    pub proposes: bool,
 }
 
 /// The gateway as chats use it.
@@ -127,6 +130,7 @@ fn context(spec: &LaunchSpec, kind: AgentKind, launch: &ChatLaunch) -> LaunchCon
     .with_title_input(launch.title_input.clone())
     .with_steps(spec.offers_steps(kind))
     .with_parent(launch.subchat)
+    .with_proposals(launch.proposes)
     .with_reviewer(launch.reviewer.clone())
     // Pi has no reviewer, and D30's fallback knows only commands.
     .with_server_changes_asking(kind == AgentKind::Pi)
@@ -172,6 +176,7 @@ mod tests {
             edit_hook: None,
             mark: Default::default(),
             subchat: false,
+            proposes: true,
         };
         let spec = LaunchSpec::new("/", launch::Profile::default_home("default"));
         for (kind, asks) in [
@@ -182,6 +187,14 @@ mod tests {
             assert_eq!(context(&spec, kind, &launch).server_changes_ask(), asks);
             let steps = kind != AgentKind::Codex;
             assert_eq!(context(&spec, kind, &launch).has_steps(), steps);
+        }
+        for proposes in [true, false] {
+            let launch = ChatLaunch {
+                proposes,
+                ..launch.clone()
+            };
+            let context = context(&spec, AgentKind::Claude, &launch);
+            assert_eq!(context.proposes(), proposes);
         }
         // The Aitvaras chat works on no task.
         let mut locked = spec;
