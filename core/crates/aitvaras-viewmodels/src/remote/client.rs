@@ -677,8 +677,9 @@ impl RemoteClient {
                 self.set_link(device, DeviceLink::Offline);
                 format!("{name} is offline.")
             }
-            // It is of an older version that doesn't know what was asked.
-            ProtocolError::Remote(said) if said == super::UNKNOWN_MESSAGE => {
+            // It is of an older version that doesn't know what was asked. The
+            // answer has a few words of the protocol before it.
+            ProtocolError::Remote(said) if said.ends_with(super::UNKNOWN_MESSAGE) => {
                 format!("{name} needs an update for this.")
             }
             other => format!("{name} didn't answer: {other}"),

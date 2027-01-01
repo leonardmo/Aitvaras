@@ -106,7 +106,8 @@ pub async fn peer(net: &MemoryNetwork, n: u64, role: DeviceRole) -> Peer {
                 .iter()
                 .any(|part| String::from_utf8_lossy(&incoming.body).contains(part))
             {
-                let message = "malformed app message".to_owned();
+                // As every release answers.
+                let message = "the other device answered: malformed app message".to_owned();
                 incoming.reply(Envelope::new(Response::Error { message }).encode());
                 continue;
             }

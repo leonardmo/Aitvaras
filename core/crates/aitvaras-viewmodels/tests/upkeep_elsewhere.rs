@@ -157,11 +157,14 @@ async fn the_servers_log_shows_follows_and_scrolls_on_the_mac() {
         .await;
 
     // A lost connection leaves the user where they were in the log.
-    d.net.set_online(d.server.id, false);
+    let opened = r#""screen":{"type":"activity""#;
+    let asked: Value = serde_json::from_slice(&d.server.wire.with(opened)[0]).unwrap();
+    let sub = &asked["body"]["body"]["sub"];
+    assert!(sub.is_u64(), "{asked}");
     log(&d.server, vec![short("while away")]).await;
-    d.net.set_online(d.server.id, true);
+    raw(&d.server, &d.mac, json!({ "type": "ended", "sub": sub })).await;
     seen.deliveries
-        .until(|| seen.window().newer == newer + 2)
+        .until(|| seen.window().newer == newer + 2 && d.server.wire.with(opened).len() == 2)
         .await;
     assert_eq!(
         seen.window().seqs(),
