@@ -123,7 +123,7 @@ private fun Head(title: String, below: String, back: () -> Unit) = Row(horizonta
 private val Changes.place: String
     get() {
         val view = view ?: return ""
-        return listOfNotNull(Changes.count(files.size + more), view.branch).joinToString(" in ")
+        return listOfNotNull((files.size + more).takeIf { it > 0 }?.let(Changes::count), view.branch).joinToString(" in ")
     }
 
 private val Changes.committed: String
