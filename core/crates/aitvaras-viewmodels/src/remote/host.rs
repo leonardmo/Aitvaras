@@ -118,6 +118,25 @@ impl Drop for Watched {
     }
 }
 
+/// `from` still shows `subs`. Which of them aren't held here.
+fn checked_in(
+    held: &mut HashMap<(DeviceId, u64), Hosted>,
+    from: DeviceId,
+    subs: Vec<u64>,
+) -> Vec<u64> {
+    subs.into_iter()
+        .filter(|sub| match held.get_mut(&(from, *sub)) {
+            Some(hosted) => {
+                if let Some(watched) = &mut hosted.watched {
+                    watched.still();
+                }
+                false
+            }
+            None => true,
+        })
+        .collect()
+}
+
 impl Drop for Hosted {
     fn drop(&mut self) {
         self.forward.abort();
@@ -540,19 +559,7 @@ impl ScreenHost {
                 Ok(Reply::Done)
             }
             AppMessage::Keep { subs } => {
-                let mut held = self.lock();
-                let unknown = subs
-                    .into_iter()
-                    .filter(|s| match held.get_mut(&(from, *s)) {
-                        Some(hosted) => {
-                            if let Some(watched) = &mut hosted.watched {
-                                watched.still();
-                            }
-                            false
-                        }
-                        None => true,
-                    })
-                    .collect();
+                let unknown = checked_in(&mut self.lock(), from, subs);
                 Ok(Reply::Kept { unknown })
             }
             AppMessage::Action { action } => Ok(match self.act(from, action).await {
@@ -1699,8 +1706,6 @@ mod conversation_tests {
         assert!(news(page(None, true)), "it ended");
     }
 
-    /// A page from before a permission was withdrawn is never sent after it:
-    /// the newest one replaces what was held back.
     /// #585: a device that went away without closing its chat doesn't hold
     /// this one for long, and counts again once it is back.
     #[tokio::test(start_paused = true)]
@@ -1726,6 +1731,34 @@ mod conversation_tests {
         assert!(news.has_changed().unwrap());
     }
 
+    /// What the other device's check-ins do: each keeps an open chat counting,
+    /// and only for the device that asks.
+    #[tokio::test(start_paused = true)]
+    async fn checking_in_keeps_an_open_chat_counting() {
+        let to = DeviceId::from_hex(&"ab".repeat(32)).unwrap();
+        let other = DeviceId::from_hex(&"cd".repeat(32)).unwrap();
+        let open = Hosted {
+            generation: 0,
+            handle: Handle::None,
+            forward: tokio::spawn(std::future::pending()),
+            watched: Some(Watched {
+                told: tokio::sync::watch::Sender::new(()),
+                seen: tokio::time::Instant::now(),
+            }),
+        };
+        let mut held = HashMap::from([((to, 7), open)]);
+        for _ in 0..10 {
+            tokio::time::advance(Duration::from_secs(15)).await;
+            assert_eq!(checked_in(&mut held, to, vec![7, 8]), [8]);
+            assert!(held[&(to, 7)].watched.as_ref().unwrap().counts());
+        }
+        tokio::time::advance(WATCHED_WITHIN).await;
+        assert_eq!(checked_in(&mut held, other, vec![7]), [7]);
+        assert!(!held[&(to, 7)].watched.as_ref().unwrap().counts());
+    }
+
+    /// A page from before a permission was withdrawn is never sent after it:
+    /// the newest one replaces what was held back.
     #[tokio::test]
     async fn a_resting_device_gets_only_the_newest_page() {
         let to = DeviceId::from_hex(&"ab".repeat(32)).unwrap();

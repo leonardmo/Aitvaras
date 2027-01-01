@@ -70,6 +70,7 @@ const ROUTE_QUEUE: usize = 64;
 /// so and stops asking at once (#744).
 const UNREAD_TRIES: u32 = 3;
 /// How often it still asks then, while nothing else says it could differ.
+/// The screens that notify the user ask as often as for a device out of reach.
 const UNREAD_AGAIN: Duration = Duration::from_secs(10 * 60);
 /// How long an equal start counts as the same one after its answer stayed
 /// out. Later, the same words are more likely a new wish.
@@ -581,17 +582,7 @@ impl RemoteClient {
 
     /// Returns once `device` runs another version than now.
     async fn other_version(&self, device: DeviceId) {
-        let hex = device.to_hex();
-        let of = |rows: &Vec<DeviceRow>| {
-            let row = rows.iter().find(|row| row.id == hex);
-            row.and_then(|row| row.app_version.clone())
-        };
-        let mut devices = self.devices.subscribe();
-        let now = of(&devices.borrow_and_update());
-        let other = devices.wait_for(|rows| of(rows).is_some_and(|new| now.as_ref() != Some(&new)));
-        if other.await.is_err() {
-            std::future::pending().await
-        }
+        other_version(self.devices.subscribe(), &device.to_hex()).await
     }
 
     fn set_link(&self, device: &DeviceId, link: DeviceLink) {
@@ -1206,6 +1197,18 @@ impl Drop for Unsubscribe {
     }
 }
 
+async fn other_version(mut devices: watch::Receiver<Vec<DeviceRow>>, device: &str) {
+    let of = |rows: &Vec<DeviceRow>| {
+        let row = rows.iter().find(|row| row.id == device);
+        row.and_then(|row| row.app_version.clone())
+    };
+    let now = of(&devices.borrow_and_update());
+    let other = devices.wait_for(|rows| of(rows).is_some_and(|new| now.as_ref() != Some(&new)));
+    if other.await.is_err() {
+        std::future::pending().await
+    }
+}
+
 /// Counts the updates of one subscription that this version can't read, and
 /// says so on the device's row while they don't stop.
 struct Unread {
@@ -1357,8 +1360,14 @@ pub(crate) async fn run_subscription<P, F>(
             retry = RETRY_FIRST * 2u32.pow(unread.in_a_row.min(UNREAD_TRIES));
         }
         if missed && unread.gave_up() {
+            // What notifies the user mustn't be late once it can be read.
+            let again = match (always, client.rests()) {
+                (false, _) => UNREAD_AGAIN,
+                (true, true) => RETRY_RESTING,
+                (true, false) => RETRY_MAX,
+            };
             tokio::select! {
-                () = tokio::time::sleep(UNREAD_AGAIN) => {}
+                () = tokio::time::sleep(again) => {}
                 () = client.other_version(device) => {}
                 _ = nudge.changed() => {}
                 // Other rows, maybe without the one that can't be read.
@@ -1439,6 +1448,45 @@ fn deadline(message: &AppMessage) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #744: an update of the other device is worth another try, and nothing
+    /// else about it is.
+    #[tokio::test]
+    async fn only_another_version_of_that_device_ends_the_wait() {
+        let row = |id: &str, version: Option<&str>, online: bool| DeviceRow {
+            id: id.into(),
+            app_version: version.map(Into::into),
+            link: if online {
+                DeviceLink::Online
+            } else {
+                DeviceLink::Offline
+            },
+            name: id.into(),
+            has_screen: None,
+            newer: false,
+            syncs_through: None,
+            may_use: None,
+            agents_reported: 0,
+            unread: false,
+            unread_chats: Vec::new(),
+        };
+        let rows = watch::channel(vec![row("a", Some("1"), true), row("b", Some("1"), true)]).0;
+        let mut waits = std::pin::pin!(other_version(rows.subscribe(), "a"));
+        let mut still = async || {
+            tokio::select! {
+                biased;
+                () = &mut waits => false,
+                () = tokio::task::yield_now() => true,
+            }
+        };
+        assert!(still().await);
+        rows.send_replace(vec![row("a", Some("1"), false), row("b", Some("2"), true)]);
+        assert!(still().await, "another device, or only its connection");
+        rows.send_replace(vec![row("a", None, false)]);
+        assert!(still().await, "not known now");
+        rows.send_replace(vec![row("a", Some("2"), true)]);
+        assert!(!still().await);
+    }
 
     /// The CLI's sign-out there may use all its time, and its failure still
     /// has to arrive.
