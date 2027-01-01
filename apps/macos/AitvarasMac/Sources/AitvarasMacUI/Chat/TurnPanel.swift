@@ -48,7 +48,7 @@ struct TurnPanel: View {
             .background {
                 // Always there, so it grows and shrinks with the shape.
                 shape.fill(Tokens.Color.Surface.card)
-                    .tokenShadow(Tokens.Shadow.card)
+                    .tokenShadow(Tokens.Shadow.floating)
                     .opacity(open ? 1 : 0)
             }
             .overlay { shape.strokeBorder(Tokens.Color.Line.separator, lineWidth: 0.5).allowsHitTesting(false) }

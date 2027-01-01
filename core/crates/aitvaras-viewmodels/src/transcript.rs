@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use aitvaras_agents::transcript::{Marker, Row, ToolState};
+use aitvaras_agents::transcript::{CardDecision, Decided, Marker, Row, ToolState};
 use aitvaras_agents::{FailureKind, Question, RequestKind, TurnOutcome, WakeReason};
 use aitvaras_chat::{ChatService, Live, parse_agent, plain};
 use aitvaras_contain::caught_now;
@@ -231,6 +231,24 @@ impl From<&Question> for QuestionView {
     }
 }
 
+/// What became of a card, for its resolved line: "Allowed on Phone".
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct SettledView {
+    pub words: String,
+    pub mark: SettledMark,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+#[serde(rename_all = "camelCase")]
+pub enum SettledMark {
+    Yes,
+    No,
+    Gone,
+}
+
 /// What one transcript row shows.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
@@ -363,6 +381,10 @@ pub enum TranscriptItem {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "ffi", uniffi(default))]
         label: Option<String>,
+        /// What became of it, once the card no longer waits.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ffi", uniffi(default))]
+        settled: Option<SettledView>,
     },
     /// A plan to approve before the agent implements it.
     Plan {
@@ -370,12 +392,20 @@ pub enum TranscriptItem {
         plan: Markdown,
         answered: bool,
         actionable: bool,
+        /// As on an approval.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ffi", uniffi(default))]
+        settled: Option<SettledView>,
     },
     Questions {
         request: String,
         questions: Vec<QuestionView>,
         answered: bool,
         actionable: bool,
+        /// As on an approval.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ffi", uniffi(default))]
+        settled: Option<SettledView>,
     },
     /// A compact line: stopped, compacted, a setup problem.
     Marker { text: String, tone: MarkerTone },
@@ -1081,9 +1111,12 @@ impl Context<'_> {
                 request,
                 kind,
                 answered,
+                decision,
                 warnings,
                 ..
             } => {
+                let settled = answered
+                    .then(|| settled(decision.as_ref(), matches!(kind, RequestKind::Plan { .. })));
                 let open = open.filter(|open| open.id == request.0);
                 let waiting = !answered && open.is_some();
                 match kind {
@@ -1126,6 +1159,7 @@ impl Context<'_> {
                             blocked: card.as_ref().and_then(crate::approvals::blocked),
                             unreviewed: card.as_ref().and_then(crate::approvals::unreviewed),
                             label: plain::label(tool, plain::Tense::Plain).map(str::to_owned),
+                            settled,
                         }
                     }
                     RequestKind::Plan { text } => TranscriptItem::Plan {
@@ -1133,12 +1167,14 @@ impl Context<'_> {
                         plan: self.markdown(seq, text),
                         answered: *answered,
                         actionable: waiting,
+                        settled,
                     },
                     RequestKind::Questions { questions } => TranscriptItem::Questions {
                         request: request.0.clone(),
                         questions: questions.iter().map(QuestionView::from).collect(),
                         answered: *answered,
                         actionable: waiting,
+                        settled,
                     },
                 }
             }
@@ -1158,6 +1194,25 @@ impl Context<'_> {
             }
         })
     }
+}
+
+/// The resolved line's words and mark (transcript-and-cards.md).
+fn settled(decision: Option<&CardDecision>, plan: bool) -> SettledView {
+    // Rows from before decisions were kept only know they were answered.
+    let how = decision.map_or(Decided::Answered, |decision| decision.how);
+    let (words, mark) = match how {
+        Decided::Allowed if plan => ("Approved", SettledMark::Yes),
+        Decided::Allowed => ("Allowed", SettledMark::Yes),
+        Decided::Denied if plan => ("Not approved", SettledMark::No),
+        Decided::Denied => ("Denied", SettledMark::No),
+        Decided::Answered => ("Answered", SettledMark::Yes),
+        Decided::GivenUp => ("No longer waiting", SettledMark::Gone),
+    };
+    let words = match decision.and_then(|decision| decision.on.as_ref()) {
+        Some(on) => format!("{words} on {on}"),
+        None => words.to_owned(),
+    };
+    SettledView { words, mark }
 }
 
 /// Whether a row's view can change without the row changing: an

@@ -26,8 +26,12 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.core.view.children
+import app.aitvaras.android.session.CardInputs
 import app.aitvaras.android.session.CommandPanel
 import app.aitvaras.android.session.Commands
+import app.aitvaras.android.session.PictureKey
+import app.aitvaras.android.session.PictureOffer
+import app.aitvaras.android.session.Pictures
 import app.aitvaras.android.session.RunOffer
 import app.aitvaras.android.session.SuggestedCommand
 import app.aitvaras.android.session.TerminalHead
@@ -35,11 +39,13 @@ import app.aitvaras.android.session.TerminalOutput
 import app.aitvaras.android.ui.AitvarasTheme
 import app.aitvaras.android.ui.chat.LINE_END
 import app.aitvaras.android.ui.chat.MarkdownView
+import app.aitvaras.android.ui.chat.RowActions
 import app.aitvaras.android.ui.chat.TerminalFrame
 import app.aitvaras.android.ui.chat.TerminalKeyView
 import app.aitvaras.android.ui.chat.TerminalKeys
 import app.aitvaras.android.ui.chat.TerminalLook
 import app.aitvaras.android.ui.chat.TerminalPage
+import app.aitvaras.android.ui.chat.TranscriptRowView
 import app.aitvaras.android.ui.chat.clock
 import app.aitvaras.android.ui.chat.joined
 import app.aitvaras.android.ui.chat.place
@@ -48,6 +54,7 @@ import app.aitvaras.tokens.AitvarasTokens as T
 import kotlin.random.Random
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -64,6 +71,8 @@ import uniffi.aitvaras_viewmodels.CommandStart
 import uniffi.aitvaras_viewmodels.CommandState
 import uniffi.aitvaras_viewmodels.CommandStop
 import uniffi.aitvaras_viewmodels.CoreException
+import uniffi.aitvaras_viewmodels.ImageSource
+import uniffi.aitvaras_viewmodels.Markdown
 import uniffi.aitvaras_viewmodels.MdBlock
 import uniffi.aitvaras_viewmodels.MdBlockKind
 import uniffi.aitvaras_viewmodels.TerminalColor
@@ -74,6 +83,8 @@ import uniffi.aitvaras_viewmodels.TerminalLine
 import uniffi.aitvaras_viewmodels.TerminalPatch
 import uniffi.aitvaras_viewmodels.TerminalSpan
 import uniffi.aitvaras_viewmodels.TerminalStyle
+import uniffi.aitvaras_viewmodels.TranscriptItem
+import uniffi.aitvaras_viewmodels.TranscriptRow
 
 /** Running a command on another device from the phone (D43). */
 @RunWith(RobolectricTestRunner::class)
@@ -452,6 +463,26 @@ class CommandsTest {
         assertEquals("npm test", remote.clicks.single().command)
         commands.show(listOf(row()))
         compose.onNodeWithText("Show").assertExists()
+    }
+
+    /** An answer's row passes both on, each with the row it stands in. */
+    @Test
+    fun anAnswersCommandAndPictureCanBothBeHad() {
+        val asked = mutableListOf<ULong>()
+        val pictures = Pictures(CoroutineScope(Dispatchers.Unconfined))
+        val actions = object : RowActions by FollowTest.None {
+            override fun offer(seq: ULong, command: String) = RunOffer(commands, SuggestedCommand("c", seq, command))
+            override fun picture(seq: ULong, source: ImageSource.Elsewhere) = PictureOffer(pictures, PictureKey("c", seq, source), { asked += seq; awaitCancellation() }) {}
+        }
+        val large = ImageSource.Elsewhere("a.png", 800u, 400u, 3_200_000uL, "1", false)
+        val answer = Markdown("", listOf(MdBlockKind.Code("bash", "npm test", false, true), MdBlockKind.Image("The chart", large, null)).map { MdBlock(0u, 0u, null, it) })
+        compose.setContent { AitvarasTheme(dark = false) { TranscriptRowView(TranscriptRow(4uL, TranscriptItem.Assistant(answer, false)), { CardInputs() }, actions) } }
+        compose.onNodeWithText("Run on Home server").performClick()
+        compose.onNodeWithContentDescription("The chart. Show Picture (3.2 MB)").performClick()
+        compose.runOnIdle {
+            assertEquals(listOf("npm test" to 4uL), remote.clicks.map { it.command to it.seq })
+            assertEquals(listOf(4uL), asked)
+        }
     }
 
     @Test

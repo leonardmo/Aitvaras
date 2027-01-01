@@ -8,16 +8,35 @@ import SwiftUI
 struct QuickSearch: View {
     @Bindable var finder: ChatFinder
     let model: SidebarModel
-    let open: (PlacedChat, UInt64) -> Void
+    /// `seq`: the first match in it; nil for a chat found by its title.
+    let open: (PlacedChat, UInt64?) -> Void
 
     @FocusState private var focused: Bool
     @State private var selected = 0
 
-    private var hits: [(chat: PlacedChat, seq: UInt64, count: Int)] {
-        model.matchGroups { finder.hits[$0.chat.id] != nil }.flatMap(\.chats).compactMap { placed in
-            guard let hit = finder.hits[placed.chat.id], let first = hit.rows.first else { return nil }
-            return (placed, first, Int(hit.count))
-        }
+    struct Hit {
+        let chat: PlacedChat
+        /// The first message that matches; nil: its title does.
+        let seq: UInt64?
+        var count = 0
+        var excerpt = ""
+        var id: String { "\(chat.id) \(seq == nil ? "title" : "messages")" }
+    }
+
+    /// The chats whose title matches, then those with matching messages.
+    static func hits(_ model: SidebarModel, _ finder: ChatFinder) -> (titles: [Hit], messages: [Hit]) {
+        (
+            model.matchGroups { finder.isTitleMatch($0.chat.title) }.flatMap(\.chats).map { Hit(chat: $0, seq: nil) },
+            model.matchGroups { finder.hits[$0.chat.id] != nil }.flatMap(\.chats).compactMap { placed in
+                guard let hit = finder.hits[placed.chat.id], let first = hit.rows.first else { return nil }
+                return Hit(chat: placed, seq: first, count: Int(hit.count), excerpt: finder.excerpts[placed.chat.id] ?? "")
+            }
+        )
+    }
+
+    private var hits: [Hit] {
+        let found = Self.hits(model, finder)
+        return found.titles + found.messages
     }
 
     var body: some View {
@@ -90,22 +109,37 @@ struct QuickSearch: View {
             } else {
                 ScrollView {
                     VStack(spacing: AitvarasTokens.Space.xxs) {
-                        ForEach(Array(hits.enumerated()), id: \.element.chat.id) { index, hit in
+                        ForEach(Array(hits.enumerated()), id: \.element.id) { index, hit in
+                            if index == 0 || (hit.seq == nil) != (hits[index - 1].seq == nil) {
+                                GroupTitle(hit.seq == nil ? "Chats" : "Messages")
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
                             Button { open(hit.chat, hit.seq); close() } label: {
-                                HStack(spacing: AitvarasTokens.Space.sm) {
-                                    ChatRowLabel(placed: hit.chat, marks: model.marks(hit.chat), now: model.now)
-                                    Text(project(of: hit.chat))
-                                        .font(.aitvaras(.footnote))
-                                        .foregroundStyle(AitvarasTokens.Color.Text.secondary)
-                                    Text("\(hit.count)")
-                                        .font(.aitvaras(.footnote))
-                                        .monospacedDigit()
-                                        .foregroundStyle(AitvarasTokens.Color.Text.secondary)
-                                        .help("Matching messages")
+                                VStack(alignment: .leading, spacing: 0) {
+                                    HStack(spacing: AitvarasTokens.Space.sm) {
+                                        ChatRowLabel(placed: hit.chat, marks: model.marks(hit.chat), now: model.now)
+                                        Text(project(of: hit.chat))
+                                            .font(.aitvaras(.footnote))
+                                            .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                                        if hit.seq != nil {
+                                            Text("\(hit.count)")
+                                                .font(.aitvaras(.footnote))
+                                                .monospacedDigit()
+                                                .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                                                .help("Matching messages")
+                                        }
+                                    }
+                                    if hit.seq != nil {
+                                        // Its line is there already, so nothing moves when the text comes.
+                                        Text(ChatFinder.marked(hit.excerpt.isEmpty ? " " : hit.excerpt, finder.query))
+                                            .font(.aitvaras(.footnote))
+                                            .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                                            .padding(.leading, AitvarasTokens.Icon.frameMd + AitvarasTokens.Space.sm)
+                                    }
                                 }
                             }
-                            .buttonStyle(SidebarRowStyle(selected: index == selected))
-                            .accessibilityValue("\(hit.count) matching messages")
+                            .buttonStyle(SidebarRowStyle(selected: index == selected, tall: hit.seq != nil))
+                            .accessibilityValue(hit.seq == nil ? "" : "\(hit.count) matching messages")
                         }
                     }
                 }

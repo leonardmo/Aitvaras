@@ -219,7 +219,11 @@ expression: fresh.patches()
           "detail": "{\n  \"command\": \"make test\"\n}",
           "canAllowForProject": false,
           "answered": true,
-          "actionable": false
+          "actionable": false,
+          "settled": {
+            "words": "Denied",
+            "mark": "no"
+          }
         },
         "details": true
       },

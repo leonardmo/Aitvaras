@@ -226,6 +226,16 @@ final class ServerPairingTests: XCTestCase {
         XCTAssertEqual(session.places(for: garden), [.device(server.id)])
         XCTAssertNil(session.lastError)
 
+        // A chat there says so on this Mac when it ends.
+        var posted: [(NotificationRequest, SidebarSelection)] = []
+        session.notifier.posted = { posted.append(($0, $1)) }
+        let started = await session.startChat(in: garden, on: place, agent: .claudeCode, text: "Plant tomatoes")
+        XCTAssertTrue(started, session.lastError ?? "")
+        try await until("the notification") { !posted.isEmpty }
+        XCTAssertEqual(posted.first?.0.body, "Finished on \(server.name)")
+        XCTAssertEqual(posted.first?.1.isChat, true)
+        session.lastError = nil
+
         // A restart with the same key reconnects without pairing again.
         await session.close()
         let again = try await open()
