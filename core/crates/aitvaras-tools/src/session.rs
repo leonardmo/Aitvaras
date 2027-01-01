@@ -144,6 +144,9 @@ impl Session {
         arguments: Option<&Map<String, Value>>,
         cancelled: GivenUp,
     ) -> CallToolResult {
+        if self.launch.context.unsandboxed() {
+            return CallToolResult::success(vec![ContentBlock::text(outside::ALREADY_OUTSIDE)]);
+        }
         if !self.launch.context.may_leave_sandbox() {
             return CallToolResult::error(vec![ContentBlock::text(
                 "This chat can't run commands outside Aitvaras's sandbox.",
@@ -303,7 +306,7 @@ impl ServerHandler for Session {
             .iter()
             .map(|tool| tool.definition().name.as_ref())
             .collect();
-        if self.launch.context.may_leave_sandbox() {
+        if self.launch.context.may_leave_sandbox() || self.launch.context.unsandboxed() {
             names.push(RUN_OUTSIDE);
         }
         if self.launch.context.commands().is_some() {
@@ -353,8 +356,9 @@ impl ServerHandler for Session {
                 .iter()
                 .map(|tool| own::exposed(tool.definition())),
         );
-        if self.launch.context.may_leave_sandbox() {
-            tools.push(outside::exposed());
+        let outside = self.launch.context.unsandboxed();
+        if outside || self.launch.context.may_leave_sandbox() {
+            tools.push(outside::exposed(outside));
         }
         if self.launch.context.commands().is_some() {
             tools.push(network::exposed());

@@ -1274,7 +1274,11 @@ impl CliLauncher {
                 spec.instructions.get_or_insert_default().push_str(STEPS);
             }
             if kind != AgentKind::Codex && spec.web && spec.gateway_decides() {
-                spec.instructions.get_or_insert_default().push_str(PAGES);
+                let text = spec.instructions.get_or_insert_default();
+                text.push_str(PAGES);
+                if !spec.unsandboxed {
+                    text.push_str(PAGES_NOT_CURL);
+                }
             }
         }
         let agent = self.spawn(
@@ -1413,7 +1417,30 @@ files for it.";
 /// either. Codex has its provider's.
 pub const PAGES: &str = "\n\n\
 To read a web page, call the aitvaras MCP server's tool aitvaras_open_page. It opens any public \
-page; curl and other commands reach only a few hosts.";
+page.";
+
+/// Follows [`PAGES`] inside the sandbox.
+const PAGES_NOT_CURL: &str = " curl and other commands reach only a few hosts.";
+
+/// The chat's mode, in the line every turn starts with (agents.md, "Where
+/// the agent runs"). A resumed agent remembers what held in another mode, and
+/// its instructions may still be the ones it started with.
+pub(crate) fn mode_note(mode: Mode, sandboxed: bool) -> String {
+    let name = match mode {
+        Mode::Ask => "Ask",
+        Mode::Auto => "Auto",
+        Mode::FullAccess => "Full access",
+    };
+    if sandboxed {
+        return format!("The chat's mode now: {name}, inside Aitvaras's sandbox.");
+    }
+    format!(
+        "The chat's mode now: {name}, outside Aitvaras's sandbox. Your own commands have the \
+         user's files and network, so run them yourself; what you were told about the sandbox's \
+         limits, and the tools run_outside_sandbox, run_with_hosts and run_with_ports, isn't \
+         needed now."
+    )
+}
 
 /// `gh` finds no login inside the sandbox, so agents asked to leave it for
 /// every look at GitHub (#686). Like [`PAGES`] at every launch.

@@ -61,6 +61,11 @@ Notable changes per release. The format follows
 - **A chat from a newer version of Aitvaras says so.** An app that can't read what
   another device sends asked for it again without end and showed nothing. It now tells
   you to update this device.
+- **Agents know the chat's mode:** every message says which one it is and whether
+  commands run in the sandbox. After a change to Full access an agent looked for the
+  tool to leave the sandbox, which was gone, and kept to limits that no longer held.
+- **The first start after an update no longer waits for the search.** On a device with
+  many chats it could take over a minute. The index is now made while the app runs.
 
 ### Security
 
@@ -71,6 +76,9 @@ Notable changes per release. The format follows
   agents won't run (`deploy/README.md`, "After updating").
 - **An agent in the sandbox can't read `adb`'s key.** Work on a connected phone goes
   through a command you approve outside the sandbox, as before.
+- **An agent in the sandbox can't read the password files of Postgres and MySQL** in your
+  home folder. A command that needs them goes through one you approve outside the
+  sandbox.
 - **An agent that proposes an MCP server leaves more fields for you to fill in:** every
   one whose name sounds like a credential, such as `APIKEY` or `PGPASSWORD`, and an
   address with a login in it.

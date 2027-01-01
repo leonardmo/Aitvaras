@@ -3165,16 +3165,22 @@ impl ChatService {
             .flatten()
     }
 
-    /// The fact line every turn starts with: where the agent runs.
+    /// The fact line every turn starts with: where the agent runs, and in
+    /// which mode.
     fn facts(&self, session: &Session) -> Option<String> {
-        let facts = match (self.context.get(), lock(&session.cwd).clone()) {
+        let context = self.context.get();
+        let facts = match (context, lock(&session.cwd).clone()) {
             (Some(context), Some(cwd)) => context.facts(&cwd),
             _ => None,
         };
-        match (facts, lock(&session.worktree_note).clone()) {
-            (Some(facts), Some(note)) => Some(format!("{facts} {note}")),
-            (facts, note) => facts.or(note),
-        }
+        let worktree = lock(&session.worktree_note).clone();
+        let launched = context.and_then(|_| *lock(&session.launched));
+        let mode = launched.map(|launched| {
+            let mode = session.call_mode(self.store.now_ms());
+            crate::launcher::mode_note(mode, launched.sandboxed())
+        });
+        let parts: Vec<String> = [facts, worktree, mode].into_iter().flatten().collect();
+        (!parts.is_empty()).then(|| parts.join(" "))
     }
 
     /// Ends the chat's agent and its event loop between turns; the next turn
