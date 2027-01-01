@@ -7860,6 +7860,11 @@ public struct ChangesView: Equatable, Hashable {
      * The forge whose CLI can open a request, if `origin` is on one.
      */
     public var forge: ForgeName?
+    /**
+     * Changed files that `files` leaves out: another device sends only as
+     * many as one message takes. Commit takes them too, Discard doesn't.
+     */
+    public var moreFiles: UInt32
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -7883,7 +7888,11 @@ public struct ChangesView: Equatable, Hashable {
          */pushRefusal: String?, 
         /**
          * The forge whose CLI can open a request, if `origin` is on one.
-         */forge: ForgeName?) {
+         */forge: ForgeName?, 
+        /**
+         * Changed files that `files` leaves out: another device sends only as
+         * many as one message takes. Commit takes them too, Discard doesn't.
+         */moreFiles: UInt32 = UInt32(0)) {
         self.folder = folder
         self.inWorktree = inWorktree
         self.branch = branch
@@ -7894,6 +7903,7 @@ public struct ChangesView: Equatable, Hashable {
         self.disagreement = disagreement
         self.pushRefusal = pushRefusal
         self.forge = forge
+        self.moreFiles = moreFiles
     }
 
     
@@ -7921,7 +7931,8 @@ public struct FfiConverterTypeChangesView: FfiConverterRustBuffer {
                 files: FfiConverterSequenceTypeChangedFileRow.read(from: &buf), 
                 disagreement: FfiConverterOptionString.read(from: &buf), 
                 pushRefusal: FfiConverterOptionString.read(from: &buf), 
-                forge: FfiConverterOptionTypeForgeName.read(from: &buf)
+                forge: FfiConverterOptionTypeForgeName.read(from: &buf), 
+                moreFiles: FfiConverterUInt32.read(from: &buf)
         )
     }
 
@@ -7936,6 +7947,7 @@ public struct FfiConverterTypeChangesView: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.disagreement, into: &buf)
         FfiConverterOptionString.write(value.pushRefusal, into: &buf)
         FfiConverterOptionTypeForgeName.write(value.forge, into: &buf)
+        FfiConverterUInt32.write(value.moreFiles, into: &buf)
     }
 }
 

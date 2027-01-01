@@ -16,6 +16,7 @@ pub mod subchats;
 pub mod work;
 pub mod workers;
 
+use crate::remote::changes::GitAct;
 use crate::remote::client::run_subscription;
 use crate::remote::outbox::KeptMerge;
 use crate::turn_flow::SendTiming;
@@ -51,7 +52,7 @@ use crate::accounts::{AgentPick, AgentsListener, AgentsView};
 use crate::activity::{ActivityListener, ActivityScreen, ActivitySearch, WindowRequest};
 use crate::approvals::ApprovalsPatch;
 use crate::approvals::{ApprovalsListener, ApprovalsScreen};
-use crate::changes::{ChangesView, PullRequestDraft, WorktreeRemovalResult};
+use crate::changes::{ChangesView, PullRequestDraft, WorktreeAction, WorktreeRemovalResult};
 use crate::chats::ChatsPatch;
 use crate::chats::{
     ChatAgent, ChatDraft, ChatMode, ChatModel, ChatsListener, ChatsScreen, DraftPick, DraftPlace,
@@ -2960,12 +2961,7 @@ async move {
         chat: Option<(ChatId, Option<uuid::Uuid>)>,
     ) -> Result<ToolOutput, CoreError> {
         let id = InvocationId::new(self.store.ids().as_ref());
-        let mut reference = requested_by.map(|device| {
-            format!(
-                "request from device {}",
-                device.to_hex().chars().take(12).collect::<String>()
-            )
-        });
+        let mut reference = requested_by.map(asked_by);
         if let Some((_, Some(id))) = chat {
             reference = Some(match reference {
                 Some(peer) => format!("{peer}, message {id}"),
@@ -4231,6 +4227,42 @@ async move {
             .await?)
     }
 
+    /// What the user does in the Changes view on `device`. All of it passes
+    /// the policy here, with that device in the activity log.
+    pub(crate) async fn git_act_for(
+        &self,
+        chat: &str,
+        act: GitAct,
+        device: &DeviceId,
+    ) -> Result<String, CoreError> {
+        let chat = chat_id(chat)?;
+        let asked = Some(asked_by(device));
+        Ok(match act {
+            GitAct::Commit { message, paths } => {
+                self.chats.commit_for(chat, &message, paths, asked).await?
+            }
+            GitAct::Discard { paths } => {
+                self.chats.discard_for(chat, paths, asked).await?;
+                String::new()
+            }
+            GitAct::Push => self.chats.push_for(chat, asked).await?,
+            GitAct::OpenPullRequest { request } => {
+                self.chats
+                    .open_pull_request_for(chat, request.into(), asked)
+                    .await?
+            }
+            GitAct::AcceptGitState | GitAct::RecreateWorktree => {
+                let action = Arc::new(WorktreeAction::new(
+                    self.chats.clone(),
+                    chat,
+                    act == GitAct::RecreateWorktree,
+                ));
+                crate::mcp_sign_in::run_for_user_on(self, action, Some(device)).await?;
+                String::new()
+            }
+        })
+    }
+
     /// The user accepts git's state for the chat's worktree (a branch
     /// switched or rebased by hand).
     pub async fn accept_git_state(&self, chat: &str) -> Result<(), CoreError> {
@@ -5436,6 +5468,12 @@ const LOCAL_ONLY: bool = false;
 fn card_id(id: &str) -> Result<CardId, CoreError> {
     id.parse()
         .map_err(|_| CoreError::not_found("approval card"))
+}
+
+/// What the activity log says about a call that another device made.
+pub(crate) fn asked_by(device: &DeviceId) -> String {
+    let id: String = device.to_hex().chars().take(12).collect();
+    format!("request from device {id}")
 }
 
 pub(crate) fn chat_id(id: &str) -> Result<ChatId, CoreError> {

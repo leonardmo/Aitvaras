@@ -324,6 +324,67 @@ final class ServerPairingTests: XCTestCase {
         XCTAssertNil(session.deviceLog, "its log closes with it")
     }
 
+    /// The Changes view of a chat on the server: read, committed, and
+    /// discarded after its card there, and what it says once it is away
+    /// (changes-and-worktrees.md, "Changes").
+    func testTheChangesOfTheServersChats() async throws {
+        let (session, server, garden) = try await gardenOnTheServer()
+        let place = Place.device(server.id)
+        let folder = URL(fileURLWithPath: try XCTUnwrap(server.folder(for: garden)))
+        for arguments in [
+            ["init", "-q", "-b", "main"], ["config", "user.name", "Test"], ["config", "user.email", "test@example.org"],
+            ["commit", "-q", "--allow-empty", "-m", "Start"],
+        ] { try git(arguments, in: folder) }
+        try await session.core.setProjectStorage(projectId: garden, storage: .git)
+        try await until("git on the server") { server.projects.rows.first { $0.id == garden }?.storage == .git }
+        let started = await session.startChat(in: garden, on: place, agent: .claudeCode, text: "Add notes")
+        XCTAssertTrue(started, session.lastError ?? "")
+        let chat = try XCTUnwrap(session.openChat)
+        try Data("hello\n".utf8).write(to: folder.appendingPathComponent("notes.txt"))
+
+        let model = ChangesModel(chat: chat.id, core: try XCTUnwrap(session.git(on: place)))
+        await model.refresh()
+        XCTAssertEqual(model.files.map(\.path), ["notes.txt"], model.notice ?? "")
+        XCTAssertEqual(model.diff.filter { $0.kind == .added }.map(\.text), ["hello"])
+        model.message = "Add notes"
+        await model.commit()
+        XCTAssertFalse(model.failed, model.notice ?? "")
+        XCTAssertEqual(try git(["log", "-1", "--format=%s|%an"], in: folder), "Add notes|Test")
+
+        // Discard waits for the card on the server, answered from here.
+        try Data("oops\n".utf8).write(to: folder.appendingPathComponent("notes.txt"))
+        await model.refresh()
+        let discard = Task { await model.discard() }
+        try await until("its card") { session.allApprovals.contains { $0.place == place && $0.card.chat == chat.id } }
+        let card = try XCTUnwrap(session.allApprovals.first { $0.card.chat == chat.id })
+        session.approve(card, forProject: false)
+        await discard.value
+        XCTAssertFalse(model.failed, model.notice ?? "")
+        XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("notes.txt"), encoding: .utf8), "hello\n")
+
+        self.server?.terminate()
+        self.server?.waitUntilExit()
+        try await until("the server away") { !server.isOnline }
+        let late = ChangesModel(chat: chat.id, core: server.remote)
+        await late.refresh()
+        XCTAssertNotNil(late.unavailable)
+        XCTAssertFalse(late.hasBar)
+    }
+
+    @discardableResult
+    private func git(_ arguments: [String], in folder: URL) throws -> String {
+        let process = Process()
+        let pipe = Pipe()
+        process.executableURL = URL(filePath: "/usr/bin/git")
+        process.arguments = ["-C", folder.path] + arguments
+        process.standardOutput = pipe
+        try process.run()
+        let out = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        XCTAssertEqual(process.terminationStatus, 0, "git \(arguments.joined(separator: " "))")
+        return String(decoding: out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     /// A picture an agent names in a chat on the server shows here, as the
     /// row on the screen draws it, and one that isn't there says so.
     func testPicturesOfTheServersChatsShow() async throws {

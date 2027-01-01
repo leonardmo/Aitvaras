@@ -31,6 +31,9 @@ Notable changes per release. The format follows
   downloaded on each device, with Clear, on the Mac and on the phone.
 - **Allow Command for a server's folder:** a command for chats on Pi can be allowed for
   a project whose folder is only on another device, now also from the phone.
+- **Changes of chats on other devices:** the Changes view with diff, Commit, Discard,
+  Push and pull requests now works for chats on a server or another Mac, and on the
+  phone, which also shows the branch of a chat's own worktree.
 - **Activity names the chat** an action happened in.
 - **Notifications on the Mac** also come for chats on your other devices, and a click
   opens the chat.

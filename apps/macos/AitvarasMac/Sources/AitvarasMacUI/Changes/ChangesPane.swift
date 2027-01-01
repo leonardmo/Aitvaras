@@ -25,7 +25,9 @@ struct ChangesPane: View {
                         .buttonStyle(.aitvaras(.secondary))
                 }
             }
-            if model.changes == nil {
+            if let reason = model.unavailable {
+                EmptyState(title: "Can't show the changes", text: reason, look: .gray, action: ("Try Again", { Task { await model.refresh() } }))
+            } else if model.changes == nil {
                 Spacer()
                 ProgressView().controlSize(.small)
                 Spacer()
@@ -49,7 +51,8 @@ struct ChangesPane: View {
 
     /// "3 files in fix-login"
     private var fileCount: String {
-        let files = model.files.count == 1 ? "1 file" : "\(model.files.count) files"
+        let count = model.files.count + model.moreFiles
+        let files = count == 1 ? "1 file" : "\(count) files"
         guard let branch = model.changes?.branch else { return files }
         return "\(files) in \(branch)"
     }
@@ -66,6 +69,12 @@ struct ChangesPane: View {
                     FileRow(file: file, selected: file.path == model.selected) {
                         Task { await model.select(file.path) }
                     }
+                }
+                if model.moreFiles > 0 {
+                    Text("And \(model.moreFiles) more")
+                        .font(.system(size: AitvarasTokens.Text.caption))
+                        .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                        .padding(AitvarasTokens.Space.sm)
                 }
             }
             .padding(.vertical, AitvarasTokens.Space.md)
@@ -264,7 +273,7 @@ private struct ChangesBar: View {
     @Bindable var model: ChangesModel
     let session: AppSession
     /// The cards that were already waiting when an action started; its own
-    /// card is the next one on this Mac.
+    /// is the next one of this chat.
     @State private var before: Set<String> = []
     /// Its card was answered; the action runs.
     @State private var answered = false
@@ -308,7 +317,7 @@ private struct ChangesBar: View {
             }
         case .waitingForCard(let text):
             // The card waits here, where it was asked for, and in Activity.
-            if let card = session.allApprovals.first(where: { $0.place == .mac && !before.contains($0.id) }) {
+            if let card = session.allApprovals.first(where: { $0.card.chat == model.chat && !before.contains($0.id) }) {
                 ApprovalCardBox(card: card, session: session)
                     .id(card.id)
                     .onDisappear { answered = true }

@@ -11860,6 +11860,12 @@ data class ChangesView (
      * The forge whose CLI can open a request, if `origin` is on one.
      */
     var `forge`: ForgeName?
+    , 
+    /**
+     * Changed files that `files` leaves out: another device sends only as
+     * many as one message takes. Commit takes them too, Discard doesn't.
+     */
+    var `moreFiles`: kotlin.UInt = 0u 
     
 ){
     
@@ -11886,6 +11892,7 @@ public object FfiConverterTypeChangesView: FfiConverterRustBuffer<ChangesView> {
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalTypeForgeName.read(buf),
+            FfiConverterUInt.read(buf),
         )
     }
 
@@ -11899,7 +11906,8 @@ public object FfiConverterTypeChangesView: FfiConverterRustBuffer<ChangesView> {
             FfiConverterSequenceTypeChangedFileRow.allocationSize(value.`files`) +
             FfiConverterOptionalString.allocationSize(value.`disagreement`) +
             FfiConverterOptionalString.allocationSize(value.`pushRefusal`) +
-            FfiConverterOptionalTypeForgeName.allocationSize(value.`forge`)
+            FfiConverterOptionalTypeForgeName.allocationSize(value.`forge`) +
+            FfiConverterUInt.allocationSize(value.`moreFiles`)
     )
 
     override fun write(value: ChangesView, buf: ByteBuffer) {
@@ -11913,6 +11921,7 @@ public object FfiConverterTypeChangesView: FfiConverterRustBuffer<ChangesView> {
             FfiConverterOptionalString.write(value.`disagreement`, buf)
             FfiConverterOptionalString.write(value.`pushRefusal`, buf)
             FfiConverterOptionalTypeForgeName.write(value.`forge`, buf)
+            FfiConverterUInt.write(value.`moreFiles`, buf)
     }
 }
 

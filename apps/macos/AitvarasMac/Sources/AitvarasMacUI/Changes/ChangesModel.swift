@@ -2,9 +2,26 @@ import AitvarasCore
 import Foundation
 import Observation
 
-/// What the Changes view of one chat on this Mac shows and does
-/// (design/components/changes-and-worktrees.md). Git state lives in the
-/// core; this keeps the picked file, the draft message and the step.
+/// Git for one device's chats: this Mac's core and a paired device's have the
+/// same calls.
+protocol ChatGit: AnyObject, Sendable {
+    func chatChanges(chatId: String) async throws -> ChangesView
+    func chatDiff(chatId: String, path: String) async throws -> String
+    func commitChanges(chatId: String, message: String, paths: [String]) async throws -> String
+    func discardChanges(chatId: String, paths: [String]) async throws
+    func pushChatBranch(chatId: String) async throws -> String
+    func pullRequestPreview(chatId: String) async throws -> PullRequestDraft
+    func openPullRequest(chatId: String, request: PullRequestDraft) async throws -> String
+    func acceptGitState(chatId: String) async throws
+    func recreateWorktree(chatId: String) async throws
+}
+
+extension AitvarasCore: ChatGit {}
+extension RemoteCore: ChatGit {}
+
+/// What the Changes view of one chat shows and does
+/// (design/components/changes-and-worktrees.md). Git runs on the chat's
+/// device; this keeps the picked file, the draft message and the step.
 @MainActor
 @Observable
 final class ChangesModel {
@@ -19,7 +36,7 @@ final class ChangesModel {
     }
 
     let chat: String
-    private let core: AitvarasCore
+    private let core: any ChatGit
 
     private(set) var changes: ChangesView?
     private(set) var selected: String?
@@ -32,17 +49,21 @@ final class ChangesModel {
     /// The pull request the last action opened.
     private(set) var opened: URL?
 
-    init(chat: String, core: AitvarasCore) {
+    init(chat: String, core: any ChatGit) {
         self.chat = chat
         self.core = core
     }
 
     var files: [ChangedFileRow] { changes?.files ?? [] }
+    /// Files the device left out of its answer.
+    var moreFiles: Int { Int(changes?.moreFiles ?? 0) }
+    /// Why the view has nothing to show: its device is away, or too old.
+    var unavailable: String? { changes == nil && failed ? notice : nil }
     var hasConflicts: Bool { files.contains { $0.change == .conflicted } }
     /// The bar below shows only when there's something to do or say: a
     /// clean, pushed chat has none (DS38).
     var hasBar: Bool {
-        step != .idle || notice != nil || !files.isEmpty || hasUnpushed || offersPullRequest
+        unavailable == nil && (step != .idle || notice != nil || !files.isEmpty || hasUnpushed || offersPullRequest)
     }
     /// Committed work that isn't on the remote yet.
     var hasUnpushed: Bool {
@@ -59,6 +80,8 @@ final class ChangesModel {
     func refresh() async {
         do {
             let changes = try await core.chatChanges(chatId: chat)
+            // A device that was away is back.
+            if unavailable != nil { (notice, failed) = (nil, false) }
             self.changes = changes
             if let selected, !changes.files.contains(where: { $0.path == selected }) { self.selected = nil }
             if self.selected == nil, let first = changes.files.first { await select(first.path) } else if let selected {
@@ -127,13 +150,6 @@ final class ChangesModel {
         await act(.working) {
             try await self.core.acceptGitState(chatId: self.chat)
             return nil
-        }
-    }
-
-    func recreateWorktree() async {
-        await act(.working) {
-            try await self.core.recreateWorktree(chatId: self.chat)
-            return "Recreated the worktree from its branch."
         }
     }
 

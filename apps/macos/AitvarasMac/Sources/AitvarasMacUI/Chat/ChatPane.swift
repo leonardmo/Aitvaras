@@ -35,7 +35,7 @@ struct ChatPane: View {
             if let summary, let worktree = summary.worktree, worktree.gone, openMirror == nil, !projectUnavailable,
                let chat = session.openChat {
                 GitBar(text: "This chat's worktree is gone. Its branch \(worktree.branch) is still there.") {
-                    Button("Recreate from Branch") { session.recreateWorktree(of: chat.id) }
+                    Button("Recreate from Branch") { session.recreateWorktree(of: chat.id, on: chat.place) }
                         .buttonStyle(.aitvaras(.primary))
                 }
             }
@@ -78,9 +78,9 @@ struct ChatPane: View {
         changes = nil
     }
 
-    /// Git projects' chats on this Mac have a Changes view.
+    /// Git projects' chats have a Changes view, on whichever device they run.
     private var hasChanges: Bool {
-        guard openMirror == nil, let chat = session.openChat, chat.place == .mac, let summary else { return false }
+        guard openMirror == nil, session.openChat != nil, let summary else { return false }
         return session.projects.rows.first { $0.id == summary.projectId }?.storage == .git
     }
 
@@ -277,8 +277,8 @@ struct ChatPane: View {
                     let view = Binding(
                         get: { showingChanges },
                         set: { (show: Bool) in
-                            if show, changes?.chat != session.openChat?.id, let chat = session.openChat {
-                                changes = ChangesModel(chat: chat.id, core: session.core)
+                            if show, changes?.chat != session.openChat?.id, let chat = session.openChat, let git = session.git(on: chat.place) {
+                                changes = ChangesModel(chat: chat.id, core: git)
                             }
                             showingChanges = show
                         })

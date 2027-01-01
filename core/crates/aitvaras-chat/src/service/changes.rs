@@ -511,6 +511,7 @@ impl ChatService {
         project: ProjectId,
         tool: &str,
         input: serde_json::Value,
+        asked: Option<String>,
     ) -> Result<ToolOutput, ChatError> {
         let call = ToolCall {
             tool: tool.to_owned(),
@@ -518,6 +519,7 @@ impl ChatService {
             project: Some(project),
             provenance: Provenance {
                 chat: Some(chat),
+                input: asked,
                 trigger: Trigger::User,
                 ..Provenance::default()
             },
@@ -540,6 +542,18 @@ impl ChatService {
         message: &str,
         paths: Vec<String>,
     ) -> Result<String, ChatError> {
+        self.commit_for(chat, message, paths, None).await
+    }
+
+    /// The same; `asked` says for the activity log which other device wants
+    /// it, here and below.
+    pub async fn commit_for(
+        &self,
+        chat: ChatId,
+        message: &str,
+        paths: Vec<String>,
+        asked: Option<String>,
+    ) -> Result<String, ChatError> {
         self.agreed(chat).await?;
         let target = self.target(chat).await?;
         let branch = {
@@ -557,6 +571,7 @@ impl ChatService {
                     "message": message,
                     "paths": paths,
                 }),
+                asked,
             )
             .await?;
         Ok(output.detail.unwrap_or_default())
@@ -564,6 +579,15 @@ impl ChatService {
 
     /// Discards changes after the card is approved.
     pub async fn discard(&self, chat: ChatId, paths: Vec<String>) -> Result<(), ChatError> {
+        self.discard_for(chat, paths, None).await
+    }
+
+    pub async fn discard_for(
+        &self,
+        chat: ChatId,
+        paths: Vec<String>,
+        asked: Option<String>,
+    ) -> Result<(), ChatError> {
         self.agreed(chat).await?;
         let target = self.target(chat).await?;
         self.call(
@@ -575,6 +599,7 @@ impl ChatService {
                 "folder": target.dir.to_string_lossy(),
                 "paths": paths,
             }),
+            asked,
         )
         .await?;
         Ok(())
@@ -583,6 +608,10 @@ impl ChatService {
     /// Pushes after the card is approved: the chat's own branch when it
     /// has a worktree, otherwise the branch checked out.
     pub async fn push(&self, chat: ChatId) -> Result<String, ChatError> {
+        self.push_for(chat, None).await
+    }
+
+    pub async fn push_for(&self, chat: ChatId, asked: Option<String>) -> Result<String, ChatError> {
         self.agreed(chat).await?;
         let target = self.target(chat).await?;
         let branch = match &target.own_branch {
@@ -600,6 +629,7 @@ impl ChatService {
                 target.project,
                 PUSH_TOOL,
                 serde_json::json!({"chat": chat.to_string(), "branch": branch}),
+                asked,
             )
             .await?;
         Ok(output.detail.unwrap_or_default())
@@ -666,6 +696,15 @@ impl ChatService {
         chat: ChatId,
         request: PullRequest,
     ) -> Result<String, ChatError> {
+        self.open_pull_request_for(chat, request, None).await
+    }
+
+    pub async fn open_pull_request_for(
+        &self,
+        chat: ChatId,
+        request: PullRequest,
+        asked: Option<String>,
+    ) -> Result<String, ChatError> {
         self.agreed(chat).await?;
         let target = self.target(chat).await?;
         if let Some(own) = &target.own_branch
@@ -698,6 +737,7 @@ impl ChatService {
                     "head": request.head,
                     "draft": request.draft,
                 }),
+                asked,
             )
             .await?;
         Ok(output.detail.unwrap_or_default())

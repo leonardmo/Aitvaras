@@ -1103,8 +1103,18 @@ public final class AppSession {
         }
     }
 
-    func recreateWorktree(of chat: String) {
-        perform { try await $0.recreateWorktree(chatId: chat) }
+    func recreateWorktree(of chat: String, on place: Place) {
+        guard let git = git(on: place) else { return }
+        perform { _ in try await git.recreateWorktree(chatId: chat) }
+    }
+
+    /// What runs git for the chats on `place`.
+    func git(on place: Place) -> (any ChatGit)? {
+        switch target(place) {
+        case .mac(let core): core
+        case .device(let remote): remote
+        case nil: nil
+        }
     }
 
     /// The composer's default for "Work in a worktree".

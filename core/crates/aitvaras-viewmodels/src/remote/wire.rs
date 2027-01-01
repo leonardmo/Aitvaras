@@ -846,6 +846,10 @@ pub enum Action {
     CreateProjectFolder {
         project: String,
     },
+    /// The Changes view of a chat there.
+    Changes {
+        action: super::changes::ChangesAction,
+    },
     /// How much room a project's build caches take there (D31).
     ProjectCacheSize {
         project: String,
@@ -1083,6 +1087,9 @@ pub enum Reply {
     },
     CacheSize {
         bytes: u64,
+    },
+    Changes {
+        reply: super::changes::ChangesReply,
     },
     ActivityHits {
         search: crate::ActivitySearch,
