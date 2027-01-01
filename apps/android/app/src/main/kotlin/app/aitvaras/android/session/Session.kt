@@ -140,6 +140,7 @@ class Session(
         private set
 
     fun show(place: Place) {
+        wanted = null
         closeChat()
         endSearch()
         projectActions.close()

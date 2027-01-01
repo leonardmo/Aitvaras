@@ -1033,7 +1033,6 @@ async fn cards_for_servers_say_how_and_where_they_were_decided() {
     let several = case("Two servers are one card");
     let (new, changed) = (case("A new server"), case("A changed key"));
     let names = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
-    let tool = aitvaras_testkit::FakeTool::new("aitvaras_ask_server", Risk::Confirmable);
 
     for (n, (input, answer, says)) in [
         (
@@ -1050,6 +1049,11 @@ async fn cards_for_servers_say_how_and_where_they_were_decided() {
             new.clone(),
             "once",
             format!("Ran after you confirmed it on {name}"),
+        ),
+        (
+            new.clone(),
+            "once",
+            format!("Failed (after you confirmed it on {name}): the fake tool failed"),
         ),
         (new, "here", "Ran after you confirmed it".to_owned()),
         (changed.clone(), "deny", format!("You denied it on {name}")),
@@ -1068,7 +1072,11 @@ async fn cards_for_servers_say_how_and_where_they_were_decided() {
             mode: Mode::Ask,
             provenance: aitvaras_model::Provenance::default(),
         };
-        let tool = tool.clone();
+        let tool = if says.starts_with("Failed") {
+            aitvaras_testkit::FakeTool::failing
+        } else {
+            aitvaras_testkit::FakeTool::new
+        }("aitvaras_ask_server", Risk::Confirmable);
         let asked = tokio::spawn(async move { engine.invoke_tool(id, tool, call).await });
         cards.deliveries.until(|| cards.cards().len() == 1).await;
         let card = cards.cards()[0].id.clone();

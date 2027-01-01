@@ -202,7 +202,7 @@ Once decided, a card collapses into a quiet **resolved line**: a check glyph and
 
 | Line begins with | When | Glyph |
 |---|---|---|
-| Allowed, Answered, Approved (a plan) | the user said yes or answered | check |
+| Allowed, Answered, Approved (a plan) | the user said yes or answered; "Allowed" also when the chat's mode, the reviewer or an Always allow let it run without asking | check |
 | Denied, Not approved (a plan) | the user said no | cross |
 | No longer waiting | the agent went on or stopped before an answer | clock |
 

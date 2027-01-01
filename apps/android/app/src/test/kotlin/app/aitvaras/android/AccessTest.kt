@@ -5,11 +5,13 @@ import android.app.Notification
 import android.app.NotificationManager
 import app.aitvaras.android.device.PhoneNotifier
 import app.aitvaras.android.device.SharedFiles
+import app.aitvaras.android.session.Place
 import app.aitvaras.android.session.Session
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -51,6 +53,22 @@ class AccessTest {
         AccessRow(id, id, allowed = false, canAllow = canAllow, code = "7KQM-X4TD", ask = ask)
 
     private fun titles() = shown.allNotifications.map { it.extras.getString(Notification.EXTRA_TITLE) }
+
+    /** A pressed notification waits for the device; who went elsewhere meanwhile stays there. */
+    @Test
+    fun aNotificationOpensItsChatUnlessTheUserWentElsewhere() {
+        online(null)
+        session.openWhenKnown("server", "a")
+        assertNull(session.chat)
+        online(DeviceLink.ONLINE)
+        assertEquals("a", session.chat?.id)
+        online(null)
+        session.openWhenKnown("server", "b")
+        session.show(Place.Settings)
+        online(DeviceLink.ONLINE)
+        assertNull(session.chat)
+        assertEquals(Place.Settings, session.place)
+    }
 
     @Test
     fun onlyRequestsThatCanBeAnsweredHereAreShown() {
