@@ -828,22 +828,43 @@ command comes with something they can judge.
 - **Processes end together.** Every launch runs in its own process group;
   when the process exits or is stopped, everything it left running in the
   background ends too, inside the sandbox or outside it. A command can
-  leave that group (Pi gives each one its own). Those end too: in the
-  sandbox on Linux through its PID namespace, on macOS when Aitvaras ends
-  the launch. The same holds for each command of `run_with_hosts` and
+  leave that group (Pi gives each one its own). Those end too: on Linux in
+  every mode, on macOS when Aitvaras ends the launch. The same holds for each command of `run_with_hosts` and
   `run_outside_sandbox`, whether it is done, stopped, out of time or
   Aitvaras quits. On macOS a mark in the sandbox tells whose a process is, and
-  outside it a random word in the command's environment. Aitvaras
+  outside it a random word in the command's environment. On Linux a process of
+  Aitvaras's stays in front of each launch and command, in the sandbox and
+  outside, and the kernel makes it the parent of everything below it that
+  loses its own, in any session or environment. It ends its own children until
+  there are none, also when Aitvaras has crashed. Where the command has killed
+  it, or it couldn't end them all within a few seconds, Aitvaras goes by the word. In the sandbox the PID namespace ends
+  everything besides. Aitvaras
   ends only what is provably the command's: an app the command opened stays,
   as do servers of `run_with_ports`, which end as described there. Known
   gaps: on macOS after a crash of Aitvaras, and outside the sandbox a program
   that left the group and either dropped the word from its environment or is
   one of Apple's, whose environment macOS doesn't show, started by a program
-  that isn't and that is gone; and on Linux outside the sandbox.
-- **Other programs stay private (macOS).** A sandboxed process reads
+  that isn't and that is gone. On Linux, a program that
+  dropped the word, where the command puts the process in front of it out of
+  action, by killing or stopping it (outside the sandbox, and in container mode
+  before Linux 6.12, where Landlock can't refuse the signal), or where the
+  program is the last of a chain of thousands that each started the next, which
+  takes longer than those seconds (outside and in container mode);
+  what runs as another user (`sudo`); and what the command asked a service to
+  start (`systemd-run`, Docker), which is that service's.
+- **Other programs stay private.** A sandboxed process reads
   arguments, environment, folder and open files only of processes in its own
-  sandbox, not of the user's other programs or another launch. It still sees
-  which processes there are, with their short names. A launch token
+  sandbox, not of the user's other programs or another launch. On macOS it still
+  sees which processes there are, with their short names. On Linux the sandbox
+  has a `/proc` of its own, which shows nothing else; where the kernel refuses
+  one (a system container that covers parts of `/proc`), no launch starts.
+  In container mode, which has no namespaces, the arguments of every program
+  in the container stay readable, not its environment, folder or files. So
+  Aitvaras passes tokens and keys only in the environment, never as an
+  argument (tests check it for every agent and for the local engine). What stays
+  readable there while it runs: other chats' commands as they were written,
+  their paths and hosts, the instructions Claude Code gets, and
+  whatever the user put into an MCP server's own arguments. A launch token
   works only on its own launch's socket, which no other sandboxed launch
   reaches. Outside the sandbox (Full access, `run_outside_sandbox`, the
   user's own MCP servers) a program has the user's rights, which include
@@ -1033,8 +1054,9 @@ command comes with something they can judge.
   loosen far more than it protects. What the namespace covers elsewhere
   isn't covered here: protected paths in projects stay writable (a hook an
   agent writes runs in the same container when a `run_outside_sandbox`
-  command triggers it), and processes an agent leaves behind outside its
-  process group aren't ended with the launch. Claude Code and Codex make
+  command triggers it), and an agent can read the arguments of the container's
+  other programs ("Other programs stay private"). What an agent leaves behind
+  ends with the launch here too. Claude Code and Codex make
   the same trade inside containers. The CLIs' own settings are the
   exception, because every later launch loads them, Lockdown included:
   the image makes them root's (a folder with everything in it), in
@@ -1054,7 +1076,7 @@ command comes with something they can judge.
   sandbox blocks Apple Events, LaunchServices and launchd jobs. An agent
   that needs those uses Aitvaras's tools through the gateway, with their
   approvals. The same holds for everything else Aitvaras starts that runs
-  somebody else's code: MCP servers, git and `gh` with their hooks,
+  somebody else's code: MCP servers, git, `gh` and `ssh` with their hooks,
   filters and helpers, the CLIs' logins and version checks, setup commands,
   the user's terminal and shell commands, local model servers and the
   dictation engine, which gets a finished recording and never the microphone.
@@ -1062,7 +1084,8 @@ command comes with something they can judge.
   program under its own name, for example when git reads a project in a
   protected folder. Only macOS's own tools with a fixed path (such as
   `lsof` or `codesign`), which run nobody else's code, start plainly.
-- **Leaving it is visible.** An agent can ask to run one command outside
+- **Leaving it is visible.** On a server the user approved, Aitvaras
+  runs an agent's commands itself (D42). For anything else an agent can ask to run one command outside
   the sandbox (`run_outside_sandbox`): that always shows a card with its
   warnings (D30), in every mode, Full access included, can't be granted
   for later, and is logged. Full access turns the sandbox off for a whole
@@ -1112,7 +1135,9 @@ reviewer judges intent, and a short fixed list (D30) always asks.
   files, CI workflows, CLI settings in subfolders).
 - **What it reviews in Auto:** shell commands that aren't known reads (the
   parser in `aitvaras-commands` knows `ls`, `grep`, `git status` and the
-  like, and Aitvaras answers those itself, D14), the gateway's git tools (D31), and other changes through the
+  like, and Aitvaras answers those itself, D14), the gateway's git tools (D31), changes on
+  a server the user approved (D42, by a narrower question: only what is dangerous or
+  leaves the server), and other changes through the
   gateway and MCP tools. Reads and edits in the project don't wait for
   it.
 - **Web research runs without it.** Searches and visits to ordinary web
@@ -1743,6 +1768,72 @@ Someone who works on one device isn't disturbed by the others (#700).
   notification would have to be seen there instead, and Aitvaras can't tell whether
   macOS showed it (Focus, permissions).
 → [features/settings-and-proposals.md](features/settings-and-proposals.md), "Home and attention"
+
+### D42: One yes for an area, not for every command
+A card for every command is easy to allow without reading, and drives people to Full
+access. A card should be rare, worth denying and understandable. So the user approves a place once instead.
+- **An area is a place Aitvaras can hold a chat to by itself.** The agent says what to do
+  there and Aitvaras does it. It never rests on what the agent calls a step. Servers over SSH are the first.
+- **One card for a task:** the agent names all servers it needs, and each has its own answer:
+  not, Only look, or Look and change. It lasts until the user ends it or the chat is
+  archived, and no other chat gets it. **Always in this project** covers the project's
+  chats on that device, until the user removes it in Settings.
+- **With the user's own `ssh`, settings and keys (D13),** and bound to the server's host key.
+- **Whose server it is, is a question of its own to the user,** in every mode, Full access
+  included, never the reviewer's or an agent's: for a server this device doesn't know, and as a
+  warning for one whose key changed. A changed key ends every yes for that server. A confirmed
+  key goes to Aitvaras's own list, not to `known_hosts`: there it would count for every program on the
+  device, and Settings couldn't take it back.
+- **After the yes:** looking runs. In Auto the reviewer stops only what is dangerous or leaves
+  the server, not what the user didn't ask for in so many words (D33); in Ask and without a
+  reviewer each change is a card. Full access asks nothing. It is the same in a chat whose task an agent
+  wrote: the reviewer looks for nobody's permission there, so a task can't claim one.
+- **A fixed list always asks below Full access,** whatever the reviewer says: deleting data, wiping disks,
+  restarting the machine, security settings, reading passwords and keys, sending data away, going on to
+  another machine. Ordinary work isn't on it: restarting a service, removing a container that can be
+  created again, temporary files. What the fixed rules can't read to the end, the reviewer reads whole.
+- **Every step is a line in the chat and in the activity log,** also one that only looks.
+- `run_outside_sandbox` (D31) doesn't change.
+- Changing it is security-relevant (AGENTS.md).
+  → [features/areas.md](features/areas.md)
+
+### D43: Suggested commands run on the device that has the chat ✅
+D39 holds for every chat, also from another device: the Mac and the phone run a
+suggested command of a chat on a Mac or on the server (#692).
+- **The device with the chat runs it,** in the chat's folder there, with the
+  rights of the user Aitvaras runs as there. The button and the terminal name
+  that device. The command, its output and its end stay there; the other device
+  only shows them.
+- **It trusts no click.** It looks the command up in its own stored answer, and
+  decides itself whether the whole command has to show first, exactly as for a
+  click of its own.
+- **Only a device with a screen that may use it (D35)** can run, see, type into
+  or stop commands there. A server never can: nobody clicks there.
+- **Every such device sees them and can stop them,** so a command started on the
+  phone goes on on the Mac.
+- **When the permission is taken back or the device is removed,** the commands it
+  started end at once.
+- **When the connection is lost, the command goes on.** Phones lose it all the
+  time, and an upgrade that is killed halfway does more harm than one that
+  finishes. It stays in the chat list with Stop. A Stop pressed meanwhile is
+  delivered as soon as the device answers, as long as the app runs. Keys typed
+  meanwhile are dropped, never delivered late: another question may be on the
+  screen by then.
+- **A click runs once,** also when it is sent again or its answer got lost. So do
+  keys.
+- **Logged (D14)** on the device that runs it, with the device the click came
+  from. Never the output, and never what was typed.
+- **On a server only these commands can gain rights (`sudo`) directly.** The
+  systemd unit no longer sets `NoNewPrivileges`, which would stop them too.
+  `aitvarasd` sets it by itself at its start, for all but the one thread that
+  starts them, so for agents and MCP servers as well. For sandboxed agents (D31)
+  that is a wall. It is none against an agent with Full access: it acts as the
+  user, and can have something outside of `aitvarasd` run for it.
+- **What it runs in:** the user's own shell, or bash on a server whose service has
+  none set. New files get a login's usual rights (umask 022), not the service's
+  own strict ones.
+- Changing it is security-relevant (AGENTS.md).
+  → [features/chat.md](features/chat.md), "Running a suggested command"
 
 ### D46: The user's answer in a dialog stands for the card ✅
 Deleting a chat showed a card on Activity after the user had already chosen

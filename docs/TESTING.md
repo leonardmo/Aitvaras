@@ -264,6 +264,15 @@ cargo-deny`) to run exactly what CI runs.
   listens is in `aitvaras-viewmodels/tests/listening.rs`. The Mac's half is
   `JoiningTests`: three sessions over loopback with a fake Touch ID, where
   a check that is closed or fails must change nothing.
+- **Suggested commands on another device** (D43, #692):
+  `aitvaras-viewmodels/tests/commands_elsewhere.rs` runs real shells over an
+  in-memory mesh. The attacks: an unpaired, a revoked and a not allowed device,
+  a server that clicks, a click for another chat or for a command that isn't on
+  the screen, a risky one without its second click, replayed clicks and keys,
+  and a Stop that has to wait for the connection. Against the real binary, with
+  a stand-in CLI that says what it is told:
+  `aitvarasd/tests/move_chats.rs` (also on Linux) and the Mac app's
+  `ServerPairingTests` (set `AITVARASD_BIN`). The phone's half is `CommandsTest`.
 - **Accounts from the server's terminal** (#344):
   `aitvarasd/tests/accounts.rs` runs the real binary with stand-in CLIs: a
   first and a second account, a pasted code, an unknown account that starts
@@ -495,11 +504,11 @@ CI's Linux core job (GitHub's runners have Landlock ABI 4; the job installs
 `deploy/apparmor/aitvaras-sandbox` for the test helpers first). CI's macOS jobs don't run the Rust
 tests, so run `cargo test -p aitvaras-sandbox -p aitvaras-agents` on a Mac
 before merging a sandbox change. Container mode (D31) is meant for Docker's
-default confinement, so check `nothing_gets_out_in_container_mode` inside a
-plain `docker run` (no `--security-opt`) after changing it. The server
+default confinement, so check `nothing_gets_out_in_container_mode` and
+`started_linux` inside a plain `docker run` (no `--security-opt`) after changing it. The server
 release workflow checks the shipped installs on Ubuntu 24.04: the archive's
-and the .deb's AppArmor profiles (also under `no_new_privs`, as the
-systemd units run) and the image's container mode.
+and the .deb's AppArmor profiles (also under `no_new_privs`, as
+`aitvarasd` runs) and the image's container mode.
 
 Fixtures a CLI can't produce on demand (a usage-limit stop) are written by
 hand from recorded shapes and say `"source": "hand-written"` in their meta

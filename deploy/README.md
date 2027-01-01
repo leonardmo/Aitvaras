@@ -20,6 +20,14 @@ aitvarasd pair
 from `~/.local/bin/`, puts Pi, which runs local models, in
 `~/.local/lib/aitvarasd/lib/aitvarasd/`, installs the user unit and starts it. To keep it
 running while you're logged out: `sudo loginctl enable-linger <user>`.
+
+**`sudo` in commands you run from a chat (D43).** The unit file of 0.3.0 and earlier
+stops it ("no new privileges"). The `.deb` brings its new unit file along; for an
+archive, run `install.sh` from a newer one. After the `.deb`, load it:
+`systemctl --user daemon-reload && systemctl --user restart aitvarasd`.
+What agents and MCP servers start can't use `sudo` itself. That is no wall against an
+agent with Full access, which can do what your user can.
+
 `aitvarasd probe` checks the agent CLIs, Pi and that the sandbox works here.
 
 Updates: the Devices page offers them. Updating is a `confirmable` call,
@@ -36,6 +44,11 @@ keep git hooks and settings read-only (D31). Ubuntu 23.10 and later allow
 that only to programs with an AppArmor profile
 (`apparmor/aitvaras-sandbox`). Without it, every agent launch is refused,
 and `aitvarasd probe` says so.
+
+The sandbox also needs a `/proc` of its own, so that agents don't see what
+your other programs were started with. Inside a system container (LXC) the
+kernel refuses it unless the container allows nesting; then no agent starts,
+and the message names `/proc`.
 
 - **.deb:** installs the profile and loads it.
 - **Archive:** installing needs root, so `install.sh` writes the profile

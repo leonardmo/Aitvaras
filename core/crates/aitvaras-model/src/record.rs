@@ -191,6 +191,15 @@ pub enum ApprovalScope {
     Once,
     /// Always allow this exact tool definition in this project.
     Project,
+    /// The answer to a card for servers (D42): a bit for each, in the card's
+    /// order. `Once` there is only looking, at all of them.
+    Servers {
+        look: u16,
+        /// Look and change.
+        change: u16,
+        /// Always in this project.
+        always: bool,
+    },
 }
 
 /// How an effect came to run, or why it didn't.

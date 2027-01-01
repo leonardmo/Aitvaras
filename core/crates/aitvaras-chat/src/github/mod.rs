@@ -39,6 +39,7 @@ use tokio::sync::watch;
 use crate::git::{self, Git, Import, RepoAddress};
 pub use gh::{Gh, Refused, Repository};
 use read::{Ask, Reader};
+pub(crate) use write::hides;
 pub use write::{WriteCard, write_card};
 
 /// How much of an answer one call returns, in bytes: what both CLIs keep.
@@ -509,7 +510,7 @@ fn answer(repository: &Repository, text: &str, start: Option<usize>, from_end: b
 
 /// No colours or other control characters, which could hide text, and no
 /// tokens.
-fn clean(text: &str) -> String {
+pub(crate) fn clean(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {

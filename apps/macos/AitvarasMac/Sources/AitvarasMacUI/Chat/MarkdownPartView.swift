@@ -149,7 +149,7 @@ final class CodeBlockView: NSView {
     private func followRun() {
         guard let run, let runButton else { return }
         let title = withObservationTracking {
-            run.commands.button(for: run.command).rawValue
+            run.commands.title(for: run.command)
         } onChange: { [weak self] in
             DispatchQueue.main.async { self?.followRun() }
         }

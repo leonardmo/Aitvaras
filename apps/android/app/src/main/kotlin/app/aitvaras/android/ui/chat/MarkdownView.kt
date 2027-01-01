@@ -70,7 +70,15 @@ import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.semantics.Role
+import app.aitvaras.android.R
+import app.aitvaras.android.session.RunOffer
 import app.aitvaras.android.ui.LineButton
+import app.aitvaras.android.ui.Symbol
 import app.aitvaras.android.ui.TypeRole
 import app.aitvaras.android.ui.horizontal
 import app.aitvaras.android.ui.scrollsSideways
@@ -94,11 +102,11 @@ val CODE = T.Chat.sizeTouch.value * 0.875f
 
 /** The core's Markdown blocks (transcript-and-cards.md, "Text"). */
 @Composable
-fun MarkdownView(blocks: List<MdBlock>, color: Color, modifier: Modifier = Modifier) {
+fun MarkdownView(blocks: List<MdBlock>, color: Color, modifier: Modifier = Modifier, offer: (String) -> RunOffer? = { null }) {
     Column(modifier) {
         for ((index, block) in blocks.withIndex()) {
             blocks.getOrNull(index - 1)?.let { Spacer(Modifier.height(room(it, block))) }
-            Block(block, color)
+            Block(block, color, offer)
         }
     }
 }
@@ -112,7 +120,7 @@ private fun room(before: MdBlock, next: MdBlock): Dp = T.Chat.sizeTouch * when {
 }
 
 @Composable
-private fun Block(block: MdBlock, color: Color) {
+private fun Block(block: MdBlock, color: Color, offer: (String) -> RunOffer?) {
     val quotes = block.quote.toInt()
     val ink = if (quotes > 0) T.Color.Text.secondary() else color
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
@@ -132,12 +140,12 @@ private fun Block(block: MdBlock, color: Color) {
                 color = T.Color.Text.secondary(), style = chatText(),
             )
         }
-        Box(Modifier.weight(1f)) { Kind(block.kind, ink) }
+        Box(Modifier.weight(1f)) { Kind(block.kind, ink, offer) }
     }
 }
 
 @Composable
-private fun Kind(kind: MdBlockKind, color: Color) {
+private fun Kind(kind: MdBlockKind, color: Color, offer: (String) -> RunOffer?) {
     when (kind) {
         is MdBlockKind.Paragraph -> Spans(kind.spans, color, chatText())
         is MdBlockKind.Heading -> Spans(
@@ -151,7 +159,7 @@ private fun Kind(kind: MdBlockKind, color: Color) {
                 }.value,
             ).copy(fontWeight = T.FontWeight.semibold),
         )
-        is MdBlockKind.Code -> CodeCard(kind)
+        is MdBlockKind.Code -> CodeCard(kind, if (kind.runs) offer(kind.code) else null)
         is MdBlockKind.Math -> MathBlock(kind.tex, color)
         is MdBlockKind.Table -> Table(kind)
         is MdBlockKind.Image -> ImageLine(kind)
@@ -172,15 +180,19 @@ internal fun shortened(code: String): String {
     return code.take(end) + "\n…"
 }
 
-/** Code of an answer: its language and Copy above it, which copies what the block has in full. */
+/** Code of an answer: its language, Run for a command the agent suggests, and Copy, which copies what the block has in full. */
 @Composable
-private fun CodeCard(block: MdBlockKind.Code) {
+private fun CodeCard(block: MdBlockKind.Code, run: RunOffer?) {
     val context = LocalContext.current
     var copied by remember(block.code) { mutableStateOf(false) }
     val shape = RoundedCornerShape(T.Radius.lg)
     Column(Modifier.fillMaxWidth().clip(shape).background(T.Color.Surface.code()).border(1.dp, T.Color.Line.separator(), shape)) {
         Row(Modifier.padding(start = T.Space.md, end = T.Space.xs), verticalAlignment = Alignment.CenterVertically) {
-            Text(block.language.orEmpty(), Modifier.weight(1f), color = T.Color.Text.secondary(), maxLines = 1, overflow = TextOverflow.Ellipsis, style = TypeRole.Footnote.style())
+            // Copy keeps its place; a long device name is cut.
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                Text(block.language.orEmpty(), color = T.Color.Text.secondary(), maxLines = 1, style = TypeRole.Footnote.style())
+                Row(Modifier.weight(1f), Arrangement.End) { if (run != null) RunButton(run) }
+            }
             LineButton(if (copied) "Copied" else "Copy") {
                 context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Code", block.code))
                 copied = true
@@ -188,6 +200,17 @@ private fun CodeCard(block: MdBlockKind.Code) {
         }
         CodeText(if (block.cut) block.code + "\n…" else block.code, T.Color.Text.primary(), Modifier.padding(bottom = T.Space.md))
     }
+}
+
+/** Only a tap presses it: a key or a selection never does (terminal-panel.md, "The Run button"). */
+@Composable
+private fun RunButton(run: RunOffer) = Row(
+    Modifier.clip(RoundedCornerShape(T.Radius.smTouch)).focusProperties { canFocus = false }.clickable(role = Role.Button) { run.commands.press(run.command) }
+        .heightIn(min = T.Control.touch).padding(horizontal = T.Space.sm),
+    horizontalArrangement = Arrangement.spacedBy(T.Space.xs), verticalAlignment = Alignment.CenterVertically,
+) {
+    Symbol(R.drawable.sym_play_arrow, tint = T.Color.Text.link(), size = T.Icon.frameMd)
+    Text(run.commands.title(run.command), color = T.Color.Text.link(), maxLines = 1, overflow = TextOverflow.Ellipsis, style = TypeRole.Footnote.style(T.FontWeight.semibold))
 }
 
 /** Code never wraps: it scrolls sideways in its own block. */

@@ -21,6 +21,17 @@ pub(crate) struct Word {
     pub(crate) downloaded: bool,
 }
 
+impl Word {
+    /// A word that is exactly `text`.
+    pub(crate) fn fixed(text: &str) -> Self {
+        Word {
+            text: text.to_owned(),
+            literal: true,
+            ..Word::default()
+        }
+    }
+}
+
 /// What known variables expand to.
 pub(crate) struct Known<'a> {
     pub(crate) home: Option<&'a Path>,

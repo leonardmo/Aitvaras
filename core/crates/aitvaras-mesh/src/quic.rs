@@ -256,6 +256,19 @@ impl Drop for OpenRequest {
     }
 }
 
+/// A request on its way. When nobody waits for the answer any more, its
+/// stream is taken back: QUIC would go on sending what got lost, and the
+/// other device would do it after the user was told that it failed.
+struct Unanswered(Option<quinn::SendStream>);
+
+impl Drop for Unanswered {
+    fn drop(&mut self) {
+        if let Some(send) = &mut self.0 {
+            let _ = send.reset(VarInt::from_u32(0));
+        }
+    }
+}
+
 struct Inner {
     endpoint: Endpoint,
     /// Replaced when this device gets a new key ([`QuicMesh::replace_identity`]).
@@ -810,20 +823,22 @@ impl QuicMesh {
             } = inner.connection(to).await?;
             asked = Some(conn.clone());
             let _open = requests.begin();
-            let (mut send, mut recv) =
-                conn.open_bi().await.map_err(|e| connection_error(to, &e))?;
+            let (send, mut recv) = conn.open_bi().await.map_err(|e| connection_error(to, &e))?;
+            let mut send = Unanswered(Some(send));
             let lost = |conn: &Connection, fallback: String| {
                 conn.close_reason()
                     .map(|e| connection_error(to, &e))
                     .unwrap_or(MeshError::Protocol(fallback))
             };
-            send.write_all(&[kind])
-                .await
-                .map_err(|e| lost(&conn, e.to_string()))?;
-            send.write_all(&body)
-                .await
-                .map_err(|e| lost(&conn, e.to_string()))?;
-            let _ = send.finish();
+            if let Some(send) = &mut send.0 {
+                send.write_all(&[kind])
+                    .await
+                    .map_err(|e| lost(&conn, e.to_string()))?;
+                send.write_all(&body)
+                    .await
+                    .map_err(|e| lost(&conn, e.to_string()))?;
+                let _ = send.finish();
+            }
             let reply = recv
                 .read_to_end(MAX_MESSAGE_BYTES)
                 .await
@@ -834,6 +849,7 @@ impl QuicMesh {
                     },
                     other => lost(&conn, other.to_string()),
                 })?;
+            send.0 = None;
             Ok((reply, check))
         })
         .await;

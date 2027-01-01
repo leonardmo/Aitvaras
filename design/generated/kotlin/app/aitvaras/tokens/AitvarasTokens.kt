@@ -388,6 +388,8 @@ object AitvarasTokens {
         val workingWash = Adaptive(0.2f, 0.3f)
         /** Opacity of the backdrop gradient under the sidebar. */
         val backdropOpacity = Adaptive(0.55f, 0.42f)
+        /** Opacity of what a program prints as dim, and of the caret over the text, in a terminal. */
+        val terminalDim = Adaptive(0.7f, 0.7f)
         object Surface {
             /** Opaque transcript and content area. */
             val content = Adaptive(ComposeColor(0xFFFFFFFF), ComposeColor(0xFF161618))

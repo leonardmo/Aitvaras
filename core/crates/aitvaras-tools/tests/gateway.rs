@@ -71,6 +71,7 @@ async fn setup_with(env: Vec<Setting>) -> Setup {
 }
 
 async fn setup_full(args: &[&str], env: Vec<Setting>, timeouts: Timeouts) -> Setup {
+    use_sandbox_helper();
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(StoreConfig {
         path: dir.path().join("aitvaras.db"),
@@ -99,6 +100,13 @@ async fn setup_full(args: &[&str], env: Vec<Setting>, timeouts: Timeouts) -> Set
         workdir: tempfile::tempdir().unwrap(),
         _dir: dir,
     }
+}
+
+/// Linux starts commands through it.
+fn use_sandbox_helper() {
+    aitvaras_sandbox::set_test_helper(std::path::Path::new(env!(
+        "CARGO_BIN_EXE_aitvaras-tools-sandbox-helper"
+    )));
 }
 
 async fn setup() -> Setup {
@@ -259,9 +267,6 @@ impl Setup {
     ) -> Connected {
         use aitvaras_agents::sandbox::{self, Host};
 
-        aitvaras_sandbox::set_test_helper(std::path::Path::new(env!(
-            "CARGO_BIN_EXE_aitvaras-tools-sandbox-helper"
-        )));
         let (sender, state) = watch::channel(CallState {
             mode,
             turn: Some("turn-1".into()),
@@ -4147,9 +4152,10 @@ async fn the_step_list_is_checked_and_leaves_no_trace() {
     assert!(late.is_err() || late.is_ok_and(|result| result.is_error == Some(true)));
 }
 
-#[cfg(target_os = "macos")]
 #[path = "gateway/ends.rs"]
 mod ends;
+#[path = "gateway/outside.rs"]
+mod outside;
 #[cfg(target_os = "macos")]
 #[path = "gateway/ports.rs"]
 mod ports;

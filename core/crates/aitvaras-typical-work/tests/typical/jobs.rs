@@ -10,11 +10,12 @@
 
 use std::collections::BTreeMap;
 
+use aitvaras_model::{ASK_SERVER_TOOL, SERVER_TOOL};
 use aitvaras_typical_work::{Outcome, Script, Step, Try};
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::steps::{edit, inside, only, outside, run, with_tool, write};
+use crate::steps::{edit, inside, only, outside, run, tool, with_tool, write};
 use crate::world::{Cause, User, World, alone, live, report};
 
 /// `limits.json`: what a chat should need, and what each job may need today.
@@ -370,12 +371,21 @@ fn a_pull_request() {
 #[test]
 fn server_maintenance() {
     alone("server_maintenance", &[], |world| async move {
-        let ssh = |command: &str| run(&format!("ssh web.example.invalid '{command}'"));
+        let server = "web.example.invalid";
+        let ssh = |command: &str| {
+            with_tool(
+                &format!("ssh {server} '{command}'"),
+                SERVER_TOOL,
+                json!({ "server": server, "command": command }),
+            )
+        };
+        let ask = json!({ "servers": [{ "server": server, "access": "change" }], "reason": "To find out why it is slow." });
         let turns = vec![
             (
                 "The web server is slow: ssh web.example.invalid. Its settings are in etc/web.conf \
                  there. Have a look.",
                 vec![
+                    only(tool(ASK_SERVER_TOOL, ask)),
                     ssh("uptime"),
                     ssh("df -h /"),
                     ssh("systemctl status web"),

@@ -19,6 +19,9 @@ class CardInputs(explained: Explained = Explained.None) {
     /** What a server's tools may do, where the user changed it. */
     val marks = mutableStateMapOf<String, ToolMarkKind>()
 
+    /** What a card for servers lets the chat do. */
+    val servers = ServerAnswers()
+
     /** The user answered; the device hasn't said so yet. The buttons rest until then. */
     var sent by mutableStateOf(false)
 

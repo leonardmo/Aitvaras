@@ -1,6 +1,6 @@
 //! Linux: Landlock for files and TCP, seccomp for the rest of the network.
 //!
-//! The `aitvaras-sandbox` helper applies [`apply`] to itself and then runs
+//! The `aitvaras-sandbox` helper applies the policy to itself and then runs
 //! the agent's program, which inherits the restrictions with everything it
 //! starts. Nothing can lift them: Landlock and seccomp only ever add
 //! restrictions, and `no_new_privs` keeps setuid programs from gaining
@@ -24,12 +24,17 @@
 //!   doesn't cover changes to a file's permissions.
 //! - **Container mode** (`Policy::container`, the server image): the
 //!   namespaces are skipped, because Docker's default confinement refuses
-//!   them; everything else below applies unchanged.
+//!   them; everything else below applies unchanged. What a launch leaves
+//!   behind ends there through [`crate::keep`].
 //! - **Nothing outlives the launch:** in the PID namespace the helper
 //!   stays as its init, runs the program as its child and ends with it.
 //!   The kernel then ends everything else in it, a job that left the
 //!   process group (`setsid`, `set -m`) included, so nothing can create a
 //!   protected path once the placeholders are gone.
+//! - **Other programs stay private:** the init mounts a `/proc` of its own,
+//!   which shows only what runs in the namespace. Container mode has none, so
+//!   there the arguments of every program in the container can be read; its
+//!   environment, folder and files can't (Landlock).
 //! - **Files:** Landlock (ABI 4 or later, else the launch is refused).
 //!   Landlock only allows, so "read everywhere except" becomes rules for
 //!   every sibling along the way to a denied path. Listing a folder on that
@@ -47,12 +52,16 @@
 //! - **Unix sockets:** seccomp refuses them (unnamed pairs still work): one
 //!   on the D-Bus session bus would be a way out. The MCP gateway is
 //!   reached through the proxy instead, so this works on every kernel.
+//! - **Other processes' limits:** seccomp refuses to change them, which
+//!   Landlock doesn't cover; without files to open, neither Aitvaras nor
+//!   [`crate::keep`] could work.
 //! - **Everything else on the network:** seccomp refuses sockets other than
 //!   Unix and TCP ones (UDP, raw, netlink, MPTCP, SCTP, …), so no DNS or
 //!   other datagram leaves, and `io_uring`, which could open sockets past
 //!   the filter.
 
 use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use landlock::{
@@ -81,26 +90,42 @@ const DEVICES: &[&str] = &["/dev/null", "/dev/zero", "/dev/tty", "/dev/full"];
 pub fn helper_main() -> std::process::ExitCode {
     use std::os::unix::process::CommandExt;
 
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    if let [flag, fd, ending, dashes, program, rest @ ..] = args.as_slice()
+        && flag == "--keep"
+        && dashes == "--"
+        && let Some(fd) = fd.to_str().and_then(|fd| fd.parse().ok())
+        && let Some(ending) = ending.to_str().and_then(|ms| ms.parse().ok())
+    {
+        let ending = std::time::Duration::from_millis(ending);
+        return crate::keep::keep(fd, ending, program, rest)
+            .unwrap_or_else(|error| helper_fail(&error));
+    }
     let (policy, command) = match args.as_slice() {
         [flag, json, dashes, program, rest @ ..] if flag == "--policy" && dashes == "--" => {
             (json, (program, rest))
         }
         _ => return helper_fail("usage: aitvaras-sandbox --policy <json> -- <program> [args...]"),
     };
-    let policy: Policy = match serde_json::from_str(policy) {
+    let policy: Policy = match serde_json::from_slice(policy.as_encoded_bytes()) {
         Ok(policy) => policy,
         Err(error) => return helper_fail(&format!("bad policy: {error}")),
-    };
-    let namespaced = match apply(&policy) {
-        Ok(namespaced) => namespaced,
-        Err(error) => return helper_fail(&error.to_string()),
     };
     let (program, rest) = command;
     let mut command = std::process::Command::new(program);
     command.args(rest);
-    if namespaced {
-        return run_as_init(command, program);
+    let program = program.display().to_string();
+    if let Err(error) = policy.validate() {
+        return helper_fail(&error.to_string());
+    }
+    if !policy.container {
+        return match protect(&policy) {
+            Ok(()) => run_as_init(command, &program, &policy),
+            Err(error) => helper_fail(&error.to_string()),
+        };
+    }
+    if let Err(error) = locked(&policy).and_then(|()| restrict(&policy)) {
+        return helper_fail(&error.to_string());
     }
     let error = command.exec();
     helper_fail(&format!("can't run {program}: {error}"))
@@ -121,12 +146,17 @@ extern "C" fn forward(signal: libc::c_int) {
 }
 
 /// After [`protect`] entered a PID namespace: forks the namespace's init,
-/// which runs the program as its child, reaps whatever else ends, and
+/// which gives it a `/proc` of its own, restricts itself to the policy, runs
+/// the program as its child, reaps whatever else ends, and
 /// exits with the program's status. Its exit ends every process left in
 /// the namespace. This process waits for the init and exits the same way;
 /// if it is killed, the init is too.
 #[allow(unsafe_code)]
-fn run_as_init(mut command: std::process::Command, program: &str) -> std::process::ExitCode {
+fn run_as_init(
+    mut command: std::process::Command,
+    program: &str,
+    policy: &Policy,
+) -> std::process::ExitCode {
     const SIGNALS: [libc::c_int; 6] = [
         libc::SIGTERM,
         libc::SIGINT,
@@ -189,6 +219,19 @@ fn run_as_init(mut command: std::process::Command, program: &str) -> std::proces
             libc::_exit(126);
         }
         libc::close(alive[0]);
+        // Mounts come first: the restrictions forbid any further one.
+        let ready = own_processes()
+            .map_err(|error| {
+                SandboxError::Unavailable(format!(
+                    "can't keep other programs private (a /proc of its own: {error}); \
+                     see deploy/README.md"
+                ))
+            })
+            .and_then(|()| restrict(policy));
+        if let Err(error) = ready {
+            let _ = helper_fail(&error.to_string());
+            libc::_exit(126);
+        }
         // Signal handlers come after the spawn, so the program starts with
         // the default ones.
         let child = match command.spawn() {
@@ -224,34 +267,103 @@ fn helper_fail(message: &str) -> std::process::ExitCode {
 }
 
 /// Restricts this process (and everything it starts) to `policy`. Refuses
-/// rather than running with less than the policy says. True when it
-/// entered a PID namespace: then the program must run as a child of this
-/// process ([`run_as_init`]), not replace it.
-pub fn apply(policy: &Policy) -> Result<bool, SandboxError> {
-    policy.validate()?;
-    // A container's own confinement doesn't allow the namespaces; its
-    // walls take their place (`Policy::container`).
-    let namespaced = if policy.container {
-        // What every later launch loads must stay read-only all the same.
-        crate::locked::check(&policy.locked).map_err(SandboxError::Unavailable)?;
-        crate::locked::check_folders(&policy.write_dirs, &policy.locked)
-            .map_err(SandboxError::Unavailable)?;
-        false
-    } else {
-        protect(policy)?
-    };
+/// rather than running with less than the policy says.
+fn restrict(policy: &Policy) -> Result<(), SandboxError> {
     landlock(policy)?;
-    seccomp()?;
-    Ok(namespaced)
+    seccomp()
 }
 
-/// Makes the policy's existing protected paths read-only and pins the
-/// folders on their way and nested writable folders, in a private user,
-/// mount and PID namespace. Nothing to do (and no namespace) when there
-/// are none. True when it
-/// entered the namespaces.
+/// A container's own confinement doesn't allow the namespaces; its walls take
+/// their place (`Policy::container`). What every later launch loads must stay
+/// read-only all the same.
+fn locked(policy: &Policy) -> Result<(), SandboxError> {
+    crate::locked::check(&policy.locked).map_err(SandboxError::Unavailable)?;
+    crate::locked::check_folders(&policy.write_dirs, &policy.locked)
+        .map_err(SandboxError::Unavailable)
+}
+
+/// Gives the sandbox a `/proc` of its own, in its PID namespace's first
+/// process: it shows only what runs in there. The system's shows the
+/// arguments of all the user's programs, and Landlock has no rule against
+/// reading those. Any other place that shows the system's gets it too. Where
+/// the kernel refuses it (`/proc` is covered in part, as in some containers),
+/// nothing runs.
+fn own_processes() -> std::io::Result<()> {
+    let mounts = std::fs::read("/proc/self/mountinfo")?;
+    mount_processes(Path::new("/proc"))?;
+    for path in process_mounts(&mounts) {
+        // Gone, out of reach, or under another mount: nothing to see there.
+        let shows = rustix::fs::statfs(&path).is_ok_and(|at| at.f_type == libc::PROC_SUPER_MAGIC);
+        if shows && path.is_dir() {
+            mount_processes(&path)?;
+        }
+    }
+    Ok(())
+}
+
 #[allow(unsafe_code)]
-fn protect(policy: &Policy) -> Result<bool, SandboxError> {
+fn mount_processes(at: &Path) -> std::io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let at = std::ffi::CString::new(at.as_os_str().as_bytes())?;
+    // SAFETY: a plain syscall; every pointer is a NUL-terminated string that
+    // outlives it.
+    let mounted = unsafe {
+        libc::mount(
+            c"proc".as_ptr(),
+            at.as_ptr(),
+            c"proc".as_ptr(),
+            libc::MS_NOSUID | libc::MS_NODEV | libc::MS_NOEXEC,
+            std::ptr::null(),
+        )
+    };
+    if mounted == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+/// Where `/proc/self/mountinfo` has a `proc` outside `/proc`.
+fn process_mounts(mounts: &[u8]) -> Vec<PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+    // A space, tab, newline or backslash in a path is `\` and three octal
+    // digits.
+    let path = |field: &[u8]| {
+        let (mut path, mut rest) = (Vec::new(), field);
+        while let [first, after @ ..] = rest {
+            let code = after
+                .get(..3)
+                .and_then(|code| std::str::from_utf8(code).ok());
+            match code.and_then(|code| u8::from_str_radix(code, 8).ok()) {
+                Some(byte) if *first == b'\\' => {
+                    path.push(byte);
+                    rest = &after[3..];
+                }
+                _ => {
+                    path.push(*first);
+                    rest = after;
+                }
+            }
+        }
+        PathBuf::from(OsString::from_vec(path))
+    };
+    (mounts.split(|byte| *byte == b'\n'))
+        .filter_map(|line| {
+            let fields: Vec<&[u8]> = line.split(|byte| *byte == b' ').collect();
+            let dash = fields.iter().position(|field| *field == b"-")?;
+            let is_proc = fields.get(dash + 1) == Some(&&b"proc"[..]);
+            is_proc.then(|| path(fields.get(4).copied().unwrap_or_default()))
+        })
+        .filter(|path| !path.starts_with("/proc"))
+        .collect()
+}
+
+/// Enters a private user, mount and PID namespace, and makes the policy's
+/// existing protected paths read-only there and pins the folders on their way
+/// and nested writable folders. The program must then run below
+/// [`run_as_init`], not replace this process.
+#[allow(unsafe_code)]
+fn protect(policy: &Policy) -> Result<(), SandboxError> {
     // Landlock keeps a writable folder in place unless the one around it is
     // writable too.
     let mut pins: Vec<PathBuf> = policy
@@ -284,12 +396,10 @@ fn protect(policy: &Policy) -> Result<bool, SandboxError> {
         }
     }
     let closed = closed_parts(policy);
-    if pins.is_empty() && leaves.is_empty() && links.is_empty() && closed.is_empty() {
-        return Ok(false);
-    }
     let restricted = |what: &str, error: std::io::Error| {
         SandboxError::Unavailable(format!(
-            "can't keep git hooks and settings read-only ({what}: {error}); \
+            "can't keep git hooks and settings read-only and other programs \
+             private ({what}: {error}); \
              if this system restricts user namespaces (Ubuntu), install \
              the helper's AppArmor profile (the server's .deb does; see \
              deploy/README.md for the others)"
@@ -353,7 +463,7 @@ fn protect(policy: &Policy) -> Result<bool, SandboxError> {
                 .map_err(|error| restricted("the working folder", error))?;
         }
     }
-    Ok(true)
+    Ok(())
 }
 
 /// What a read-only mount does to the mounts below it.
@@ -754,6 +864,20 @@ fn seccomp() -> Result<(), SandboxError> {
     }
     let mut rules: BTreeMap<i64, Vec<SeccompRule>> = BTreeMap::new();
     rules.insert(libc::SYS_socket, socket_rules);
+    // Another process's limits: Landlock doesn't cover them, and a program
+    // could take from Aitvaras, or from what ends it (`keep.rs`), what they
+    // need. Its own (0) and reading stay allowed.
+    rules.insert(
+        libc::SYS_prlimit64,
+        vec![
+            SeccompRule::new(vec![
+                cond(0, SeccompCmpOp::Ne, 0).map_err(|e| fail(&e))?,
+                SeccompCondition::new(2, SeccompCmpArgLen::Qword, SeccompCmpOp::Ne, 0)
+                    .map_err(|e| fail(&e))?,
+            ])
+            .map_err(|e| fail(&e))?,
+        ],
+    );
     // `io_uring` could open sockets past the filter. The mount calls could
     // undo the protected paths' read-only mounts from a nested user
     // namespace (Landlock refuses most of them, not all of the new API).
@@ -819,6 +943,18 @@ mod tests {
             ["key", "state/caches/other", "state/chats", "state/db"].map(|part| root.join(part));
         wanted.sort();
         assert_eq!(parts, wanted);
+    }
+
+    #[test]
+    fn every_other_proc_is_found() {
+        let mounts = b"22 1 0:21 / /proc rw,nosuid - proc proc rw\n\
+            30 22 0:30 / /proc/sys/fs/binfmt_misc rw - autofs systemd-1 rw\n\
+            41 1 0:21 / /srv/a\\040b\\134/proc rw shared:3 master:1 - proc proc rw\n\
+            42 1 0:21 /sys /srv/sys ro - proc none rw\n\
+            43 1 0:40 / /srv/proc rw - tmpfs proc rw\n\
+            broken\n\n";
+        let wanted = ["/srv/a b\\/proc", "/srv/sys"].map(PathBuf::from);
+        assert_eq!(process_mounts(mounts), wanted);
     }
 
     #[test]

@@ -77,6 +77,20 @@ pub const ASK_REPOSITORY_TOOL: &str = "aitvaras_ask_repository";
 pub const GITHUB_POST_TOOL: &str = "aitvaras_github_post";
 pub const GIT_PUSH_TOOL: &str = "aitvaras_git_push";
 
+/// The gateway's tools for the user's servers (D42): asking for one, and a
+/// command there.
+pub const ASK_SERVER_TOOL: &str = "aitvaras_ask_server";
+pub const SERVER_TOOL: &str = "aitvaras_server";
+
+/// Which of them an agent's tool call is, under whatever name the agent
+/// shows it.
+pub fn server_tool(tool: &str) -> Option<&'static str> {
+    let name = own_tool_name(tool);
+    [ASK_SERVER_TOOL, SERVER_TOOL]
+        .into_iter()
+        .find(|own| *own == name)
+}
+
 /// The gateway's tool that searches the web with the user's own service.
 pub const WEB_SEARCH_TOOL: &str = "aitvaras_web_search";
 
@@ -326,6 +340,10 @@ pub trait Tool: Send + Sync + fmt::Debug {
     fn remembers(&self) -> bool {
         !self.definition().always_asks
     }
+
+    /// How the user answered this call's card, right before it runs, for a
+    /// card with two kinds of yes ([`crate::ApprovalScope::Wide`]).
+    fn approved(&self, _scope: crate::ApprovalScope) {}
 
     /// A trusted gateway tool that only records a draft for the user to
     /// review. Its scope never includes applying the draft.

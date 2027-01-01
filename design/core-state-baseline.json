@@ -20,7 +20,6 @@
     "ChangesView.pushRefusal": "The phone has no Changes view: the files are on the device that runs the chat (android.md, \"Chat\")",
     "ChangesView.upstream": "The phone has no Changes view: the files are on the device that runs the chat (android.md, \"Chat\")",
     "ChatWorktree": "No branch chip on the phone yet (android.md, \"Chat\")",
-    "CommandRow": "#692",
     "DeviceDetails.network": "What only a Mac or a server does, such as network addresses, is left out on the phone (android.md, \"Settings\")",
     "DeviceDetails.update": "What only a Mac or a server does, such as its updates, is left out on the phone (android.md, \"Settings\")",
     "McpSignIn.host": "A phone runs no chats, so it signs in to no server itself (mcp-servers.md, \"On a phone\")",
@@ -36,14 +35,6 @@
     "PullRequestDraft.draft": "The phone has no Changes view: the files are on the device that runs the chat (android.md, \"Chat\")",
     "PullRequestDraft.head": "The phone has no Changes view: the files are on the device that runs the chat (android.md, \"Chat\")",
     "SwitchNote.short": "The tiles have room for the whole sentence (android.md, \"Agents and accounts\")",
-    "TerminalCursor": "#692",
-    "TerminalLine": "#692",
-    "TerminalSpan": "#692",
-    "TerminalStyle.background": "#692",
-    "TerminalStyle.color": "#692",
-    "TerminalStyle.dim": "#692",
-    "TerminalStyle.inverse": "#692",
-    "TerminalStyle.underline": "#692",
     "UsageLimitView.short": "The capsule has no text on the phone (android.md, \"Composer\")"
   }
 }

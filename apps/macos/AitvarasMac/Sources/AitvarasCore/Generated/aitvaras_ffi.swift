@@ -936,6 +936,13 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func approvePair(cardId: String) async throws 
     
     /**
+     * The answers on a card for servers, by their names on it: which it may
+     * only look at, which it may change, and whether that holds for the
+     * project. `approve` is "Only look" at all.
+     */
+    func approveServers(cardId: String, look: [String], change: [String], always: Bool) async throws 
+    
+    /**
      * Starts a recording for the message at `place`; its ID.
      */
     func beginDictation(place: DraftPlace) async throws  -> String
@@ -1098,6 +1105,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      * End Now: the chat goes back to the mode it had before Full access.
      */
     func endFullAccess(chatId: String) async throws 
+    
+    /**
+     * Ends a chat's work on one of the user's servers (`ChatSummary.servers`).
+     */
+    func endServer(chatId: String, server: String) async throws 
     
     func enterServerKey(proposal: String, server: String, keys: [ProposalCredential]) async throws 
     
@@ -1545,7 +1557,7 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     
     func stopChat(chatId: String) async throws 
     
-    func stopCommand(runId: String) async throws 
+    func stopCommand(runId: String) async throws  -> CommandStop
     
     /**
      * Stop Waiting: forgets the devices this one paired with, here only,
@@ -2146,6 +2158,27 @@ open func approvePair(cardId: String)async throws   {
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_aitvarascore_approve_pair(
                         self.uniffiCloneHandle(),FfiConverterString.lower(cardId)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * The answers on a card for servers, by their names on it: which it may
+     * only look at, which it may change, and whether that holds for the
+     * project. `approve` is "Only look" at all.
+     */
+open func approveServers(cardId: String, look: [String], change: [String], always: Bool)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_approve_servers(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(cardId),FfiConverterSequenceString.lower(look),FfiConverterSequenceString.lower(change),FfiConverterBool.lower(always)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -2772,6 +2805,25 @@ open func endFullAccess(chatId: String)async throws   {
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_aitvarascore_end_full_access(
                         self.uniffiCloneHandle(),FfiConverterString.lower(chatId)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Ends a chat's work on one of the user's servers (`ChatSummary.servers`).
+     */
+open func endServer(chatId: String, server: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_end_server(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterString.lower(server)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -4542,7 +4594,7 @@ open func stopChat(chatId: String)async throws   {
         )
 }
     
-open func stopCommand(runId: String)async throws   {
+open func stopCommand(runId: String)async throws  -> CommandStop  {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
@@ -4550,10 +4602,10 @@ open func stopCommand(runId: String)async throws   {
                         self.uniffiCloneHandle(),FfiConverterString.lower(runId)
                 )
             },
-            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
-            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
-            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
-            liftFunc: { $0 },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeCommandStop_lift,
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -6577,6 +6629,13 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
     func approvePair(cardId: String) async throws 
     
     /**
+     * The answers on a card for servers, by their names on it: which it may
+     * only look at, which it may change, and whether that holds for the
+     * project. `approve` is "Only look" at all.
+     */
+    func approveServers(cardId: String, look: [String], change: [String], always: Bool) async throws 
+    
+    /**
      * Asks the user, on their devices that can say yes, to let this one
      * use that one.
      */
@@ -6618,6 +6677,11 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
      */
     func endFullAccess(chatId: String) async throws 
     
+    /**
+     * Ends a chat's work on one of the user's servers (`ChatSummary.servers`).
+     */
+    func endServer(chatId: String, server: String) async throws 
+    
     func enterServerKey(proposal: String, server: String, keys: [ProposalCredential]) async throws 
     
     /**
@@ -6626,6 +6690,11 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
      * only; an error just leaves the command without one.
      */
     func explain(target: ExplainTarget) async throws  -> String?
+    
+    /**
+     * Forgets a command that ended: its panel closed.
+     */
+    func forgetCommand(runId: String) throws 
     
     /**
      * Hides that on this device for this version of the CLI.
@@ -6706,11 +6775,28 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
     func renameChat(chatId: String, title: String) async throws 
     
     /**
+     * The terminal's new size in characters.
+     */
+    func resizeCommand(runId: String, columns: UInt16, rows: UInt16) throws 
+    
+    /**
      * Asks that device's CLIs again after a check that couldn't tell.
      */
     func retrySignInCheck() async throws 
     
     func reviewProposalServer(proposal: String, server: String, picks: [ProposalToolChoice]?) async throws 
+    
+    /**
+     * Runs a command an agent suggested in a chat there, on that device,
+     * after the user's click (D43).
+     */
+    func runCommand(click: RunCommand) async throws  -> CommandStart
+    
+    /**
+     * Sends a command's output to its chat there. Only the user's click
+     * does.
+     */
+    func sendCommandOutput(runId: String) async throws 
     
     func sendMessage(chatId: String, text: String) async throws 
     
@@ -6799,9 +6885,24 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
     
     func stopChat(chatId: String) async throws 
     
+    /**
+     * Also when that device can't be reached: then it gets the Stop later.
+     */
+    func stopCommand(runId: String) async throws  -> CommandStop
+    
     func subscribeApprovals(listener: ApprovalsListener)  -> ScreenSubscription
     
     func subscribeChats(listener: ChatsListener)  -> ScreenSubscription
+    
+    /**
+     * One command's output, at least its end.
+     */
+    func subscribeCommandOutput(runId: String, listener: TerminalListener) throws  -> ScreenSubscription
+    
+    /**
+     * The commands the user runs on that device.
+     */
+    func subscribeCommands(listener: CommandsListener)  -> ScreenSubscription
     
     /**
      * The device's own page: status, agent CLIs, sign-ins.
@@ -6831,6 +6932,12 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
      * Queue, Continue, Retry and the usage-limit options, on that device.
      */
     func turnAction(chatId: String, action: TurnAction) async throws 
+    
+    /**
+     * Types into a command there, in the order of the calls. An error is
+     * about what was typed before, too: it may not have arrived.
+     */
+    func typeIntoCommand(runId: String, input: TerminalInput) throws 
     
     func unconfirmModelServer(serverId: String) async throws 
     
@@ -7090,6 +7197,27 @@ open func approvePair(cardId: String)async throws   {
 }
     
     /**
+     * The answers on a card for servers, by their names on it: which it may
+     * only look at, which it may change, and whether that holds for the
+     * project. `approve` is "Only look" at all.
+     */
+open func approveServers(cardId: String, look: [String], change: [String], always: Bool)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_approve_servers(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(cardId),FfiConverterSequenceString.lower(look),FfiConverterSequenceString.lower(change),FfiConverterBool.lower(always)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
      * Asks the user, on their devices that can say yes, to let this one
      * use that one.
      */
@@ -7285,6 +7413,25 @@ open func endFullAccess(chatId: String)async throws   {
         )
 }
     
+    /**
+     * Ends a chat's work on one of the user's servers (`ChatSummary.servers`).
+     */
+open func endServer(chatId: String, server: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_end_server(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterString.lower(server)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
 open func enterServerKey(proposal: String, server: String, keys: [ProposalCredential])async throws   {
     return
         try  await uniffiRustCallAsync(
@@ -7320,6 +7467,18 @@ open func explain(target: ExplainTarget)async throws  -> String?  {
             liftFunc: FfiConverterOptionString.lift,
             errorHandler: FfiConverterTypeCoreError_lift
         )
+}
+    
+    /**
+     * Forgets a command that ended: its panel closed.
+     */
+open func forgetCommand(runId: String)throws   {try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_method_remotecore_forget_command(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(runId),uniffiCallStatus
+    )
+}
 }
     
     /**
@@ -7674,6 +7833,20 @@ open func renameChat(chatId: String, title: String)async throws   {
 }
     
     /**
+     * The terminal's new size in characters.
+     */
+open func resizeCommand(runId: String, columns: UInt16, rows: UInt16)throws   {try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_method_remotecore_resize_command(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(runId),
+        FfiConverterUInt16.lower(columns),
+        FfiConverterUInt16.lower(rows),uniffiCallStatus
+    )
+}
+}
+    
+    /**
      * Asks that device's CLIs again after a check that couldn't tell.
      */
 open func retrySignInCheck()async throws   {
@@ -7698,6 +7871,46 @@ open func reviewProposalServer(proposal: String, server: String, picks: [Proposa
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_remotecore_review_proposal_server(
                         self.uniffiCloneHandle(),FfiConverterString.lower(proposal),FfiConverterString.lower(server),FfiConverterOptionSequenceTypeProposalToolChoice.lower(picks)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Runs a command an agent suggested in a chat there, on that device,
+     * after the user's click (D43).
+     */
+open func runCommand(click: RunCommand)async throws  -> CommandStart  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_run_command(
+                        self.uniffiCloneHandle(),FfiConverterTypeRunCommand_lower(click)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeCommandStart_lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Sends a command's output to its chat there. Only the user's click
+     * does.
+     */
+open func sendCommandOutput(runId: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_send_command_output(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(runId)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -8089,6 +8302,25 @@ open func stopChat(chatId: String)async throws   {
         )
 }
     
+    /**
+     * Also when that device can't be reached: then it gets the Stop later.
+     */
+open func stopCommand(runId: String)async throws  -> CommandStop  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_stop_command(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(runId)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeCommandStop_lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
 open func subscribeApprovals(listener: ApprovalsListener) -> ScreenSubscription  {
     return try!  FfiConverterTypeScreenSubscription_lift(try! rustCall() {
         uniffiCallStatus in
@@ -8105,6 +8337,33 @@ open func subscribeChats(listener: ChatsListener) -> ScreenSubscription  {
     uniffi_aitvaras_ffi_fn_method_remotecore_subscribe_chats(
             self.uniffiCloneHandle(),
         FfiConverterTypeChatsListener_lower(listener),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * One command's output, at least its end.
+     */
+open func subscribeCommandOutput(runId: String, listener: TerminalListener)throws  -> ScreenSubscription  {
+    return try  FfiConverterTypeScreenSubscription_lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_method_remotecore_subscribe_command_output(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(runId),
+        FfiConverterTypeTerminalListener_lower(listener),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * The commands the user runs on that device.
+     */
+open func subscribeCommands(listener: CommandsListener) -> ScreenSubscription  {
+    return try!  FfiConverterTypeScreenSubscription_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_method_remotecore_subscribe_commands(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeCommandsListener_lower(listener),uniffiCallStatus
     )
 })
 }
@@ -8201,6 +8460,20 @@ open func turnAction(chatId: String, action: TurnAction)async throws   {
             liftFunc: { $0 },
             errorHandler: FfiConverterTypeCoreError_lift
         )
+}
+    
+    /**
+     * Types into a command there, in the order of the calls. An error is
+     * about what was typed before, too: it may not have arrived.
+     */
+open func typeIntoCommand(runId: String, input: TerminalInput)throws   {try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_method_remotecore_type_into_command(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(runId),
+        FfiConverterTypeTerminalInput_lower(input),uniffiCallStatus
+    )
+}
 }
     
 open func unconfirmModelServer(serverId: String)async throws   {
@@ -9594,6 +9867,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve_pair() != 22162) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_approve_servers() != 62552) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_begin_dictation() != 33250) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -9697,6 +9973,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_end_full_access() != 54311) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_end_server() != 9748) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_enter_server_key() != 39959) {
@@ -9990,7 +10269,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_stop_chat() != 7808) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_stop_command() != 63884) {
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_stop_command() != 57928) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_stop_waiting() != 63774) {
@@ -10161,6 +10440,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_approve_pair() != 37285) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_approve_servers() != 12304) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_ask_access() != 29047) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -10194,10 +10476,16 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_end_full_access() != 26968) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_end_server() != 20789) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_enter_server_key() != 26702) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_explain() != 31571) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_forget_command() != 50298) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_hide_outdated_agent() != 38285) {
@@ -10260,10 +10548,19 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_rename_chat() != 30450) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_resize_command() != 27929) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_retry_sign_in_check() != 57522) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_review_proposal_server() != 23460) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_run_command() != 3052) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_send_command_output() != 38077) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_send_message() != 24716) {
@@ -10329,10 +10626,19 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_stop_chat() != 32951) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_stop_command() != 3012) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_subscribe_approvals() != 44576) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_subscribe_chats() != 27524) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_subscribe_command_output() != 45298) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_subscribe_commands() != 3032) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_subscribe_device() != 5976) {
@@ -10354,6 +10660,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_turn_action() != 7099) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_type_into_command() != 60048) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_unconfirm_model_server() != 8099) {

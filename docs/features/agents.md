@@ -113,7 +113,7 @@ Every agent process starts through one place (`ProcessSpec` in
   profile (based on Codex's); paths go in as parameters, never as profile
   text. Processes start disclaimed (`posix_spawn` with the responsibility
   attribute), so they never use Aitvaras's privacy grants, sandboxed or
-  not. What Aitvaras starts through `std` or `tokio` (MCP servers, git, `gh`,
+  not. What Aitvaras starts through `std` or `tokio` (MCP servers, git, `gh`, `ssh`,
   logins, version checks, dictation) gets the same from
   `aitvaras_sandbox::disclaim`, called last on the command: anything new that
   runs outside code must use it or `spawn`. `process-info*` is allowed only
@@ -121,14 +121,16 @@ Every agent process starts through one place (`ProcessSpec` in
   arguments or environment.
 - **Linux:** the `aitvaras-sandbox` helper, installed next to the Aitvaras
   binary, applies Landlock (files, TCP to the proxy's port only) and
-  seccomp (no UDP, raw, netlink or Unix sockets, no `io_uring`) to itself and
+  seccomp (no UDP, raw, netlink or Unix sockets, no `io_uring`, no change to
+  another process's limits) to itself and
   then runs the CLI. Before that it enters its own user, mount and PID
   namespace and mounts the protected paths (git hooks and config, the
   CLIs' settings, D31) over themselves read-only, and the folders on their
   way over themselves, so they can't be moved. Protected paths that don't
   exist get a placeholder from the launcher first
   (`aitvaras-sandbox::placeholder`), removed after the launch if
-  untouched. The helper stays as the namespace's init, so every process
+  untouched. The helper stays as the namespace's init, with a `/proc` of its
+  own (no other program's arguments), so every process
   the CLI started ends with it. It refuses to start on a kernel
   without Landlock ABI 4, and where user namespaces are restricted without
   its AppArmor profile (`deploy/apparmor/aitvaras-sandbox`, Ubuntu 23.10 and
@@ -143,7 +145,10 @@ Every agent process starts through one place (`ProcessSpec` in
   recognised: by group, by the sandbox's mark, or by a word in the
   environment (`AITVARAS_COMMAND`, `aitvaras-sandbox/src/carried.rs`), where a
   shell of Aitvaras's starts the command in a group of its own and stays until
-  the rest is gone.
+  the rest is gone. On Linux the helper does that for both words
+  (`aitvaras-sandbox --keep`, `keep.rs`), as the parent of whatever loses its
+  own; the word is for when that was killed (`carried_linux.rs`). It also takes
+  a command outside the sandbox out of the helper's AppArmor profile.
 - **One command outside:** the gateway tool `run_outside_sandbox` (D31)
   runs `/bin/sh -c <command>` in the project folder after the user
   approves it, with a short environment (path, home, locale), a timeout
@@ -188,7 +193,8 @@ Every agent process starts through one place (`ProcessSpec` in
   nested sandbox, launchd jobs, LaunchServices and Apple Events, a Unix
   socket (the gateway's included, past the proxy), another program's
   arguments and environment. A new way
-  out becomes a new attack there. `aitvaras-sandbox/tests/started.rs` and
+  out becomes a new attack there. `aitvaras-sandbox/tests/started.rs`,
+  `started_linux.rs` (native, container mode and outside) and
   `aitvaras-tools/tests/gateway/ends.rs` cover how commands end and whose
   privacy grants they have.
 
@@ -554,6 +560,9 @@ A small model says in one sentence what a command does (D30). How it looks is in
     step is refused whole, and the last one stays.
   - A subagent's list isn't shown. The Aitvaras chat and background jobs don't
     have the tool.
+- **The user's servers (D42).** `aitvaras_ask_server` asks once for the servers a task needs, and
+  `aitvaras_server` then runs one command there. Aitvaras makes the connection, sorts
+  each command and decides what still asks. See [areas.md](areas.md#servers).
 - **Adding a tool of Aitvaras's own.** A tool implements `AitvarasTool` and is
   added with `Gateway::add_tool`. Its risk level decides about cards and the
   activity log, so it needs no policy code of its own.

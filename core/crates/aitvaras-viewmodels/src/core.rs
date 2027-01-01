@@ -204,6 +204,8 @@ pub struct CoreConfig {
     pub copy_trial: Option<Arc<dyn aitvaras_models::copies::Trial>>,
     /// The speech engine's program. Dictation isn't there without it.
     pub speech_engine: Option<PathBuf>,
+    /// Tests: a stand-in for the `ssh` that reaches the user's servers (D42).
+    pub ssh: Option<aitvaras_chat::servers::Ssh>,
 }
 
 /// How long a Move may take by default: enough for a large branch.
@@ -272,6 +274,7 @@ impl CoreConfig {
             copies: None,
             copy_trial: None,
             speech_engine: None,
+            ssh: None,
         }
     }
 }
@@ -321,6 +324,8 @@ pub struct Core {
     caches_dir: PathBuf,
     /// Other devices, once the app attached the mesh.
     link: OnceLock<MeshLink>,
+    /// The connections to the user's servers (D42).
+    servers: OnceLock<aitvaras_chat::servers::ServerTools>,
     /// Why the port the user set isn't used.
     network_problem: std::sync::Mutex<Option<String>>,
     /// Where this device's key is kept, for a new one when it was removed.
@@ -917,6 +922,7 @@ impl Core {
             mail_ready: Default::default(),
             offers: Default::default(),
             link: OnceLock::new(),
+            servers: OnceLock::new(),
             network_problem: std::sync::Mutex::default(),
             device_keys: OnceLock::new(),
             pairing: tokio::sync::Mutex::new(()),
@@ -946,6 +952,22 @@ impl Core {
             .all()
             {
                 gateway.add_tool(tool);
+            }
+            if let Some(state_dir) = &state_dir {
+                let mut servers = aitvaras_chat::servers::ServerTools::new(
+                    core.store.clone(),
+                    core.engine.clone(),
+                    state_dir.join("ssh"),
+                );
+                if let Some(ssh) = config.ssh {
+                    servers = servers.with_ssh(ssh);
+                }
+                for tool in servers.all() {
+                    gateway.add_tool(tool);
+                }
+                let leftovers = servers.clone();
+                tokio::spawn(async move { leftovers.start().await });
+                let _ = core.servers.set(servers);
             }
             let search = core.search_service.search.clone();
             gateway.add_tool(Arc::new(aitvaras_tools::SearchTool(search)));
@@ -3841,18 +3863,20 @@ async move {
         window: WindowRequest,
         listener: Arc<dyn TranscriptListener>,
     ) -> Result<WindowSubscription, CoreError> {
-        self.transcript(chat, false, true, window, listener)
+        self.transcript(chat, (false, true, true), window, listener)
     }
 
     /// The transcript served to another device (`ScreenHost`): the same
-    /// screen, without this device's file paths.
+    /// screen, without this device's file paths. `runs`: that device can run
+    /// suggested commands here (D43).
     pub(crate) fn subscribe_served_transcript(
         &self,
         chat: &str,
+        runs: bool,
         window: WindowRequest,
         listener: Arc<dyn TranscriptListener>,
     ) -> Result<WindowSubscription, CoreError> {
-        self.transcript(chat, false, false, window, listener)
+        self.transcript(chat, (false, false, runs), window, listener)
     }
 
     /// The transcript of another device's chat as mirrored here:
@@ -3863,7 +3887,7 @@ async move {
         window: WindowRequest,
         listener: Arc<dyn TranscriptListener>,
     ) -> Result<WindowSubscription, CoreError> {
-        self.transcript(chat, true, true, window, listener)
+        self.transcript(chat, (true, true, false), window, listener)
     }
 
     /// Other devices' chats mirrored here.
@@ -3992,8 +4016,7 @@ async move {
     fn transcript(
         &self,
         chat: &str,
-        mirror: bool,
-        local: bool,
+        (mirror, local, runs): (bool, bool, bool),
         window: WindowRequest,
         listener: Arc<dyn TranscriptListener>,
     ) -> Result<WindowSubscription, CoreError> {
@@ -4005,6 +4028,7 @@ async move {
                 chat,
                 mirror,
                 local,
+                runs,
                 service: self.chats.clone(),
                 listener,
                 metrics: self.metrics.clone(),
@@ -4795,6 +4819,9 @@ async move {
     /// were running show as stopped at the next start.
     pub async fn shutdown(&self) {
         tokio::join!(self.chats.shutdown(), self.commands.shutdown());
+        if let Some(servers) = self.servers.get() {
+            servers.shutdown().await;
+        }
         // Other devices then see this one leave at once instead of
         // after their connections time out.
         if let Some(mesh) = self.link.get() {
@@ -5084,6 +5111,48 @@ async move {
             .engine
             .approve(card_id(card)?, ApprovalScope::Pair)
             .await?)
+    }
+
+    /// The answers on a card for servers (D42), by their names on it: which
+    /// the chat may only look at and which it may change, and whether that
+    /// holds for the project's chats. `approve` is "only look" at all.
+    pub async fn approve_servers(
+        &self,
+        card: &str,
+        look: Vec<String>,
+        change: Vec<String>,
+        always: bool,
+    ) -> Result<(), CoreError> {
+        let id = card_id(card)?;
+        let asked = self
+            .read_blocking(move |conn| aitvaras_store::approvals::get(conn, id))
+            .await?
+            .ok_or_else(|| CoreError::not_found("card"))?;
+        let scope = aitvaras_chat::servers::answer_scope(
+            &asked.tool,
+            &asked.detail,
+            &look,
+            &change,
+            always,
+        )
+        .ok_or_else(|| CoreError::Invalid {
+            message: "Choose what this chat may do on these servers.".into(),
+        })?;
+        Ok(self.engine.approve(id, scope).await?)
+    }
+
+    /// The user ends the chat's work on one of their servers: its connection
+    /// closes and what runs there through it stops.
+    pub async fn end_server(&self, chat: &str, server: &str) -> Result<(), CoreError> {
+        let chat = chat_id(chat)?;
+        if let Some(servers) = self.servers.get() {
+            return Ok(servers.end(chat, server).await?);
+        }
+        let (me, server) = (self.store.device_hex(), server.to_owned());
+        self.store
+            .write(move |ctx| aitvaras_store::servers::end(ctx, &me, chat, &server))
+            .await?;
+        Ok(())
     }
 
     /// "Allow once" (`for_project` false) or "Always allow in this project".
@@ -5508,9 +5577,9 @@ pub(crate) fn facts_line(name: &str, folder: &std::path::Path, others: &[String]
 #[derive(Clone)]
 pub struct RemoteDevice {
     core: std::sync::Weak<Core>,
-    client: Arc<RemoteClient>,
+    pub(crate) client: Arc<RemoteClient>,
     device: DeviceId,
-    runtime: Handle,
+    pub(crate) runtime: Handle,
 }
 
 impl fmt::Debug for RemoteDevice {
@@ -5714,6 +5783,7 @@ impl RemoteDevice {
         let (sender, request) = watch::channel(window);
         let spec = ScreenSpec::Transcript {
             conversations: true,
+            commands: true,
             handed: true,
             chat: chat.to_owned(),
             window,
@@ -6300,6 +6370,30 @@ impl RemoteDevice {
         .await
     }
 
+    pub async fn approve_servers(
+        &self,
+        card: &str,
+        look: Vec<String>,
+        change: Vec<String>,
+        always: bool,
+    ) -> Result<(), CoreError> {
+        self.done(Action::ApproveServers {
+            card: card.to_owned(),
+            look,
+            change,
+            always,
+        })
+        .await
+    }
+
+    pub async fn end_server(&self, chat: &str, server: &str) -> Result<(), CoreError> {
+        self.done(Action::EndServer {
+            chat: chat.to_owned(),
+            server: server.to_owned(),
+        })
+        .await
+    }
+
     pub async fn approve(&self, card: &str, for_project: bool) -> Result<(), CoreError> {
         self.done(Action::Approve {
             card: card.to_owned(),
@@ -6743,6 +6837,32 @@ fn belongs(conn: &rusqlite::Connection, me: &str) -> Result<bool, aitvaras_store
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Attack: a signed-in connection to a server outlives Aitvaras, or stays
+    /// after a crash (D42).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn connections_to_servers_end_with_the_core() {
+        let dir = tempfile::tempdir().expect("dir");
+        let left = dir.path().join("ssh/0a1b2c3d.keys");
+        std::fs::create_dir(dir.path().join("ssh")).expect("folder");
+        std::fs::write(&left, "").expect("leftover");
+        let mut config = CoreConfig::new(dir.path().join("core.sqlite"));
+        config.home = Some(dir.path().to_path_buf());
+        config.gateway_helper = Some(Helper {
+            program: "/nonexistent/aitvaras-mcp".into(),
+            args: vec![],
+        });
+        let core = Core::open(config, aitvaras_testkit::RecordingNotifier::new())
+            .await
+            .expect("core");
+        let servers = core.servers.get().expect("the tools").clone();
+        // Waits for the cleaning that opening began.
+        servers.start().await;
+        assert!(!left.exists());
+        assert!(!servers.is_shut_down());
+        core.shutdown().await;
+        assert!(servers.is_shut_down());
+    }
 
     #[test]
     fn moved_credentials_cant_be_attached() {
