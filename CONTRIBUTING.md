@@ -47,10 +47,13 @@ Run the app against a throwaway profile, never your real one; see
 The maintainer cuts releases:
 
 1. Move the `Unreleased` items in [CHANGELOG.md](CHANGELOG.md) under a new
-   version heading (`## [X.Y.Z] - YYYY-MM-DD`) and merge that change. Both
-   release workflows check for it, and that nothing is left under
+   version heading (`## [X.Y.Z] - YYYY-MM-DD`) and merge that change. All
+   three release workflows check for it, and that nothing is left under
    `Unreleased`, before they build anything.
-2. `git tag vX.Y.Z && git push origin vX.Y.Z`.
+2. Run `Android release` by hand on `main` (`gh workflow run android-release.yml`).
+   It builds and checks the app with a throwaway key and publishes nothing, so
+   a build that broke shows before the tag.
+3. `git tag vX.Y.Z && git push origin vX.Y.Z`.
 
 **Version numbers** (D32): Semantic Versioning, one number for every
 platform, taken from the tag. Below 1.0.0, raise the minor version
@@ -62,18 +65,18 @@ depends on the protocol version (D9), not on these numbers. Every release
 must update cleanly from every release since v0.1.0, on the Mac since it became
 `app.aitvaras.mac` (D3): a pinned device can skip several.
 
-A tag runs the `Mac release` and `Server release` workflows below. The
+A tag runs the `Mac release`, `Android release` and `Server release` workflows below. The
 first one to upload creates a **draft** release, and the last one publishes
-it once the Mac app's and the server's files are all there
+it once the files of the Mac app, the Android app and the server are all there
 (`scripts/publish-release.sh`), because every device reads its updates from
 the latest release. If it stays a draft, the last lines of the upload step
 name the missing files:
 
 - a job failed: rerun the failed jobs, and the last one publishes it. After
-  more than a day the signed Mac build is gone: rerun all jobs of
-  `Mac release` instead;
+  more than a day the signed Mac or Android build is gone: rerun all jobs of
+  that workflow instead;
 - a signing secret or variable was missing or wrong: correct it, **delete the draft**,
-  then rerun all jobs of both workflows. The draft may hold server files
+  then rerun all jobs of all three workflows. The draft may hold server files
   built with no key or the wrong one, and a published release can't be repaired.
 
 A rerun first removes the files its own platform uploaded before, so a draft
@@ -83,6 +86,87 @@ Don't publish it by hand. A draft for the tag that the workflows didn't make
 is refused: delete it and rerun. The container image is pushed before the
 server's files, so it can be out while the release is still a draft;
 `:latest` moves only to the highest version tagged.
+
+### Android releases
+
+The `Android release` workflow builds the app on the same tag, shrunk and with the
+speech engine, signs it, checks it (`scripts/android-check.sh`) and uploads
+`Aitvaras-<version>-android-arm64.apk` and `aitvaras-android-update.json`, the
+manifest the app's Update button reads, signed with the update key.
+
+**If the release key or its password is lost, nobody can update any more.** Android
+takes an update only from the key that signed the installed app, and nobody can
+restore it. Everyone would have to remove the app, install it again and pair again.
+So the key has two backups, apart from each other, before the first release.
+
+Once, by the maintainer, in a terminal of their own (a JDK, `gh` signed in). Every
+step asks for the password itself; don't let an agent run these:
+
+```sh
+scripts/android-key.sh create
+scripts/android-key.sh backup /Volumes/<first drive>
+scripts/android-key.sh backup /Volumes/<second drive>
+scripts/android-key.sh github
+```
+
+1. `create` makes `~/.aitvaras-signing/android.p12` (RSA 4096, valid for fifty
+   years). Let the password manager make the password and keep it. It refuses when
+   there is a key here or on GitHub already.
+2. `backup` copies the key, opens the copy with the password and compares its
+   certificate. Keep the password somewhere else than on that drive.
+3. `github` shows what it will change, asks, and then sets:
+
+| Name | Kind | What |
+|---|---|---|
+| `android-release` | environment | Only tags named `v*` may use it, so a workflow on a branch can't read its secrets. |
+| `ANDROID_SIGNING_P12` | secret of the environment | The release key, a `.p12` in base64. |
+| `ANDROID_SIGNING_P12_PASSWORD` | secret of the environment | Its password. |
+| `ANDROID_SIGNING_CERT_SHA256` | variable | The certificate's SHA-256. The release fails if the `.p12` holds another one. |
+
+The workflow also needs `UPDATE_SIGNING_KEY` and `AITVARASD_UPDATE_PUBLIC_KEY` from
+"Mac updates". Until all are there it skips the build and says so, and the release
+**stays a draft**, so set the key up before the next tag. A partly set up key fails.
+The signing job runs this repository's scripts and the SDK's `apksigner`, no
+Gradle or Cargo: no dependency ever runs beside the key.
+
+**Versions** (`scripts/android-version.sh`): the version name is the tag's. Android
+compares a whole number, the version code: `(major × 10000 + minor × 100 + patch) ×
+10000 + commits since the tag`, so 0.4.0 is 4000000. It fails beyond 20.99.99 or 9999
+commits instead of going backwards.
+
+#### Your phone from a checkout
+
+`make install-android` updates the app on the phone at the cable from the current
+checkout, built, signed and checked as a release. It asks for the key's password at the
+end, before signing. The app's data stays. With several devices, name one:
+`SERIAL=<serial from adb devices> make install-android`. The app's own Update button
+then takes the next release. It builds in `~/Library/Caches/Aitvaras/install-android`
+(`AITVARAS_INSTALL_ANDROID_DIR`). `make test-android-release` tests all of this with
+throwaway keys.
+
+#### Google's developer verification
+
+Since September 30, 2026 Google requires a registered developer for apps on certified
+Android devices in Indonesia, Singapore and Thailand (one of its pages adds Brazil), and
+announces it for the rest of the world "in 2027", without a date (as of January 2027).
+At first it doesn't reach apps installed outside stores. Once it does, an app that isn't
+registered can only be installed **or updated** over the cable, or after the user has turned
+on an "advanced flow" on the phone, with a restart and a wait of one day.
+
+- Nothing has to be registered for the first release.
+- Before it reaches your country, register the package name `app.aitvaras.android` with
+  an APK signed by the release key. Without that, Update stops working on phones that
+  didn't turn the advanced flow on.
+- A **limited distribution** account is free and needs no ID document, but allows only
+  50 devices, each added by hand. A **full** account costs 25 US dollars once, checks
+  your identity, and has no such limit, so a public release needs it. Limited can become
+  full later, not the other way round.
+- A key that is lost can't be registered.
+
+Sources: [guide](https://developer.android.com/developer-verification/guides),
+[questions](https://developer.android.com/developer-verification/guides/faq),
+[limited distribution](https://developer.android.com/developer-verification/guides/limited-distribution),
+[dates](https://support.google.com/android-developer-console/answer/16561738).
 
 ### Mac updates
 

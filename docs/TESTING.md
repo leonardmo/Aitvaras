@@ -381,14 +381,36 @@ cargo-deny`) to run exactly what CI runs.
   card, the activity log and an installer that refuses.
   The live check: `AITVARAS_TEST_UPDATE_FEED=<feed URL>` in a Debug build
   turns updates on in an isolated profile and doesn't relaunch.
+- **Android updates** (D32). What the core refuses is in
+  `aitvaras-viewmodels/tests/android_update.rs` (another update key, the server's
+  manifest, no build for Android, a changed manifest or package, an older or the same
+  version, a release swapped while the card is open); what the app refuses in a package
+  (another certificate, package name or version) and its states are in `UpdatesTest`.
+  `make test-android-release` (`scripts/test-android-release.sh`, in CI) makes small
+  packages and throwaway keys and tests versions, signing, the check of a finished
+  package, the key's setup and `make install-android`, with stand-ins for `gh` and `adb`.
+  Shrinking breaks things only on a device, so before a release whose app changed a lot,
+  try a whole update on an emulator, with the build type `updateTest`: a release in all but
+  its package name (`.updatetest`) that takes a feed on this computer.
+
+  ```sh
+  export AITVARAS_UPDATE_PUBLIC_KEY=<public half of a throwaway key>
+  export AITVARAS_ANDROID_TEST_FEED=http://10.0.2.2:<port>   # or http://127.0.0.1:<port> with adb reverse
+  AITVARAS_ANDROID_VERSION="9.0.0 900000000" make release-android ANDROID_TASK=assembleUpdateTest
+  ```
+
+  Sign it with a throwaway key (`scripts/android-sign.sh`), build 9.0.1 the same way, and
+  serve that one with its manifest (`scripts/android-manifest.sh`,
+  `scripts/sign-update-manifest.sh`) from a folder `latest/download`. Always name the
+  emulator (`adb -s emulator-<port>`).
 - **Publishing a release** (`scripts/test-publish-release.sh`, in CI): with a
-  stand-in for `gh`, a release stays a draft until both platforms' files are
+  stand-in for `gh`, a release stays a draft until all three platforms' files are
   there, an older version doesn't become latest, a leftover draft or a moved
   tag is refused, a tag without its heading in `CHANGELOG.md`, or with entries
   still under Unreleased, stops before the build, and no manual run can publish. Only a real tag shows that
   GitHub behaves like the stand-in.
 - **Update signatures** (`scripts/test-update-signature.sh`, in CI): with
-  throwaway keys, the release workflows write neither the server's manifest
+  throwaway keys, the release workflows write neither a manifest's
   signature nor the Mac feed when the signature doesn't hold against the
   public key built into the apps.
 - **The server image** is built and paired with a test peer by

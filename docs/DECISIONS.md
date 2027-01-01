@@ -1487,7 +1487,21 @@ background process, or a job that runs on a schedule or a trigger.
     the user turned "Update on its own" on, Sparkle downloads and checks a
     new version in the background and installs it when they quit the app.
   - **Android:** outside a store, the app downloads the APK and hands it
-    to the system installer; store builds update through the store.
+    to the system installer, which asks once more; store builds update through
+    the store. Before that it checks a signed manifest of its own
+    (`aitvaras-android-update.json`), the APK's SHA-256, the version, and that
+    the APK has the same package name and certificate as the running app. Both
+    the update key and the certificate have to agree, so neither key alone
+    replaces an installed app. There is no "Update on its own": the app doesn't
+    ask for the permission to replace itself unseen. Releases are signed with
+    one key the maintainer made and keeps a backup of. Android never takes an
+    update signed with another one, so if it is lost, everyone has to remove the
+    app, install it again and pair again. Debug builds have another package name
+    (`.debug`), no update key, and never update themselves. Google's developer
+    verification (announced for all certified Android devices in 2027) will
+    refuse apps of unregistered developers, updates included, unless the user
+    allows them or a cable installs them: the maintainer registers the package
+    name and the key before then (`CONTRIBUTING.md`, "Android releases").
   - **iOS:** App Store or TestFlight only.
   - **Windows/Linux desktop:** decided in M4.
 - **A harness that ships with Aitvaras** (Pi, D12) is pinned to a version we
