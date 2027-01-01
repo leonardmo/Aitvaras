@@ -454,7 +454,7 @@ own: beside the chat there is no room.
   fit. A quiet one ("Let the reviewer decide…") is a row below them. An area's whole row is the target of its checkbox.
 - **The line above the composer** opens "This chat may also …" as a sheet. The chat's menu has it too.
 - In the sheet End is a button of its own, never a swipe. End all stands at the bottom right.
-- A notification offers Deny and **Once**, never For this chat.
+- A notification opens the chat and allows nothing ("Notifications").
 
 ## Projects
 

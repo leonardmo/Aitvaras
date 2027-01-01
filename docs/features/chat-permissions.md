@@ -35,7 +35,7 @@ command goes the way of "Outside the sandbox".
 |---|---|---|---|---|
 | **Folder** (or one file) | the sandbox's file rules | "Change and delete everything in ~/Notes" | yes | yes |
 | **Port of this device** | Mac: a rule for this one port. Linux: a relay to it in the launch's network namespace | "Everything this program allows, also changing and deleting its data", with the name of what listens there | yes | after the namespace (D31) |
-| **Another computer**, one port | Aitvaras connects and passes it on: its proxy by name, or a relay | "Read from it and send to it, also files of this project" | yes | after the namespace |
+| **Another computer**, one port | Aitvaras connects and passes it on: its proxy by name, or a relay | "Read from it, and send it almost any file of yours, except keys and passwords": the sandbox reads nearly everything (D31) | yes | after the namespace |
 | **Phone** | a gate in front of adb that knows one phone | "Install and control apps, and read and change what's on it. It can send things out through the phone's own internet." | yes | after the namespace |
 | **Service**, such as a database | Aitvaras starts the container itself, with fixed limits | "Starts Postgres 17 for this chat. It reaches neither the internet nor your files." | yes, with Docker | after the namespace, with Docker |
 | **Server** over SSH | Aitvaras runs the commands there ([areas.md](areas.md)) | as today | yes | yes |
@@ -52,12 +52,16 @@ mode), so it offers folders and servers only.
   the folder itself, not to its path: a folder swapped for a link ends it.
 - **Port.** Never offered: a port that gives control over the computer, such as Docker's,
   adb's, a debugger's, remote login's or Aitvaras's own. The yes belongs to the port and the
-  program that listens there; another program on it asks again.
+  program that listens there; another program on it asks again. Where Aitvaras can't see which program it is (another user's, or Docker passing
+  ports on), the card says so, and the yes ends when nothing listens there any more.
 - **Another computer.** The yes belongs to name, port and the address it had; a new address
   asks again. Nothing proves that it is still the same machine, as a server's key does, so the
   card never says "your". A name that leads back to this device is a port. Public
   hosts over HTTPS keep `run_with_hosts` (D31).
-- **Phone.** The yes belongs to the phone's serial number. The gate passes on only what is for that phone,
+- **Phone.** Never offered: a phone with Aitvaras on it. Whoever controls that phone can tap the answers on its
+  cards, write in its chats and pick Full access, so the agent could approve itself. Aitvaras looks for its app in every
+  profile of the phone before each command, and can't tell whether it is paired, so any installed one counts. An emulator
+  or a phone without it works. The yes belongs to the phone's serial number. The gate passes on only what is for that phone,
   and never `forward`, `reverse`, `connect`, `tcpip`, `root`, or stopping adb. The plain adb
   port is never opened: through it a phone can reach local ports of this computer. Work on an app
   that loads from a dev server needs `reverse` and stays outside for now.
@@ -79,13 +83,18 @@ mode), so it offers folders and servers only.
 - **Turned down means turned down:** as for servers, no second card for the same until the user
   writes again.
 
+- **Who can't ask:** the Aitvaras chat, background jobs, and restricted chats without web access. They don't have the
+  tool, for any kind of area.
+
 ### After the yes
 
 | | Ask | Auto | Full access |
 |---|---|---|---|
-| A command that uses an area | a card, unless "commands" are allowed for this chat | the reviewer decides, by D42's narrower question | runs |
+| A command that uses an area | a card; For this chat covers commands that use this area | the reviewer decides, by D42's narrower question | runs |
 | On the fixed list | a card | a card | runs, and is logged |
 
+- **In Ask, a yes for commands doesn't reach areas.** "All commands in the project's sandbox", for this chat or stored for the
+  project, covers commands that use none.
 - The fixed list for areas is D42's: deleting data, security settings, passwords and keys, sending data
   on. For a phone also wiping it, removing apps and clearing their data. It reads the command, so a
   script can hide something from it, as on a server.
@@ -100,7 +109,8 @@ mode), so it offers folders and servers only.
   device. It survives a restart. No other chat gets it: not a subchat, not a fork.
 - **The main button** is For this chat on areas, because it is limited, listed and can be undone. On everything
   outside the sandbox it is Once.
-- **An answer from a notification** is Once.
+- **A notification allows nothing.** It opens the chat, where the whole card is. An answer for a server that names no kind stays
+  Only look ([areas.md](areas.md)).
 - **After For this chat** the chat has a line, "This chat may now use Phone “Test phone”", with **Undo**.
   Undo is End: what already ran stays done, and the line never claims otherwise.
 
@@ -110,11 +120,16 @@ For what no area covers: another program's sandbox, system tools, Docker.
 
 - **Ask each time** is the default.
 - **Let the reviewer decide…** opens a second card that says what it means before it counts. It is offered only
-  in Auto, in a chat the user started, with a reviewer. Never with Pi, in a subchat or other chat whose task
+  in Auto, in a chat the user started, with a reviewer, and **it counts only while all of that holds**: in another mode, with
+  the reviewer off or failing, or after a change to Pi, every command outside is a card again. Never with Pi, in a subchat or other chat whose task
   an agent wrote, in the Aitvaras chat, or in background jobs.
-- **These always ask, also then:** deleting data outside the project, passwords and keys, security
-  settings, admin rights, sending data, other computers, control over Docker, what runs later, and
-  whatever the rules and the reviewer can't read whole. D30's list alone is too short here: it was made for
+- **What it can't promise.** The reviewer and the rules see the command, never the files it runs (D33). In `swift build`
+  or `npm test` the agent may have changed what runs, and outside the sandbox that can do anything the user can. The second card
+  says exactly that. It is less than Full access, where nothing is looked at, and more than the sandbox's promise in D31,
+  which this choice gives up for the chat.
+- **These always ask, also then, when the command itself shows them:** deleting data, wiping disks, restarting the machine,
+  security settings, passwords and keys, admin rights, sending data, other computers and phones, control over Docker, what
+  runs later, and a command whose own text can't be read whole. D30's list alone is too short here: it was made for
   commands the sandbox still holds.
 - **The sandbox first.** When the agent wants to leave it although nothing of this task has failed
   inside, Aitvaras sends it back without a card.
@@ -149,6 +164,7 @@ entries. A change there has effect outside the sandbox, long after the chat.
 |---|---|---|
 | Folder, port, other computer | the command that uses it is stopped, the way in closes | what it already wrote or sent |
 | Phone | the same; the gate closes | apps it installed; what it started there may go on |
+| A public host allowed for the project | nothing: a launch keeps its hosts (D31). It ends with the next message, and the row says so | what was sent |
 | Service | the container stops | its data, until the user deletes it |
 | Server | the connection closes | what it started there may go on |
 | Let the reviewer decide | commands that run outside are stopped; the next one asks | what they did, and a process that detached itself |
@@ -184,6 +200,6 @@ under "Allowed for all chats of …" and in Settings → Permissions, in the new
 
 - An agent that works in a second folder for the whole chat, with its own edit tools. That needs projects with
   several folders; here only commands reach it.
-- Two areas together can do what neither card says alone: read a folder and send it to another computer. Each card
-  names its own half, and the reviewer sees both.
+- What a command reads isn't limited by areas. The sandbox keeps keys, passwords, mail and browsers closed and lets it read
+  the rest, so every way out (another computer, a phone, a host) can carry that. The cards say so.
 - A program behind a port, on a phone or on another computer can do more than Aitvaras sees.

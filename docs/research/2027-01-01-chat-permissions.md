@@ -31,6 +31,9 @@ Real `adb` client, a server of its own on another port, two stand-in phones.
   `reverse`, `connect`, `disconnect`, `tcpip`, `root`, `kill-server`, and the server behind the gate.
 - **Not shown:** copying files and installing, because the stand-in doesn't speak that part. No real phone or emulator was used.
 
+- **Not for a phone with Aitvaras on it.** `shell` can read the screen and tap, so an agent could answer its own cards. The review of
+  this design found that; it wasn't tried.
+
 ### A database in a container
 
 Postgres 17.

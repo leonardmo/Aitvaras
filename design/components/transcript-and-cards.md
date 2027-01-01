@@ -240,14 +240,16 @@ The cases are in `design/turns.json`, "servers".
 | Outside the sandbox: as today | Let the reviewer decide… (plain; left out where it isn't offered), Deny (secondary), Once (primary) |
 | "Let the reviewer decide in this chat?", in place of that card: what it means, then what still asks | Back (secondary), Allow in this chat (primary) |
 | What runs later: "Change what your terminal runs at its start?", the file, the command, the risk strip | For this chat (plain), Deny (secondary), Once (primary) |
-| Every other approval | For this chat (plain; the line above it says for what), Deny (secondary), Once (primary) |
+| An approval that has Always allow today | For this chat (plain; the line above it says for what), Deny (secondary), Once (primary) |
 
+- Whatever asks every time (below) keeps Deny and its one yes, now called Once, and never gets For this chat.
 - **After For this chat:** one quiet line in the transcript, "This chat may now use …", with **Undo** (plain).
   Once undone or ended it says "Ended" and has no button.
 - **The view "This chat may also …"** is a popover, on the phone a sheet. Title, the device, then two groups: "Until you end it" and
   "Allowed for all chats of Website". A row has glyph, what it may do, when it was last used, and **End** (plain). Leaving the
   sandbox and what runs later are in `risk.text`. Below: Settings… (plain) and **End all** (secondary). Ending asks nothing.
-- A row that is ending says "Ending"; one on a device that doesn't answer says "Ends when Home server answers".
+- A row that is ending says "Ending"; one on a device that doesn't answer says "Ends when Home server answers", and a host the
+  project allows "Ends with the next message".
 - The words come from the core, so every device says the same. `design/turns.json` gets a case for each card, the line and the
   ended line before an app draws them.
 
