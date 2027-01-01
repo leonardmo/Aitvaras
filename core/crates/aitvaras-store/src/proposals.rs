@@ -940,6 +940,98 @@ fn holds_a_login(value: &str) -> bool {
     })
 }
 
+/// Whether an address carries a login, or a credential in its query.
+fn address_holds_a_secret(address: &str) -> bool {
+    holds_a_login(address)
+        || url::Url::parse(address).is_ok_and(|url| {
+            let fragment = url.fragment().unwrap_or_default().as_bytes();
+            !url.username().is_empty()
+                || url.password().is_some()
+                || url
+                    .query_pairs()
+                    .chain(url::form_urlencoded::parse(fragment))
+                    .any(|(name, value)| credential_field(&name) && !value.is_empty())
+        })
+}
+
+/// Whether a command line holds a credential: behind a flag or a name that
+/// says so, in a header, or in an address. The card and the database keep
+/// the line in full, and every process of the user can read it.
+fn line_holds_a_secret<'a>(line: impl Iterator<Item = &'a str>) -> bool {
+    // A script in one argument is a line of its own.
+    let words: Vec<&str> = line
+        .flat_map(|part| part.split(|c: char| c.is_whitespace() || "\"'`;".contains(c)))
+        .filter(|word| !word.is_empty())
+        .collect();
+    words.iter().enumerate().any(|(at, word)| {
+        let next = words.get(at + 1).copied();
+        if word.contains("://") {
+            // Also `--url=https://…`.
+            let address =
+                word.split_once('=').map_or(
+                    *word,
+                    |(name, rest)| {
+                        if name.contains("://") { *word } else { rest }
+                    },
+                );
+            return address_holds_a_secret(address)
+                || (address != *word && names_a_secret(word, next));
+        }
+        names_a_secret(word, next)
+    })
+}
+
+/// Whether `word` names a credential, and it or the word after it has the
+/// value.
+fn names_a_secret(word: &str, next: Option<&str>) -> bool {
+    let value = |text: &str| !text.is_empty() && !points_to_a_file(text);
+    if word.eq_ignore_ascii_case("bearer") || word.eq_ignore_ascii_case("basic") {
+        return next.is_some_and(value);
+    }
+    let (name, own) = match word.split_once(['=', ':']) {
+        Some((name, rest)) => (name, Some(rest)),
+        None => (word, None),
+    };
+    let plain = name
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.');
+    // `--key-file` and `TOKEN_PATH` say where it is.
+    let last = name.rsplit(['-', '_']).next().unwrap_or_default();
+    let place = ["file", "path", "dir"]
+        .iter()
+        .any(|end| last.eq_ignore_ascii_case(end));
+    if !plain || place {
+        return false;
+    }
+    if !credential_field(name) {
+        // `--env=NAME=value`, `--header=Name: value`.
+        return own.is_some_and(|rest| names_a_secret(rest, next));
+    }
+    match own {
+        // `Authorization: …`, in two words.
+        Some("") => word.ends_with(':') && next.is_some_and(value),
+        // An image and its tag: `keycloak:25.0`.
+        Some(tag) if word.contains(':') && !word.contains('=') => {
+            let version = tag.trim_start_matches('v');
+            let tagged = tag == "latest"
+                || (version.contains('.')
+                    && version.chars().all(|c| c.is_ascii_digit() || c == '.'));
+            value(tag) && !tagged
+        }
+        Some(own) => value(own),
+        None => {
+            name.starts_with('-') && next.is_some_and(|next| !next.starts_with('-') && value(next))
+        }
+    }
+}
+
+/// `/home/user/key.json`, `~/key.json`, `./key.json`.
+fn points_to_a_file(text: &str) -> bool {
+    text.starts_with("~/")
+        || text.starts_with("./")
+        || (text.starts_with('/') && text.matches('/').count() > 1)
+}
+
 /// What a proposed server may contain: secrets only as fields the user fills
 /// in, and nothing that hides on the card. Writes a web address the way it
 /// will be reached.
@@ -974,7 +1066,21 @@ pub fn check_server(name: &str, transport: &mut Transport) -> Result<(), StoreEr
             "Use plain text without hidden characters for the server.",
         ));
     }
-    transport.show_real_address()
+    transport.show_real_address()?;
+    let secret = match &*transport {
+        Transport::Stdio { command, args, .. } => {
+            let args = args.iter().map(String::as_str);
+            line_holds_a_secret(std::iter::once(command.as_str()).chain(args))
+        }
+        Transport::Http { url, .. } => address_holds_a_secret(url),
+    };
+    if secret {
+        return Err(StoreError::Refused(
+            "Don't put a key, a password or a login into the server's arguments or address. \
+             Name it as a field of its own: the user enters the value on the card.",
+        ));
+    }
+    Ok(())
 }
 
 /// A card for each server the user asked to see from their project's own

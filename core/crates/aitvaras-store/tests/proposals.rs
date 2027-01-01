@@ -300,6 +300,97 @@ fn a_secret_looking_field_takes_no_value_from_an_agent() {
     stage(&store, chat, "secure", server("PGPASSWORD", None, false)).unwrap();
 }
 
+/// Nor anywhere else the card and the database would keep it: a server's
+/// command line and address.
+#[test]
+fn a_servers_line_and_address_hold_no_credential() {
+    let (_dir, store, chat) = fixture();
+    let with = |new: Transport| {
+        let mut changes = changes();
+        let Some(ChangeRequest::AddMcpServer { transport, .. }) = changes.last_mut() else {
+            panic!("a server");
+        };
+        *transport = new;
+        changes
+    };
+    let local = |command: &str, args: &[&str]| {
+        with(Transport::Stdio {
+            command: command.into(),
+            args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+            environment: vec![],
+        })
+    };
+    let hosted = |address: &str| {
+        with(Transport::Http {
+            url: address.into(),
+            headers: vec![],
+        })
+    };
+    let lines: [&[&str]; 17] = [
+        &["--api-key", "made-up"],
+        &["--api-key=made-up"],
+        &["-token", "made-up"],
+        &["run", "-e", "API_KEY=made-up", "example/server"],
+        &["run", "--env=DB_PASSWORD=made-up", "example/server"],
+        &["--header", "Authorization: Bearer made-up"],
+        &["--header", "Authorization:", "made-up"],
+        &["--header", "X-Api-Key:made-up"],
+        &["--header=Cookie: made-up"],
+        &["Bearer", "made-up"],
+        &["-c", "export TOKEN='made-up'; example-server"],
+        &["-c", "API_KEY=made-up example-server"],
+        &["postgres://user:made-up@db.example.com/app"],
+        &["--database=postgres://user:made-up@db.example.com/app"],
+        &["https://example.com/mcp?api_key=made-up"],
+        &["--url=https://example.com/mcp?token=made-up"],
+        &["--token=https://example.com"],
+    ];
+    for args in lines {
+        let refused = stage(&store, chat, &args.concat(), local("example-server", args));
+        let Err(StoreError::Refused(why)) = refused else {
+            panic!("{args:?}")
+        };
+        assert!(!why.contains("made-up"));
+    }
+    let command = stage(&store, chat, "command", local("TOKEN=made-up server", &[]));
+    assert!(matches!(command, Err(StoreError::Refused(_))));
+    let fine: [&[&str]; 9] = [
+        &["-y", "@example/server@1.2", "--stdio"],
+        &["--key-file", "key.pem", "--token-path=token"],
+        &["--credentials", "/home/user/key.json"],
+        &["--credentials=~/key.json"],
+        &["--auth", "--verbose"],
+        &["run", "-e", "API_KEY", "example/server"],
+        &["run", "keycloak:25.0", "author:latest"],
+        &["monkey", "token-server", "https://example.com/token/"],
+        &["--url", "https://example.com/mcp?region=eu"],
+    ];
+    for address in [
+        "https://user:made-up@example.com/mcp",
+        "https://made-up@example.com/mcp",
+        "https:user:made-up@example.com/mcp",
+        "https://example.com/mcp?access_token=made-up",
+        "https://example.com/mcp?a=b&apiKey=made-up",
+        "https://example.com/mcp?api%5Fkey=made-up",
+        "https://example.com/mcp#token=made-up",
+    ] {
+        let refused = stage(&store, chat, address, hosted(address));
+        assert!(matches!(refused, Err(StoreError::Refused(_))), "{address}");
+    }
+    for args in fine {
+        let (_dir, store, chat) = fixture();
+        stage(&store, chat, "fine", local("npx", args))
+            .unwrap_or_else(|error| panic!("{args:?}: {error}"));
+        stage(
+            &store,
+            chat,
+            "hosted",
+            hosted("https://example.com/mcp?tenant=eu"),
+        )
+        .unwrap();
+    }
+}
+
 #[test]
 fn a_failed_secret_write_rolls_back_the_whole_approval() {
     let (_dir, store, chat) = fixture();
