@@ -210,11 +210,11 @@ EOF
 }
 apps="$work/Applications"
 installed="$apps/Aitvaras.app"
-# install_old <build> [certificate keychain]: a release-signed copy in the install folder
+# install_old <build> [certificate keychain] [update key]: a release-signed copy in the install folder
 install_old() {
-    local keychain=${2:-$kc_a} cert=$cert_a
+    local keychain=${2:-$kc_a} cert=$cert_a update_key=${3-$key}
     [ "$keychain" = "$kc_b" ] && cert=$cert_b
-    make_app "$work/old" 1.2.3 "$1" "$key"
+    make_app "$work/old" 1.2.3 "$1" "$update_key"
     security unlock-keychain -p "$kc_password" "$keychain"
     "$root/scripts/mac-sign.sh" "$work/old/Aitvaras.app" "$cert" --keychain "$keychain" >/dev/null 2>&1 \
         || { security lock-keychain "$keychain"; fail "signing the installed copy"; }
@@ -379,12 +379,7 @@ ok "ALLOW_OLDER=1 installs it anyway"
 
 say "a build without an update key"
 # It can't update itself, and is installed like any other.
-make_app "$work/old" 1.2.3 1.2.3 ""
-security unlock-keychain -p "$kc_password" "$kc_a"
-"$root/scripts/mac-sign.sh" "$work/old/Aitvaras.app" "$cert_a" --keychain "$kc_a" >/dev/null 2>&1 || fail "signing the copy without a key"
-security lock-keychain "$kc_a"
-rm -rf "$apps"; mkdir -p "$apps"
-ditto "$work/old/Aitvaras.app" "$installed"
+install_old 1.2.3 "$kc_a" ""
 make_app "$work/new" 1.3.0 1.3.0.4 ""
 run_install "$kc_a"
 [ "$status" = 0 ] && [ "$(installed_build)" = 1.3.0.4 ] || { echo "$out" >&2; fail "a build without an update key wasn't installed"; }
