@@ -8,14 +8,16 @@
 # old:     from before the rule. It only shrinks, and goes with the next change
 #          that replaces it by something general (#759).
 # command: rules about single commands. They go as a whole when the approvals
-#          rework replaces them (D30, D33, D42); until then none is added.
+#          rework replaces them (D30, D33, D42); until then none is added, also none that
+#          asks more: if one is needed to stop harm, ask the maintainer.
 51 apps/android/app/src/main/kotlin/app/aitvaras/android/ui/chat/Formula.kt fixed: LaTeX's functions and environments
 8 apps/macos/AitvarasMac/Sources/AitvarasCore/Attachments/AttachmentConversion.swift fixed: picture formats
 18 core/crates/aitvaras-agents/src/claude.rs fixed: the CLI's own commands and flags
 9 core/crates/aitvaras-agents/src/launch.rs fixed: variables of the system
 8 core/crates/aitvaras-agents/src/login.rs fixed: flags of the sign-in command
 8 core/crates/aitvaras-agents/src/pi.rs fixed: flags Pi is started with
-52 core/crates/aitvaras-agents/src/sandbox.rs guard: paths of keys and logins agents may not read, and package registries
+16 core/crates/aitvaras-agents/src/registries.rs old: hosts of package registries
+36 core/crates/aitvaras-agents/src/sandbox.rs guard: paths of keys and logins agents may not read
 8 core/crates/aitvaras-agents/src/transport.rs fixed: the proxy variables
 17 core/crates/aitvaras-agents/src/user_shell.rs old: variables of build tools taken from the user's shell
 8 core/crates/aitvaras-chat/src/attachments.rs fixed: picture formats

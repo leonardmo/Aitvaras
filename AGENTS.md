@@ -106,7 +106,8 @@ with `swift test --filter <Suite>` in `apps/macos/AitvarasMac`.
   maintainer before you build it. `make rules` fails on a new or longer
   plain list (`scripts/word-lists.txt` holds the existing ones and says which may
   grow); other shapes are for the reviewer. A list that only closes something, such as
-  files an agent may never read, may grow to stop a leak.
+  files an agent may never read, may grow to stop a leak. Rules about commands are the
+  exception: none is added.
 - **Apple Silicon only** for Mac builds.
 - **No risky workflows.** GitHub Actions use `pull_request` for anything
   that touches a PR's code. `pull_request_target` and `workflow_run` run

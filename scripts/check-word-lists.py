@@ -10,17 +10,20 @@ opposite, a growing list of names, in the code of the core and the apps:
   so no rule about a single command slips in.
 
 scripts/word-lists.txt holds what exists, per file: the number of texts, a kind
-and the reason. More than that fails. `--lower` writes smaller numbers after a list
-got shorter; a new or bigger one is written by hand, and the review checks the
+and the reason. More than that fails, and so does less for a list that only shrinks,
+or the room could be filled again: `--lower` writes the smaller numbers. A new or bigger one is written by hand, and the review checks the
 reason. `old:` and `command:` entries only shrink: all of them together may not
 be more than on the base (`--base <rev>`, origin/main if not given), so code can
-move between files, and a new name for an entry changes nothing.
+move between files, and another kind for an entry changes nothing. A file that is
+renamed and gets another kind at once is the reviewer's.
 
 It counts only texts that follow each other. It can't see names spread over
 pairs, match arms with an answer each, comparisons or a data file, nor a screen or
 a tool for one service: those are the reviewer's
 (.claude/skills/review-pr/dangers.md).
 """
+
+from __future__ import annotations
 
 import re
 import subprocess
@@ -121,6 +124,7 @@ def main() -> int:
     grown = raised(entries, args[1] if args else "origin/main")
     more = [f"{f}: {n} texts, {entries.get(f, (0,))[0]} allowed" for f, n in counts.items() if n > entries.get(f, (0,))[0]]
     less = {f: counts.get(f, 0) for f, (n, _) in entries.items() if counts.get(f, 0) < n}
+    stale = any(entries[f][1].startswith(SHRINKS) for f in less) and not lower
     if lower and less:
         kept = {f: (less.get(f, n), why) for f, (n, why) in entries.items() if less.get(f, n)}
         LIST.write_text("\n".join(head + [f"{n} {f} {why}" for f, (n, why) in kept.items()]) + "\n", encoding="utf-8")
@@ -131,10 +135,10 @@ def main() -> int:
         print("\n".join(f"    {line}" for line in more), file=sys.stderr)
         print(f"  Solve it for any program or service instead. A list a format or a protocol fixes goes into {LIST}, with the reason.", file=sys.stderr)
     if less:
-        print(f"• {LIST}: lists got shorter, run scripts/check-word-lists.py --lower: {', '.join(less)}")
+        print(f"{'✗' if stale else '•'} {LIST}: lists got shorter, run scripts/check-word-lists.py --lower: {', '.join(less)}")
     if grown:
         print(f"✗ {LIST}: lists from before the rule grew, {grown}", file=sys.stderr)
-    return 1 if more or grown else 0
+    return 1 if more or grown or stale else 0
 
 
 if __name__ == "__main__":
