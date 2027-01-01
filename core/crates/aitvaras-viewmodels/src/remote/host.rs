@@ -938,7 +938,9 @@ impl ScreenHost {
                 approve,
                 feedback,
             } => {
-                core.answer_plan(&chat, &request, approve, feedback).await?;
+                let on = Some(core.device_name(&from));
+                core.answer_plan_on(&chat, &request, approve, feedback, on)
+                    .await?;
                 Reply::Done
             }
             Action::AnswerQuestions {
@@ -946,7 +948,9 @@ impl ScreenHost {
                 request,
                 answers,
             } => {
-                core.answer_questions(&chat, &request, answers).await?;
+                let on = Some(core.device_name(&from));
+                core.answer_questions_on(&chat, &request, answers, on)
+                    .await?;
                 Reply::Done
             }
             Action::MarkChatSeen { chat } => {
@@ -957,7 +961,8 @@ impl ScreenHost {
                 text: core.explain(&target).await?,
             },
             Action::ApprovePair { card } => {
-                core.approve_pair(&card).await?;
+                let on = Some(core.device_name(&from));
+                core.approve_pair_on(&card, on).await?;
                 Reply::Done
             }
             Action::ApproveServers {
@@ -966,7 +971,9 @@ impl ScreenHost {
                 change,
                 always,
             } => {
-                core.approve_servers(&card, look, change, always).await?;
+                let on = Some(core.device_name(&from));
+                core.approve_servers_on(&card, look, change, always, on)
+                    .await?;
                 Reply::Done
             }
             Action::EndServer { chat, server } => {
@@ -974,12 +981,13 @@ impl ScreenHost {
                 Reply::Done
             }
             Action::Approve { card, for_project } => {
-                core.approve(&card, for_project).await?;
+                let on = Some(core.device_name(&from));
+                core.approve_on(&card, for_project, on).await?;
                 Reply::Done
             }
             Action::Deny { card, reason } => {
-                let reason = reason.or_else(|| Some(format!("denied on device {}", short(&from))));
-                core.deny(&card, reason).await?;
+                let on = Some(core.device_name(&from));
+                core.deny_on(&card, reason, on).await?;
                 Reply::Done
             }
             Action::AllowProposalAgain { id, revision } => {
@@ -1239,10 +1247,6 @@ impl Drop for ScreenHost {
 
 fn failed(error: CoreError) -> Reply {
     Reply::Failed { error }
-}
-
-fn short(id: &DeviceId) -> String {
-    id.to_hex().chars().take(12).collect()
 }
 
 pub(crate) async fn send(

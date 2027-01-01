@@ -24,6 +24,8 @@ public final class MemoryModel {
 
     struct EraseConfirmation: Identifiable {
         let id: String
+        /// The memory itself, so the user sees which one goes.
+        let text: String
     }
 
     var eraseConfirmation: EraseConfirmation?
@@ -137,7 +139,7 @@ public final class MemoryModel {
         requestingErase = true
         let memoryId = memory.id
         let listener = MemoryEraseDialog { [weak self] cardId in
-            self?.eraseConfirmation = EraseConfirmation(id: cardId)
+            self?.eraseConfirmation = EraseConfirmation(id: cardId, text: memory.text)
         }
         Task {
             defer {
@@ -274,7 +276,8 @@ enum MemoryWords {
     /// A row's tag: the project, or "Everywhere" for a general memory.
     static func scope(_ memory: MemoryRow) -> String {
         guard memory.projectId != nil else { return "Everywhere" }
-        return memory.projectName ?? "A deleted project"
+        // It may only not have come from another device yet.
+        return memory.projectName ?? "A project"
     }
 
     /// "Deleted for good in 29 days".

@@ -125,7 +125,7 @@ const activityPlace = () => place('activity', 'Activity', `
 { actions: round('search', 'Search activity') });
 
 const settingsPlace = () => place('settings', 'Settings', `
-    ${group('Devices', setting('Home server', 'Online, 2 chats running', next(), { lead: tile('server', 'finished') }), setting('Mac', 'Online', next(), { lead: tile('laptop', 'finished') }), setting('This phone', 'Notifications, appearance', next(), { lead: tile('phone') }), setting('Add device', '', next(), { lead: tile('plus') }))}
+    ${group('Devices', setting('Home server', 'Running 2 chats', next(), { lead: tile('server', 'finished') }), setting('Mac', 'Online', next(), { lead: tile('laptop', 'finished') }), setting('This phone', 'Notifications, appearance', next(), { lead: tile('phone') }), setting('Add device', '', next(), { lead: tile('plus') }))}
     ${group('All devices', setting('Chats', 'Opus, Medium, Auto', next(), { lead: tile('chat') }), setting('Permissions', '3 allowed for good', next(), { lead: tile('shield') }), setting('MCP servers', '2 on', next(), { lead: tile('sparkle') }))}
     <div class="group-title">Backdrop</div><div class="group"><div class="setting"><div class="presets">${['dusk', 'ember', 'sea', 'moss', 'graphite'].map((b) => `<button class="p ${b === d.state.backdrop ? 'on' : ''}" data-b="${b}" title="${b}" aria-label="${b}" style="background:linear-gradient(135deg, var(--backdrop-${b}))"></button>`).join('')}</div></div></div>`);
 

@@ -505,9 +505,13 @@ fn a_decided_memory_card_keeps_no_text_of_the_memory() {
     let dir = tempfile::tempdir().unwrap();
     let peer = open(dir.path(), 1);
     for state in [
-        CardState::Denied { reason: None },
+        CardState::Denied {
+            reason: None,
+            on: None,
+        },
         CardState::Approved {
             scope: ApprovalScope::Once,
+            on: None,
         },
         CardState::Interrupted,
     ] {
@@ -564,6 +568,7 @@ fn cards_are_decided_exactly_once() {
     let id = first.id;
     let approve = CardState::Approved {
         scope: ApprovalScope::Once,
+        on: None,
     };
     let a = approve.clone();
     let won = peer
@@ -573,7 +578,16 @@ fn cards_are_decided_exactly_once() {
     assert!(matches!(won, Decide::Decided(ref c) if c.state == approve));
     let lost = peer
         .store
-        .write_blocking(move |ctx| approvals::decide(ctx, id, &CardState::Denied { reason: None }))
+        .write_blocking(move |ctx| {
+            approvals::decide(
+                ctx,
+                id,
+                &CardState::Denied {
+                    reason: None,
+                    on: None,
+                },
+            )
+        })
         .unwrap();
     assert_eq!(lost, Decide::AlreadyDecided(approve));
 

@@ -16,10 +16,14 @@
 //! a dense position index keeps window reads bounded after retention.
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::sync::Arc;
 
-use aitvaras_model::{ActivityEntry, DecidedBy, Outcome, ProjectId};
-use aitvaras_store::{Change, Store, StoreError, activity, ops};
+use aitvaras_chat::servers;
+use aitvaras_model::{
+    ActivityEntry, ApprovalCard, ApprovalScope, CardState, ChatId, DecidedBy, Outcome, ProjectId,
+};
+use aitvaras_store::{Change, Store, StoreError, activity, approvals, chats, ops};
 use serde::{Deserialize, Serialize};
 
 use crate::metrics::Metrics;
@@ -112,6 +116,10 @@ pub struct ActivityRow {
     /// One line on how it ended, such as "Ran after you allowed it once".
     pub outcome_text: String,
     pub project_name: Option<String>,
+    /// The chat it happened in, while that chat exists here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ffi", uniffi(default = None))]
+    pub chat_title: Option<String>,
     pub created_ms: u64,
     /// An agent's command, which can be explained
     /// ([`crate::ExplainTarget::Activity`]).
@@ -120,9 +128,21 @@ pub struct ActivityRow {
     pub command: bool,
 }
 
+/// The titles of the chats whose entries are shown; `None`: not here (any more).
+type Titles = HashMap<ChatId, Option<String>>;
+
+fn title(conn: &rusqlite::Connection, chat: ChatId) -> Result<Option<String>, StoreError> {
+    Ok(chats::get(conn, chat)?.map(|chat| chat.title))
+}
+
 impl ActivityRow {
-    fn new(entry: &ActivityEntry, names: &HashMap<ProjectId, String>) -> Self {
-        let (outcome, outcome_text) = describe(&entry.outcome);
+    fn new(
+        entry: &ActivityEntry,
+        names: &HashMap<ProjectId, String>,
+        titles: &Titles,
+        card: Option<&ApprovalCard>,
+    ) -> Self {
+        let (outcome, outcome_text) = describe(&entry.outcome, card);
         ActivityRow {
             seq: entry.seq,
             id: entry.id.to_string(),
@@ -138,30 +158,68 @@ impl ActivityRow {
             outcome,
             outcome_text,
             project_name: entry.project.and_then(|p| names.get(&p).cloned()),
+            chat_title: entry
+                .provenance
+                .chat
+                .and_then(|chat| titles.get(&chat).cloned().flatten()),
             created_ms: entry.created_ms,
             command: entry.provenance.chat.is_some() && aitvaras_chat::runs_command(&entry.tool),
         }
     }
 }
 
-fn describe(outcome: &Outcome) -> (ActivityOutcome, String) {
+/// The card the user answered for an entry, for what was said and where.
+fn answered(
+    conn: &rusqlite::Connection,
+    entry: &ActivityEntry,
+) -> Result<Option<ApprovalCard>, StoreError> {
+    match &entry.outcome {
+        Outcome::Succeeded {
+            decided_by: DecidedBy::User { .. },
+        }
+        | Outcome::Failed {
+            decided_by: DecidedBy::User { .. },
+            ..
+        }
+        | Outcome::Denied { .. } => approvals::by_invocation(conn, entry.invocation),
+        _ => Ok(None),
+    }
+}
+
+/// `card` is the one the user answered, if there was one.
+fn describe(outcome: &Outcome, card: Option<&ApprovalCard>) -> (ActivityOutcome, String) {
+    // Only when it was another device than this one.
+    let on = match card.map(|card| &card.state) {
+        Some(CardState::Approved { on: Some(on), .. } | CardState::Denied { on: Some(on), .. }) => {
+            format!(" on {on}")
+        }
+        _ => String::new(),
+    };
     let how = |by: &DecidedBy| match by {
-        DecidedBy::Policy => "automatically",
-        DecidedBy::FullAccess => "without asking (Full access)",
-        DecidedBy::Grant => "allowed for this project",
-        DecidedBy::Reviewer => "after the reviewer checked it",
-        DecidedBy::User {
-            scope: aitvaras_model::ApprovalScope::Pair,
-        } => "after you connected these chats",
-        DecidedBy::User {
-            scope: aitvaras_model::ApprovalScope::Once,
-        } => "after you allowed it once",
-        DecidedBy::User {
-            scope: aitvaras_model::ApprovalScope::Project,
-        } => "after you allowed it for this project",
-        DecidedBy::User {
-            scope: aitvaras_model::ApprovalScope::Servers { .. },
-        } => "after you chose what it may do",
+        DecidedBy::Policy => "automatically".to_owned(),
+        DecidedBy::FullAccess => "without asking (Full access)".to_owned(),
+        DecidedBy::Grant => "allowed for this project".to_owned(),
+        DecidedBy::Reviewer => "after the reviewer checked it".to_owned(),
+        DecidedBy::User { scope } => {
+            // Each server has an answer of its own (D42).
+            let words =
+                card.and_then(|card| servers::answer_words(&card.tool, &card.detail, *scope));
+            let identity = card
+                .and_then(|card| servers::server_card(&card.tool, &card.detail))
+                .is_some_and(|card| card.confirm.is_some());
+            match (words, scope) {
+                (Some(words), _) => format!("after you chose{on}: {words}"),
+                _ if identity => format!("after you confirmed it{on}"),
+                (_, ApprovalScope::Pair) => format!("after you connected these chats{on}"),
+                (_, ApprovalScope::Once) => format!("after you allowed it once{on}"),
+                (_, ApprovalScope::Project) => {
+                    format!("after you allowed it for this project{on}")
+                }
+                (_, ApprovalScope::Servers { .. }) => {
+                    format!("after you chose what it may do{on}")
+                }
+            }
+        }
     };
     match outcome {
         Outcome::Succeeded { decided_by } => (
@@ -174,8 +232,11 @@ fn describe(outcome: &Outcome) -> (ActivityOutcome, String) {
         ),
         Outcome::Denied {
             reason: Some(reason),
-        } => (ActivityOutcome::Denied, format!("You denied it: {reason}")),
-        Outcome::Denied { reason: None } => (ActivityOutcome::Denied, "You denied it".to_owned()),
+        } => (
+            ActivityOutcome::Denied,
+            format!("You denied it{on}: {reason}"),
+        ),
+        Outcome::Denied { reason: None } => (ActivityOutcome::Denied, format!("You denied it{on}")),
         Outcome::Cancelled => (
             ActivityOutcome::Cancelled,
             "Stopped before it ran".to_owned(),
@@ -273,6 +334,7 @@ pub(crate) struct WindowState {
     total: u64,
     generation: u64,
     names: Arc<HashMap<ProjectId, String>>,
+    titles: Titles,
 }
 
 impl WindowState {
@@ -295,14 +357,27 @@ impl ActivityScreen {
         conn: &rusqlite::Connection,
         first: u64,
         last: u64,
-        names: &HashMap<ProjectId, String>,
+        next: &mut WindowState,
     ) -> Result<Vec<ActivityRow>, StoreError> {
         let entries = activity::position_range(conn, first, last)?;
         self.metrics.rows_read(entries.len());
-        Ok(entries
+        for chat in entries.iter().filter_map(|entry| entry.provenance.chat) {
+            if let Entry::Vacant(unknown) = next.titles.entry(chat) {
+                unknown.insert(title(conn, chat)?);
+            }
+        }
+        entries
             .iter()
-            .map(|entry| ActivityRow::new(entry, names))
-            .collect())
+            .map(|entry| {
+                let card = answered(conn, entry)?;
+                Ok(ActivityRow::new(
+                    entry,
+                    &next.names,
+                    &next.titles,
+                    card.as_ref(),
+                ))
+            })
+            .collect()
     }
 }
 
@@ -312,7 +387,7 @@ impl Screen for ActivityScreen {
     type Patch = ActivityPatch;
 
     fn cares(&self, change: Change) -> bool {
-        matches!(change, Change::Activity | Change::Projects)
+        matches!(change, Change::Activity | Change::Projects | Change::Chats)
     }
 
     fn update(
@@ -355,15 +430,28 @@ impl Screen for ActivityScreen {
                     (Arc::new(names), changed)
                 }
             };
-            let next = WindowState {
+            // So does another title of a chat with an entry in it.
+            let mut titles = previous.map_or_else(Titles::new, |p| p.titles.clone());
+            let mut titles_changed = false;
+            if changes.contains(&Change::Chats) {
+                for (chat, known) in &mut titles {
+                    let now = title(conn, *chat)?;
+                    titles_changed |= *known != now;
+                    *known = now;
+                }
+            }
+            let mut next = WindowState {
                 range,
                 total,
                 generation,
                 names,
+                titles,
             };
 
             let steps = match previous {
-                Some(previous) if !names_changed && previous.generation == generation => {
+                Some(previous)
+                    if !names_changed && !titles_changed && previous.generation == generation =>
+                {
                     window::plan(previous.range, range)
                 }
                 _ => WindowPlan::Reset,
@@ -378,8 +466,10 @@ impl Screen for ActivityScreen {
             else {
                 // A first load, a jump to rows the app doesn't have, or a
                 // rename or retention clear.
+                // Only of the chats that are shown now.
+                next.titles.clear();
                 let rows = match range {
-                    Some((first, last)) => self.rows(conn, first, last, &next.names)?,
+                    Some((first, last)) => self.rows(conn, first, last, &mut next)?,
                     None => Vec::new(),
                 };
                 let newer = next.newer();
@@ -399,12 +489,12 @@ impl Screen for ActivityScreen {
             }
             if let Some((first, last)) = prepend {
                 patches.push(ActivityPatch::Prepend {
-                    rows: self.rows(conn, first, last, &next.names)?,
+                    rows: self.rows(conn, first, last, &mut next)?,
                 });
             }
             if let Some((first, last)) = append {
                 patches.push(ActivityPatch::Append {
-                    rows: self.rows(conn, first, last, &next.names)?,
+                    rows: self.rows(conn, first, last, &mut next)?,
                 });
             }
             let (old_total, old_newer) =

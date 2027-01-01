@@ -3,13 +3,145 @@ import AitvarasTokens
 import AppKit
 import SwiftUI
 
-/// One activity entry: a state dot, the summary, and a secondary line with
-/// how it ended, the project and the time. Laid out by hand (no Auto
-/// Layout), so a resize costs one frame calculation per visible row.
+/// The words of the activity page.
+enum ActivityWords {
+    /// "Fix flaky sync test, Website, ran automatically".
+    static func line(_ chat: String?, _ project: String?, _ outcome: String) -> String {
+        let place = [chat, project].compactMap { $0 }
+        if place.isEmpty { return outcome }
+        return (place + [outcome.prefix(1).lowercased() + outcome.dropFirst()]).joined(separator: ", ")
+    }
+
+    /// "Today", "Yesterday", "Monday, December 14", "December 14, 2024".
+    static func day(_ day: Date, now: Date = .now, calendar: Calendar = .current, locale: Locale = .current) -> String {
+        if calendar.isDate(day, inSameDayAs: now) { return "Today" }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(day, inSameDayAs: yesterday) {
+            return "Yesterday"
+        }
+        var style = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone).day().month(.wide)
+        style = calendar.isDate(day, equalTo: now, toGranularity: .year) ? style.weekday(.wide) : style.year()
+        return day.formatted(style)
+    }
+}
+
+/// The page's column, as wide as a settings page and in the middle.
+@MainActor private func column(in bounds: NSRect) -> NSRect {
+    let width = max(0, min(AitvarasTokens.Layout.settingsWidth, bounds.width - 2 * AitvarasTokens.Space.lg))
+    return NSRect(x: ((bounds.width - width) / 2).rounded(), y: 0, width: width, height: bounds.height)
+}
+
+/// A day's title.
+final class ActivityDayView: NSTableCellView {
+    static let identifier = NSUserInterfaceItemIdentifier("ActivityDay")
+    private let title = NSTextField(labelWithString: "")
+
+    init() {
+        super.init(frame: .zero)
+        identifier = Self.identifier
+        title.font = .systemFont(ofSize: AitvarasTokens.Text.footnote, weight: .semibold)
+        title.textColor = NSColor(AitvarasTokens.Color.Text.secondary)
+        title.lineBreakMode = .byTruncatingTail
+        addSubview(title)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    func show(_ words: String) {
+        title.stringValue = words
+        needsLayout = true
+    }
+
+    override func layout() {
+        super.layout()
+        let column = column(in: bounds).insetBy(dx: AitvarasTokens.Space.sm, dy: 0)
+        let height = title.intrinsicContentSize.height
+        title.frame = NSRect(x: column.minX, y: AitvarasTokens.Space.sm, width: column.width, height: height)
+    }
+}
+
+/// How an action went: a check, a cross for what didn't happen, a red mark
+/// for what failed.
+private final class OutcomeTile: NSView {
+    var outcome: ActivityOutcome = .succeeded { didSet { needsDisplay = true } }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let circle = NSBezierPath(ovalIn: bounds)
+        let symbol: String
+        var tint = NSColor(AitvarasTokens.Color.Text.onAccent)
+        switch outcome {
+        case .succeeded:
+            let stops = AitvarasTokens.Gradient.finished.stops
+            NSGradient(colors: stops.map { NSColor($0.color) })?.draw(in: circle, angle: -45)
+            symbol = "checkmark"
+        case .failed:
+            NSColor(AitvarasTokens.Color.State.failed).setFill()
+            circle.fill()
+            symbol = "exclamationmark"
+        case .denied, .cancelled, .interrupted:
+            NSColor(AitvarasTokens.Color.Fill.pressed).setFill()
+            circle.fill()
+            symbol = "xmark"
+            tint = NSColor(AitvarasTokens.Color.Text.primary)
+        }
+        let look = NSImage.SymbolConfiguration(pointSize: AitvarasTokens.Icon.badge, weight: .bold)
+            .applying(.init(paletteColors: [tint]))
+        guard let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(look) else { return }
+        image.draw(in: NSRect(
+            x: bounds.midX - image.size.width / 2, y: bounds.midY - image.size.height / 2,
+            width: image.size.width, height: image.size.height))
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+}
+
+/// Whether an entry is the first and the last of its day's group.
+struct GroupEnds: Equatable { var top = true, bottom = true }
+
+/// An entry's part of its day's group, round only where the group ends.
+private final class GroupGround: NSView {
+    var ends = GroupEnds() { didSet { if ends != oldValue { needsDisplay = true } } }
+    var highlighted = false { didSet { if highlighted != oldValue { needsDisplay = true } } }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let radius = AitvarasTokens.Radius.lg
+        // Corners that don't belong to it lie outside, where they are cut off.
+        var shape = bounds
+        if !ends.bottom { (shape.origin.y, shape.size.height) = (shape.minY - radius, shape.height + radius) }
+        if !ends.top { shape.size.height += radius }
+        NSBezierPath(rect: bounds).setClip()
+        NSColor(highlighted ? AitvarasTokens.Color.Surface.selection : AitvarasTokens.Color.Surface.card).setFill()
+        NSBezierPath(roundedRect: shape, xRadius: radius, yRadius: radius).fill()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+}
+
+/// One activity entry in its day's group: how it went, the summary, a
+/// secondary line with the project and why it ran, and the time. Laid out by
+/// hand (no Auto Layout), so a resize costs one frame calculation per
+/// visible row.
 final class ActivityRowView: NSTableCellView {
     static let identifier = NSUserInterfaceItemIdentifier("ActivityRow")
 
-    private let dot = NSView()
+    var ends = GroupEnds() {
+        didSet {
+            ground.ends = ends
+            needsLayout = true
+        }
+    }
+
+    private let ground = GroupGround()
+    private let line = NSView()
+    private let tile = OutcomeTile()
+    private let time = NSTextField(labelWithString: "")
     private let title = NSTextField(labelWithString: "")
     private let subtitle = NSTextField(labelWithString: "")
     private let detailsButton = NSButton()
@@ -24,9 +156,10 @@ final class ActivityRowView: NSTableCellView {
         super.init(frame: .zero)
         identifier = Self.identifier
         wantsLayer = true
-        dot.wantsLayer = true
-        dot.layer?.cornerRadius = AitvarasTokens.Icon.badge / 2
-        for label in [title, subtitle] {
+        line.wantsLayer = true
+        addSubview(ground)
+        addSubview(line)
+        for label in [title, subtitle, time] {
             label.lineBreakMode = .byTruncatingTail
             label.maximumNumberOfLines = 1
             label.cell?.truncatesLastVisibleLine = true
@@ -34,7 +167,8 @@ final class ActivityRowView: NSTableCellView {
         }
         title.font = .systemFont(ofSize: AitvarasTokens.Text.body)
         subtitle.font = .systemFont(ofSize: AitvarasTokens.Text.caption)
-        addSubview(dot)
+        time.font = .monospacedDigitSystemFont(ofSize: AitvarasTokens.Text.caption, weight: .regular)
+        addSubview(tile)
         detailsButton.image = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: "Show details")
         detailsButton.setAccessibilityLabel("Show activity details")
         detailsButton.isBordered = false
@@ -47,7 +181,6 @@ final class ActivityRowView: NSTableCellView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    private var outcome: ActivityOutcome = .succeeded
     private var warnings: String?
     private var info = ""
 
@@ -58,28 +191,36 @@ final class ActivityRowView: NSTableCellView {
         detailsButton.isHidden = details == nil
         needsLayout = true
         title.stringValue = row.summary
-        var parts = [row.outcomeText]
-        if let project = row.projectName { parts.append(project) }
-        parts.append(Self.time(row.createdMs))
-        info = parts.joined(separator: ", ")
+        info = ActivityWords.line(row.chatTitle, row.projectName, row.outcomeText)
+        time.stringValue = Date(timeIntervalSince1970: TimeInterval(row.createdMs) / 1000)
+            .formatted(.dateTime.hour().minute())
         warnings = CommandWarnings.line(row.warnings)
-        toolTip = [row.tool, warnings, row.detail].compactMap(\.self).joined(separator: "\n")
-        outcome = row.outcome
+        toolTip = [row.tool, info, warnings, row.detail].compactMap(\.self).joined(separator: "\n")
+        tile.outcome = row.outcome
         isHighlighted = highlighted
         applyColors()
     }
 
     override func layout() {
         super.layout()
-        let inset = AitvarasTokens.Space.lg
-        let dotSize = AitvarasTokens.Icon.badge
-        let textX = inset + dotSize + AitvarasTokens.Space.md
+        let column = column(in: bounds)
+        ground.frame = column
+        let inset = AitvarasTokens.Space.md
+        let tileSize = AitvarasTokens.Icon.frameMd
+        let textX = column.minX + inset + tileSize + AitvarasTokens.Space.md
+        line.isHidden = ends.top
+        line.frame = NSRect(x: textX, y: bounds.height - 1, width: max(0, column.maxX - textX), height: 1)
         let buttonSize = AitvarasTokens.Control.heightLg
-        let reserved = detailsButton.isHidden ? 0 : buttonSize
-        let width = max(0, bounds.width - textX - inset - reserved)
+        let reserved = detailsButton.isHidden ? inset : buttonSize
         detailsButton.frame = NSRect(
-            x: bounds.width - inset - reserved, y: (bounds.height - buttonSize) / 2,
+            x: column.maxX - buttonSize, y: (bounds.height - buttonSize) / 2,
             width: buttonSize, height: buttonSize)
+        // As the cell draws it, or it ends in "…".
+        let timeSize = time.cell?.cellSize ?? time.intrinsicContentSize
+        time.frame = NSRect(
+            x: column.maxX - reserved - timeSize.width, y: (bounds.height - timeSize.height) / 2,
+            width: timeSize.width, height: timeSize.height)
+        let width = max(0, time.frame.minX - AitvarasTokens.Space.md - textX)
 
         let titleHeight: CGFloat = 17
         let subtitleHeight: CGFloat = 14
@@ -87,8 +228,8 @@ final class ActivityRowView: NSTableCellView {
         // Flipped: false (table cells use bottom-left origin).
         title.frame = NSRect(x: textX, y: bounds.height - top - titleHeight, width: width, height: titleHeight)
         subtitle.frame = NSRect(x: textX, y: top, width: width, height: subtitleHeight)
-        dot.frame = NSRect(
-            x: inset, y: title.frame.midY - dotSize / 2, width: dotSize, height: dotSize)
+        tile.frame = NSRect(
+            x: column.minX + inset, y: (bounds.height - tileSize) / 2, width: tileSize, height: tileSize)
     }
 
     @objc private func showDetails() {
@@ -102,6 +243,10 @@ final class ActivityRowView: NSTableCellView {
         popover.contentViewController = NSHostingController(rootView:
             ScrollView {
                 VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) {
+                    // Whole here: the line may have had no room for it.
+                    Text(info)
+                        .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     Text(details)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -125,10 +270,9 @@ final class ActivityRowView: NSTableCellView {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             title.textColor = NSColor(AitvarasTokens.Color.Text.primary)
             showSubtitle()
-            dot.layer?.backgroundColor = NSColor(Self.color(outcome)).cgColor
-            layer?.backgroundColor = isHighlighted
-                ? NSColor(AitvarasTokens.Color.Surface.selection).cgColor
-                : nil
+            time.textColor = NSColor(AitvarasTokens.Color.Text.secondary)
+            line.layer?.backgroundColor = NSColor(AitvarasTokens.Color.Line.separator).cgColor
+            ground.highlighted = isHighlighted
         }
     }
 
@@ -149,23 +293,5 @@ final class ActivityRowView: NSTableCellView {
         }
         text.append(part(info, AitvarasTokens.Color.Text.secondary))
         subtitle.attributedStringValue = text
-    }
-
-    private static func color(_ outcome: ActivityOutcome) -> SwiftUI.Color {
-        switch outcome {
-        case .succeeded: AitvarasTokens.Color.State.finished
-        case .failed: AitvarasTokens.Color.State.failed
-        case .denied: AitvarasTokens.Color.State.failed
-        case .cancelled, .interrupted: AitvarasTokens.Color.State.stopped
-        }
-    }
-
-    private static let timeFormat: Date.FormatStyle = .dateTime.hour().minute()
-    private static let dayFormat: Date.FormatStyle = .dateTime.day().month(.abbreviated).hour().minute()
-
-    static func time(_ ms: UInt64) -> String {
-        let date = Date(timeIntervalSince1970: TimeInterval(ms) / 1000)
-        return Calendar.current.isDateInToday(date)
-            ? date.formatted(timeFormat) : date.formatted(dayFormat)
     }
 }
