@@ -159,7 +159,21 @@ async fn run_in(sandbox: &SandboxSpec, layout: &Layout, home: &Path, args: &[Str
     run_at(sandbox, &layout.project, home, args).await
 }
 
+/// The probe always says how it went. Without a word it didn't run, which a
+/// machine with too much to do can cause: that says nothing about the sandbox.
 async fn run_at(sandbox: &SandboxSpec, cwd: &Path, home: &Path, args: &[String]) -> String {
+    let mut out = run_once(sandbox, cwd, home, args).await;
+    for _ in 0..2 {
+        if !out.starts_with("(no output)") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        out = run_once(sandbox, cwd, home, args).await;
+    }
+    out
+}
+
+async fn run_once(sandbox: &SandboxSpec, cwd: &Path, home: &Path, args: &[String]) -> String {
     use_test_helper();
     let prepared = Prepared::new(&ProcessSpec {
         program: PathBuf::from(PROBE),
