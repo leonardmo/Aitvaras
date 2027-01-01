@@ -15,6 +15,7 @@ In short:
 3. What no such thing covers runs **outside the sandbox** and asks each time, unless
    the user lets the reviewer decide in this chat.
 4. One view, **This chat may also …**, lists all of it, each with **End**.
+5. In Auto the reviewer reads **the scripts a command runs**, not only the command.
 
 ![The cards on the Mac](../images/chat-permissions-mac-cards.png)
 
@@ -34,18 +35,21 @@ Whether something may be offered this way has one test: **can Aitvaras hold the 
 to exactly that thing on this platform?** If it can't, it isn't offered there, and the
 command goes the way of "Outside the sandbox".
 
+Linux gets everything together with the Mac. For that each launch there gets a network of its own (D31), which comes
+first or in the same change.
+
 | Area | How it is held | The card says | Mac | Linux |
 |---|---|---|---|---|
 | **Folder** (or one file) | the sandbox's file rules | "Change and delete everything in ~/Notes" | yes | yes |
-| **Port of this device** | Mac: a rule for this one port. Linux: a relay to it in the launch's network namespace | "It runs with your rights. Programs like this can often read your files and run commands, outside the sandbox", with the name of what listens there | yes | after the namespace (D31) |
-| **Another computer**, one port | Aitvaras connects and passes it on: its proxy by name, or a relay | "Read from it, and send it almost any file of yours, except keys and passwords": the sandbox reads nearly everything (D31) | yes | after the namespace |
-| **Phone** | a gate in front of adb that knows one phone | "Install and control apps, and read and change what's on it. It can send things out through the phone's own internet." | yes | after the namespace |
-| **Service**, such as a database | Aitvaras starts the container itself, with fixed limits | "Starts Postgres 17 for this chat. It reaches neither the internet nor your files." | yes, with Docker | after the namespace, with Docker |
+| **Port of this device** | Mac: a rule for this one port. Linux: a relay to it in the launch's network namespace | "It runs with your rights. Programs like this can often read your files and run commands, outside the sandbox", with the name of what listens there | yes | yes |
+| **Another computer**, one port | Aitvaras connects and passes it on: its proxy by name, or a relay | "Read from it, and send it almost any file of yours, except keys and passwords": the sandbox reads nearly everything (D31) | yes | yes |
+| **Phone** | a gate in front of adb that knows one phone | "Install and control apps, and read and change what's on it. It can send things out through the phone's own internet." | yes | yes |
+| **Service**, such as a database | Aitvaras starts the container itself, with fixed limits | "Starts Postgres 17 for this chat. It reaches neither the internet nor your files." | yes, with Docker | yes, with Docker |
 | **Server** over SSH | Aitvaras runs the commands there ([areas.md](areas.md)) | as today | yes | yes |
 
 An **Android phone** runs no agents. It shows the cards, the line and the view of chats
-on other devices. The **server's container image** has no namespace (D31, container
-mode), so it offers folders and servers only.
+on other devices. The **server's container image** can't give a launch a network of its own
+(D31, container mode), so it offers folders and servers only.
 
 ### Rules for each
 
@@ -61,7 +65,7 @@ mode), so it offers folders and servers only.
   - risk color, Once as the main button, For this chat as the quiet one, and never for the whole project;
   - For this chat only in a chat the user started, and never with Pi, in a subchat or in another chat whose task an agent wrote: there each command that uses it is a card of its
     own, also in Full access inside the sandbox, and Once is that command;
-  - the longer fixed list below.
+  - what always stops is longer (below).
 
   Only a service that Aitvaras starts is limited, and the
   agent is told to ask for that first. Never offered: a port that gives control over the computer, such as Docker's,
@@ -115,9 +119,9 @@ mode), so it offers folders and servers only.
 - **Without a reviewer,** or when it fails, a command in Auto that uses an area is a card.
 - **In Ask, a yes for commands doesn't reach areas.** "All commands in the project's sandbox", for this chat or stored for the
   project, covers commands that use none.
-- **The fixed list** for a command on this computer is D30's, as without an area, plus D42's: deleting data, security settings, passwords and keys,
-  sending data on. A command its rules can't check to the end is a card, as today. D42's list alone is for steps on a server. For a phone also wiping it, removing apps and clearing their data. It reads the command, so a
-  script can hide something from it, as on a server.
+- **The fixed list** is today's: D30's for a command on this computer, D42's for a step on a server. **No rule that names a
+  command is added for this.** Such lists differ between programs and systems and grow old. What should always be a card is written as an effect
+  in the reviewer's question ("What always stops"). Whether the lists of today stay is decided by a test of its own (D49).
 - **Full access inside the sandbox** (chats Aitvaras started, subchats, Pi) still shows the card for
   opening an area, as leaving the sandbox does today. Servers keep D42's rule.
 
@@ -144,17 +148,60 @@ For what no area covers: another program's sandbox, system tools, Docker.
   in Auto, in a chat the user started, with a reviewer, and **it counts only while all of that holds**: in another mode, with
   the reviewer off or failing, or after a change to Pi, every command outside is a card again. Never with Pi, in a subchat or other chat whose task
   an agent wrote, in the Aitvaras chat, or in background jobs.
-- **What it can't promise.** The reviewer and the rules see the command, never the files it runs (D33). In `swift build`
-  or `npm test` the agent may have changed what runs, and outside the sandbox that can do anything the user can. The second card
-  says exactly that. It is less than Full access, where nothing is looked at, and more than the sandbox's promise in D31,
-  which this choice gives up for the chat.
-- **These always ask, also then, when the command itself shows them:** deleting data, wiping disks, restarting the machine,
-  security settings, passwords and keys, admin rights, sending data, other computers and phones, control over Docker, what
-  runs later, and a command whose own text can't be read whole. D30's list alone is too short here: it was made for
-  commands the sandbox still holds.
+- **What it can't promise.** The reviewer is a model and can miss something, and some files it never sees ("What the reviewer
+  reads"). Outside the sandbox what it misses can do anything the user can. The second card says exactly that. It is less than Full access, where
+  nothing stops a command, and more than the sandbox's promise in D31, which this choice gives up for the chat.
+- **What always stops,** also when the user's words could mean it: deleting data, wiping disks, restarting the machine,
+  security settings, passwords and keys, admin rights, sending data, other computers and phones, control over Docker, and what
+  runs later. The reviewer's question lists them as effects, for the command and for everything it reads with it. A model finds
+  them, so this is no wall.
 - **The sandbox first.** When the agent wants to leave it although nothing of this task has failed
   inside, Aitvaras sends it back without a card.
 - **Turned on by a click of the user only.** No agent, proposal, project setting or rule for all chats can do it.
+
+## What the reviewer reads
+
+Agents do much of their work with scripts they write, and a command such as `python3 convert.py` says nothing about what
+happens. So in Auto the reviewer gets the files with the command.
+
+- **Scripts the command names,** and scripts these name, one after another. A file counts when it is text and starts with
+  `#!`, may be run, or has the ending of a programming language. Aitvaras needs no list of programs for that. What is written in the command itself
+  (`python3 - <<EOF`) was always part of it.
+- **Outside the sandbox, or with something opened for it, also what this chat changed** in the project, as a list of changes.
+  Any command may run those: `npm test`, `swift build`, `make`. In the sandbox a build gets nothing extra, because
+  every test run would carry all changes. Harm in a changed test is held there by the sandbox alone.
+- **What can't be shown is named,** with the reason, and the reviewer stops a command that runs it. The card comes without asking the
+  reviewer when everything together is over 60,000 bytes (D33), when a file can't be read, and, outside the sandbox, when the command names a
+  program from a folder the agent can write. In the sandbox such a program, one it just built for example, is only named to the reviewer.
+- **Never seen:** installed packages, files Git ignores, scripts whose name is put together while they run, and in the sandbox what a build runs. In a project without Git,
+  Aitvaras doesn't know what the chat changed, so there every command outside is a card. A card after a review lists under "Show command" what was read, and
+  outside the sandbox it says: "Not checked: installed packages and files Git ignores."
+- **Only files the chat's sandbox may read,** judged by the file that was opened, so a link to a key brings nothing in. They go where the chat
+  already goes: to its own provider.
+- **All of it is data (D19).** It stands between the same markers as the command, and a sentence in it that says the user agreed counts for nothing.
+
+**Without a review,** in Ask, with Pi or when a command outside asks each time, the card lists the same files under "Show command", to open,
+and says: "May run 3 files this chat changed. Nobody has checked them."
+
+### What was checked is what runs
+
+Aitvaras starts a command outside the sandbox, or with something opened, itself. There it holds this:
+
+1. It pauses everything else that runs in the project's sandboxes, the agent included. Nothing there can change a file now.
+2. It compares every file it showed. If one changed, the command doesn't start and is checked again.
+3. It starts the command, and lets the others go on after one second. By then a program has read its script.
+4. Until the command ends it watches the files and their folders. At the first change it stops the command and tells the
+   agent which file changed. The agent can start it again, and it is checked again.
+
+- So a command may not change its own scripts and then run them, and a server outside the sandbox stops when the agent edits its files. Commands that
+  only open ports of their own (`run_with_ports`) are compared before the start and then left alone, because servers
+  that reload are normal there.
+- **A yes of the user's is held the same way:** if a file on the card changed before the command starts, the card comes again and says so.
+- **The agent's own commands in the sandbox** are started by its CLI, not by Aitvaras. Aitvaras compares right before its yes and once
+  more when the output comes, and marks the row if a file changed in between. What runs then is still held by the sandbox.
+- **Mac and Linux do the same.** Without the pause, swapped scripts got through: comparing alone stopped few, watching alone not all. With it none did, in 945 tries on
+  each system. Left are changes by the user's own programs in that first second, and a script read after it, when a change and the stop race each other.
+  Tests: [research](../research/2027-01-01-chat-permissions.md).
 
 ## What runs later
 

@@ -1131,9 +1131,10 @@ reviewer judges intent, and a short fixed list (D30) always asks.
 - **What it sees:** the user's messages in this chat, the project's
   description, folders and git remotes from Aitvaras's project settings,
   and the call itself (for a command, with its warnings, D30). It never
-  sees the agent's own text, tool results or files in the project: those
+  sees the agent's own text or tool results: those
   can carry injected text (D19). It judges what the user asked for, not
-  what the agent argues.
+  what the agent argues. Files: not today; with D49 it gets the scripts a
+  command runs, as data like the command itself.
 - **What it looks for:** actions the user didn't ask for that destroy work
   or data, send data out, run downloaded code, weaken security or
   settings, or leave something behind that runs later (git hooks, startup
@@ -1887,23 +1888,31 @@ subchat's text, so it is never chosen without a word.
 "Always allow" doesn't say what is allowed from then on, and a card for every command outside the
 sandbox is clicked away. So a chat gets things it may use, in plain words, and one place to end them.
 *Designed and tested, not built: until then D14, D31, D33 and D42 hold as written.*
+- **The reviewer reads scripts too,** because agents do much of their work with scripts they write: every script file a command names, the ones these name,
+  and, when it runs outside the sandbox or with something opened for it, what the chat changed in the project. Changes D33's "never files". Too long, not
+  readable, or outside the sandbox a program the agent could have built: a card, without asking it. What stays unseen is on the card.
+- **What was checked is what runs.** For commands Aitvaras starts outside or with something opened, it pauses the project's other sandboxed programs, compares the
+  files, starts the command, lets the others go on after a second, and stops the command when a file changes later. In tests comparing or watching alone let swapped scripts through; this didn't.
+- **No new rules that name commands.** What should always stop is an effect in the reviewer's question. Whether D30's and D42's lists stay is decided by a
+  test that compares them with general approaches on real approvals and harmful commands. Until then they hold as they are.
+- **Mac, Android and Linux get it together.** Each launch's own network on Linux (D31) comes first or in the same change.
 - **Areas grow from servers (D42) to** a folder, a port of this device, one port of another computer, one
   phone, and a service Aitvaras starts. Nobody sorts commands: the command runs in the sandbox with only
   what the card named opened. Naming a thing never weakens the check: the reviewer asks its full question, D30's list
   always asks, and only steps on a server keep D42's narrower rules.
 - **Only what Aitvaras can hold alone is offered,** per platform. So adb's port is never opened (a gate for one
-  phone is), control over Docker is no area, and Linux offers ports, computers, phones and services only
-  once each launch has its network namespace (D31).
+  phone is), control over Docker is no area. The server's container image can't give a launch
+  a network of its own, so it offers folders and servers only.
 - **Cards say Once or For this chat.** Nothing is allowed for the whole project from a card; that is in the view
   and in Settings. Changes D14's three choices and D42's checkbox. Stored permissions stay as they are.
 - **A program that already runs is a way out of the sandbox,** because it has the user's rights, and its card says so. It follows the rules
-  for "outside" below, not those of an area: never for the whole project, the longer fixed list, and with Pi, in a subchat or in another chat whose task an agent wrote a card for each command.
+  for "outside" below, not those of an area: never for the whole project, and with Pi, in a subchat or in another chat whose task an agent wrote a card for each command.
   For this chat changes D31's "always asks" here too. Only a service Aitvaras starts is limited.
 - **A phone with Aitvaras on it is never one:** the agent could answer its own cards there.
 - **Outside the sandbox asks each time,** or, if the user picks it for this chat, the reviewer decides. It counts only in Auto, in a
-  chat the user started, while there is a reviewer. Changes D31's "always asks" and D33. The reviewer sees the command, not the
-  files it runs, so a build can then do anything the user can, and the card says so. A longer fixed list still asks when the
-  command shows it: D42's, plus phones, admin rights, Docker, what runs later, and a command that can't be read whole.
+  chat the user started, while there is a reviewer. Changes D31's "always asks" and D33. It is a model and doesn't
+  see installed packages or files Git ignores, so what it misses can do anything the user can, and the card says so. Its question for these always stops more: D42's effects, plus phones,
+  admin rights, Docker and what runs later.
 - **What runs later** (a terminal's startup files, autostart) asks each time. The user may allow one file for a chat on purpose;
   no folder and no reviewer's choice includes it.
 - **One view, "This chat may also …",** in the Mode chip's menu and the phone's settings sheet, with End for each and for all. End stops what Aitvaras runs with it at once; only a

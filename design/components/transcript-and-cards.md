@@ -263,6 +263,9 @@ The cases are in `design/turns.json`, "servers".
 
 - Whatever asks every time (below) keeps Deny and its one yes, and never gets For this chat. Allow once is
   called Once then; a yes with words of its own, such as Allow in this chat for sensitive memories, keeps them.
+- **Files a command may run** stand under its command, folded, one row each: name and lines, to open. Without a review the strip says "May run 3 files
+  this chat changed. Nobody has checked them.", after one outside the sandbox "Not checked: installed packages and files Git ignores." If one changed while the
+  card waited, the card comes again with "convert.py changed since you were asked".
 - **After For this chat:** one quiet line in the transcript, "This chat may now use …", with **Undo** (plain).
   Once undone or ended it says "Ended" and has no button.
 - **The view "This chat may also …"** is the lower part of the Mode chip's menu, on the phone of the sheet with the chat's
