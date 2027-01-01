@@ -165,7 +165,7 @@ class Updates(private val session: Session, val running: String, private val par
     /** Called on a thread of the core, with a package whose checksum was signed. */
     private class Handover(private val installer: Installer, private val pinned: () -> Boolean) : PackageInstaller {
         override fun install(path: String, version: String): String? = try {
-            if (pinned()) "This phone keeps its version." else installer.install(path, version)
+            if (pinned()) "this phone keeps its version." else installer.install(path, version)
         } catch (_: Exception) {
             // Its text may name files of this phone.
             "Android didn't take it."

@@ -20,11 +20,11 @@ data class PackageFacts(val name: String, val version: String?, val code: Long, 
      * user gets to know before Android asks anything, and nothing leaves it to one check.
      */
     fun refuses(new: PackageFacts?, approved: String): String? = when {
-        new == null -> "The downloaded file isn't an Android app."
-        new.name != name -> "The downloaded app isn't Aitvaras."
-        signers.isEmpty() || new.signers != signers -> "The downloaded app is signed with another certificate than this one."
-        new.version != approved -> "The downloaded app is another version than the one you approved."
-        new.code <= code -> "The downloaded app isn't newer than this one."
+        new == null -> "the downloaded file isn't an Android app."
+        new.name != name -> "the downloaded app isn't Aitvaras."
+        signers.isEmpty() || new.signers != signers -> "the downloaded app is signed with another certificate than this one."
+        new.version != approved -> "the downloaded app is another version than the one you approved."
+        new.code <= code -> "the downloaded app isn't newer than this one."
         else -> null
     }
 }
@@ -53,7 +53,7 @@ class AndroidInstaller(private val context: Context) : Installer {
 
     override fun install(path: String, approved: String): String? {
         val flags = PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong())
-        val own = packages.getPackageInfo(context.packageName, flags).facts() ?: return "This copy of Aitvaras has no signature."
+        val own = packages.getPackageInfo(context.packageName, flags).facts() ?: return "this copy of Aitvaras has no signature."
         own.refuses(packages.getPackageArchiveInfo(path, flags)?.facts(), approved)?.let { return it }
         val installer = packages.packageInstaller
         // What an earlier try left behind.
@@ -111,10 +111,10 @@ class InstallAnswer : BroadcastReceiver() {
         /** Null: the user said no. */
         fun words(status: Int): String? = when (status) {
             PackageInstaller.STATUS_FAILURE_ABORTED -> null
-            PackageInstaller.STATUS_FAILURE_STORAGE -> "There isn't enough space on this phone."
+            PackageInstaller.STATUS_FAILURE_STORAGE -> "there isn't enough space on this phone."
             PackageInstaller.STATUS_FAILURE_BLOCKED -> "Android or a security app on this phone blocked it."
-            PackageInstaller.STATUS_FAILURE_CONFLICT -> "It doesn't fit the copy that is installed."
-            PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> "It doesn't run on this phone."
+            PackageInstaller.STATUS_FAILURE_CONFLICT -> "it doesn't fit the copy that is installed."
+            PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> "it doesn't run on this phone."
             PackageInstaller.STATUS_FAILURE_INVALID -> "Android couldn't read it."
             PackageInstaller.STATUS_FAILURE_TIMEOUT -> "Android took too long."
             else -> "Android didn't install it."

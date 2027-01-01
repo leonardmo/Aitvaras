@@ -152,7 +152,7 @@ class UpdatesTest {
         assertEquals("Android didn't take it.", core.packageInstaller.install("/a", "1.1.0"))
         phone.given.clear()
         set(keep = true)
-        assertEquals("This phone keeps its version.", core.packageInstaller.install("/a", "1.1.0"))
+        assertEquals("this phone keeps its version.", core.packageInstaller.install("/a", "1.1.0"))
         assertEquals(emptyList<Any>(), phone.given)
         assertEquals(Updates.State.Pinned, updates.state)
         val before = core.looks

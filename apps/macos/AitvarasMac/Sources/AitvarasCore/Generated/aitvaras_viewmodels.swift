@@ -3954,6 +3954,223 @@ public func FfiConverterTypeModelServersListener_lift(_ handle: UInt64) throws -
 
 
 
+/**
+ * The Android app's half: checks the package at `path` against the running
+ * app (its name, its signing certificate, its version) and hands it to
+ * Android's installer. Returns why it can't, or `None` once Android has it.
+ * The file is gone afterwards.
+ */
+public protocol PackageInstaller: AnyObject, Sendable {
+    
+    func install(path: String, version: String)  -> String?
+    
+}
+/**
+ * The Android app's half: checks the package at `path` against the running
+ * app (its name, its signing certificate, its version) and hands it to
+ * Android's installer. Returns why it can't, or `None` once Android has it.
+ * The file is gone afterwards.
+ */
+open class PackageInstallerImpl: PackageInstaller, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_aitvaras_viewmodels_fn_clone_packageinstaller(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_aitvaras_viewmodels_fn_free_packageinstaller(handle, $0) }
+    }
+
+    
+
+    
+open func install(path: String, version: String) -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_viewmodels_fn_method_packageinstaller_install(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(path),
+        FfiConverterString.lower(version),uniffiCallStatus
+    )
+})
+}
+    
+
+    
+}
+
+
+
+// Put the implementation in a struct so we don't pollute the top-level namespace
+fileprivate struct UniffiCallbackInterfacePackageInstaller {
+
+    // Create the VTable using a series of closures.
+    // Swift automatically converts these into C callback functions.
+    //
+    // Store the vtable directly.
+    static let vtable: UniffiVTableCallbackInterfacePackageInstaller = UniffiVTableCallbackInterfacePackageInstaller(
+        uniffiFree: { (uniffiHandle: UInt64) -> () in
+            do {
+                try FfiConverterTypePackageInstaller.handleMap.remove(handle: uniffiHandle)
+            } catch {
+                print("Uniffi callback interface PackageInstaller: handle missing in uniffiFree")
+            }
+        },
+        uniffiClone: { (uniffiHandle: UInt64) -> UInt64 in
+            do {
+                return try FfiConverterTypePackageInstaller.handleMap.clone(handle: uniffiHandle)
+            } catch {
+                fatalError("Uniffi callback interface PackageInstaller: handle missing in uniffiClone")
+            }
+        },
+        install: { (
+            uniffiHandle: UInt64,
+            path: RustBuffer,
+            version: RustBuffer,
+            uniffiOutReturn: UnsafeMutablePointer<RustBuffer>,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            nonisolated(unsafe) let path = path
+            nonisolated(unsafe) let version = version
+
+            let makeCall: @Sendable () throws -> String? = {
+                () throws -> String? in
+                guard let uniffiObj = try? FfiConverterTypePackageInstaller.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.install(
+                     path: try FfiConverterString.lift(path),
+                     version: try FfiConverterString.lift(version)
+                )
+            }
+
+            
+            let writeReturn = { uniffiOutReturn.pointee = FfiConverterOptionString.lower($0) }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        }
+    )
+
+    // Rust stores this pointer for future callback invocations, so it must live
+    // for the process lifetime (not just for the init function call).
+    //
+    // `nonisolated(unsafe)` is needed under Swift 6 strict concurrency.
+    // This is safe because the pointee is initialized once during static init
+    // and never mutated by either side of the FFI.  Its fields are C function pointers.
+    nonisolated(unsafe) static let vtablePtr: UnsafePointer<UniffiVTableCallbackInterfacePackageInstaller> = {
+        let ptr = UnsafeMutablePointer<UniffiVTableCallbackInterfacePackageInstaller>.allocate(capacity: 1)
+        ptr.initialize(to: vtable)
+        return UnsafePointer(ptr)
+    }()
+}
+
+private func uniffiCallbackInitPackageInstaller() {
+    uniffi_aitvaras_viewmodels_fn_init_callback_vtable_packageinstaller(UniffiCallbackInterfacePackageInstaller.vtablePtr)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePackageInstaller: FfiConverter {
+    fileprivate static let handleMap = UniffiHandleMap<PackageInstaller>()
+
+    typealias FfiType = UInt64
+    typealias SwiftType = PackageInstaller
+
+    public static func lift(_ handle: UInt64) throws -> PackageInstaller {
+        if ((handle & 1) == 0) {
+            // Rust-generated handle, construct a new class that uses the handle to implement the
+            // interface
+            return PackageInstallerImpl(unsafeFromHandle: handle)
+        } else {
+            // Swift-generated handle, get the object from the handle map
+            return try handleMap.remove(handle: handle)
+        }
+    }
+
+    public static func lower(_ value: PackageInstaller) -> UInt64 {
+         if let rustImpl = value as? PackageInstallerImpl {
+             // Rust-implemented object.  Clone the handle and return it
+            return rustImpl.uniffiCloneHandle()
+         } else {
+            // Swift object, generate a new vtable handle and return that.
+            return handleMap.insert(obj: value)
+         }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PackageInstaller {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: PackageInstaller, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePackageInstaller_lift(_ handle: UInt64) throws -> PackageInstaller {
+    return try FfiConverterTypePackageInstaller.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypePackageInstaller_lower(_ value: PackageInstaller) -> UInt64 {
+    return FfiConverterTypePackageInstaller.lower(value)
+}
+
+
+
+
+
+
 public protocol PermissionsListener: AnyObject, Sendable {
     
     func onPatches(patches: [PermissionsPatch]) 
@@ -32203,6 +32420,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_viewmodels_checksum_method_appinstaller_install() != 11043) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_viewmodels_checksum_method_packageinstaller_install() != 60588) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_viewmodels_checksum_method_approvalslistener_on_patches() != 31724) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -32286,6 +32506,7 @@ private let initializationResult: InitializationResult = {
     uniffiCallbackInitMemoryListener()
     uniffiCallbackInitMirrorsListener()
     uniffiCallbackInitModelServersListener()
+    uniffiCallbackInitPackageInstaller()
     uniffiCallbackInitPermissionsListener()
     uniffiCallbackInitProjectsListener()
     uniffiCallbackInitSettingsListener()

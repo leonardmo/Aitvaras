@@ -967,6 +967,12 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func chatFile(chatId: String, path: String) async throws  -> String?
     
     /**
+     * The newest signed release of the Android app, if it is newer than
+     * `running`. `key` is the update key built into the app.
+     */
+    func checkAndroidRelease(running: String, key: String, testFeed: String?) async throws  -> String?
+    
+    /**
      * Requests a local approval and waits for the retention result.
      */
     func clearActivity(days: UInt32, listener: ActivityClearListener) async throws  -> UInt64?
@@ -1721,6 +1727,13 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func updateAgent(agent: ChatAgent, to: UpdateTo) async throws 
     
     /**
+     * The Update button on Android (D32): a card for `running` → `offered`,
+     * then that version is downloaded into `folder`, checked, and given to
+     * `installer`. `false` when the user says no.
+     */
+    func updateAndroidApp(app: String, running: String, offered: String, key: String, testFeed: String?, folder: String, installer: PackageInstaller, listener: AppUpdateListener) async throws  -> Bool
+    
+    /**
      * The Update button (D32): a card for `running` → `offered`, then
      * `installer` installs that version. `false` when the user says no.
      * `keychain_asks`: this build has no Apple team, so the card says
@@ -2294,6 +2307,26 @@ open func chatFile(chatId: String, path: String)async throws  -> String?  {
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_aitvarascore_chat_file(
                         self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterString.lower(path)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterOptionString.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * The newest signed release of the Android app, if it is newer than
+     * `running`. `key` is the update key built into the app.
+     */
+open func checkAndroidRelease(running: String, key: String, testFeed: String?)async throws  -> String?  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_check_android_release(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(running),FfiConverterString.lower(key),FfiConverterOptionString.lower(testFeed)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
@@ -5109,6 +5142,27 @@ open func updateAgent(agent: ChatAgent, to: UpdateTo)async throws   {
             completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
             freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
             liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * The Update button on Android (D32): a card for `running` → `offered`,
+     * then that version is downloaded into `folder`, checked, and given to
+     * `installer`. `false` when the user says no.
+     */
+open func updateAndroidApp(app: String, running: String, offered: String, key: String, testFeed: String?, folder: String, installer: PackageInstaller, listener: AppUpdateListener)async throws  -> Bool  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_update_android_app(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(app),FfiConverterString.lower(running),FfiConverterString.lower(offered),FfiConverterString.lower(key),FfiConverterOptionString.lower(testFeed),FfiConverterString.lower(folder),FfiConverterTypePackageInstaller_lower(installer),FfiConverterTypeAppUpdateListener_lower(listener)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_i8,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_i8,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_i8,
+            liftFunc: FfiConverterBool.lift,
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -9917,6 +9971,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_chat_file() != 43437) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_check_android_release() != 65080) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_clear_activity() != 10686) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -10398,6 +10455,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_update_agent() != 43798) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_update_android_app() != 47564) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_update_app() != 52525) {
