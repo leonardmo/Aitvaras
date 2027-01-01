@@ -212,6 +212,17 @@ final class SessionTests: XCTestCase {
         session.search.query = "cafe"
         try await until("sidebar results") { session.search.hits[first.id]?.count == 2 }
         XCTAssertEqual(session.search.hits.count, 1)
+        try await until("the excerpt") { session.search.excerpts[first.id] == "Café notes" }
+        // A title is found without a message that matches.
+        let model = SidebarModel(
+            projects: [GallerySample.project("p", "Garden", "leaf", [GallerySample.chat("t", "The CAFÉ’s menu", "chat", .seen)]),
+                       .init(row: try XCTUnwrap(session.projects.rows.first), chats: session.chats(in: project))],
+            selection: .activity, marks: { _ in RowMarks() }, now: .now)
+        let found = QuickSearch.hits(model, session.search)
+        XCTAssertEqual(found.titles.first?.chat.chat.id, "t")
+        XCTAssertNil(found.titles.first?.seq)
+        XCTAssertEqual(found.messages.map(\.chat.chat.id), [first.id])
+        XCTAssertEqual(found.messages.first?.excerpt, "Café notes")
         let placed = try XCTUnwrap(session.chats(in: project).first { $0.chat.id == first.id })
         session.openMatch(placed, seq: 1)
         try await until("jump from sidebar") { self.session.openChat?.transcript.findSeq == 1 }
@@ -634,6 +645,28 @@ final class SessionTests: XCTestCase {
         try await until("the audit entry") {
             session.activity.window.rows.first?.summary == "Cleared 0 entries older than 30 days"
         }
+    }
+
+    /// A pressed notification opens its chat as soon as it is known.
+    func testANotificationOpensItsChat() async throws {
+        try await until("General") { session.generalProjectId != nil }
+        _ = await session.startChat(in: nil, agent: .codex, text: "Plan the garden")
+        let chat = try XCTUnwrap(session.openChat).id
+        session.select(.activity)
+        session.open(notice: .chat("c", on: .device("not here yet")))
+        XCTAssertEqual(session.selection, .activity, "its device may still connect")
+        try await until("the chat's row") { session.summary(of: chat, on: .mac) != nil }
+        session.open(notice: .chat(chat, on: .mac))
+        XCTAssertEqual(session.selection, .chat(chat, on: .mac))
+        session.open(notice: .chat("deleted", on: .mac))
+        XCTAssertEqual(session.selection, .chat(chat, on: .mac), "a chat that is gone opens nothing")
+        XCTAssertNil(session.opening)
+        session.open(notice: .devices)
+        XCTAssertEqual(session.selection, .devices)
+        // The user went on meanwhile: it no longer takes them away.
+        session.open(notice: .chat("c", on: .device("not here yet")))
+        session.select(.activity)
+        XCTAssertNil(session.opening)
     }
 
     func testAHundredThousandEntries() async throws {

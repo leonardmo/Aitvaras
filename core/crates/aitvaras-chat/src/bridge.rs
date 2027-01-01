@@ -548,12 +548,36 @@ pub fn summarize(tool: &str, input: &Value) -> String {
 #[derive(Debug, Default)]
 pub(crate) struct ApprovalGate {
     claimed: AtomicBool,
+    /// The claim was Allow's: the policy let the call through.
+    allowed: AtomicBool,
     cancelled: Notify,
 }
+
+/// Each gate is only itself.
+impl PartialEq for ApprovalGate {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self, other)
+    }
+}
+
+impl Eq for ApprovalGate {}
 
 impl ApprovalGate {
     fn claim(&self) -> bool {
         !self.claimed.swap(true, Ordering::AcqRel)
+    }
+
+    /// Claims it for Allow, unless a stop came first.
+    fn allow(&self) -> bool {
+        let first = self.claim();
+        if first {
+            self.allowed.store(true, Ordering::Release);
+        }
+        first
+    }
+
+    pub(crate) fn allowed(&self) -> bool {
+        self.allowed.load(Ordering::Acquire)
     }
 
     pub(crate) fn cancel(&self) -> bool {
@@ -743,7 +767,7 @@ impl Tool for AgentApproval {
     }
 
     async fn run(&self, _input: Value) -> Result<ToolOutput, ToolError> {
-        if !self.gate.claim() {
+        if !self.gate.allow() {
             return Err(ToolError::Failed("Approval was stopped.".into()));
         }
         self.agent

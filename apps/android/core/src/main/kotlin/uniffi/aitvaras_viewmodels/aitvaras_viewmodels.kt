@@ -10375,6 +10375,11 @@ data class ActivityRow (
     , 
     var `projectName`: kotlin.String?
     , 
+    /**
+     * The chat it happened in, while that chat exists here.
+     */
+    var `chatTitle`: kotlin.String? = null 
+    , 
     var `createdMs`: kotlin.ULong
     , 
     /**
@@ -10407,6 +10412,7 @@ public object FfiConverterTypeActivityRow: FfiConverterRustBuffer<ActivityRow> {
             FfiConverterTypeActivityOutcome.read(buf),
             FfiConverterString.read(buf),
             FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
             FfiConverterULong.read(buf),
             FfiConverterBoolean.read(buf),
         )
@@ -10422,6 +10428,7 @@ public object FfiConverterTypeActivityRow: FfiConverterRustBuffer<ActivityRow> {
             FfiConverterTypeActivityOutcome.allocationSize(value.`outcome`) +
             FfiConverterString.allocationSize(value.`outcomeText`) +
             FfiConverterOptionalString.allocationSize(value.`projectName`) +
+            FfiConverterOptionalString.allocationSize(value.`chatTitle`) +
             FfiConverterULong.allocationSize(value.`createdMs`) +
             FfiConverterBoolean.allocationSize(value.`command`)
     )
@@ -10436,6 +10443,7 @@ public object FfiConverterTypeActivityRow: FfiConverterRustBuffer<ActivityRow> {
             FfiConverterTypeActivityOutcome.write(value.`outcome`, buf)
             FfiConverterString.write(value.`outcomeText`, buf)
             FfiConverterOptionalString.write(value.`projectName`, buf)
+            FfiConverterOptionalString.write(value.`chatTitle`, buf)
             FfiConverterULong.write(value.`createdMs`, buf)
             FfiConverterBoolean.write(value.`command`, buf)
     }
@@ -17582,6 +17590,47 @@ public object FfiConverterTypeSettingsSearchHit: FfiConverterRustBuffer<Settings
             FfiConverterTypeSettingsPage.write(value.`page`, buf)
             FfiConverterTypeSettingsGroup.write(value.`group`, buf)
             FfiConverterString.write(value.`place`, buf)
+    }
+}
+
+
+
+/**
+ * What became of a card, for its resolved line: "Allowed on Phone".
+ */
+data class SettledView (
+    var `words`: kotlin.String
+    , 
+    var `mark`: SettledMark
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSettledView: FfiConverterRustBuffer<SettledView> {
+    override fun read(buf: ByteBuffer): SettledView {
+        return SettledView(
+            FfiConverterString.read(buf),
+            FfiConverterTypeSettledMark.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: SettledView) = (
+            FfiConverterString.allocationSize(value.`words`) +
+            FfiConverterTypeSettledMark.allocationSize(value.`mark`)
+    )
+
+    override fun write(value: SettledView, buf: ByteBuffer) {
+            FfiConverterString.write(value.`words`, buf)
+            FfiConverterTypeSettledMark.write(value.`mark`, buf)
     }
 }
 
@@ -25923,6 +25972,41 @@ public object FfiConverterTypeSettingsPatch : FfiConverterRustBuffer<SettingsPat
 
 
 
+enum class SettledMark {
+    
+    YES,
+    NO,
+    GONE;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSettledMark: FfiConverterRustBuffer<SettledMark> {
+    override fun read(buf: ByteBuffer) = try {
+        SettledMark.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: SettledMark) = 4UL
+
+    override fun write(value: SettledMark, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+
 enum class SetupState {
     
     /**
@@ -27283,7 +27367,11 @@ sealed class TranscriptItem {
         /**
          * As on a tool row: "Search the web".
          */
-        val `label`: kotlin.String? = null ) : TranscriptItem()
+        val `label`: kotlin.String? = null , 
+        /**
+         * What became of it, once the card no longer waits.
+         */
+        val `settled`: uniffi.aitvaras_viewmodels.SettledView? = null ) : TranscriptItem()
         
     {
         
@@ -27298,7 +27386,11 @@ sealed class TranscriptItem {
         val `request`: kotlin.String, 
         val `plan`: uniffi.aitvaras_viewmodels.Markdown, 
         val `answered`: kotlin.Boolean, 
-        val `actionable`: kotlin.Boolean) : TranscriptItem()
+        val `actionable`: kotlin.Boolean, 
+        /**
+         * As on an approval.
+         */
+        val `settled`: uniffi.aitvaras_viewmodels.SettledView? = null ) : TranscriptItem()
         
     {
         
@@ -27310,7 +27402,11 @@ sealed class TranscriptItem {
         val `request`: kotlin.String, 
         val `questions`: List<uniffi.aitvaras_viewmodels.QuestionView>, 
         val `answered`: kotlin.Boolean, 
-        val `actionable`: kotlin.Boolean) : TranscriptItem()
+        val `actionable`: kotlin.Boolean, 
+        /**
+         * As on an approval.
+         */
+        val `settled`: uniffi.aitvaras_viewmodels.SettledView? = null ) : TranscriptItem()
         
     {
         
@@ -27422,18 +27518,21 @@ public object FfiConverterTypeTranscriptItem : FfiConverterRustBuffer<Transcript
                 FfiConverterOptionalString.read(buf),
                 FfiConverterOptionalString.read(buf),
                 FfiConverterOptionalString.read(buf),
+                FfiConverterOptionalTypeSettledView.read(buf),
                 )
             8 -> TranscriptItem.Plan(
                 FfiConverterString.read(buf),
                 FfiConverterTypeMarkdown.read(buf),
                 FfiConverterBoolean.read(buf),
                 FfiConverterBoolean.read(buf),
+                FfiConverterOptionalTypeSettledView.read(buf),
                 )
             9 -> TranscriptItem.Questions(
                 FfiConverterString.read(buf),
                 FfiConverterSequenceTypeQuestionView.read(buf),
                 FfiConverterBoolean.read(buf),
                 FfiConverterBoolean.read(buf),
+                FfiConverterOptionalTypeSettledView.read(buf),
                 )
             10 -> TranscriptItem.Marker(
                 FfiConverterString.read(buf),
@@ -27535,6 +27634,7 @@ public object FfiConverterTypeTranscriptItem : FfiConverterRustBuffer<Transcript
                 + FfiConverterOptionalString.allocationSize(value.`blocked`)
                 + FfiConverterOptionalString.allocationSize(value.`unreviewed`)
                 + FfiConverterOptionalString.allocationSize(value.`label`)
+                + FfiConverterOptionalTypeSettledView.allocationSize(value.`settled`)
             )
         }
         is TranscriptItem.Plan -> {
@@ -27545,6 +27645,7 @@ public object FfiConverterTypeTranscriptItem : FfiConverterRustBuffer<Transcript
                 + FfiConverterTypeMarkdown.allocationSize(value.`plan`)
                 + FfiConverterBoolean.allocationSize(value.`answered`)
                 + FfiConverterBoolean.allocationSize(value.`actionable`)
+                + FfiConverterOptionalTypeSettledView.allocationSize(value.`settled`)
             )
         }
         is TranscriptItem.Questions -> {
@@ -27555,6 +27656,7 @@ public object FfiConverterTypeTranscriptItem : FfiConverterRustBuffer<Transcript
                 + FfiConverterSequenceTypeQuestionView.allocationSize(value.`questions`)
                 + FfiConverterBoolean.allocationSize(value.`answered`)
                 + FfiConverterBoolean.allocationSize(value.`actionable`)
+                + FfiConverterOptionalTypeSettledView.allocationSize(value.`settled`)
             )
         }
         is TranscriptItem.Marker -> {
@@ -27650,6 +27752,7 @@ public object FfiConverterTypeTranscriptItem : FfiConverterRustBuffer<Transcript
                 FfiConverterOptionalString.write(value.`blocked`, buf)
                 FfiConverterOptionalString.write(value.`unreviewed`, buf)
                 FfiConverterOptionalString.write(value.`label`, buf)
+                FfiConverterOptionalTypeSettledView.write(value.`settled`, buf)
                 Unit
             }
             is TranscriptItem.Plan -> {
@@ -27658,6 +27761,7 @@ public object FfiConverterTypeTranscriptItem : FfiConverterRustBuffer<Transcript
                 FfiConverterTypeMarkdown.write(value.`plan`, buf)
                 FfiConverterBoolean.write(value.`answered`, buf)
                 FfiConverterBoolean.write(value.`actionable`, buf)
+                FfiConverterOptionalTypeSettledView.write(value.`settled`, buf)
                 Unit
             }
             is TranscriptItem.Questions -> {
@@ -27666,6 +27770,7 @@ public object FfiConverterTypeTranscriptItem : FfiConverterRustBuffer<Transcript
                 FfiConverterSequenceTypeQuestionView.write(value.`questions`, buf)
                 FfiConverterBoolean.write(value.`answered`, buf)
                 FfiConverterBoolean.write(value.`actionable`, buf)
+                FfiConverterOptionalTypeSettledView.write(value.`settled`, buf)
                 Unit
             }
             is TranscriptItem.Marker -> {
@@ -29884,6 +29989,38 @@ public object FfiConverterOptionalTypeServerConfirmView: FfiConverterRustBuffer<
         } else {
             buf.put(1)
             FfiConverterTypeServerConfirmView.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeSettledView: FfiConverterRustBuffer<SettledView?> {
+    override fun read(buf: ByteBuffer): SettledView? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeSettledView.read(buf)
+    }
+
+    override fun allocationSize(value: SettledView?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeSettledView.allocationSize(value)
+        }
+    }
+
+    override fun write(value: SettledView?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeSettledView.write(value, buf)
         }
     }
 }

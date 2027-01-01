@@ -382,7 +382,7 @@ async fn duplicate_and_bogus_answers_are_refused() {
     let call = s.spawn(s.invocation(), s.call("files.write"));
     let card = s.pending_card().await;
     s.engine
-        .approve(card.id, ApprovalScope::Once)
+        .approve_on(card.id, ApprovalScope::Once, Some("Phone".into()))
         .await
         .unwrap();
     let again = s.engine.approve(card.id, ApprovalScope::Once).await;
@@ -390,8 +390,14 @@ async fn duplicate_and_bogus_answers_are_refused() {
         again,
         Err(DecisionError::AlreadyDecided(CardState::Approved { .. }))
     ));
-    let deny_after = s.engine.deny(card.id, None).await;
+    let deny_after = s.engine.deny_on(card.id, None, Some("Tablet".into())).await;
     assert!(matches!(deny_after, Err(DecisionError::AlreadyDecided(_))));
+    // The card keeps who answered first.
+    let first = CardState::Approved {
+        scope: ApprovalScope::Once,
+        on: Some("Phone".into()),
+    };
+    assert_eq!(s.card(&card), first);
     call.await.unwrap().unwrap();
     assert_eq!(tool.runs(), 1, "the second approval ran nothing");
 

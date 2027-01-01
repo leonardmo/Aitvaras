@@ -27,7 +27,7 @@ pub const QUIET_AFTER: Duration = Duration::from_secs(120);
 /// event carries.
 const LOOK_EVERY: Duration = Duration::from_secs(1);
 /// How long a stopped turn gets to end before its process does.
-const STOP_WAIT: Duration = Duration::from_secs(5);
+pub(super) const STOP_WAIT: Duration = Duration::from_secs(5);
 /// Notices that can follow a turn's stop.
 const MAX_NOTICES: u64 = 20;
 

@@ -6171,6 +6171,10 @@ public struct ActivityRow: Equatable, Hashable {
      */
     public var outcomeText: String
     public var projectName: String?
+    /**
+     * The chat it happened in, while that chat exists here.
+     */
+    public var chatTitle: String?
     public var createdMs: UInt64
     /**
      * An agent's command, which can be explained
@@ -6190,7 +6194,10 @@ public struct ActivityRow: Equatable, Hashable {
          */warnings: [String] = [], outcome: ActivityOutcome, 
         /**
          * One line on how it ended, such as "Ran after you allowed it once".
-         */outcomeText: String, projectName: String?, createdMs: UInt64, 
+         */outcomeText: String, projectName: String?, 
+        /**
+         * The chat it happened in, while that chat exists here.
+         */chatTitle: String? = nil, createdMs: UInt64, 
         /**
          * An agent's command, which can be explained
          * ([`crate::ExplainTarget::Activity`]).
@@ -6204,6 +6211,7 @@ public struct ActivityRow: Equatable, Hashable {
         self.outcome = outcome
         self.outcomeText = outcomeText
         self.projectName = projectName
+        self.chatTitle = chatTitle
         self.createdMs = createdMs
         self.command = command
     }
@@ -6233,6 +6241,7 @@ public struct FfiConverterTypeActivityRow: FfiConverterRustBuffer {
                 outcome: FfiConverterTypeActivityOutcome.read(from: &buf), 
                 outcomeText: FfiConverterString.read(from: &buf), 
                 projectName: FfiConverterOptionString.read(from: &buf), 
+                chatTitle: FfiConverterOptionString.read(from: &buf), 
                 createdMs: FfiConverterUInt64.read(from: &buf), 
                 command: FfiConverterBool.read(from: &buf)
         )
@@ -6248,6 +6257,7 @@ public struct FfiConverterTypeActivityRow: FfiConverterRustBuffer {
         FfiConverterTypeActivityOutcome.write(value.outcome, into: &buf)
         FfiConverterString.write(value.outcomeText, into: &buf)
         FfiConverterOptionString.write(value.projectName, into: &buf)
+        FfiConverterOptionString.write(value.chatTitle, into: &buf)
         FfiConverterUInt64.write(value.createdMs, into: &buf)
         FfiConverterBool.write(value.command, into: &buf)
     }
@@ -15781,6 +15791,63 @@ public func FfiConverterTypeSettingsSearchHit_lift(_ buf: RustBuffer) throws -> 
 #endif
 @Sendable public func FfiConverterTypeSettingsSearchHit_lower(_ value: SettingsSearchHit) -> RustBuffer {
     return FfiConverterTypeSettingsSearchHit.lower(value)
+}
+
+
+/**
+ * What became of a card, for its resolved line: "Allowed on Phone".
+ */
+public struct SettledView: Equatable, Hashable {
+    public var words: String
+    public var mark: SettledMark
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(words: String, mark: SettledMark) {
+        self.words = words
+        self.mark = mark
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension SettledView: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSettledView: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SettledView {
+        return
+            try SettledView(
+                words: FfiConverterString.read(from: &buf), 
+                mark: FfiConverterTypeSettledMark.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: SettledView, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.words, into: &buf)
+        FfiConverterTypeSettledMark.write(value.mark, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSettledView_lift(_ buf: RustBuffer) throws -> SettledView {
+    return try FfiConverterTypeSettledView.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeSettledView_lower(_ value: SettledView) -> RustBuffer {
+    return FfiConverterTypeSettledView.lower(value)
 }
 
 
@@ -25561,6 +25628,79 @@ public func FfiConverterTypeSettingsPatch_lift(_ buf: RustBuffer) throws -> Sett
 
 
 
+public enum SettledMark: Equatable, Hashable {
+    
+    case yes
+    case no
+    case gone
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension SettledMark: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSettledMark: FfiConverterRustBuffer {
+    typealias SwiftType = SettledMark
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SettledMark {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .yes
+        
+        case 2: return .no
+        
+        case 3: return .gone
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: SettledMark, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .yes:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .no:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .gone:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSettledMark_lift(_ buf: RustBuffer) throws -> SettledMark {
+    return try FfiConverterTypeSettledMark.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeSettledMark_lower(_ value: SettledMark) -> RustBuffer {
+    return FfiConverterTypeSettledMark.lower(value)
+}
+
+
+
+
 public enum SetupState: Equatable, Hashable {
     
     /**
@@ -27055,14 +27195,23 @@ public enum TranscriptItem: Equatable, Hashable {
          */unreviewed: String? = nil, 
         /**
          * As on a tool row: "Search the web".
-         */label: String? = nil
+         */label: String? = nil, 
+        /**
+         * What became of it, once the card no longer waits.
+         */settled: SettledView? = nil
     )
     /**
      * A plan to approve before the agent implements it.
      */
-    case plan(request: String, plan: Markdown, answered: Bool, actionable: Bool
+    case plan(request: String, plan: Markdown, answered: Bool, actionable: Bool, 
+        /**
+         * As on an approval.
+         */settled: SettledView? = nil
     )
-    case questions(request: String, questions: [QuestionView], answered: Bool, actionable: Bool
+    case questions(request: String, questions: [QuestionView], answered: Bool, actionable: Bool, 
+        /**
+         * As on an approval.
+         */settled: SettledView? = nil
     )
     /**
      * A compact line: stopped, compacted, a setup problem.
@@ -27115,13 +27264,13 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
         case 6: return .command(command: try FfiConverterString.read(from: &buf), output: try FfiConverterString.read(from: &buf)
         )
         
-        case 7: return .approval(request: try FfiConverterString.read(from: &buf), cardId: try FfiConverterOptionString.read(from: &buf), tool: try FfiConverterString.read(from: &buf), summary: try FfiConverterString.read(from: &buf), detail: try FfiConverterString.read(from: &buf), warnings: try FfiConverterSequenceString.read(from: &buf), canAllowForProject: try FfiConverterBool.read(from: &buf), alwaysCommand: try FfiConverterOptionString.read(from: &buf), answered: try FfiConverterBool.read(from: &buf), actionable: try FfiConverterBool.read(from: &buf), reviewing: try FfiConverterOptionTypeReviewingView.read(from: &buf), blocked: try FfiConverterOptionString.read(from: &buf), unreviewed: try FfiConverterOptionString.read(from: &buf), label: try FfiConverterOptionString.read(from: &buf)
+        case 7: return .approval(request: try FfiConverterString.read(from: &buf), cardId: try FfiConverterOptionString.read(from: &buf), tool: try FfiConverterString.read(from: &buf), summary: try FfiConverterString.read(from: &buf), detail: try FfiConverterString.read(from: &buf), warnings: try FfiConverterSequenceString.read(from: &buf), canAllowForProject: try FfiConverterBool.read(from: &buf), alwaysCommand: try FfiConverterOptionString.read(from: &buf), answered: try FfiConverterBool.read(from: &buf), actionable: try FfiConverterBool.read(from: &buf), reviewing: try FfiConverterOptionTypeReviewingView.read(from: &buf), blocked: try FfiConverterOptionString.read(from: &buf), unreviewed: try FfiConverterOptionString.read(from: &buf), label: try FfiConverterOptionString.read(from: &buf), settled: try FfiConverterOptionTypeSettledView.read(from: &buf)
         )
         
-        case 8: return .plan(request: try FfiConverterString.read(from: &buf), plan: try FfiConverterTypeMarkdown.read(from: &buf), answered: try FfiConverterBool.read(from: &buf), actionable: try FfiConverterBool.read(from: &buf)
+        case 8: return .plan(request: try FfiConverterString.read(from: &buf), plan: try FfiConverterTypeMarkdown.read(from: &buf), answered: try FfiConverterBool.read(from: &buf), actionable: try FfiConverterBool.read(from: &buf), settled: try FfiConverterOptionTypeSettledView.read(from: &buf)
         )
         
-        case 9: return .questions(request: try FfiConverterString.read(from: &buf), questions: try FfiConverterSequenceTypeQuestionView.read(from: &buf), answered: try FfiConverterBool.read(from: &buf), actionable: try FfiConverterBool.read(from: &buf)
+        case 9: return .questions(request: try FfiConverterString.read(from: &buf), questions: try FfiConverterSequenceTypeQuestionView.read(from: &buf), answered: try FfiConverterBool.read(from: &buf), actionable: try FfiConverterBool.read(from: &buf), settled: try FfiConverterOptionTypeSettledView.read(from: &buf)
         )
         
         case 10: return .marker(text: try FfiConverterString.read(from: &buf), tone: try FfiConverterTypeMarkerTone.read(from: &buf)
@@ -27194,7 +27343,7 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
             FfiConverterString.write(output, into: &buf)
             
         
-        case let .approval(request,cardId,tool,summary,detail,warnings,canAllowForProject,alwaysCommand,answered,actionable,reviewing,blocked,unreviewed,label):
+        case let .approval(request,cardId,tool,summary,detail,warnings,canAllowForProject,alwaysCommand,answered,actionable,reviewing,blocked,unreviewed,label,settled):
             writeInt(&buf, Int32(7))
             FfiConverterString.write(request, into: &buf)
             FfiConverterOptionString.write(cardId, into: &buf)
@@ -27210,22 +27359,25 @@ public struct FfiConverterTypeTranscriptItem: FfiConverterRustBuffer {
             FfiConverterOptionString.write(blocked, into: &buf)
             FfiConverterOptionString.write(unreviewed, into: &buf)
             FfiConverterOptionString.write(label, into: &buf)
+            FfiConverterOptionTypeSettledView.write(settled, into: &buf)
             
         
-        case let .plan(request,plan,answered,actionable):
+        case let .plan(request,plan,answered,actionable,settled):
             writeInt(&buf, Int32(8))
             FfiConverterString.write(request, into: &buf)
             FfiConverterTypeMarkdown.write(plan, into: &buf)
             FfiConverterBool.write(answered, into: &buf)
             FfiConverterBool.write(actionable, into: &buf)
+            FfiConverterOptionTypeSettledView.write(settled, into: &buf)
             
         
-        case let .questions(request,questions,answered,actionable):
+        case let .questions(request,questions,answered,actionable,settled):
             writeInt(&buf, Int32(9))
             FfiConverterString.write(request, into: &buf)
             FfiConverterSequenceTypeQuestionView.write(questions, into: &buf)
             FfiConverterBool.write(answered, into: &buf)
             FfiConverterBool.write(actionable, into: &buf)
+            FfiConverterOptionTypeSettledView.write(settled, into: &buf)
             
         
         case let .marker(text,tone):
@@ -29052,6 +29204,30 @@ fileprivate struct FfiConverterOptionTypeServerConfirmView: FfiConverterRustBuff
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeServerConfirmView.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeSettledView: FfiConverterRustBuffer {
+    typealias SwiftType = SettledView?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeSettledView.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeSettledView.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }

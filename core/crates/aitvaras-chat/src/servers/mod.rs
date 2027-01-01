@@ -38,7 +38,7 @@ use serde_json::{Value, json};
 use tokio::sync::watch;
 
 use crate::github::{clean, hides};
-pub use card::{ServerAsk, ServerCard, ServerConfirm, answer_scope, server_card};
+pub use card::{ServerAsk, ServerCard, ServerConfirm, answer_scope, answer_words, server_card};
 use config::Roots;
 use connection::{Connection, Connections, Ended, Refused};
 use identity::Known;

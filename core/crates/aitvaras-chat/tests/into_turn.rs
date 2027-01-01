@@ -595,6 +595,31 @@ async fn a_message_being_read_is_never_given_again() {
     assert_eq!(rows[1..], sent);
 }
 
+/// A command needs a turn of its own, also when a message for the running
+/// turn became one by an edit (#722): it goes out next, ahead of what waited.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_edited_into_a_command_waits_for_its_own_turn() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, agent) = running(&s, &fake).await;
+    agent.gives_back.store(true, Ordering::SeqCst);
+    send(&s, chat, "after", SendTiming::AfterTurn).await;
+    let id = send(&s, chat, "look at it", SendTiming::IntoTurn).await;
+    send(&s, chat, "and this", SendTiming::IntoTurn).await;
+    wait_given(&agent, &["look at it", "and this"]).await;
+    s.service.hold_queued(chat, id).await.unwrap();
+    s.service.save_queued(chat, id, " /review").await.unwrap();
+    wait_given(&agent, &["and this"]).await;
+    assert_eq!(queued(&s, chat), ["and this", "/review", "after"]);
+    let marks: Vec<bool> = s.queue(chat).iter().map(|q| q.into_turn).collect();
+    assert_eq!(marks, [true, false, false]);
+    agent.read_steered();
+    agent.end_turn();
+    let sent = wait_sent(&agent, 2).await;
+    assert_eq!(sent[1], "/review");
+    assert_eq!(queued(&s, chat), ["after"]);
+}
+
 /// The edit began and the agent got the message since, such as when the
 /// app's hold ran out: the edit fails instead of disappearing.
 #[tokio::test(flavor = "multi_thread")]

@@ -13,7 +13,7 @@ use aitvaras_store::accepted::{
 };
 use aitvaras_store::devices::paired;
 use aitvaras_store::ops::{EntityKind, Op, all_ops};
-use common::{Peer, open};
+use common::{Peer, open_migrated};
 use proptest::prelude::*;
 use rusqlite::params;
 
@@ -59,7 +59,7 @@ fn device(
     me: (u8, DeviceRole),
     others: &[(u8, DeviceRole)],
 ) -> Peer {
-    let peer = open(dir.path(), seed);
+    let peer = open_migrated(dir.path(), seed);
     let others = others.to_vec();
     peer.store
         .write_blocking(move |ctx| {
@@ -268,7 +268,7 @@ fn unsigned_entries_never_count() {
                 (MAC, Screen),
                 &[(PHONE, Screen), (SERVER, Server)],
             );
-            let thief = open(dirs[1].path(), 4);
+            let thief = open_migrated(dirs[1].path(), 4);
             thief
                 .store
                 .write_blocking(|ctx| ctx.record_addrs(&id(NEW), &["192.0.2.7:1".parse().unwrap()]))
@@ -433,7 +433,7 @@ fn a_server_lets_in_only_the_first_screen() {
 #[test]
 fn devices_trusted_before_stay_and_say_once_what_they_are() {
     let dir = tempfile::tempdir().unwrap();
-    let mac = open(dir.path(), 10);
+    let mac = open_migrated(dir.path(), 10);
     // The devices it pinned before approvals; the synced list counts for
     // nothing (`the_upgrade_takes_only_this_devices_own_pins`).
     let signs = mac
@@ -639,7 +639,7 @@ fn a_new_key_has_nobody_to_tell() {
 #[test]
 fn the_upgrade_takes_only_this_devices_own_pins() {
     let dir = tempfile::tempdir().unwrap();
-    let mac = open(dir.path(), 21);
+    let mac = open_migrated(dir.path(), 21);
     mac.store
         .write_blocking(|ctx| {
             // What a version before approvals wrote for a paired device.

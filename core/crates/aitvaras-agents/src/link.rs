@@ -132,18 +132,19 @@ impl<P: Protocol> Link<P> {
     ) -> Result<Result<Value, Value>, AgentError> {
         let (tx, rx) = oneshot::channel();
         lock(&self.waiters).insert(key.clone(), tx);
-        if let Err(error) = self.send(frame).await {
+        // The send too: it waits for a CLI that no longer reads its input.
+        let asked = async {
+            self.send(frame).await?;
+            rx.await
+                .map_err(|_| AgentError::InvalidState("the CLI exited"))
+        };
+        let answer = tokio::time::timeout(timeout, asked)
+            .await
+            .unwrap_or(Err(AgentError::Protocol("no response in time")));
+        if answer.is_err() {
             lock(&self.waiters).remove(&key);
-            return Err(error);
         }
-        match tokio::time::timeout(timeout, rx).await {
-            Ok(Ok(response)) => Ok(response),
-            Ok(Err(_)) => Err(AgentError::InvalidState("the CLI exited")),
-            Err(_) => {
-                lock(&self.waiters).remove(&key);
-                Err(AgentError::Protocol("no response in time"))
-            }
-        }
+        answer
     }
 
     /// `None` once the [`AgentEvent::Exited`] event was delivered.
@@ -295,5 +296,56 @@ async fn deliver(
     }
     for event in out.events {
         let _ = events.send(event);
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use crate::transport::{ProcessSpec, ProcessTransport, TransportError};
+
+    #[derive(Debug)]
+    struct Deaf;
+
+    impl Protocol for Deaf {
+        fn on_frame(&mut self, _frame: Value, _out: &mut Out) {}
+        fn is_sign(&self, _frame: &Value) -> bool {
+            false
+        }
+        fn is_answer(&self, _frame: &Value) -> bool {
+            false
+        }
+        fn on_closed(&mut self, _out: &mut Out) {}
+    }
+
+    /// A hung CLI whose input pipe is full: the send counts toward the time
+    /// limit (#528), and nothing follows the half line it may have got.
+    #[tokio::test]
+    async fn a_request_to_a_cli_that_reads_nothing_ends_in_time() {
+        let process = ProcessTransport::spawn(&ProcessSpec {
+            program: "/bin/sleep".into(),
+            args: vec!["30".into()],
+            cwd: std::env::temp_dir(),
+            env: Vec::new(),
+            sandbox: None,
+            pi: None,
+            model: None,
+        })
+        .unwrap();
+        let link = Link::new(Arc::new(process), Deaf);
+        let large = Value::from("x".repeat(4 << 20));
+        let asked = link.request("1".into(), &large, Duration::from_millis(200));
+        assert!(matches!(
+            asked.await.unwrap_err(),
+            AgentError::Protocol("no response in time")
+        ));
+        assert!(lock(&link.waiters).is_empty());
+        let next = link.send(&Value::Null).await.unwrap_err();
+        assert!(
+            matches!(next, AgentError::Transport(TransportError::Closed)),
+            "{next:?}"
+        );
+        link.close().await;
     }
 }

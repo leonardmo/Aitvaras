@@ -242,6 +242,38 @@ pub fn answer_scope(
     })
 }
 
+/// What the user answered on a card for servers: "“home” look and change,
+/// “nas” not allowed". `None` for any other card.
+pub fn answer_words(tool: &str, input: &str, scope: ApprovalScope) -> Option<String> {
+    let card = server_card(tool, input).filter(|card| !card.asks.is_empty())?;
+    let (look, change, always) = match scope {
+        ApprovalScope::Servers {
+            look,
+            change,
+            always,
+        } => (look, change, always),
+        // A plain yes is only to look, at all of them.
+        ApprovalScope::Once => (u16::MAX, 0, false),
+        _ => return None,
+    };
+    let said = card.asks.iter().enumerate().map(|(at, ask)| {
+        let has = |mask: u16| {
+            u32::try_from(at).is_ok_and(|at| mask.checked_shr(at).unwrap_or(0) & 1 == 1)
+        };
+        let may = match (has(change), has(look)) {
+            (true, _) => "look and change",
+            (_, true) => "only look",
+            _ => "not allowed",
+        };
+        format!("“{}” {may}", ask.server)
+    });
+    let mut words = said.collect::<Vec<_>>().join(", ");
+    if always {
+        words.push_str(", always in this project");
+    }
+    Some(words)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -301,6 +333,34 @@ mod tests {
         for tool in ["x__aitvaras_server", "claude.aitvaras_server", "Bash"] {
             assert_eq!(server_card(tool, &input), None, "{tool}");
         }
+    }
+
+    #[test]
+    fn an_answer_reads_as_it_was_given() {
+        let server = |name: &str| json!({ "server": name, "access": "change", "place": "a@b" });
+        let input = json!({ "servers": [server("home"), server("nas"), server("old")] });
+        let words = |scope| answer_words(ASK_SERVER_TOOL, &input.to_string(), scope);
+        let scope = |always| ApprovalScope::Servers {
+            look: 2,
+            change: 1,
+            always,
+        };
+        let said = "“home” look and change, “nas” only look, “old” not allowed";
+        assert_eq!(words(scope(false)).as_deref(), Some(said));
+        assert_eq!(
+            words(scope(true)),
+            Some(format!("{said}, always in this project"))
+        );
+        assert_eq!(
+            words(ApprovalScope::Once).as_deref(),
+            Some("“home” only look, “nas” only look, “old” only look")
+        );
+        let identity = json!({ "identity": "new", "server": "home", "place": "a@b" });
+        for (tool, input) in [(ASK_SERVER_TOOL, identity), (SERVER_TOOL, input.clone())] {
+            let input = input.to_string();
+            assert_eq!(answer_words(tool, &input, scope(false)), None);
+        }
+        assert_eq!(answer_words(ASK_SERVER_TOOL, "", scope(false)), None);
     }
 
     /// An answer names servers of its own card, once each.
