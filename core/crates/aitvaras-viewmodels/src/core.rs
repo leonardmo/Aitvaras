@@ -288,6 +288,10 @@ impl fmt::Debug for CoreConfig {
     }
 }
 
+/// A device the user removes loses its access after this long at the latest,
+/// also while the database is busy.
+const CUT_OFF_WITHIN: std::time::Duration = std::time::Duration::from_millis(500);
+
 /// One per app process. Cheap to share (`Arc`).
 pub struct Core {
     store: Store,
@@ -1919,12 +1923,14 @@ async move {
             .keep_addrs(parsed.listener, parsed.addrs.clone())?;
         if let Err(e) = mesh.joiner.exchange(parsed.listener, true).await {
             if !mesh.network.pinned().contains(&parsed.listener) {
-                mesh.network.revoke(&parsed.listener);
                 // Nor does it wait there any more since an earlier pairing.
+                // If that can't be stored, it goes on waiting, with the key.
+                let waited = mesh.joiner.asked().await == Some(parsed.listener);
                 let listener = parsed.listener.to_hex();
                 let _ = self
-                    .store
-                    .write(move |ctx| crate::remote::join::stop_waiting_for(ctx, &listener))
+                    .drop_key(mesh, parsed.listener, waited, move |ctx| {
+                        crate::remote::join::stop_waiting_for(ctx, &listener)
+                    })
                     .await;
             }
             return Err(e.for_user());
@@ -2038,7 +2044,8 @@ async move {
     }
 
     /// Removes a paired device for good (D11): this device stops trusting
-    /// it now, every other one as soon as it hears of it.
+    /// it within [`CUT_OFF_WITHIN`], whether or not that is stored by then,
+    /// and every other one as soon as it hears of it.
     pub async fn unpair(&self, device: &str) -> Result<(), CoreError> {
         let id = DeviceId::from_hex(device).ok_or_else(|| CoreError::not_found("device"))?;
         let mesh = self.mesh_link()?;
@@ -2059,22 +2066,34 @@ async move {
         let name = mesh.joiner.own_name().await;
         let _trusting = self.trusting.lock().await;
         let (network, peer, by) = (mesh.network.clone(), id.to_hex(), name.clone());
-        let stored = self
-            .store
-            .write(move |ctx| {
-                // Read in the write: this device may have been removed
-                // since. Then it only forgets, like above.
-                let me = network.local_id().to_hex();
-                if belongs(ctx.conn(), &me)? {
-                    network.dismiss(&id, &by);
-                    record_removal(ctx, &peer, Some(&me))
-                } else {
-                    network.revoke(&id);
-                    ctx.set_forgotten(&peer, true)?;
-                    crate::remote::join::stop_waiting_for(ctx, &peer)
+        let stored = self.store.write_queued(move |ctx| {
+            // Read in the write: this device may have been removed
+            // since. Then it only forgets, like above.
+            let me = network.local_id().to_hex();
+            if belongs(ctx.conn(), &me)? {
+                network.dismiss(&id, &by);
+                record_removal(ctx, &peer, Some(&me))
+            } else {
+                network.revoke(&id);
+                ctx.set_forgotten(&peer, true)?;
+                crate::remote::join::stop_waiting_for(ctx, &peer)
+            }
+        });
+        let stored = match stored {
+            Ok(stored) => {
+                tokio::pin!(stored);
+                match tokio::time::timeout(CUT_OFF_WITHIN, &mut stored).await {
+                    Ok(stored) => stored,
+                    // The user may be removing a stolen device, so it is out
+                    // now, even if it doesn't hear who removed it.
+                    Err(_) => {
+                        mesh.network.revoke(&id);
+                        stored.await
+                    }
                 }
-            })
-            .await;
+            }
+            Err(e) => Err(e),
+        };
         if stored.is_err() {
             // A storage failure can't keep it trusted.
             mesh.network.dismiss(&id, &name);
@@ -2129,33 +2148,49 @@ async move {
         let mesh = self.mesh_link()?;
         let _trusting = self.trusting.lock().await;
         let waited = mesh.network.waiting().contains(id);
+        let (me, peer) = (mesh.network.local_id().to_hex(), id.to_hex());
+        let belongs = self
+            .drop_key(mesh, *id, waited, move |ctx| {
+                ctx.set_forgotten(&peer, true)?;
+                crate::remote::join::stop_waiting_for(ctx, &peer)?;
+                belongs(ctx.conn(), &me)
+            })
+            .await?;
+        mesh.forget(id)?;
+        Ok(belongs)
+    }
+
+    /// Drops `id`'s key and stores what that means with `write`. When that
+    /// can't be stored, the key of a device this one `waited` for comes
+    /// back, also when this call is dropped meanwhile. (A trusted one is
+    /// trusted again in the next round.)
+    async fn drop_key<T: Send + 'static>(
+        &self,
+        mesh: &MeshLink,
+        id: DeviceId,
+        waited: bool,
+        write: impl FnOnce(&mut aitvaras_store::WriteCtx<'_>) -> Result<T, aitvaras_store::StoreError>
+        + Send
+        + 'static,
+    ) -> Result<T, aitvaras_store::StoreError> {
         // Before the write is even queued: an answer from it that is stored
         // first joins nothing (`Joiner::absorb`).
-        mesh.network.revoke(id);
-        let (network, device, peer) = (mesh.network.clone(), *id, id.to_hex());
-        let me = network.local_id().to_hex();
-        let stored = self.store.write_queued(move |ctx| {
-            ctx.set_forgotten(&peer, true)?;
-            crate::remote::join::stop_waiting_for(ctx, &peer)?;
-            belongs(ctx.conn(), &me)
-        });
-        // On its own, so the key comes back also when this call is dropped
-        // meanwhile. A trusted one is trusted again in the next round.
+        mesh.network.revoke(&id);
+        let stored = self.store.write_queued(write);
+        let network = mesh.network.clone();
         let stored = self.runtime.spawn(async move {
             let stored = match stored {
                 Ok(stored) => stored.await,
                 Err(e) => Err(e),
             };
             if stored.is_err() && waited {
-                network.wait(device);
+                network.wait(id);
             }
             stored
         });
-        let belongs = stored
+        stored
             .await
-            .map_err(|_| aitvaras_store::StoreError::Closed)??;
-        mesh.forget(id)?;
-        Ok(belongs)
+            .map_err(|_| aitvaras_store::StoreError::Closed)?
     }
 
     /// The paired devices and how they're reached.

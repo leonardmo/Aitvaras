@@ -69,7 +69,8 @@ Decisions: D1, D5, D7, D8, D9, D11.
 - **Server.** `aitvarasd` prints the pairing link and its QR code in its log
   on first start, and on request.
 - **Removing a device** (Unpair, or `aitvarasd unpair`) revokes its key on
-  this device and drops its open connections. Every other device does the
+  this device and drops its open connections, within half a second also when
+  the database is busy. Every other device does the
   same once it hears of the removal, at its next sync. Until then it still
   trusts the removed device, so a stolen one should be removed on a device
   that's online with the others, such as the server. Its owned chats stay on it, and their mirrors stay readable.

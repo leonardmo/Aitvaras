@@ -2058,6 +2058,17 @@ async fn a_key_dropped_here_doesnt_count_as_turned_down() {
     eventually(async || matches!(laptop.state().await, GroupState::Removed { .. })).await;
 }
 
+/// Another connection has the device's database, so none of its writes can
+/// start. A round with the other devices would hold the test up for each of
+/// its own writes, so none runs then, nor while the second value lives.
+async fn lock_database(peer: &Peer) -> (rusqlite::Connection, impl Drop + '_) {
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let quiet = peer.core.pairing_settled().await;
+    let other = rusqlite::Connection::open(peer.dir.path().join("core.sqlite")).unwrap();
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    (other, quiet)
+}
+
 /// The app drops Stop Waiting on the way, as when it is closed (#339). What
 /// was asked for still happens as a whole, or not at all when it can't be
 /// stored: never a key that is gone while the device goes on waiting.
@@ -2071,13 +2082,7 @@ async fn a_dropped_stop_waiting_leaves_nothing_half_done() {
         let waits = laptop.state().await;
         assert!(matches!(waits, GroupState::Waiting { .. }));
         let server_id = server.mesh.local_id();
-        // A round with the other devices would hold Stop Waiting up for
-        // each of its own writes, so none runs when the database locks.
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        let quiet = laptop.core.pairing_settled().await;
-        // Another connection has the database, so the write can't start.
-        let other = rusqlite::Connection::open(laptop.dir.path().join("core.sqlite")).unwrap();
-        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let (other, quiet) = lock_database(&laptop).await;
         let core = laptop.core.clone();
         let stop = tokio::spawn(async move { core.stop_waiting().await });
         drop(quiet);
@@ -2132,6 +2137,69 @@ async fn a_failed_pairing_ends_the_waiting_from_an_earlier_one() {
     // The same link again works.
     laptop.core.pair(&server.link()).await.unwrap();
     let_in(&mac.core, &laptop.core).await;
+}
+
+/// The same, and the database is locked: the earlier waiting can't be ended,
+/// so it goes on with its key, and an OK still lets this device in.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_failed_pairing_that_cant_be_stored_goes_on_waiting() {
+    let net = MemoryNetwork::new();
+    let server = peer(&net, "Server").await;
+    let mac = peer(&net, "Mac").await;
+    mac.core.pair(&server.link()).await.unwrap();
+    joined(&server.core).await;
+    let gate = Arc::new(PinGate::default());
+    let dir = Arc::new(tempfile::tempdir().unwrap());
+    let laptop = start_with(&net, "Laptop", Arc::default(), dir, Some(gate.clone())).await;
+    laptop.core.pair(&server.link()).await.unwrap();
+    let waits = laptop.state().await;
+    assert!(matches!(waits, GroupState::Waiting { .. }));
+    gate.fails_requests.store(true, Ordering::SeqCst);
+    let link = server.link();
+    let (other, quiet) = lock_database(&laptop).await;
+    drop(quiet);
+    laptop.core.pair(&link).await.unwrap_err();
+    drop(other);
+    assert_eq!(laptop.state().await, waits);
+    assert!(laptop.mesh.trust().is_waiting(&server.mesh.local_id()));
+    gate.fails_requests.store(false, Ordering::SeqCst);
+    let_in(&mac.core, &laptop.core).await;
+}
+
+/// An answer that is stored while the server's key is gone for a moment
+/// (an unpair that then can't be stored) doesn't end the waiting.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_answer_without_its_key_doesnt_end_the_waiting() {
+    let net = MemoryNetwork::new();
+    let (server, _mac) = two(&net).await;
+    let laptop = peer(&net, "Laptop").await;
+    laptop.core.pair(&server.link()).await.unwrap();
+    let waits = laptop.state().await;
+    assert!(matches!(waits, GroupState::Waiting { .. }));
+    let server_id = server.mesh.local_id();
+    let info = aitvaras_peer::JoinInfo {
+        role: DeviceRole::Server,
+        name: "Server".into(),
+        grouped: true,
+        accepts: false,
+        approvers: vec!["Mac".into()],
+        records: Vec::new(),
+        yours: Vec::new(),
+        group: Vec::new(),
+    };
+    let (release, block) = hold_writer(&laptop).await;
+    let client = server.client(&laptop);
+    let late = tokio::spawn(async move { client.join(info).await });
+    // The answer is behind the held write by then.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    laptop.mesh.trust().revoke(&server_id);
+    release.send(()).unwrap();
+    block.await.unwrap().unwrap();
+    // And this one behind the answer.
+    laptop.core.store().write(|_| Ok(())).await.unwrap();
+    laptop.mesh.trust().wait(server_id);
+    assert_eq!(laptop.state().await, waits);
+    let _ = late.await;
 }
 
 /// Unpairing while this device is being let in, or removed (#339): what
@@ -2201,16 +2269,21 @@ async fn an_unpair_that_cant_be_stored_leaves_no_state_in_between() {
     let waits = laptop.state().await;
     assert!(matches!(waits, GroupState::Waiting { .. }));
     let server_id = server.mesh.local_id();
-    let lock = |peer: &Peer| {
-        let other = rusqlite::Connection::open(peer.dir.path().join("core.sqlite")).unwrap();
-        other.execute_batch("BEGIN IMMEDIATE").unwrap();
-        other
-    };
-    let locks = [lock(&mac), lock(&laptop)];
+    let (mac_lock, mac_quiet) = lock_database(&mac).await;
+    let (laptop_lock, laptop_quiet) = lock_database(&laptop).await;
+    drop((mac_quiet, laptop_quiet));
     let id = server.id();
-    let (member, waiting) = tokio::join!(mac.core.unpair(&id), laptop.core.stop_waiting());
+    let started = tokio::time::Instant::now();
+    let cut_off = async {
+        eventually(async || !mac.mesh.trust().is_pinned(&server_id)).await;
+        started.elapsed()
+    };
+    let (member, waiting, cut_off) =
+        tokio::join!(mac.core.unpair(&id), laptop.core.stop_waiting(), cut_off);
     assert!(member.is_err() && waiting.is_err());
-    drop(locks);
+    // The database keeps the write waiting for five seconds.
+    assert!(cut_off < Duration::from_secs(3), "out after {cut_off:?}");
+    drop((mac_lock, laptop_lock));
     assert!(mac.mesh.trust().is_removed(&server_id));
     assert_eq!(laptop.state().await, waits);
     assert!(laptop.mesh.trust().is_waiting(&server_id));
