@@ -244,7 +244,9 @@ pub fn release_all_held(ctx: &mut WriteCtx<'_>) -> Result<Vec<ChatId>, StoreErro
     Ok(chats)
 }
 
-/// Saves an edited message and lets it go. The task of a subchat stays one,
+/// Saves an edited message and lets it go. One that is a command now leaves
+/// the running turn, since it needs a turn of its own: it waits like the
+/// others, ahead of them. The task of a subchat stays one,
 /// changed by the user: most of it is still the other agent's text (D19).
 pub fn edit(ctx: &mut WriteCtx<'_>, chat: ChatId, id: Uuid, text: &str) -> Result<(), StoreError> {
     may_be_edited(ctx.conn(), chat, id)?;
@@ -258,8 +260,16 @@ pub fn edit(ctx: &mut WriteCtx<'_>, chat: ChatId, id: Uuid, text: &str) -> Resul
     });
     let text = task.as_deref().unwrap_or(text);
     let changed = ctx.conn().execute(
-        "UPDATE chat_queue SET text = ?3, held = 0 WHERE id = ?1 AND chat = ?2",
-        params![id.as_bytes().as_slice(), chat.as_bytes().as_slice(), text],
+        "UPDATE chat_queue SET text = ?3, held = 0, into_turn = into_turn AND NOT ?4, \
+         pos = CASE WHEN into_turn AND ?4 \
+             THEN (SELECT min(pos) - 1 FROM chat_queue WHERE chat = ?2) ELSE pos END \
+         WHERE id = ?1 AND chat = ?2",
+        params![
+            id.as_bytes().as_slice(),
+            chat.as_bytes().as_slice(),
+            text,
+            text.trim_start().starts_with('/')
+        ],
     )?;
     if changed == 0 {
         return Err(StoreError::NotFound("queued message"));
