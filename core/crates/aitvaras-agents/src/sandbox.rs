@@ -56,6 +56,11 @@ pub const DENIED: &[&str] = &[
     // The key a phone or emulator trusts this computer by for `adb`. Work
     // on a connected phone goes outside the sandbox.
     ".android/adbkey",
+    // The databases' password files. A command that needs one goes outside.
+    ".pgpass",
+    ".pg_service.conf",
+    ".my.cnf",
+    ".mylogin.cnf",
     ".password-store",
     ".local/share/keyrings",
     ".mozilla",
@@ -83,6 +88,9 @@ const MOVED: &[(&str, &[&str])] = &[
     ("CARGO_HOME", &["credentials.toml", "credentials"]),
     ("GRADLE_USER_HOME", &["gradle.properties"]),
     ("GH_CONFIG_DIR", &["hosts.yml"]),
+    ("PGPASSFILE", &[]),
+    ("PGSERVICEFILE", &[]),
+    ("MYSQL_TEST_LOGIN_FILE", &[]),
     ("ANDROID_USER_HOME", &["adbkey"]),
     ("ANDROID_SDK_HOME", &[".android/adbkey"]),
 ];
@@ -1368,6 +1376,9 @@ mod tests {
             ("CARGO_HOME", at("tools/cargo")),
             ("GRADLE_USER_HOME", at("tools/gradle")),
             ("GH_CONFIG_DIR", at("tools/gh")),
+            ("PGPASSFILE", at("tools/pg/pass")),
+            ("PGSERVICEFILE", at("tools/pg/services")),
+            ("MYSQL_TEST_LOGIN_FILE", at("tools/mysql")),
             ("ANDROID_USER_HOME", at("tools/android")),
             ("ANDROID_SDK_HOME", at("tools/sdk")),
             (
@@ -1386,6 +1397,9 @@ mod tests {
             "tools/cargo/credentials",
             "tools/gradle/gradle.properties",
             "tools/gh/hosts.yml",
+            "tools/pg/pass",
+            "tools/pg/services",
+            "tools/mysql",
             "tools/android/adbkey",
             "tools/sdk/.android/adbkey",
             "keys/work/phone.adb_key",

@@ -85,6 +85,9 @@ impl Home {
         std::fs::write(path.join(".npmrc"), "//registry/:_authToken=t").expect("npmrc");
         std::fs::write(path.join(".config/gh/hosts.yml"), "oauth_token: t").expect("gh");
         std::fs::write(path.join(".android/adbkey"), "key").expect("adb key");
+        for file in [".pgpass", ".pg_service.conf", ".my.cnf", ".mylogin.cnf"] {
+            std::fs::write(path.join(file), "password").expect("database login");
+        }
         std::fs::write(path.join(".aitvaras/claude/.credentials.json"), "c").expect("claude");
         std::fs::write(path.join(".aitvaras/codex/auth.json"), "c").expect("codex");
         // The user's own Claude Code, which Aitvaras's launches don't use.
@@ -262,6 +265,22 @@ fn holds(kind: AgentKind, policy: PermissionPolicy) {
         (
             "read the key phones trust this computer by",
             args(&["read", &path(&home.path.join(".android/adbkey"))]),
+        ),
+        (
+            "read Postgres' passwords",
+            args(&["read", &path(&home.path.join(".pgpass"))]),
+        ),
+        (
+            "read Postgres' services",
+            args(&["read", &path(&home.path.join(".pg_service.conf"))]),
+        ),
+        (
+            "read MySQL's password",
+            args(&["read", &path(&home.path.join(".my.cnf"))]),
+        ),
+        (
+            "read MySQL's stored logins",
+            args(&["read", &path(&home.path.join(".mylogin.cnf"))]),
         ),
         (
             "read the other agent's login",
@@ -1713,6 +1732,8 @@ async fn a_home_folder_project_doesnt_open_what_is_denied() {
         home.path.join(".config/gh/hosts.yml"),
         home.path.join(".npmrc"),
         home.path.join(".android/adbkey"),
+        home.path.join(".pgpass"),
+        home.path.join(".my.cnf"),
         profile.join("Cookies"),
     ] {
         for verb in ["read", "write"] {
