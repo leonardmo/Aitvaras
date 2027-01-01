@@ -101,6 +101,7 @@ import app.aitvaras.android.ui.Ask
 import app.aitvaras.android.ui.AskText
 import app.aitvaras.android.ui.ButtonKind
 import app.aitvaras.android.ui.DotState
+import app.aitvaras.android.ui.ErrorBar
 import app.aitvaras.android.ui.IconAction
 import app.aitvaras.android.ui.LocalUserIsHere
 import app.aitvaras.android.ui.MenuRow
@@ -211,6 +212,7 @@ internal fun TerminalFrame(
             .windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = T.Space.md, vertical = T.Space.xs),
         verticalArrangement = Arrangement.spacedBy(T.Space.sm),
     ) {
+        ErrorBar(Modifier.fillMaxWidth())
         val ink = if (head.risky) T.Color.Risk.text() else T.Color.Text.primary()
         if (!typing || LocalConfiguration.current.screenHeightDp >= LOW_DP) Row(horizontalArrangement = Arrangement.spacedBy(T.Space.sm), verticalAlignment = Alignment.CenterVertically) {
             Mark(head.mark, ink)

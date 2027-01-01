@@ -138,7 +138,7 @@ issues from that app that are still wanted.
   paragraph, ⇧-click extends, and dragging past an edge scrolls. The
   selection stays with its text when rows change, scroll away or arrive.
   Copying gives plain text: paragraphs a blank line apart, table cells
-  separated by tabs, list markers kept and formulas as LaTeX; buttons and
+  separated by tabs, list markers kept and formulas as LaTeX in `$`; buttons and
   labels are left out.
 - **Calls read as plain words**, never as JSON: "Searched the web: tomatoes",
   or a tool's inputs as "name: value". The full input is in the call's
@@ -459,7 +459,7 @@ issues from that app that are still wanted.
     Each time a message is given to the agent it has a new ID, because Claude
     Code drops one it has seen, also after giving it back.
   - Always after the turn: a message that starts with `/` (a command needs a
-    turn of its own), any message once the user picked another agent or model
+    turn of its own, also one that an edit turned into a command), any message once the user picked another agent or model
     during the turn or ended a Full access that runs outside the sandbox, one in
     a restricted chat whose turn runs on a cloud model, or with web access and
     without the user's yes to that
@@ -702,7 +702,8 @@ that of the project used last.
   - A picture inside a link (a badge) opens the link, not the picture.
     A local picture the agent creates after writing its answer appears as
     soon as the chat changes again; until then the row says it isn't there.
-  - Math is drawn natively (SwiftMath on the Mac, no WebView). A formula
+  - Math is drawn natively (SwiftMath on the Mac, the app's own small
+    renderer on Android, which has no maintained library for it; no WebView). A formula
     that can't be drawn shows as its LaTeX source in mono, never as a gap.
   - Links open on click only for `http`, `https` and `mailto`. A link to
     a local path, or a code span that is a path (`src/main.rs`, also with
@@ -861,6 +862,10 @@ that of the project used last.
   reached" where the agent didn't say which), or "Aitvaras error: category" (Copy details
   copies only the category). An agent process that ends without a word is
   "Stopped unexpectedly".
+  - **Stop always works.** An agent that refuses to stop ends at once, and one
+    that doesn't answer, or says yes and goes on, after 5 seconds: its process
+    ends with the turn, and the next message starts it again in the same
+    session. A Stop before the agent got the message leaves the agent running.
   - **Continue** sends exactly "Continue where you stopped." to the same
     session.
   - **Retry** resends what the stopped turn started with: the user's

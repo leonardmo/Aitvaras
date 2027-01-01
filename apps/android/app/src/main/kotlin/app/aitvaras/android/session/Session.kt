@@ -12,7 +12,6 @@ import app.aitvaras.android.device.Microphone
 import app.aitvaras.android.device.NoMicrophone
 import app.aitvaras.android.device.PhoneNotifier
 import app.aitvaras.android.device.SharedFiles
-import app.aitvaras.android.ui.chat.holding
 import app.aitvaras.android.ui.chats.ChatOnDevice
 import app.aitvaras.android.ui.chats.DeviceChats
 import app.aitvaras.android.ui.chats.Reach
@@ -110,6 +109,8 @@ class Session(
     val foldedStatus: (ChatSignal, List<SubchatSignal>) -> ProjectStatus? = ::foldedStatus,
     /** What a folded project shows at its icon, as above. */
     val projectStatus: (List<ChatSignal>) -> ProjectStatus? = ::projectStatus,
+    /** What the models' contexts hold, for the picker. */
+    val contextSizes: ContextSizes = ContextSizes(),
 ) {
     /** Cards of other chats over the open one. */
     val waiting = Waiting(main, cardDesk)
@@ -691,14 +692,14 @@ class Session(
         fun putBack(text: String, draft: String) = if (text.isEmpty() || draft.isEmpty()) text + draft else "$text\n$draft"
 
         /** Opens the core. It blocks while the database migrates, so it runs off the main thread. */
-        suspend fun open(database: File, notifier: PhoneNotifier, files: SharedFiles, microphone: Microphone, speechEngine: File?, main: CoroutineScope): Session {
+        suspend fun open(database: File, notifier: PhoneNotifier, files: SharedFiles, microphone: Microphone, speechEngine: File?, contextSizes: ContextSizes, main: CoroutineScope): Session {
             val core = withContext(Dispatchers.IO) {
                 database.parentFile?.mkdirs()
                 files.clear()
                 // No agents on the phone until the Android spike (#110).
                 AitvarasCore.open(CoreOptions(database.path, null, agentsEnabled = false, speechEngine = speechEngine?.path), notifier)
             }
-            return over(core) { Session(core, notifier, files, main, microphone = microphone) }.also { it.drafts.begin() }
+            return over(core) { Session(core, notifier, files, main, microphone = microphone, contextSizes = contextSizes) }.also { it.drafts.begin() }
         }
 
         /** Whatever fails once the core is open closes it: else the next try finds the data in use. */

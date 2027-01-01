@@ -125,6 +125,8 @@ internal class SilentRemote : RemoteCore(NoHandle) {
         sends.await()
     }
 
+    override suspend fun sendMessage(chatId: String, text: String) { messages += chatId to text }
+
     /** Each card the user said no to. */
     val denied = mutableListOf<String>()
     override suspend fun deny(cardId: String, reason: String?) { denied += cardId }
