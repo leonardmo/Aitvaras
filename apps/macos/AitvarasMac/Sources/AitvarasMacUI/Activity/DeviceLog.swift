@@ -103,7 +103,7 @@ extension AppSession {
     /// It may have been unpaired since the user chose it.
     private func reached(_ id: String) throws -> PairedDevice {
         guard let device = device(id) else {
-            throw CoreError.Failed(message: "That device is no longer paired.")
+            throw CoreError.NotFound(message: "That device is no longer paired.")
         }
         return device
     }
