@@ -285,7 +285,11 @@ impl AitvarasTool for LinkedTool {
             (
                 FIND,
                 "Find a fitting project",
-                "Ask whether another of the user's projects describes something this task needs. You get names only. For one that isn't linked, propose link_project with aitvaras_propose_configuration and go on without it until the user allows it.",
+                if launch.proposes() {
+                    "Ask whether another of the user's projects describes something this task needs. You get names only. For one that isn't linked, propose link_project with aitvaras_propose_configuration and go on without it until the user allows it."
+                } else {
+                    "Ask whether another of the user's projects describes something this task needs. You get names only. Go on without one that isn't linked, and tell the user which would help."
+                },
                 json!({"type": "object", "required": ["task"], "additionalProperties": false, "properties": {
                     "task": {"type": "string", "maxLength": 2000, "description": "What you need, in a few words."}}}),
             )

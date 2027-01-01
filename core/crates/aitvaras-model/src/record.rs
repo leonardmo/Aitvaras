@@ -163,9 +163,14 @@ pub enum CardState {
     Pending,
     Approved {
         scope: ApprovalScope,
+        /// The other device the user answered on, by its name.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        on: Option<String>,
     },
     Denied {
         reason: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        on: Option<String>,
     },
     /// The invocation was stopped before anyone decided.
     Cancelled,

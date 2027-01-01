@@ -6,8 +6,9 @@
 mod common;
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
-use aitvaras_agents::transcript::Row;
+use aitvaras_agents::transcript::{CardDecision, Decided, Row};
 use aitvaras_agents::{AgentEvent, Answer, RequestId, RequestKind, Role};
 use aitvaras_model::{ChatId, DecidedBy, Mode, Outcome, ProjectId};
 use aitvaras_store::approvals;
@@ -495,6 +496,103 @@ async fn no_review_in_ask_and_a_stop_clears_it() {
     })
     .await;
     assert!(s.store.read(approvals::pending).unwrap().is_empty());
+}
+
+fn withdraws(agent: &FakeAgent, id: &str) {
+    agent.emit(AgentEvent::RequestResolved {
+        id: RequestId(id.into()),
+    });
+}
+
+/// What the card for `request` says became of it.
+async fn became(s: &Setup, chat: ChatId, request: &str) -> Option<CardDecision> {
+    s.wait_until("the card to go", |s| {
+        s.rows(chat).into_iter().find_map(|row| match row {
+            Row::Card {
+                request: id,
+                answered: true,
+                decision,
+                ..
+            } if id.0 == request => Some(decision),
+            _ => None,
+        })
+    })
+    .await
+}
+
+const NOBODY_ANSWERED: Option<CardDecision> = Some(CardDecision {
+    how: Decided::GivenUp,
+    on: None,
+});
+
+/// Attack: what was stopped before anyone allowed it must never be shown as
+/// allowed or answered, whoever was about to decide.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_nobody_answered_is_never_shown_as_allowed() {
+    // Stopped while the reviewer judged it: there was no card yet.
+    let (s, fake, chat, agent) = chat_again(Mode::Auto).await;
+    fake.hold_reviews();
+    agent.late_interrupt.store(true, Ordering::SeqCst);
+    request(&agent, "r1", "Bash", json!({ "command": "make test" }));
+    s.wait_until("the review", |s| {
+        s.service.live(chat).open_requests.first()?.reviewing
+    })
+    .await;
+    s.service.stop(chat).await.unwrap();
+    withdraws(&agent, "r1");
+    assert_eq!(became(&s, chat, "r1").await, NOBODY_ANSWERED);
+    // Asked after the stop: it gets no card at all.
+    request(&agent, "r2", "Bash", json!({ "command": "make test" }));
+    withdraws(&agent, "r2");
+    assert_eq!(became(&s, chat, "r2").await, NOBODY_ANSWERED);
+
+    // The agent gives up on a card that waits for the user.
+    let (s, _fake, chat, agent) = chat_again(Mode::Ask).await;
+    request(&agent, "r1", "Bash", json!({ "command": "make test" }));
+    s.pending_card().await;
+    withdraws(&agent, "r1");
+    assert_eq!(became(&s, chat, "r1").await, NOBODY_ANSWERED);
+    // And on a plan.
+    agent.emit(AgentEvent::Request {
+        id: RequestId("p1".into()),
+        call: None,
+        kind: RequestKind::Plan { text: "Dig".into() },
+    });
+    withdraws(&agent, "p1");
+    assert_eq!(became(&s, chat, "p1").await, NOBODY_ANSWERED);
+}
+
+/// An answer the agent didn't take isn't what became of the card. The next
+/// one is, and the agent saying again that it's settled changes nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_that_was_refused_is_forgotten() {
+    let (s, _fake, chat, agent) = chat_again(Mode::Ask).await;
+    agent.emit(AgentEvent::Request {
+        id: RequestId("p1".into()),
+        call: None,
+        kind: RequestKind::Plan { text: "Dig".into() },
+    });
+    s.wait_until("the plan", |s| {
+        (!s.service.live(chat).open_requests.is_empty()).then_some(())
+    })
+    .await;
+    let answer = |approve: bool, on: &str| {
+        s.service
+            .answer_plan_on(chat, "p1", approve, None, Some(on.into()))
+    };
+    agent.refuses_answers.store(true, Ordering::SeqCst);
+    assert!(answer(true, "Phone").await.is_err());
+    agent.refuses_answers.store(false, Ordering::SeqCst);
+    answer(false, "Tablet").await.unwrap();
+    let on_the_tablet = Some(CardDecision {
+        how: Decided::Denied,
+        on: Some("Tablet".into()),
+    });
+    assert_eq!(became(&s, chat, "p1").await, on_the_tablet);
+    withdraws(&agent, "p1");
+    request(&agent, "r1", "Bash", json!({ "command": "make test" }));
+    s.pending_card().await;
+    assert_eq!(became(&s, chat, "p1").await, on_the_tablet);
 }
 
 async fn chat_again(mode: Mode) -> (Setup, Arc<FakeLauncher>, ChatId, Arc<FakeAgent>) {

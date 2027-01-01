@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use aitvaras_agents::transcript::{Marker, Row, RowTimes, Transcript};
+use aitvaras_agents::transcript::{CardDecision, Decided, Marker, Row, RowTimes, Transcript};
 use aitvaras_agents::{
     Agent, AgentEvent, AgentKind, Answer, AttachmentRef, FailureKind, InputId, RequestId,
     RequestKind, SessionStart, ToolStatus, TurnInput, TurnOrigin, TurnOutcome, WakeReason,
@@ -228,6 +228,10 @@ pub struct OpenRequest {
     /// While a subchat's parent has this question (#595): the user can
     /// answer it, but the chat doesn't wait for them yet.
     pub with_parent: Option<Uuid>,
+    /// What was answered, until the agent takes it.
+    pub(crate) decision: Option<CardDecision>,
+    /// For an approval: whether the policy let it through.
+    pub(crate) gate: Option<Arc<ApprovalGate>>,
 }
 
 /// The Auto reviewer at work on one call through Aitvaras's gateway (D33).
@@ -342,6 +346,8 @@ struct Session {
     /// Pi reads its tools once, so a turn after one was set up or removed
     /// starts it again, resuming.
     launched_search: AtomicBool,
+    /// Whether it was offered the tool to propose changes (D16).
+    launched_proposes: AtomicBool,
     /// The program it was started from ([`Launcher::runs`]).
     launched_program: Mutex<Option<PathBuf>>,
     /// The running agent's access to Aitvaras's tools; `None` without it.
@@ -2128,6 +2134,20 @@ impl ChatService {
         approve: bool,
         feedback: Option<String>,
     ) -> Result<(), ChatError> {
+        self.answer_plan_on(chat, request, approve, feedback, None)
+            .await
+    }
+
+    /// [`ChatService::answer_plan`], answered on the other device with
+    /// this name.
+    pub async fn answer_plan_on(
+        &self,
+        chat: ChatId,
+        request: &str,
+        approve: bool,
+        feedback: Option<String>,
+        on: Option<String>,
+    ) -> Result<(), ChatError> {
         let answer = if approve {
             Answer::ApprovePlan
         } else {
@@ -2135,7 +2155,7 @@ impl ChatService {
                 feedback: feedback.unwrap_or_default(),
             }
         };
-        self.answer(chat, request, answer).await
+        self.answer(chat, request, answer, on).await
     }
 
     /// Answers the agent's questions, keyed by question ID.
@@ -2145,10 +2165,29 @@ impl ChatService {
         request: &str,
         answers: BTreeMap<String, Vec<String>>,
     ) -> Result<(), ChatError> {
-        self.answer(chat, request, Answer::Answers(answers)).await
+        self.answer_questions_on(chat, request, answers, None).await
     }
 
-    async fn answer(&self, chat: ChatId, request: &str, answer: Answer) -> Result<(), ChatError> {
+    /// [`ChatService::answer_questions`], answered on the other device with
+    /// this name.
+    pub async fn answer_questions_on(
+        &self,
+        chat: ChatId,
+        request: &str,
+        answers: BTreeMap<String, Vec<String>>,
+        on: Option<String>,
+    ) -> Result<(), ChatError> {
+        self.answer(chat, request, Answer::Answers(answers), on)
+            .await
+    }
+
+    async fn answer(
+        &self,
+        chat: ChatId,
+        request: &str,
+        answer: Answer,
+        on: Option<String>,
+    ) -> Result<(), ChatError> {
         let session = lock(&self.sessions)
             .get(&chat)
             .cloned()
@@ -2157,10 +2196,18 @@ impl ChatService {
             return Err(ChatError::NotFound("request"));
         }
         let agent = session.agent().ok_or(ChatError::NotFound("request"))?;
-        agent
-            .answer(&RequestId(request.to_owned()), answer)
-            .await
-            .map_err(|error| ChatError::Invalid(error.to_string()))
+        let how = match &answer {
+            Answer::Allow { .. } | Answer::ApprovePlan => Decided::Allowed,
+            Answer::Deny { .. } | Answer::RejectPlan { .. } => Decided::Denied,
+            Answer::Answers(_) => Decided::Answered,
+        };
+        // Before: the agent may settle the request at once.
+        let noted = Self::note_decision(&session, request, CardDecision { how, on });
+        let given = agent.answer(&RequestId(request.to_owned()), answer).await;
+        if noted && given.is_err() {
+            Self::forget_decision(&session, request);
+        }
+        given.map_err(|error| ChatError::Invalid(error.to_string()))
     }
 
     /// The user looked at the chat: it's no longer "finished, unseen".
@@ -3170,6 +3217,7 @@ impl ChatService {
             || *lock(&session.launched_instructions) != instructions
             || *lock(&session.launched_hosts) != hosts
             || session.launched_search.load(Ordering::SeqCst) != search
+            || session.launched_proposes.load(Ordering::SeqCst) != record.proposes()
             || *lock(&session.launched_program) != self.launcher.runs(session.kind)
             || !usable
             || (record.mark.restricted && !session.launched_local.load(Ordering::SeqCst))
@@ -3235,6 +3283,7 @@ impl ChatService {
             // model. Unreadable counts as restricted.
             mark: current.as_ref().map_or(Mark::UNKNOWN, |now| now.mark),
             subchat: record.parent.is_some(),
+            proposes: record.proposes(),
         };
         // As the sandbox knows it: the hook guard and the overlap warnings
         // compare with it.
@@ -3295,6 +3344,9 @@ impl ChatService {
         *lock(&session.launched_instructions) = instructions;
         *lock(&session.launched_hosts) = hosts;
         session.launched_search.store(search, Ordering::SeqCst);
+        session
+            .launched_proposes
+            .store(record.proposes(), Ordering::SeqCst);
         *lock(&session.launched_program) = program;
         *lock(&session.cwd) = Some(launch_cwd.clone());
         *lock(&session.list_folder) = list_folder;
@@ -3922,6 +3974,8 @@ impl ChatService {
                     invocation: pending.as_ref().map(|pending| pending.invocation),
                     reviewing,
                     with_parent,
+                    decision: None,
+                    gate: pending.as_ref().map(|pending| Arc::clone(&pending.gate)),
                 });
                 // Only now: its answer may come at once, and has to find the
                 // question here.
@@ -3960,6 +4014,9 @@ impl ChatService {
                             service.stop_approvals(&session, Some(&request)).await;
                             let _ = service.engine.stop(invocation).await;
                             let reason = caught.to_string();
+                            let how = Decided::Denied;
+                            let denied = CardDecision { how, on: None };
+                            Self::note_decision(&session, &request.0, denied);
                             let _ = agent.answer(&request, Answer::Deny { reason }).await;
                         }
                     });
@@ -3969,7 +4026,8 @@ impl ChatService {
             AgentEvent::RequestResolved { id } => {
                 // The agent settled it (answered, or gave up on it): a card
                 // still waiting for it goes.
-                self.stop_approvals(session, Some(id)).await;
+                let decision = self.settled(session, id).await;
+                session.state.lock().await.transcript.decide(id, decision);
                 let (none_left, asked) = {
                     let mut live = lock(&session.live);
                     let asked = live
@@ -4187,6 +4245,8 @@ impl ChatService {
             }
         }
         if let Some(reason) = denial(result) {
+            let how = Decided::Denied;
+            Self::note_decision(&session, &request.0, CardDecision { how, on: None });
             let _ = agent.answer(&request, Answer::Deny { reason }).await;
         }
     }
@@ -4635,6 +4695,66 @@ impl ChatService {
         })
     }
 
+    /// How a request the agent settled was decided. Cancels its card if the
+    /// agent gave up on it. Allowed only if somebody or the policy did:
+    /// without a trace of an answer, nobody gave one.
+    async fn settled(&self, session: &Session, id: &RequestId) -> CardDecision {
+        let open = lock(&session.live)
+            .open_requests
+            .iter()
+            .find(|open| open.id == id.0)
+            .cloned();
+        let invocation = open.as_ref().and_then(|open| open.invocation);
+        let gave_up = session.cancel_approvals(Some(id));
+        let card = match invocation {
+            Some(invocation) => self
+                .store
+                .read(|conn| approvals::by_invocation(conn, invocation))
+                .ok()
+                .flatten(),
+            None => None,
+        };
+        self.end_cancelled(gave_up).await;
+        let (how, on) = match card.map(|card| card.state) {
+            Some(CardState::Approved { on, .. }) => (Decided::Allowed, on),
+            Some(CardState::Denied { on, .. }) => (Decided::Denied, on),
+            Some(_) => (Decided::GivenUp, None),
+            // Decided without asking the user, or a plan or question.
+            None => match open {
+                Some(OpenRequest {
+                    decision: Some(noted),
+                    ..
+                }) => return noted,
+                Some(OpenRequest {
+                    gate: Some(gate), ..
+                }) if gate.allowed() => (Decided::Allowed, None),
+                _ => (Decided::GivenUp, None),
+            },
+        };
+        CardDecision { how, on }
+    }
+
+    /// Notes what a request is being answered with. The first answer
+    /// counts: a later one, such as another device's, changes nothing.
+    fn note_decision(session: &Session, request: &str, decision: CardDecision) -> bool {
+        let mut live = lock(&session.live);
+        match live.open_requests.iter_mut().find(|r| r.id == request) {
+            Some(open) if open.decision.is_none() => {
+                open.decision = Some(decision);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The agent didn't take the answer: the request waits on.
+    fn forget_decision(session: &Session, request: &str) {
+        let mut live = lock(&session.live);
+        if let Some(open) = live.open_requests.iter_mut().find(|r| r.id == request) {
+            open.decision = None;
+        }
+    }
+
     /// Stops approvals still waiting on the policy: one request's, or all.
     /// Their cards are cancelled; one already decided stays as it is.
     async fn stop_approvals(&self, session: &Session, request: Option<&RequestId>) {
@@ -4958,6 +5078,7 @@ impl ChatService {
             launched_instructions: Mutex::default(),
             launched_hosts: Mutex::default(),
             launched_search: AtomicBool::new(false),
+            launched_proposes: AtomicBool::new(false),
             launched_program: Mutex::new(None),
             tools: Mutex::new(None),
             cwd: Mutex::new(None),

@@ -1,8 +1,6 @@
 package app.aitvaras.android.ui.projects
 
-import app.aitvaras.android.ui.settings.symbol
-import app.aitvaras.android.ui.chat.symbol
-import app.aitvaras.android.ui.LineButton
+import android.text.format.Formatter
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,12 +11,16 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.unit.dp
 import app.aitvaras.android.R
@@ -30,6 +32,8 @@ import app.aitvaras.android.session.ProjectStart
 import app.aitvaras.android.session.Session
 import app.aitvaras.android.session.SettingValues
 import app.aitvaras.android.session.approve
+import app.aitvaras.android.session.needsUpdateForUpkeep
+import app.aitvaras.android.session.words
 import app.aitvaras.android.ui.AitvarasButton
 import app.aitvaras.android.ui.Ask
 import app.aitvaras.android.ui.AskText
@@ -39,6 +43,7 @@ import app.aitvaras.android.ui.GlassButton
 import app.aitvaras.android.ui.Group
 import app.aitvaras.android.ui.GroupNote
 import app.aitvaras.android.ui.IconAction
+import app.aitvaras.android.ui.LineButton
 import app.aitvaras.android.ui.ListRow
 import app.aitvaras.android.ui.MenuRow
 import app.aitvaras.android.ui.Next
@@ -54,12 +59,15 @@ import app.aitvaras.android.ui.chat.AgentSheet
 import app.aitvaras.android.ui.chat.agentTitle
 import app.aitvaras.android.ui.chat.hint
 import app.aitvaras.android.ui.chat.runs
+import app.aitvaras.android.ui.chat.symbol
 import app.aitvaras.android.ui.chat.title
 import app.aitvaras.android.ui.chats.icon
 import app.aitvaras.android.ui.drawable
 import app.aitvaras.android.ui.settings.status
+import app.aitvaras.android.ui.settings.symbol
 import app.aitvaras.tokens.AitvarasGlyph
 import app.aitvaras.tokens.AitvarasTokens as T
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.filterNotNull
 import uniffi.aitvaras_viewmodels.ChatMode
@@ -98,7 +106,8 @@ private fun LazyListScope.groups(session: Session, project: ProjectRow, own: Pro
     item(key = "instructions") { Instructions(session, project) }
     item(key = "folders") { Folders(session, project) }
     item(key = "new chats") { StartGroup(session, project, own) }
-    if (project.storage == ProjectStorage.Git) item(key = "builds") { Builds(session, project, own) }
+    val builders = session.devices.filter { it.takesChats && it.details != null }
+    if (project.storage == ProjectStorage.Git || builders.isNotEmpty()) item(key = "builds") { Builds(session, project, own, builders) }
     if (!project.isGeneral) item(key = "files") { Files(session, project) }
     item(key = "servers") {
         val servers = session.servers.rows.mapNotNull { server -> server.projects.firstOrNull { it.projectId == project.id }?.let { server to it.on } }
@@ -206,14 +215,54 @@ private fun StartGroup(session: Session, project: ProjectRow, own: ProjectSettin
 
 /** What agents' builds need here (pages.md, "Builds"). */
 @Composable
-private fun Builds(session: Session, project: ProjectRow, own: ProjectSettings) {
+private fun Builds(session: Session, project: ProjectRow, own: ProjectSettings, builders: List<PairedDevice>) {
     var editing by remember { mutableStateOf(false) }
     val hint = "Runs once in each new worktree, inside the sandbox, before the agent starts."
     Group(title = "Builds") {
-        ListRow("Setup command", own.setup.ifEmpty { hint }, onClick = { editing = true }) { Next() }
+        if (project.storage == ProjectStorage.Git) ListRow("Setup command", own.setup.ifEmpty { hint }, onClick = { editing = true }) { Next() }
+        for (device in builders) key(device.id) {
+            if (device.needsUpdateForUpkeep) ListRow("Build caches", "${device.row.name} needs an update to show this") else Caches(session, project.id, device)
+        }
     }
     if (editing) TextDialog("Setup command", own.setup, 1000, "None", close = { editing = false }) {
         session.act { session.core.setSetting(ProjectStart.SETUP, project.id, SettingValues.quoted(it)) }
+    }
+}
+
+/** How much agents' builds downloaded in a project on [device]. */
+@Composable
+private fun Caches(session: Session, project: String, device: PairedDevice) {
+    val context = LocalContext.current
+    var size by remember { mutableStateOf<Result<ULong>?>(null) }
+    var clearing by remember { mutableStateOf(false) }
+    var cleared by remember { mutableIntStateOf(0) }
+    LaunchedEffect(device, cleared) {
+        size = try {
+            Result.success(device.core.projectCacheSize(project))
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+    }
+    val bytes = size?.getOrNull()
+    val hint = size?.exceptionOrNull()?.words() ?: when (bytes) {
+        null -> "On ${device.row.name}"
+        0uL -> "Empty on ${device.row.name}"
+        else -> "${Formatter.formatShortFileSize(context, bytes.toLong())} on ${device.row.name}"
+    }
+    ListRow("Build caches", hint) {
+        AitvarasButton("Clear", enabled = !clearing && bytes != null && bytes > 0uL, small = true) {
+            clearing = true
+            session.act {
+                try {
+                    device.core.clearProjectCaches(project)
+                } finally {
+                    clearing = false
+                    cleared++
+                }
+            }
+        }
     }
 }
 

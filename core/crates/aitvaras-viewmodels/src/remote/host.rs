@@ -24,7 +24,7 @@ use tokio::task::JoinHandle;
 
 use crate::access::AccessAsk;
 use crate::accounts::{AgentPick, BundledPi};
-use crate::approvals::{ApprovalsListener, ApprovalsPatch};
+use crate::approvals::{ApprovalsListener, ApprovalsPatch, ExplainTarget};
 use crate::chats::{ChatMode, ChatState, ChatSummary, ChatsListener, ChatsPatch};
 use crate::core::Core;
 use crate::error::CoreError;
@@ -45,6 +45,9 @@ const QUEUE: usize = 128;
 const SEND_DEADLINE: Duration = Duration::from_secs(10);
 /// The same for a device that rests, which has to wake up first.
 const SEND_RESTING: Duration = Duration::from_secs(60);
+/// How long an open chat counts after its device last asked for it. That one
+/// asks every 15 s (`KEEP_EVERY` in `client.rs`).
+const WATCHED_WITHIN: Duration = Duration::from_secs(60);
 /// Changes held back for a device that rests, at most.
 const HELD: usize = 512;
 /// How often the Device screen re-checks the CLIs while someone watches.
@@ -75,6 +78,63 @@ struct Hosted {
     generation: u64,
     handle: Handle,
     forward: JoinHandle<()>,
+    watched: Option<Watched>,
+}
+
+/// A chat of this device that another one has open. Its app may be napping,
+/// so it is told when one opens and when it is gone
+/// ([`Core::subscribe_work`]).
+struct Watched {
+    told: tokio::sync::watch::Sender<()>,
+    /// When the other device last said that it still shows it: one that went
+    /// away without a word doesn't count for long.
+    seen: tokio::time::Instant,
+}
+
+impl Watched {
+    fn new(core: &Core, screen: &ScreenSpec) -> Option<Self> {
+        matches!(screen, ScreenSpec::Transcript { .. }).then(|| Watched {
+            told: core.served().clone(),
+            seen: tokio::time::Instant::now(),
+        })
+    }
+
+    fn counts(&self) -> bool {
+        self.seen.elapsed() < WATCHED_WITHIN
+    }
+
+    fn still(&mut self) {
+        let counted = self.counts();
+        self.seen = tokio::time::Instant::now();
+        if !counted {
+            self.told.send_replace(());
+        }
+    }
+}
+
+impl Drop for Watched {
+    fn drop(&mut self) {
+        self.told.send_replace(());
+    }
+}
+
+/// `from` still shows `subs`. Which of them aren't held here.
+fn checked_in(
+    held: &mut HashMap<(DeviceId, u64), Hosted>,
+    from: DeviceId,
+    subs: Vec<u64>,
+) -> Vec<u64> {
+    subs.into_iter()
+        .filter(|sub| match held.get_mut(&(from, *sub)) {
+            Some(hosted) => {
+                if let Some(watched) = &mut hosted.watched {
+                    watched.still();
+                }
+                false
+            }
+            None => true,
+        })
+        .collect()
 }
 
 impl Drop for Hosted {
@@ -193,6 +253,12 @@ impl Forward {
         if self.tx.try_send(Batch { patches, news }).is_err() {
             self.overflow.store(true, Ordering::Relaxed);
         }
+    }
+}
+
+impl super::activity::Parts for Forward {
+    fn part(&self, part: super::activity::LogPart) {
+        self.push(vec![part]);
     }
 }
 
@@ -425,6 +491,14 @@ impl ScreenHost {
         self.lock().keys().filter(|(d, _)| d == device).count()
     }
 
+    /// Whether another device has a chat of this one open.
+    pub(crate) fn is_watched(&self) -> bool {
+        self.lock()
+            .values()
+            .filter_map(|held| held.watched.as_ref())
+            .any(Watched::counts)
+    }
+
     /// Drops every subscription of `device` (unpaired, or gone).
     pub fn forget(&self, device: &DeviceId) {
         self.lock().retain(|(d, _), _| d != device);
@@ -491,11 +565,7 @@ impl ScreenHost {
                 Ok(Reply::Done)
             }
             AppMessage::Keep { subs } => {
-                let held = self.lock();
-                let unknown = subs
-                    .into_iter()
-                    .filter(|s| !held.contains_key(&(from, *s)))
-                    .collect();
+                let unknown = checked_in(&mut self.lock(), from, subs);
                 Ok(Reply::Kept { unknown })
             }
             AppMessage::Action { action } => Ok(match self.act(from, action).await {
@@ -542,6 +612,7 @@ impl ScreenHost {
                 }
             }
         }
+        let watched = Watched::new(&core, &screen);
         // These pace themselves by the messages that arrived.
         match &screen {
             ScreenSpec::Commands => {
@@ -612,6 +683,9 @@ impl ScreenHost {
                 Err(error) => return failed(error),
             },
             ScreenSpec::Settings => Handle::Plain(core.subscribe_device_settings(forward)),
+            ScreenSpec::Activity { window } => Handle::Window(
+                core.subscribe_activity(window, Arc::new(super::activity::ForwardLog(forward))),
+            ),
             ScreenSpec::Device => {
                 let withdrawn = Arc::new(Withdrawn::default());
                 opening = withdrawn.round.clone().try_lock_owned().ok();
@@ -651,8 +725,10 @@ impl ScreenHost {
                 generation,
                 handle,
                 forward: task,
+                watched,
             },
         );
+        core.served().send_replace(());
         drop(opening);
         Reply::Done
     }
@@ -680,6 +756,7 @@ impl ScreenHost {
                 generation,
                 handle: Handle::None,
                 forward,
+                watched: None,
             },
         );
     }
@@ -929,7 +1006,9 @@ impl ScreenHost {
                 approve,
                 feedback,
             } => {
-                core.answer_plan(&chat, &request, approve, feedback).await?;
+                let on = Some(core.device_name(&from));
+                core.answer_plan_on(&chat, &request, approve, feedback, on)
+                    .await?;
                 Reply::Done
             }
             Action::AnswerQuestions {
@@ -937,18 +1016,27 @@ impl ScreenHost {
                 request,
                 answers,
             } => {
-                core.answer_questions(&chat, &request, answers).await?;
+                let on = Some(core.device_name(&from));
+                core.answer_questions_on(&chat, &request, answers, on)
+                    .await?;
                 Reply::Done
             }
             Action::MarkChatSeen { chat } => {
                 core.mark_chat_seen(&chat).await?;
                 Reply::Done
             }
-            Action::Explain { target } => Reply::Explained {
-                text: core.explain(&target).await?,
-            },
+            Action::Explain { target } => {
+                // An entry of the log is only for who may read the log.
+                if matches!(target, ExplainTarget::Activity { .. }) {
+                    super::commands::needs_screen(&core, from).await?;
+                }
+                Reply::Explained {
+                    text: core.explain(&target).await?,
+                }
+            }
             Action::ApprovePair { card } => {
-                core.approve_pair(&card).await?;
+                let on = Some(core.device_name(&from));
+                core.approve_pair_on(&card, on).await?;
                 Reply::Done
             }
             Action::ApproveServers {
@@ -957,7 +1045,9 @@ impl ScreenHost {
                 change,
                 always,
             } => {
-                core.approve_servers(&card, look, change, always).await?;
+                let on = Some(core.device_name(&from));
+                core.approve_servers_on(&card, look, change, always, Vec::new(), on)
+                    .await?;
                 Reply::Done
             }
             Action::ApproveServersWithKeys {
@@ -967,12 +1057,14 @@ impl ScreenHost {
                 always,
                 approvals,
             } => {
-                core.approve_servers_with_keys(&card, look, change, always, approvals)
+                let on = Some(core.device_name(&from));
+                core.approve_servers_on(&card, look, change, always, approvals, on)
                     .await?;
                 Reply::Done
             }
             Action::ApproveWithKey { card, approval } => {
-                core.approve_with_key(&card, approval).await?;
+                let on = Some(core.device_name(&from));
+                core.approve_with_key_on(&card, approval, on).await?;
                 Reply::Done
             }
             Action::EndServer { chat, server } => {
@@ -980,12 +1072,13 @@ impl ScreenHost {
                 Reply::Done
             }
             Action::Approve { card, for_project } => {
-                core.approve(&card, for_project).await?;
+                let on = Some(core.device_name(&from));
+                core.approve_on(&card, for_project, on).await?;
                 Reply::Done
             }
             Action::Deny { card, reason } => {
-                let reason = reason.or_else(|| Some(format!("denied on device {}", short(&from))));
-                core.deny(&card, reason).await?;
+                let on = Some(core.device_name(&from));
+                core.deny_on(&card, reason, on).await?;
                 Reply::Done
             }
             Action::AllowProposalAgain { id, revision } => {
@@ -1084,6 +1177,29 @@ impl ScreenHost {
             Action::ListFolder { path, hidden } => Reply::Folder {
                 listing: core.list_folder(path, hidden).await?,
             },
+            Action::ProjectCacheSize { project } => {
+                super::commands::needs_screen(&core, from).await?;
+                Reply::CacheSize {
+                    bytes: core.project_cache_size(&project).await?,
+                }
+            }
+            Action::ClearProjectCaches { project } => {
+                super::commands::needs_screen(&core, from).await?;
+                core.clear_project_caches_for(&project, Some(&from)).await?;
+                Reply::Done
+            }
+            Action::AllowCommand { project, command } => {
+                super::commands::needs_screen(&core, from).await?;
+                core.allow_command_for(&project, &command, Some(&from))
+                    .await?;
+                Reply::Done
+            }
+            Action::SearchActivity { query, limit } => {
+                super::commands::needs_screen(&core, from).await?;
+                Reply::ActivityHits {
+                    search: super::activity::search(&core, query, limit).await?,
+                }
+            }
             Action::CreateProjectFolder { project } => {
                 core.create_project_folder(&project, &from).await?;
                 Reply::Done
@@ -1226,10 +1342,6 @@ impl Drop for ScreenHost {
 
 fn failed(error: CoreError) -> Reply {
     Reply::Failed { error }
-}
-
-fn short(id: &DeviceId) -> String {
-    id.to_hex().chars().take(12).collect()
 }
 
 pub(crate) async fn send(
@@ -1651,6 +1763,57 @@ mod conversation_tests {
         assert!(!news(page(Some(1), true)), "said already");
         assert!(news(page(Some(2), true)), "asked anew");
         assert!(news(page(None, true)), "it ended");
+    }
+
+    /// #585: a device that went away without closing its chat doesn't hold
+    /// this one for long, and counts again once it is back.
+    #[tokio::test(start_paused = true)]
+    async fn an_open_chat_counts_only_while_its_device_asks() {
+        let told = tokio::sync::watch::Sender::new(());
+        let mut news = told.subscribe();
+        let mut open = Watched {
+            told: told.clone(),
+            seen: tokio::time::Instant::now(),
+        };
+        for _ in 0..10 {
+            tokio::time::advance(Duration::from_secs(15)).await;
+            assert!(open.counts());
+            open.still();
+        }
+        assert!(!news.has_changed().unwrap());
+        tokio::time::advance(WATCHED_WITHIN).await;
+        assert!(!open.counts());
+        open.still();
+        assert!(open.counts() && news.has_changed().unwrap());
+        news.mark_unchanged();
+        drop(open);
+        assert!(news.has_changed().unwrap());
+    }
+
+    /// What the other device's check-ins do: each keeps an open chat counting,
+    /// and only for the device that asks.
+    #[tokio::test(start_paused = true)]
+    async fn checking_in_keeps_an_open_chat_counting() {
+        let to = DeviceId::from_hex(&"ab".repeat(32)).unwrap();
+        let other = DeviceId::from_hex(&"cd".repeat(32)).unwrap();
+        let open = Hosted {
+            generation: 0,
+            handle: Handle::None,
+            forward: tokio::spawn(std::future::pending()),
+            watched: Some(Watched {
+                told: tokio::sync::watch::Sender::new(()),
+                seen: tokio::time::Instant::now(),
+            }),
+        };
+        let mut held = HashMap::from([((to, 7), open)]);
+        for _ in 0..10 {
+            tokio::time::advance(Duration::from_secs(15)).await;
+            assert_eq!(checked_in(&mut held, to, vec![7, 8]), [8]);
+            assert!(held[&(to, 7)].watched.as_ref().unwrap().counts());
+        }
+        tokio::time::advance(WATCHED_WITHIN).await;
+        assert_eq!(checked_in(&mut held, other, vec![7]), [7]);
+        assert!(!held[&(to, 7)].watched.as_ref().unwrap().counts());
     }
 
     /// A page from before a permission was withdrawn is never sent after it:

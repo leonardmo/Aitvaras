@@ -35,6 +35,7 @@ import app.aitvaras.android.session.PairedDevice
 import app.aitvaras.android.session.Session
 import app.aitvaras.android.session.SignInSpot
 import app.aitvaras.android.session.SignIns
+import app.aitvaras.android.session.id
 import app.aitvaras.android.session.site
 import app.aitvaras.android.ui.AitvarasButton
 import app.aitvaras.android.ui.Ask
@@ -67,6 +68,7 @@ import uniffi.aitvaras_viewmodels.LoginRow
 import uniffi.aitvaras_viewmodels.LoginStage
 import uniffi.aitvaras_viewmodels.SignInCli
 import uniffi.aitvaras_viewmodels.SignInState
+import uniffi.aitvaras_viewmodels.ToolRow
 
 val ChatAgent.cli get() = if (this == ChatAgent.CODEX) SignInCli.CODEX else SignInCli.CLAUDE_CODE
 
@@ -170,6 +172,9 @@ internal fun AccountRow(
 @Composable
 private fun SignInTrouble(text: String) = QuietLine(R.drawable.sym_error, text, wraps = true, tint = T.Color.State.failed())
 
+/** How the device whose report named [tools] installs it. A tool goes by its program's name there, not by its title. */
+internal fun ChatAgent.installCommand(tools: List<ToolRow>) = tools.firstOrNull { it.name == id }?.install
+
 @Composable
 private fun AddAgent(session: Session, device: PairedDevice, close: () -> Unit) {
     val details = device.details ?: return
@@ -186,7 +191,7 @@ private fun AddAgent(session: Session, device: PairedDevice, close: () -> Unit) 
                 AgentInstall(session, device, program)
             } else if (cli?.state == SignInState.MISSING) {
                 Text("${agent.title} isn't installed on ${device.row.name}. Install it there, then come back.", color = T.Color.Text.secondary(), style = TypeRole.Body.style())
-                details.tools.firstOrNull { it.name == cli.title }?.install?.let { command ->
+                agent.installCommand(details.tools)?.let { command ->
                     SelectionContainer { Text(command, color = T.Color.Text.primary(), style = TypeRole.Footnote.style().copy(fontFamily = FontFamily.Monospace)) }
                 }
             } else if (needsName) {

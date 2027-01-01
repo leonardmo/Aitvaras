@@ -45,7 +45,10 @@ Catalog: sections "App shell and sidebar", "Sidebar in detail", "Chat header" an
    `aitvaras-chat.md`. After the first build; until then the waiting count
    sits on the Activity icon.
 2. **New chat** (plain button) and a **search** icon button, which opens the
-   quick-input capsule (the same one ⌘⇧F opens).
+   quick-input capsule (the same one ⌘⇧F opens). It finds chats of every device in
+   two groups. **Chats:** the title matches; a press opens the chat. **Messages:**
+   how many match, and on a second line the text around the first, which starts
+   shortly before the match and marks it; a press opens the chat there.
 3. **Projects as boxes.** Each project is a box of its own
    (`surface.sidebarBox`, `space.sm` apart), so the list reads as projects
    and not as one block of text. On top its heading: the project's icon, its
@@ -137,7 +140,10 @@ Return keeps the text, Escape drops it. No pop-up.
 
 **Two versions that don't fit.** The notice line names the side that has to
 update: "Home server needs an update", or "This Mac needs an update to sync with
-Home server" when this one is older.
+Home server" when this one is older. Two that fit, where one sends something the
+other can't read, are the same line with less weight: "Update this Mac to see
+everything from Home server". The device's page says it too, on a Mac with Update This
+Mac….
 
 **Menus.** A chat: New Subchat (not in a subchat), Stop All (while a subchat runs),
 Rename, Choose Glyph…, Move to, Allow Cloud Models… (only in a restricted chat),

@@ -32,6 +32,12 @@ Mac…", or "Opening the chat…" for one that is on this device, over the flowi
 bar of the launch window. If nothing comes, it says why and the bar goes: the
 device can't be reached, doesn't allow this one, or one side needs an update.
 
+**A newer version sends something this app can't read.** It asks three times, then
+stops and says so: "Update this Mac to see this chat." in place of the loading line,
+without the bar. When a part is there already, it stays, and "Update this Mac to see
+all of this chat." stands above the message box in secondary text. Both go by
+themselves once the chat can be read. A phone says "this phone".
+
 ## Cards
 
 All cards are glass on the transcript: `surface.card`, `radius.lg`, a rim light
@@ -199,8 +205,20 @@ sync test is still planning. It has this plan now." VoiceOver reads
 "Needs you, from the subchat Check the migration".
 
 Once decided, a card collapses into a quiet **resolved line**: a check glyph and
-"Allowed: …" in secondary text; the same line says Denied, Answered on another
-device, or No longer waiting.
+"Allowed: npm test" in secondary text. The core words it, so every app says the same:
+
+| Line begins with | When | Glyph |
+|---|---|---|
+| Allowed, Answered, Approved (a plan) | the user said yes or answered | check |
+| Denied, Not approved (a plan) | the user said no | cross |
+| No longer waiting | the agent went on or stopped before an answer | clock |
+
+Answered on another device than the one that runs the chat, it adds which:
+"Allowed on Phone: npm test". A card from before the core kept this says
+"Answered". A plan's line has **Show** for its text, then **Hide**. This is for what
+an agent's own CLI asks. A card of one of Aitvaras's tools, such as one for the user's
+servers, leaves no such line: the tool's own row already stands in the chat, and
+Activity says how and where it was decided (pages.md, "Activity").
 
 **One command in a chat on Pi** (local-models.md, "The list of allowed
 commands"): the first button says "Always allow `npm test`" in place of "Always

@@ -397,6 +397,11 @@ impl Joiner {
                 {
                     return Err(StoreError::Refused("this device was removed"));
                 }
+                // Nor does it end the waiting: a key that is gone for a
+                // moment (an unpair that then can't be stored) comes back.
+                if !trusted {
+                    return Ok(None);
+                }
                 let introduces = standing == Standing::Unknown
                     && match (grouped, info.grouped) {
                         // Of the same group if it accepts this one.
@@ -545,7 +550,8 @@ impl Joiner {
     }
 
     /// `peer` doesn't know this device any more. If this one waits for it,
-    /// the user turned it down while it was away.
+    /// the user turned it down while it was away. A key this device dropped
+    /// itself is another error (`NotTrusted`): then its own mesh refused.
     async fn refused(&self, peer: DeviceId) -> Result<(), StoreError> {
         let me = self.me();
         self.store

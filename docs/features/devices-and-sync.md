@@ -35,7 +35,13 @@ Decisions: D1, D5, D7, D8, D9, D11.
     aren't told and still list it as waiting until it is turned down there,
     and it can pair again. On a Mac it is the Stop Waiting button under
     "Waiting for your OK"; on the server, `aitvarasd stop-waiting`. Where
-    nothing waits, it is refused and changes nothing.
+    nothing waits, it is refused and changes nothing. When it can't be
+    stored, the device goes on waiting and says so, also when the app is
+    closed meanwhile.
+  - A pairing that fails ends an earlier waiting for the same device too, as
+    its key is dropped: the device isn't shown as removed.
+  - Only the other device can turn this one down. That this one dropped the
+    other's key itself never counts as that.
   - Pairing a device on a second device with a screen is an OK too: the
     user did the same check there. That's how a server with a new key gets
     back in between two devices that reach each other only through it.
@@ -63,7 +69,8 @@ Decisions: D1, D5, D7, D8, D9, D11.
 - **Server.** `aitvarasd` prints the pairing link and its QR code in its log
   on first start, and on request.
 - **Removing a device** (Unpair, or `aitvarasd unpair`) revokes its key on
-  this device and drops its open connections. Every other device does the
+  this device and drops its open connections, within half a second also when
+  the database is busy. Every other device does the
   same once it hears of the removal, at its next sync. Until then it still
   trusts the removed device, so a stolen one should be removed on a device
   that's online with the others, such as the server. Its owned chats stay on it, and their mirrors stay readable.
@@ -82,7 +89,9 @@ Decisions: D1, D5, D7, D8, D9, D11.
     device that waits for the OK, or has none yet, that removes a device
     only forgets it on itself: nothing goes into the log, so nothing counts
     for the others, also after it's let in, and it can pair with that
-    device again later.
+    device again later. What counts is how the device stands when the
+    removal is stored. One that is let in at that moment keeps the other
+    device and says so, and the user can remove it again for all devices.
   - Nothing a removed device signed counts for a key that isn't in yet: a
     key it introduced or approved, before its removal or through a device
     that hasn't heard of it, only waits, and stops showing once its only
@@ -227,6 +236,10 @@ Decisions: D1, D5, D7, D8, D9, D11.
     cancelled read leaves other devices unreachable with Try Again (the
     dialog and Settings → Add device); the app never takes it for a missing
     key and never makes a new one, so paired devices keep knowing this Mac.
+- **Each device's activity log stays on it.** Another device with a screen that may
+  use it can read, search and explain it while both are online, in Activity; nothing of it
+  is stored there. Long details are cut on the way, since a message between
+  devices is at most 1 MiB. The log can't be changed or cleared from elsewhere.
 - **Remote capability calls**
   - **Policy:** the owning device's policy applies. Approval cards appear on
     whichever device the user is at.
@@ -347,6 +360,33 @@ Within D32. M1 has the Mac's; the server's is in `aitvarasd update`.
 - **Semantic contradictions** (two facts that disagree) go to the memory
   consolidator. It decides and notifies (D20). Users never see a sync conflict
   screen.
+
+## Staying reachable
+
+- **After a sleep or a change of network** a device looks for the others once,
+  also when several such events come together, and ends connections that died
+  meanwhile. The Mac listens for its wake-up and for a new network path, the
+  phone for a new network and every 15 minutes while it stays connected. A
+  server doesn't sleep; it notices a dead connection within a minute.
+- **The Mac app isn't napped while it is needed** (#585): a chat or a command
+  runs there, a chat waits for an answer, someone signs an agent in, or another
+  device has one of its chats open. macOS slows down apps in the background,
+  and the core with them. The app holds off only the nap, never the Mac's
+  sleep, and only until the last of these ends. A device that vanished with a
+  chat open counts for a minute. Lists that other devices keep up to date don't
+  count, so an idle app naps as before.
+  - Android has no such nap, but freezes or ends apps in the background. Its
+    service ("Stay connected") prevents that while a device is paired; no chat
+    runs on a phone.
+  - The server is a system service, which Linux doesn't slow down.
+- **A screen this version can't read** (from a newer version on the other
+  device) is asked for three times, then only every ten minutes, when the app
+  looks for its devices, when the other device runs another version, or when
+  the user scrolls to another part. What notifies the user (the chats, the
+  cards, the device's page), and a chat that shows but for some updates, is
+  asked for every ten seconds instead, and every five minutes while the app
+  rests. The user is told to update this device
+  (`transcript-and-cards.md`, "While a chat loads").
 
 ## Chats across devices
 

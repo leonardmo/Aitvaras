@@ -940,7 +940,7 @@ impl Engine {
                         CardState::Approved { .. } => DecidedBy::FullAccess,
                         // An answer that was stored first counts, and both
                         // wrote the entry.
-                        CardState::Denied { reason } => {
+                        CardState::Denied { reason, .. } => {
                             guard.disarm();
                             return Ok(CallResult::Denied { reason });
                         }
@@ -1006,6 +1006,7 @@ impl Engine {
                     Some(reason) => reason.card(),
                     None => CardState::Approved {
                         scope: ApprovalScope::Once,
+                        on: None,
                     },
                 };
                 Ok(
@@ -1054,6 +1055,16 @@ impl Engine {
     /// stopped ([`Engine::watch_stop`]), is not approved any more: its card
     /// is cancelled here, with its entry.
     pub async fn approve(&self, card: CardId, scope: ApprovalScope) -> Result<(), DecisionError> {
+        self.approve_on(card, scope, None).await
+    }
+
+    /// [`Engine::approve`], answered on the other device with this name.
+    pub async fn approve_on(
+        &self,
+        card: CardId,
+        scope: ApprovalScope,
+        on: Option<String>,
+    ) -> Result<(), DecisionError> {
         let stops = self.stops.clone();
         let outcome = self
             .store
@@ -1092,7 +1103,7 @@ impl Engine {
                 if scope == ApprovalScope::Project && current.once_only {
                     return Ok(Err(DecisionError::OnceOnly));
                 }
-                match approvals::decide(ctx, card, &CardState::Approved { scope })? {
+                match approvals::decide(ctx, card, &CardState::Approved { scope, on })? {
                     Decide::Decided(card) => {
                         if let (ApprovalScope::Project, Some(project)) = (scope, card.project) {
                             let grant = Grant {
@@ -1119,8 +1130,19 @@ impl Engine {
     /// Answers a card with Deny. The call doesn't run; the agent gets the
     /// reason.
     pub async fn deny(&self, card: CardId, reason: Option<String>) -> Result<(), DecisionError> {
+        self.deny_on(card, reason, None).await
+    }
+
+    /// [`Engine::deny`], answered on the other device with this name.
+    pub async fn deny_on(
+        &self,
+        card: CardId,
+        reason: Option<String>,
+        on: Option<String>,
+    ) -> Result<(), DecisionError> {
         let state = CardState::Denied {
             reason: reason.clone(),
+            on,
         };
         let logged_reason = reason.clone();
         let invocation = self

@@ -1660,6 +1660,8 @@ async fn unpaired_revoked_and_other_devices_cant_touch_a_move() {
 
     // An unpaired device gets nothing at all.
     let (stranger, _inbox) = net.join(device(7));
+    // It trusts the Mac, so that one is asked and refuses.
+    stranger.trust().pin(mac.mesh.local_id());
     let offer = serde_json::json!({"type": "moveOutcome", "id": uuid::Uuid::new_v4()});
     let refused = stranger
         .request(
@@ -3115,6 +3117,8 @@ async fn only_a_paired_device_can_have_the_agent_prepare_a_move() {
     };
 
     let (stranger, _inbox) = net.join(device(7));
+    // It trusts the Mac, so that one is asked and refuses.
+    stranger.trust().pin(mac.mesh.local_id());
     let refused = stranger
         .request(
             mac.mesh.local_id(),

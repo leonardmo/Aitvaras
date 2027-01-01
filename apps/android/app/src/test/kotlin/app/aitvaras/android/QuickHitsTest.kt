@@ -59,8 +59,14 @@ class QuickHitsTest {
 
     @Test
     fun anActivityLineReadsAsOne() {
-        assertEquals("Website, ran automatically", ActivityWords.line("Website", "Ran automatically"))
-        assertEquals("Ran automatically", ActivityWords.line(null, "Ran automatically"))
+        assertEquals("Fix the test, Website, ran automatically", ActivityWords.line("Fix the test", "Website", "Ran automatically"))
+        assertEquals("Website, ran automatically", ActivityWords.line(null, "Website", "Ran automatically"))
+        assertEquals("Ran automatically", ActivityWords.line(null, null, "Ran automatically"))
+        // What was answered for each of the user's servers (D42) stays as the core words it.
+        assertEquals(
+            "Website, ran after you chose on Phone: “home” look and change, “backup” not allowed",
+            ActivityWords.line(null, "Website", "Ran after you chose on Phone: “home” look and change, “backup” not allowed"),
+        )
     }
 
     @Test

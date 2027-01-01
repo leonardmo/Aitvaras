@@ -579,7 +579,7 @@ private struct TranscriptArea: View {
     /// The device the rows come from; `nil` for this Mac's chats and copies.
     private var device: PairedDevice? { chat.isMirror ? nil : chat.place.deviceId.flatMap(session.device) }
 
-    private var loadingText: String { device.map { $0.row.loading($0.reach) } ?? "Opening the chat…" }
+    private var loadingText: String { device.map { $0.row.loading($0.reach, chat: chat.id) } ?? "Opening the chat…" }
 
     /// Cards that aren't rows of the transcript. A copy of another device's
     /// chat has none.
@@ -618,7 +618,9 @@ private struct TranscriptArea: View {
             TranscriptListView(controller: chat.transcript, bottomInset: bottomInset, cards: cards)
                 .padding(.top, AitvarasTokens.Space.sm)
             if !follow.hasLoaded {
-                LoadingChat(text: loadingText, comes: device.map { $0.isCurrent || $0.row.link == .connecting } ?? true)
+                LoadingChat(
+                    text: loadingText,
+                    comes: device.map { $0.isCurrent && !$0.row.unreadChats.contains(chat.id) || $0.row.link == .connecting } ?? true)
                     .padding(.bottom, bottomInset)
             }
             if !follow.isFollowing {
@@ -755,7 +757,10 @@ struct Composer: View {
     /// Why the new chat can't start where the user wants it.
     private var placeProblem: String? {
         if parent != nil { return subchatProblem }
-        return session.openChat == nil ? session.newChatNotice(draft.pick, in: newChatProject) : nil
+        guard let chat = session.openChat else { return session.newChatNotice(draft.pick, in: newChatProject) }
+        // Before its first rows, the pane says it.
+        guard chat.transcript.state.hasLoaded else { return nil }
+        return chat.place.deviceId.flatMap(session.device)?.row.unreadNote(chat.id)
     }
 
     /// A subchat runs where its parent does, so it waits for that device.
@@ -1075,9 +1080,7 @@ struct Composer: View {
         } message: {
             if let model = dictation.view?.model { Text(verbatim: DictationWords.explanation(model)) }
         }
-        .onChange(of: session.openChat?.transcript.state.live.context?.windowTokens, initial: true) {
-            noteContextSize()
-        }
+        .onChange(of: contextSizeKey, initial: true) { noteContextSize() }
         .onChange(of: session.selection) {
             draft.forgetUnusedMode()
             clearAppliedModel()
@@ -1402,9 +1405,19 @@ struct Composer: View {
 
     /// The open chat's turn said how large its model's context is.
     private func noteContextSize() {
-        guard let window = session.openChat?.transcript.state.live.context?.windowTokens,
-              let summary = openSummary, let agent = summary.agent, agent != .pi else { return }
-        session.contextSizes.note(window, model: summary.model, agent: agent)
+        guard let key = contextSizeKey, let summary = openSummary else { return session.contextSizes.shows(nil) }
+        session.contextSizes.shows((key.chat, key.working, key.window, summary.agent, summary.model))
+    }
+
+    private struct ContextSizeKey: Equatable {
+        let chat: String, working: Bool, window: UInt64?
+    }
+
+    private var contextSizeKey: ContextSizeKey? {
+        session.openChat.flatMap { chat in
+            openSummary == nil ? nil : ContextSizeKey(
+                chat: chat.id, working: isWorking, window: chat.transcript.state.live.context?.windowTokens)
+        }
     }
 
     private func openModelChip(_ chat: OpenChat) -> some View {

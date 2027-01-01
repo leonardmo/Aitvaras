@@ -83,6 +83,7 @@ pub use crate::core::find::{ChatMatches, ChatSearch};
 pub use crate::core::history::HistoryTool;
 pub use crate::core::presence::{ActiveChat, DeviceActivity, ProjectChats};
 pub use crate::core::subchats::AskTool;
+pub use crate::core::work::WorkListener;
 pub use crate::core::workers::{WorkerCard, WorkerChoice, WorkerEdit, WorkerState, WorkerTool};
 pub use crate::core::{
     AgentSource, Core, CoreConfig, LoginRequest, MAX_PROJECT_NAME, MAX_SEARCH_HITS, MeshSetup,
@@ -169,8 +170,8 @@ pub use subscription::{Subscription, WindowSubscription};
 pub use transcript::{
     AttachmentKind, AttachmentView, BackendSessionView, ContextGauge, HandoverCardView,
     HandoverView, MarkerTone, QuestionOptionView, QuestionView, ReviewStage, ReviewingView,
-    ServerView, StreamChange, Streaming, ToolReviewView, ToolRowState, TranscriptItem,
-    TranscriptListener, TranscriptLive, TranscriptPatch, TranscriptRow,
+    ServerView, SettledMark, SettledView, StreamChange, Streaming, ToolReviewView, ToolRowState,
+    TranscriptItem, TranscriptListener, TranscriptLive, TranscriptPatch, TranscriptRow,
 };
 pub use turn_activity::{
     ActivityEntry, ActivityKind, ActivityStep, ActivityStepState, StuckKind, TurnActivity,

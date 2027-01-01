@@ -226,6 +226,16 @@ final class ServerPairingTests: XCTestCase {
         XCTAssertEqual(session.places(for: garden), [.device(server.id)])
         XCTAssertNil(session.lastError)
 
+        // A chat there says so on this Mac when it ends.
+        var posted: [(NotificationRequest, SidebarSelection)] = []
+        session.notifier.posted = { posted.append(($0, $1)) }
+        let started = await session.startChat(in: garden, on: place, agent: .claudeCode, text: "Plant tomatoes")
+        XCTAssertTrue(started, session.lastError ?? "")
+        try await until("the notification") { !posted.isEmpty }
+        XCTAssertEqual(posted.first?.0.body, "Finished on \(server.name)")
+        XCTAssertEqual(posted.first?.1.isChat, true)
+        session.lastError = nil
+
         // A restart with the same key reconnects without pairing again.
         await session.close()
         let again = try await open()
@@ -259,6 +269,59 @@ final class ServerPairingTests: XCTestCase {
         session.createDefaultFolder(for: garden, on: server)
         try await until("the folder") { server.folder(for: garden) != nil }
         return (session, server, garden)
+    }
+
+    /// The server's log, build caches and allowed commands from this Mac
+    /// (pages.md, "Activity" and "Builds"), and what they say once it is away.
+    func testTheServerIsLookedAfterFromHere() async throws {
+        let (session, server, garden) = try await gardenOnTheServer()
+        let place = Place.device(server.id)
+        XCTAssertEqual(session.devicesWithLog.map(\.id), [server.id])
+        XCTAssertNil(server.logNote)
+        XCTAssertTrue(server.takesUpkeep)
+
+        // An allowed command belongs to the server's folder, and syncs back.
+        XCTAssertEqual(session.placesForCommands(in: garden), [place], "this Mac has no folder for it")
+        do {
+            try await session.allowCommand("npm test && id", in: garden, on: place)
+            XCTFail("a compound command was added")
+        } catch {}
+        try await session.allowCommand("npm test", in: garden, on: place)
+        try await until("the entry here") { session.settings.grants.rows.contains { $0.tool == "npm test" } }
+
+        // Its log has that, and this Mac's stays its own.
+        session.showLog(of: server.id)
+        let log = try XCTUnwrap(session.deviceLog)
+        try await until("the server's log") {
+            log.list.window.rows.contains { $0.summary.contains("npm test") }
+        }
+        XCTAssertFalse(session.activity.window.rows.contains { $0.summary.contains("npm test") })
+        let found = await session.search("npm", on: server)
+        XCTAssertGreaterThan(found?.total ?? 0, 0)
+
+        let caches = directory.appendingPathComponent("state/caches/\(garden)")
+        try FileManager.default.createDirectory(at: caches, withIntermediateDirectories: true)
+        try Data(count: 50_000).write(to: caches.appendingPathComponent("package"))
+        let size = try await session.cacheSize(of: garden, on: place)
+        XCTAssertGreaterThanOrEqual(size, 50_000)
+        await session.clearCaches(of: garden, on: place)
+        XCTAssertNil(session.lastError)
+        let empty = try await session.cacheSize(of: garden, on: place)
+        XCTAssertEqual(empty, 0)
+
+        self.server?.terminate()
+        self.server?.waitUntilExit()
+        try await until("the server away") { !server.isOnline }
+        XCTAssertEqual(server.logNote, "\(server.name) is offline.")
+        XCTAssertEqual(session.placesForCommands(in: garden), [])
+        do {
+            try await session.allowCommand("npm run lint", in: garden, on: place)
+            XCTFail("an offline server took a command")
+        } catch {}
+
+        session.unpair(server)
+        try await until("the server gone") { session.devices.isEmpty }
+        XCTAssertNil(session.deviceLog, "its log closes with it")
     }
 
     /// A picture an agent names in a chat on the server shows here, as the

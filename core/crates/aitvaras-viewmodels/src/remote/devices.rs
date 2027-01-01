@@ -54,6 +54,15 @@ pub struct DeviceRow {
     #[serde(default)]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub agents_reported: u32,
+    /// It sends something this version of the app can't read, again and
+    /// again (#744): this device needs an update to show all of it.
+    #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub unread: bool,
+    /// Its chats with something this version can't read.
+    #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub unread_chats: Vec<String>,
 }
 
 /// What a device is called that never said its name.
@@ -200,6 +209,11 @@ pub struct DeviceDetails {
     #[serde(default)]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub programs: Option<Vec<crate::AgentProgram>>,
+    /// It shows its activity log and its build caches to devices that may
+    /// use it, and takes commands for Pi from them. An older peer doesn't.
+    #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default = false))]
+    pub shows_activity: bool,
 }
 
 impl DeviceDetails {
@@ -246,6 +260,7 @@ impl DeviceDetails {
             model_servers: Vec::new(),
             programs: None,
             web_search: None,
+            shows_activity: true,
         }
     }
 }
@@ -281,6 +296,8 @@ mod tests {
             syncs_through: None,
             may_use: None,
             agents_reported: 0,
+            unread: false,
+            unread_chats: Vec::new(),
         }
     }
 
@@ -294,6 +311,7 @@ mod tests {
         .unwrap();
         assert!(details.may_use);
         assert_eq!(details.pi, None, "0.1.0 came without Pi");
+        assert!(!details.shows_activity);
         let mut shown = details;
         shown.name_programs();
         let said = shown.programs.unwrap().remove(0).status.unwrap();

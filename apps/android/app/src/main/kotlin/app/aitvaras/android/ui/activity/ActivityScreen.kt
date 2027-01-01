@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -32,23 +33,34 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
 import app.aitvaras.android.R
+import app.aitvaras.android.session.ActivityLog
 import app.aitvaras.android.session.CardInputs
+import app.aitvaras.android.session.Explain
+import app.aitvaras.android.session.Explaining
 import app.aitvaras.android.session.PairedDevice
 import app.aitvaras.android.session.Session
 import app.aitvaras.android.session.approve
 import app.aitvaras.android.session.explain
+import app.aitvaras.android.session.hasLog
+import app.aitvaras.android.session.logNote
+import app.aitvaras.android.session.takesUpkeep
 import app.aitvaras.android.session.words
 import app.aitvaras.android.ui.AitvarasButton
 import app.aitvaras.android.ui.EmptyState
+import app.aitvaras.android.ui.Group
 import app.aitvaras.android.ui.GroupTitle
 import app.aitvaras.android.ui.IconAction
 import app.aitvaras.android.ui.ListRow
 import app.aitvaras.android.ui.Next
+import app.aitvaras.android.ui.Option
+import app.aitvaras.android.ui.OptionList
 import app.aitvaras.android.ui.PageSearch
 import app.aitvaras.android.ui.PlacePage
+import app.aitvaras.android.ui.Sheet
 import app.aitvaras.android.ui.Symbol
 import app.aitvaras.android.ui.TypeRole
 import app.aitvaras.android.ui.age
+import app.aitvaras.android.ui.chat.ExplainBlock
 import app.aitvaras.android.ui.chat.RequestCard
 import app.aitvaras.android.ui.chat.RequestContent
 import app.aitvaras.android.ui.chat.Warnings
@@ -57,6 +69,7 @@ import app.aitvaras.android.ui.chat.title
 import app.aitvaras.android.ui.diagonal
 import app.aitvaras.android.ui.drawable
 import app.aitvaras.android.ui.group
+import app.aitvaras.android.ui.settings.symbol
 import app.aitvaras.tokens.AitvarasTokens as T
 import java.time.Instant
 import java.time.ZoneId
@@ -85,29 +98,47 @@ fun WaitingCardView(session: Session, device: PairedDevice, card: ApprovalCardVi
 )
 
 /**
- * What waits for the user on any device, then this phone's own log, newest
- * first. Each device keeps its own log; a card is answered on the device
- * that asks.
+ * What waits for the user on any device, then the log of this phone or of
+ * the device chosen, newest first. Each device keeps its own log; a card is
+ * answered on the device that asks.
  */
 @Composable
 fun ActivityScreen(session: Session) {
-    val log = session.activity
+    val others = session.devices.filter { it.hasLog }
+    /** The other device whose log is chosen; null is this phone. */
+    var chosen by remember { mutableStateOf<String?>(null) }
+    var choosing by remember { mutableStateOf(false) }
+    val device = others.firstOrNull { it.id == chosen }
+    val reachable = device?.takeIf { it.takesUpkeep }
+    DisposableEffect(reachable) {
+        session.showLog(reachable)
+        onDispose { session.showLog(null) }
+    }
+    // Unpaired: back to this phone, also if it is paired again later.
+    if (session.devicesLoaded && session.devices.none { it.id == chosen }) LaunchedEffect(chosen) { chosen = null }
+    val theirs = session.deviceLog?.takeIf { it.device === device }
+    // Empty while the chosen device can't show its log.
+    val log = if (device == null) session.activity else theirs?.log ?: remember(device) { ActivityLog {} }
     val list = rememberLazyListState()
     val inputs = remember { mutableStateMapOf<String, CardInputs>() }
     var query by remember { mutableStateOf("") }
     var results by remember { mutableStateOf<ActivitySearch?>(null) }
-    var target by remember { mutableStateOf<ULong?>(null) }
+    var target by remember(device) { mutableStateOf<ULong?>(null) }
     val rows = remember(log.rows) { log.rows.asReversed() }
 
-    LaunchedEffect(query, log.total) {
+    LaunchedEffect(query, log) { results = null }
+    LaunchedEffect(query, log, log.total) {
         val words = query.trim()
-        results = null
-        if (words.isEmpty()) return@LaunchedEffect
-        // Waits for a pause in typing; the next key cancels this.
-        delay(120)
-        session.act { session.core.searchActivity(words, 50u).let { if (query.trim() == words) results = it } }
+        if (words.isEmpty() || device != null && reachable == null) return@LaunchedEffect
+        // Waits for a pause in typing, or in a busy log; the next key or entry cancels this.
+        delay(if (results == null) 120 else 1_000)
+        session.act {
+            val found = if (reachable != null) reachable.core.searchActivity(words, 50u) else session.core.searchActivity(words, 50u)
+            // Another log or other words may be chosen meanwhile.
+            if (query.trim() == words && chosen == device?.id) results = found
+        }
     }
-    LaunchedEffect(list) {
+    LaunchedEffect(list, log) {
         snapshotFlow { list.layoutInfo.visibleItemsInfo.mapNotNull { ActivityWords.seq(it.key) } }.collect { shown ->
             val first = log.rows.firstOrNull()?.seq ?: return@collect
             val last = log.rows.last().seq
@@ -140,6 +171,15 @@ fun ActivityScreen(session: Session) {
                 }
             }
         }
+        if (others.isNotEmpty()) item(key = "device") {
+            Group { ListRow("Log of", symbol = device?.row?.symbol ?: R.drawable.sym_mobile, onClick = { choosing = true }) { Next(device?.row?.name ?: "This phone") } }
+        }
+        // A newer device, and nothing of its log can be read here.
+        val note = device?.logNote ?: "Update this phone to see its log.".takeIf { device?.row?.unread == true && !log.hasLoaded }
+        if (device != null && note != null) {
+            item(key = "away") { EmptyState("No log from ${device.row.name}", note) }
+            return@PlacePage
+        }
         if (searching) item(key = "search") { PageSearch(query, "Search activity", { searching = false }) { query = it } }
         val found = results
         if (query.isNotBlank()) {
@@ -155,7 +195,7 @@ fun ActivityScreen(session: Session) {
                 }
             }
         } else {
-            if (log.hasLoaded && log.total == 0L && waiting.isEmpty()) item(key = "empty") { EmptyState("Nothing yet", "What this phone does shows up here. An agent’s actions are in the log of the device it runs on.") }
+            if (log.hasLoaded && log.total == 0L && waiting.isEmpty()) item(key = "empty") { EmptyState("Nothing yet", if (device == null) "What this phone does shows up here. An agent’s actions are in the log of the device it runs on." else "What agents do there shows up here.") }
             if (log.newer > 0) item(key = "newer") {
                 Box(Modifier.fillMaxWidth().padding(bottom = T.Space.md), contentAlignment = Alignment.Center) {
                     AitvarasButton("Jump to latest (${log.newer} newer)") {
@@ -164,7 +204,17 @@ fun ActivityScreen(session: Session) {
                     }
                 }
             }
-            for ((day, inside) in days) group("day $day", day, inside, { it.seq.toLong() }) { Entry(it, it.seq == target) }
+            for ((day, inside) in days) group("day $day", day, inside, { it.seq.toLong() }) { entry ->
+                Entry(entry, entry.seq == target, theirs?.explaining(entry.seq), theirs?.let { session.explain(it.device, entry) })
+            }
+        }
+    }
+    if (choosing) Sheet("Log of", { choosing = false }) {
+        val options = listOf(Option<String?>(null, "This phone", symbol = R.drawable.sym_mobile)) +
+            others.map { Option<String?>(it.id, it.row.name, if (it.takesChats) "" else it.awayWords, it.row.symbol) }
+        OptionList(options, device?.id) {
+            chosen = it
+            choosing = false
         }
     }
     // A hit opens in place, once its rows are here.
@@ -185,17 +235,18 @@ fun ActivityScreen(session: Session) {
 private const val EDGE = 20uL
 
 @Composable
-private fun Entry(row: ActivityRow, found: Boolean) {
+private fun Entry(row: ActivityRow, found: Boolean, explaining: Explaining?, explain: Explain?) {
     var open by remember { mutableStateOf(false) }
     val context = LocalContext.current
     Column(Modifier.background(if (found) T.Color.Surface.selection() else Color.Transparent).clickable(onClickLabel = if (open) "Hide details" else "Show details") { open = !open }) {
         ListRow(
-            row.summary, ActivityWords.line(row.projectName, row.outcomeText), lead = { OutcomeTile(row.outcome) },
+            row.summary, ActivityWords.line(row.chatTitle, row.projectName, row.outcomeText), lead = { OutcomeTile(row.outcome) },
             below = {
                 Warnings(row.warnings)
                 if (open) SelectionContainer(Modifier.padding(top = T.Space.xs)) {
                     Text(listOfNotNull(row.tool, row.detail).joinToString("\n"), color = T.Color.Text.secondary(), style = monoText())
                 }
+                if (open && explaining != null && explain != null) ExplainBlock(explaining, explain)
             },
         ) {
             Text(DateFormat.getTimeFormat(context).format(Date(row.createdMs.toLong())), color = T.Color.Text.secondary(), style = TypeRole.Footnote.style().copy(fontFeatureSettings = "tnum"))
@@ -225,8 +276,11 @@ object ActivityWords {
     fun place(project: String?, chat: String?, device: String) =
         if (chat == null) listOfNotNull(project, "on $device").joinToString(" ") else listOfNotNull(project, chat, "on $device").joinToString(", ")
 
-    /** "Website, ran automatically". */
-    fun line(project: String?, outcome: String) = if (project == null) outcome else "$project, ${outcome.replaceFirstChar { it.lowercase() }}"
+    /** "Fix flaky sync test, Website, ran automatically". */
+    fun line(chat: String?, project: String?, outcome: String): String {
+        val place = listOfNotNull(chat, project)
+        return if (place.isEmpty()) outcome else (place + outcome.replaceFirstChar { it.lowercase() }).joinToString(", ")
+    }
 
     /** "Today", "Yesterday", "Monday, December 14". */
     fun day(ms: Long, now: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String {

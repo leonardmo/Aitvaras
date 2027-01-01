@@ -182,7 +182,7 @@ private fun LazyListScope.places(session: Session, open: (String) -> Unit) {
     item(key = "devices") {
         Group(title = "Devices") {
             for (device in session.devices) ListRow(
-                device.row.name, listOfNotNull(device.row.status, device.running).joinToString(", "), symbol = device.row.symbol, online = device.isOnline,
+                device.row.name, device.running ?: device.row.status, symbol = device.row.symbol, online = device.isOnline,
                 onClick = { open(device.id) },
             ) { Next() }
             ListRow("This phone", "Notifications, appearance", symbol = R.drawable.sym_mobile, onClick = { open(PHONE) }) { Next() }
@@ -211,9 +211,9 @@ private fun startsWith(session: Session): String {
     return listOf(model, SettingValues.title(value("chats.mode"))).filter { it.isNotEmpty() }.joinToString(", ")
 }
 
-/** "2 chats running". */
+/** "Running 2 chats", as on the Mac (settings-and-empty-states.md, "Device and service rows"). */
 private val PairedDevice.running: String?
-    get() = chats.rows.count { it.state == ChatState.RUNNING && !it.archived }.takeIf { it > 0 && isCurrent }?.let { if (it == 1) "1 chat running" else "$it chats running" }
+    get() = chats.rows.count { it.state == ChatState.RUNNING && !it.archived }.takeIf { it > 0 && isCurrent }?.let { if (it == 1) "Running 1 chat" else "Running $it chats" }
 
 /** This phone's gradient; each device has its own. */
 @Composable
@@ -250,6 +250,9 @@ val DeviceRow.status: String
         DeviceLink.CONNECTING -> "Connecting…"
         DeviceLink.UPDATE_NEEDED -> if (newer) "This phone needs an update" else "Needs an update"
     }
+
+/** Said of a device that sends something this version can't read. */
+val DeviceRow.unreadNotice: String? get() = if (unread) "Update this phone to see everything from $name" else null
 
 /**
  * Why a device's settings can't be changed now, or what to do about it. One that syncs through a server but can't be
@@ -403,7 +406,13 @@ private fun SettingControlRow(row: SettingRow, enabled: Boolean, change: (String
 }
 
 @Composable
-private fun Permissions(session: Session, back: () -> Unit) = SubPage("Permissions", back) {
+private fun Permissions(session: Session, back: () -> Unit) {
+    var adding by remember { mutableStateOf(false) }
+    SubPage("Permissions", back) { permissions(session) { adding = true } }
+    if (adding) Sheet("Allow a command", { adding = false }) { AllowCommand(session) { adding = false } }
+}
+
+private fun LazyListScope.permissions(session: Session, add: () -> Unit) {
     val grants = session.grants.rows
     if (grants.isEmpty()) item(key = "empty") { EmptyState("Nothing yet", "Always Allow on a card adds it here.") }
     for ((project, inside) in grants.groupBy { it.projectId }) group("project $project", inside.first().projectName, inside, { it.id }) { grant ->
@@ -412,9 +421,10 @@ private fun Permissions(session: Session, back: () -> Unit) = SubPage("Permissio
     if (grants.any { it.folder != null }) item(key = "note") {
         Text(
             "An allowed command can still do anything the sandbox allows: the agent can change the files it runs.",
-            color = T.Color.Text.secondary(), style = TypeRole.Footnote.style(),
+            Modifier.padding(bottom = T.Space.xl), color = T.Color.Text.secondary(), style = TypeRole.Footnote.style(),
         )
     }
+    item(key = "allow") { GlassButton("Allow Command…", kind = ButtonKind.Plain, onClick = add) }
 }
 
 /** A device's page starts with how it is doing. */
@@ -462,7 +472,7 @@ private fun DeviceState(device: PairedDevice) = Column(
 ) {
     Tile(device.row.symbol, Modifier.padding(bottom = T.Space.sm), device.isOnline, 76.dp, 32.dp, raised = true)
     Text(device.row.status, color = T.Color.Text.primary(), style = TypeRole.Title3.style(T.FontWeight.semibold), textAlign = TextAlign.Center)
-    device.row.outOfReach?.let {
+    (device.row.outOfReach ?: device.row.unreadNotice?.let { "$it." })?.let {
         Text(it, Modifier.padding(horizontal = T.Space.lg), color = T.Color.Text.secondary(), style = TypeRole.Body.style(), textAlign = TextAlign.Center)
     }
     val more = listOfNotNull(device.running, device.row.appVersion?.let { "version $it" }).joinToString(", ").replaceFirstChar { it.uppercase() }

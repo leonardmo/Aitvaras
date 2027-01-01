@@ -37,7 +37,7 @@ while IFS= read -r file; do
         core/*) core=true; mac=true; android=true ;;
         scripts/core-android.sh) android=true ;;
         apps/android/*) android=true; design=true ;;
-        scripts/core-bindings.sh | scripts/test-mac-update.sh | scripts/sparkle-tools.sh | scripts/mac-appcast.sh | scripts/update-key.sh | scripts/mac-sign.sh | scripts/mac-sign-check.sh | scripts/test-mac-sign-check.sh | scripts/install-mac.sh | scripts/mac-version.sh | scripts/test-install-mac.sh) mac=true ;;
+        scripts/core-bindings.sh | scripts/test-mac-update.sh | scripts/sparkle-tools.sh | scripts/mac-appcast.sh | scripts/update-key.sh | scripts/mac-sign.sh | scripts/mac-sign-check.sh | scripts/mac-update-settings-check.sh | scripts/test-mac-sign-check.sh | scripts/install-mac.sh | scripts/mac-version.sh | scripts/test-install-mac.sh) mac=true ;;
         apps/macos/*) mac=true; design=true ;;
         *) core=true; design=true; mac=true; android=true ;;
     esac

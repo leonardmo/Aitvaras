@@ -21,6 +21,29 @@ Notable changes per release. The format follows
 - **Pictures from other devices:** a chat that runs on another device now shows the
   pictures in its answers, on the Mac and on the phone. Those up to 2 MB load by
   themselves; larger ones, and all of them on a metered connection, after a tap.
+- **Decided cards say how, and where:** "Allowed on Phone: npm test" instead of
+  "Answered", on every device. Activity says it too, and for your servers what each
+  one got.
+- **The log of every device:** Activity on the Mac and on the phone can show the log
+  of a server or another Mac, with search and Explain. Until now a server's log could
+  only be read on the server.
+- **Build caches of other devices:** a project's page shows what agents' builds
+  downloaded on each device, with Clear, on the Mac and on the phone.
+- **Allow Command for a server's folder:** a command for chats on Pi can be allowed for
+  a project whose folder is only on another device, now also from the phone.
+- **Activity names the chat** an action happened in.
+- **Notifications on the Mac** also come for chats on your other devices, and a click
+  opens the chat.
+- **Search on the Mac** finds chats by their title and shows the text around a match.
+- A project can be renamed from its menu on the Mac.
+
+### Changed
+
+- **Activity on the Mac** starts with the newest, grouped by day, as on the phone. A
+  denied action no longer looks like a failed one.
+- An answered plan is one line; Show opens its text.
+- Devices in the Mac's Settings show their state and how many chats run.
+- The dialog that deletes a memory for good says which one.
 
 ### Fixed
 
@@ -35,6 +58,35 @@ Notable changes per release. The format follows
   Stop right after Send no longer leaves the chat running with nothing in it.
 - **A waiting message edited into a command**, such as `/review`, waits for a turn of
   its own instead of going into the running one.
+- **macOS no longer slows down running chats** when the Mac app is in the background.
+  An idle app still rests, and the Mac sleeps as before.
+- **The Mac finds your other devices at once** after it wakes up or changes networks.
+- **Only agents that can run are offered on other devices.** One whose accounts you
+  removed was still offered there, and its chat then failed to start. Add Agent… now
+  shows the install command for another device, and on the phone a new chat's model
+  list fills in as soon as the device has told it.
+- **A chat from a newer version of Aitvaras says so.** An app that can't read what
+  another device sends asked for it again without end and showed nothing. It now tells
+  you to update this device.
+- **Pairing and unpairing leave nothing half done.** A pairing that fails no longer
+  shows the device as removed, a device you unpair while it lets this one in isn't
+  removed for all your devices, and when Stop Waiting can't be stored, the device says
+  so and goes on waiting.
+
+### Security
+
+- **More of the agents' own folders are read-only in the sandbox,** except part of it
+  in the Docker image: what Claude Code keeps for background sessions, uploads and
+  mods, and Codex's folder for hook scripts and the programs it installs. After
+  updating the Docker image, prepare two more entries in its volume as root, or its
+  agents won't run (`deploy/README.md`, "After updating").
+- **An agent in the sandbox can't read `adb`'s key.** Work on a connected phone goes
+  through a command you approve outside the sandbox, as before.
+- **An agent that proposes an MCP server leaves more fields for you to fill in:** every
+  one whose name sounds like a credential, such as `APIKEY` or `PGPASSWORD`, and an
+  address with a login in it.
+- **Mac:** a release and `make install-mac` check every setting that keeps updates
+  signed, not only some of them.
 
 ## [0.3.1] - 2026-12-31
 

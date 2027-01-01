@@ -632,7 +632,7 @@ public final class TranscriptListController: NSObject {
         case (.tool(let name, let summary, _, _, _, _, _, _, _, _, _, _),
               .tool(let newName, let newSummary, _, _, _, _, _, _, _, _, _, _)):
             name == newName && summary == newSummary
-        case (.approval(_, let card?, _, _, _, _, _, _, _, _, _, _, _, _), .approval(_, let newCard, _, _, _, _, _, _, _, _, _, _, _, _)):
+        case (.approval(_, let card?, _, _, _, _, _, _, _, _, _, _, _, _, _), .approval(_, let newCard, _, _, _, _, _, _, _, _, _, _, _, _, _)):
             card == newCard
         default: false
         }

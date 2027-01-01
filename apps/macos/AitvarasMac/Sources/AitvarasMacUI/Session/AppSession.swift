@@ -120,13 +120,31 @@ public final class AppSession {
     public private(set) var pairingOffer: PairingOffer?
 
     @ObservationIgnored private var subscriptions: [ScreenSubscription] = []
+    /// The log of another device, while the Activity page shows it.
+    var deviceLog: DeviceLog?
     @ObservationIgnored private var activitySubscription: WindowScreenSubscription?
     @ObservationIgnored private var devicesSubscription: ScreenSubscription?
     @ObservationIgnored private var groupSubscription: ScreenSubscription?
     @ObservationIgnored private let userCheck: UserCheck
     @ObservationIgnored private let firstContentGate = FirstContentGate<Screen>([.projects, .approvals, .chats, .activity, .drafts])
     @ObservationIgnored let notifier: MacNotifier
+    /// About the chats of paired devices.
+    @ObservationIgnored private lazy var notices = ChatNotices(
+        now: .init(
+            notifies: { [unowned self] in settings.isOn("device.notifications") },
+            sound: { [unowned self] in settings.isOn("device.notifications.sound") },
+            inFront: { NSApp?.isActive == true },
+            looksAt: { [unowned self] device, chat in
+                NSApp?.isActive == true && openChat?.id == chat && openChat?.place == .device(device)
+            }),
+        time: { [core] in await core.timeToNotify(owner: $0) },
+        post: { [notifier] in notifier.postForDevice($0, opening: $1) },
+        withdraw: { [notifier] in notifier.withdraw($0) })
+    /// What a pressed notification is about, until it is here.
+    @ObservationIgnored var opening: SidebarSelection?
     @ObservationIgnored private let keepAwake = KeepAwake()
+    @ObservationIgnored private let noNap = NoNap()
+    @ObservationIgnored private let lookout: Lookout
 
     private enum Screen { case projects, approvals, chats, activity, drafts }
 
@@ -172,6 +190,7 @@ public final class AppSession {
         self.notifier = notifier
         self.userCheck = userCheck
         presence = UserPresence(core: core)
+        lookout = Lookout { [core] in try? await core.lookForDevices() }
         var requestWindow: (WindowRequest) -> Void = { _ in }
         activity = ActivityListController { requestWindow($0) }
         settings = SettingsModel(core: core)
@@ -235,6 +254,7 @@ public final class AppSession {
             // Only this Mac's own chats keep it awake.
             keepAwake.set(chats.rows.contains { $0.keepAwake })
             followSelection()
+            followNotice()
         }))
         subscriptions.append(core.subscribeMirrors(listener: PatchFeed<MirrorsPatch> { [weak self] in
             guard let self else { return }
@@ -246,6 +266,8 @@ public final class AppSession {
         subscriptions.append(core.subscribeCommands(listener: PatchFeed<CommandRow> { [weak self] in
             self?.commands.show($0)
         }))
+        subscriptions.append(core.subscribeWork(listener: noNap))
+        lookout.start()
         subscriptions.append(core.subscribeAgents(listener: AgentsFeed { [weak self] in self?.agents = $0 }))
         subscriptions.append(core.subscribeUsage(listener: PatchFeed<UsagePatch> { [weak self] patches in
             for case .reset(let agents) in patches { self?.usage = agents }
@@ -316,8 +338,11 @@ public final class AppSession {
         subchats = nil
         await waiting.chats.close()
         presence.stop()
+        lookout.stop()
         // Ends the agent CLIs; running turns show as stopped next time.
         await core.shutdown()
+        await deviceLog?.close()
+        deviceLog = nil
         for device in devices { await device.close() }
         devices = []
         await devicesSubscription?.close()
@@ -326,6 +351,7 @@ public final class AppSession {
         groupSubscription = nil
         pairingOffer = nil
         for subscription in subscriptions { await subscription.close() }
+        noNap.close()
         await activitySubscription?.close()
         subscriptions = []
         activitySubscription = nil
@@ -494,16 +520,16 @@ public final class AppSession {
             liveOn: { [self] in summary(of: id, on: .device($0)) != nil })
         switch decision {
         case .stay: break
-        case .go(let next): select(next)
+        case .go(let next): show(next)
         case .recheck:
             let stale = selection
             Task {
                 try? await Task.sleep(for: .seconds(2))
                 guard selection == stale else { return }
                 if summary(of: id, on: .mac) != nil {
-                    select(.chat(id, on: .mac))
+                    show(.chat(id, on: .mac))
                 } else if mirror(id) == nil {
-                    select(.newChat(project: nil))
+                    show(.newChat(project: nil))
                 }
             }
         }
@@ -581,9 +607,9 @@ public final class AppSession {
         return others
     }
 
-    func openMatch(_ placed: PlacedChat, seq: UInt64) {
+    func openMatch(_ placed: PlacedChat, seq: UInt64?) {
         select(placed.selection)
-        guard let openChat, openChat.id == placed.chat.id else { return }
+        guard let seq, let openChat, openChat.id == placed.chat.id else { return }
         find.open(openChat)
         find.toolOutput = search.toolOutput
         find.thinking = search.thinking
@@ -625,6 +651,13 @@ public final class AppSession {
     }
 
     public func select(_ selection: SidebarSelection) {
+        // The user went elsewhere: a pressed notification that still waits
+        // for its device must not take them away later.
+        opening = nil
+        show(selection)
+    }
+
+    private func show(_ selection: SidebarSelection) {
         guard selection != self.selection else { return }
         find.close()
         drafts.flush()
@@ -945,6 +978,9 @@ public final class AppSession {
     /// agent there catches up on what it missed (#282).
     func setModel(_ choice: ModelChoice, for chat: OpenChat) async {
         let row = summary(of: chat.id, on: chat.place)
+        if let row, row.agent != choice.agent || row.model != choice.model {
+            contextSizes.changed(chat.id, working: row.state == .running || row.state == .needsYou)
+        }
         do {
             try await chat.target.setAgent(
                 chat: chat.id, agent: choice.agent, model: choice.model, effort: choice.effort,
@@ -1335,7 +1371,7 @@ public final class AppSession {
         Task {
             for _ in 0..<100 {
                 if summary(of: chat, on: place) != nil {
-                    if case .chat(chat, _) = selection { select(.chat(chat, on: place)) }
+                    if case .chat(chat, _) = selection { show(.chat(chat, on: place)) }
                     return
                 }
                 try? await Task.sleep(for: .milliseconds(100))
@@ -1545,6 +1581,18 @@ public final class AppSession {
                     self?.followAsks()
                     self?.markOpenChatSeen()
                     self?.followSelection()
+                    self?.followNotice()
+                }
+                device.onNews = { [weak self, weak device] change in
+                    guard let self, let device else { return }
+                    if change.standing {
+                        // What an earlier run of the app posted.
+                        notifier.withdrawOthers(
+                            prefix: ChatNotices.prefix(device.id),
+                            keeping: Set(device.chats.rows.filter { $0.state == .needsYou || $0.unseen }
+                                .map { ChatNotices.prefix(device.id) + $0.id }))
+                    }
+                    notices.tell(device.id, name: device.name, change)
                 }
                 next.append(device)
             }
@@ -1555,7 +1603,10 @@ public final class AppSession {
         followAsks()
         followSelection()
         for device in gone {
-            if openChat?.place == .device(device.id) { select(.devices) }
+            if openChat?.place == .device(device.id) { show(.devices) }
+            if deviceLog?.device === device { showLog(of: nil) }
+            notices.forget(device.id)
+            notifier.withdrawOthers(prefix: ChatNotices.prefix(device.id), keeping: [])
             Task { await device.close() }
         }
     }
@@ -1857,9 +1908,14 @@ public final class AppSession {
         return removed
     }
 
-    public func search(_ query: String, limit: UInt32 = 50) async -> ActivitySearch? {
+    /// Searches the log of `device`, or without one this Mac's.
+    public func search(_ query: String, on device: PairedDevice? = nil, limit: UInt32 = 50) async -> ActivitySearch? {
         do {
-            return try await core.searchActivity(query: query, limit: limit)
+            return if let device {
+                try await device.remote.searchActivity(query: query, limit: limit)
+            } else {
+                try await core.searchActivity(query: query, limit: limit)
+            }
         } catch {
             lastError = Self.describe(error)
             return nil

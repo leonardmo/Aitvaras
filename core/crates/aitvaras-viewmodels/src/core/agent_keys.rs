@@ -66,12 +66,14 @@ fn needed(card: &ApprovalCard, scope: ApprovalScope) -> Vec<KeyAsk> {
 impl Core {
     /// Answers a card. One that asks for the agents' key needs the user's
     /// approval with it, whoever answers and however: a notification, an older
-    /// app and another device's click have none.
+    /// app and another device's click have none. `on` is the device it was
+    /// answered on.
     pub(super) async fn answer_card(
         &self,
         card: &str,
         scope: ApprovalScope,
         approvals: &[String],
+        on: Option<String>,
     ) -> Result<(), CoreError> {
         let id = card_id(card)?;
         let asked = self
@@ -80,7 +82,7 @@ impl Core {
             .ok_or_else(|| CoreError::not_found("card"))?;
         let needed = needed(&asked, scope);
         if needed.is_empty() {
-            return Ok(self.engine.approve(id, scope).await?);
+            return Ok(self.engine.approve_on(id, scope, on).await?);
         }
         let servers = self.servers.get().ok_or_else(needs_check)?;
         let mut pairs = Vec::new();
@@ -100,7 +102,7 @@ impl Core {
             taken.push(ask);
         }
         if result.is_ok() {
-            result = self.engine.approve(id, scope).await.map_err(Into::into);
+            result = (self.engine.approve_on(id, scope, on).await).map_err(Into::into);
         }
         if result.is_err() {
             // Somebody else answered first, or one of several didn't count.
@@ -114,7 +116,16 @@ impl Core {
     /// The answer to a card for one command, with the user's approval of the
     /// agents' key.
     pub async fn approve_with_key(&self, card: &str, approval: String) -> Result<(), CoreError> {
-        self.answer_card(card, ApprovalScope::Once, &[approval])
+        self.approve_with_key_on(card, approval, None).await
+    }
+
+    pub(crate) async fn approve_with_key_on(
+        &self,
+        card: &str,
+        approval: String,
+        on: Option<String>,
+    ) -> Result<(), CoreError> {
+        self.answer_card(card, ApprovalScope::Once, &[approval], on)
             .await
     }
 

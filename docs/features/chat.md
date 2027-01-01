@@ -656,6 +656,9 @@ that of the project used last.
 - **A command's card starts with the agent's reason**, marked as the agent's own
   words that nobody checked. A long command shows its first lines with Show all;
   its warnings always show (`design/components/transcript-and-cards.md`).
+- **A decided card says how, and on which device:** the core keeps the answer with
+  the card and words its one line, "Allowed on Phone: npm test"
+  (`design/components/transcript-and-cards.md`, "Once decided").
 - **Command warnings** (D30) come from fixed rules in the core
   (`aitvaras-commands`) that parse the command as a shell would, so
   `grep rm` raises nothing and `sh -c "rm …"` does. They're found when the
@@ -1306,8 +1309,8 @@ its agent did. No model writes them.
 
 **Configuration proposals** (D16) of a subchat go the same way: the parent can
 turn one down with a reason or pass it on, with the same two tools. Only the user
-approves. Today a chat the user didn't start can't propose at all; a subchat can,
-because its proposals reach the user only this way.
+approves. Today a chat the user didn't start can't propose at all, and isn't
+offered the tool; a subchat can, because its proposals reach the user only this way.
 
 **Approvals and plans** go to the user at once, because an approval is never a
 model's to give (D14). The card appears in the subchat and in its parent, with

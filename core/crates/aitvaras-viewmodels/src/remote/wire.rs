@@ -557,6 +557,10 @@ pub enum ScreenSpec {
     CommandOutput {
         run: String,
     },
+    /// The device's own activity log (D8).
+    Activity {
+        window: WindowRequest,
+    },
 }
 
 /// The user's answer in the dialog that asks before a chat is deleted (D46).
@@ -856,6 +860,24 @@ pub enum Action {
     CreateProjectFolder {
         project: String,
     },
+    /// How much room a project's build caches take there (D31).
+    ProjectCacheSize {
+        project: String,
+    },
+    ClearProjectCaches {
+        project: String,
+    },
+    /// Chats on Pi may run one command in the project's folder there, as the
+    /// user typed it.
+    AllowCommand {
+        project: String,
+        command: String,
+    },
+    /// Searches the device's activity log.
+    SearchActivity {
+        query: String,
+        limit: u32,
+    },
     StartLogin {
         cli: SignInCli,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1073,6 +1095,12 @@ pub enum Reply {
     Folder {
         listing: FolderListing,
     },
+    CacheSize {
+        bytes: u64,
+    },
+    ActivityHits {
+        search: crate::ActivitySearch,
+    },
     AgentCopies {
         copies: Vec<AgentCopy>,
     },
@@ -1146,4 +1174,32 @@ pub enum MoveAnswer {
     Aborted,
     /// Still undecided: ask again.
     Open,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Which device answered comes from its connection. A device that names
+    /// another one in its message changes nothing.
+    #[test]
+    fn an_answer_cannot_say_which_device_it_came_from() {
+        for action in [
+            serde_json::json!({ "type": "approve", "card": "c", "forProject": false }),
+            serde_json::json!({ "type": "deny", "card": "c", "reason": null }),
+            serde_json::json!({ "type": "approvePair", "card": "c" }),
+            serde_json::json!({
+                "type": "answerPlan", "chat": "c", "request": "r", "approve": true, "feedback": null
+            }),
+            serde_json::json!({
+                "type": "answerQuestions", "chat": "c", "request": "r", "answers": []
+            }),
+        ] {
+            let plain: Action = serde_json::from_value(action.clone()).unwrap();
+            let mut posing = action;
+            posing["on"] = "Mac".into();
+            posing["from"] = "Mac".into();
+            assert_eq!(serde_json::from_value::<Action>(posing).unwrap(), plain);
+        }
+    }
 }

@@ -184,6 +184,8 @@ struct RowButton {
     let title: String
     let kind: Kind
     let action: @MainActor () -> Void
+    /// Why it can't be pressed; it is greyed then.
+    var blocked: String?
 }
 
 /// Measures wrapped text the way an `NSTextField` draws it.
@@ -323,8 +325,8 @@ enum TranscriptLayouts {
     /// Whether it is a card the user can answer now.
     static func waits(_ item: TranscriptItem) -> Bool {
         switch item {
-        case .approval(_, let card, _, _, _, _, _, _, _, let actionable, _, _, _, _): actionable && card != nil
-        case .plan(_, _, _, let actionable), .questions(_, _, _, let actionable): actionable
+        case .approval(_, let card, _, _, _, _, _, _, _, let actionable, _, _, _, _, _): actionable && card != nil
+        case .plan(_, _, _, let actionable, _), .questions(_, _, _, let actionable, _): actionable
         default: false
         }
     }
@@ -401,7 +403,7 @@ enum TranscriptLayouts {
         case .approval(
             _, let cardId, let tool, let summary, let detail, let warnings, let canAllowForProject, let alwaysCommand,
             let answered,
-            let actionable, let reviewing, let blocked, let unreviewed, let label
+            let actionable, let reviewing, let blocked, let unreviewed, let label, let settled
         ):
             if let reviewing, !answered, !actionable {
                 return self.reviewing(label ?? tool, summary, warnings, reviewing)
@@ -410,7 +412,7 @@ enum TranscriptLayouts {
                 .stopped(blocked, unreviewed: unreviewed).allowing(alwaysCommand)
             guard actionable, let cardId else {
                 let words = [label, summary.isEmpty && label == nil ? tool : summary].compactMap { $0 }
-                return resolved(answered, RequestContent.visible(words.filter { !$0.isEmpty }.joined(separator: ": ")))
+                return resolved(answered, settled, RequestContent.visible(words.filter { !$0.isEmpty }.joined(separator: ": ")))
             }
             var buttons = [
                 RowButton(title: "Deny", kind: .normal) { actions.deny(cardId) },
@@ -427,18 +429,26 @@ enum TranscriptLayouts {
                 content.explain = CardExplanation(ask: ask, resized: resized)
             }
             return card(content, inputs)
-        case .plan(let request, let plan, let answered, let actionable):
+        case .plan(let request, let plan, let answered, let actionable, let settled):
+            guard actionable else {
+                var layout = resolved(
+                    answered, settled, "plan",
+                    button: RowButton(title: expanded ? "Hide" : "Show", kind: .plain, action: toggle))
+                if expanded {
+                    layout.parts += MarkdownLayouts.parts(plan, color: text.primary, picture: { actions.picture?(seq, $0) })
+                }
+                return layout
+            }
             return card(CardContent(
                 symbol: "list.bullet", title: "Plan",
-                subtitle: actionable ? nil : answered ? "Answered" : "No longer waiting",
-                tone: actionable ? .needsYou : .quiet, body: .plan(plan, picture: { actions.picture?(seq, $0) }),
-                buttons: actionable ? [
+                tone: .needsYou, body: .plan(plan, picture: { actions.picture?(seq, $0) }),
+                buttons: [
                     RowButton(title: "Keep planning", kind: .normal) { actions.answerPlan(request, false) },
                     RowButton(title: "Approve plan", kind: .primary) { actions.answerPlan(request, true) },
-                ] : []), inputs)
-        case .questions(let request, let questions, let answered, let actionable):
+                ]), inputs)
+        case .questions(let request, let questions, let answered, let actionable, let settled):
             guard actionable else {
-                return resolved(answered, questions.map(\.prompt).joined(separator: "; "))
+                return resolved(answered, settled, questions.map(\.prompt).joined(separator: "; "))
             }
             return card(CardContent(
                 symbol: "questionmark.circle",
@@ -718,12 +728,22 @@ enum TranscriptLayouts {
         RowLayout(parts: [.line(line)], rowPadding: RowLayout.linePadding)
     }
 
-    private static func resolved(_ answered: Bool, _ what: String) -> RowLayout {
-        line(QuietLine(
-            mark: .symbol(answered ? "checkmark" : "clock", AitvarasTokens.Color.Text.secondary),
+    /// What became of a card: "Allowed on Phone: npm test". A device before
+    /// this version says only that it was answered.
+    private static func resolved(
+        _ answered: Bool, _ settled: SettledView?, _ what: String, button: RowButton? = nil
+    ) -> RowLayout {
+        let symbol = switch settled?.mark ?? (answered ? .yes : .gone) {
+        case .yes: "checkmark"
+        case .no: "xmark"
+        case .gone: "clock"
+        }
+        let words = settled?.words ?? (answered ? "Answered" : "No longer waiting")
+        return line(QuietLine(
+            mark: .symbol(symbol, AitvarasTokens.Color.Text.secondary),
             text: RowStyle.caption(
-                (answered ? "Answered: " : "No longer waiting: ") + what, color: AitvarasTokens.Color.Text.secondary),
-            wraps: true))
+                "\(words): \(what)", color: AitvarasTokens.Color.Text.secondary),
+            wraps: true, button: button))
     }
 
     /// The card of a row that waits, to show it outside its own transcript.

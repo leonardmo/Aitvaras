@@ -27,10 +27,14 @@ jumps to its setting.
   on Pi is a row with the command in mono, exactly as it is stored, and "For
   chats on Pi, in" its folder as the hint. While there is one, the page says
   "An allowed command can still do anything the sandbox allows: the agent can
-  change the files it runs." On the Mac, **Allow Command…** adds one: a popup
-  with the project and the command. A refused one says why there. The phone
-  shows and removes them but adds none: an entry belongs to a folder on the
-  device that runs the chat.
+  change the files it runs." **Allow Command…** adds one: a popup (on
+  the phone a sheet) with the project, the device whose folder it is for, and the
+  command. The devices are those that can be reached, run chats and have a folder
+  for the project; with only one, it is a line of text. If
+  the device shown goes out of reach, no other takes its place: the popup asks
+  for one ("Choose a device"), and Allow is greyed until then. With none, it says "No
+  device that can be reached has a folder for this project." An older version is
+  left out. A refused command says why there, and what was typed stays.
   Chats ends with **Explain commands** (transcript-and-cards.md, "Cards"): one menu
   per agent, which holds on, off and the model, so there is no switch beside it: "Off",
   then "Small model" (for local models "The chat's own model", so none is loaded for
@@ -86,7 +90,9 @@ don't answer. On a Mac, Apple's wins; on Android, Google's.
 
 - **Device row:** the device glyph with the regular state dot (`icon.badge`):
   finished (green) = connected, running = busy, stopped (gray) = offline. Name,
-  then a status hint ("Running 2 chats", "Offline since yesterday"), an action
+  then a status hint: "Running 2 chats", else how it is reached ("Online",
+  "Offline", "Syncs through Home server"). Since when it is offline isn't said,
+  because no device keeps that. An action
   on the right when there is one (Remove, plain small).
 - **Service row:** the service's icon in a 28 pt neutral circle (chosen when the
   service was added; see `agent-identity.md`), name, kind ("MCP server, read
