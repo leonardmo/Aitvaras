@@ -59,7 +59,7 @@ mode), so it offers folders and servers only.
 - **Port.** A program that already runs isn't in the sandbox, and a database run by the user can start
   programs and read keys for whoever may use it. So **a port follows the rules of "Outside the sandbox"**, not those of the other areas:
   - risk color, Once as the main button, For this chat as the quiet one, and never for the whole project;
-  - For this chat only in a chat the user started, and never with Pi or in a subchat: there each command that uses it is a card of its
+  - For this chat only in a chat the user started, and never with Pi, in a subchat or in another chat whose task an agent wrote: there each command that uses it is a card of its
     own, also in Full access inside the sandbox, and Once is that command;
   - the longer fixed list below.
 
@@ -101,7 +101,8 @@ mode), so it offers folders and servers only.
   writes again.
 - **Who can't ask:** the Aitvaras chat, background jobs, and restricted chats without web access. They don't have the
   tool, for any kind of area. A chat that becomes
-  restricted later can't use what it had; it closes at once, and the view says "Paused".
+  restricted later can't use what it had; it closes at once (a public
+  host with the next message), and the view says "Paused".
 
 ### After the yes
 
@@ -169,15 +170,19 @@ entries. A change there has effect outside the sandbox, long after the chat.
 
 ![The view on the Mac](../images/chat-permissions-mac-view.png)
 
-- **Where:** while there is something, one line above the composer names it, with **Show**. It takes the
-  place of the lines for single servers. The same view is in the chat's menu, where it also says "Nothing besides its project".
+- **Where:** in the menu of the Mode chip, below Ask, Auto and Full access. On the phone it is in the one sheet for the chat's
+  settings, below its permissions. No other button opens it, and it adds no chip and no line: the lines for single
+  servers above the composer go. Without anything to list it says "Nothing besides its project".
+- **That there is something** shows as a small dot on the Mode chip's glyph, in space that is always kept, so nothing moves.
+  In Full access there is no dot: nothing asks there anyway.
+- **Nothing jumps while it is open:** an ended row stays in its place and says "Ended" until the menu closes.
 - **What:** everything beyond the chat's own sandbox, one row each, in the words of the card, with when it was last
   used. First what this chat got, then what all chats of the project may do.
-- **End** ends one, **End all** all of them, both without a question: the agent can only ask again. Ending something the project allows
+- **End** ends one, **End All** all of them, both without a question: the agent can only ask again. Ending something the project allows
   ends it for this chat only.
 - **For the whole project** is in a row's menu, "Allow in all chats of Website…", with a question, and in Settings → Permissions. It is offered
   for areas, a public host, an agent's tool, an MCP tool and a command of Pi's, not for a port, leaving the sandbox or what runs later.
-- **Full access** says "Full access: nothing asks" on top, with its own End. What the chat had before is listed below it.
+- **In Full access** the menu starts with End Full access. The list stays below and says what holds again afterwards.
 
 ### What End does to something that runs
 
@@ -203,6 +208,8 @@ If something can't be stopped, its row stays and says so.
 - **Older versions** show the card with Deny and Once.
 
 ![The phone](../images/chat-permissions-phone.png)
+
+The sheet is scrolled down to the permissions here; device and model are above them.
 
 ## What happens to each "Always allow"
 
