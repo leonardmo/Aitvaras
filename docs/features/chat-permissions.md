@@ -171,10 +171,13 @@ entries. A change there has effect outside the sandbox, long after the chat.
 ![The view on the Mac](../images/chat-permissions-mac-view.png)
 
 - **Where:** in the menu of the Mode chip, below Ask, Auto and Full access. On the phone it is in the one sheet for the chat's
-  settings, below its permissions. No other button opens it, and it adds no chip and no line: the lines for single
+  settings, below its permissions. No other button opens it while that chip is there, and it adds no chip and no line: the lines for single
   servers above the composer go. Without anything to list it says "Nothing besides its project".
+- **In a copy whose device is away** there is no Mode chip. While there is something, a chip under the chat's title, "May also use 2 things", opens
+  the same list there, so End can be pressed without waiting for the device. It shows only on a device that may use the other one (D35),
+  which keeps the last list it got for that.
 - **That there is something** shows as a small dot on the Mode chip's glyph, in space that is always kept, so nothing moves.
-  In Full access there is no dot: nothing asks there anyway.
+  In Full access without the sandbox there is no dot: these permissions change nothing there.
 - **Nothing jumps while it is open:** an ended row stays in its place and says "Ended" until the menu closes.
 - **What:** everything beyond the chat's own sandbox, one row each, in the words of the card, with when it was last
   used. First what this chat got, then what all chats of the project may do.
@@ -182,7 +185,9 @@ entries. A change there has effect outside the sandbox, long after the chat.
   ends it for this chat only.
 - **For the whole project** is in a row's menu, "Allow in all chats of Website…", with a question, and in Settings → Permissions. It is offered
   for areas, a public host, an agent's tool, an MCP tool and a command of Pi's, not for a port, leaving the sandbox or what runs later.
-- **In Full access** the menu starts with End Full access. The list stays below and says what holds again afterwards.
+- **In Full access** the menu starts with End Full access, and the list stays below. Without the sandbox its title is "After Full access, this chat
+  may also …", because nothing holds the chat back meanwhile; the list can be ended all the same. With the sandbox (Pi, subchats, chats Aitvaras started) the permissions
+  are in force, so dot and title are the usual ones.
 
 ### What End does to something that runs
 

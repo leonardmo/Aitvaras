@@ -453,7 +453,7 @@ own: beside the chat there is no room.
 - **The card** has its three answers in one row, the main one at the right; they stack when a label doesn't
   fit. Where Once is the main one, For this chat is a quiet row below. A quiet one ("Let the reviewer decide…") is a row below them. An area's whole row is the target of its checkbox.
 - **"This chat may also …"** stands in the one sheet for the chat's settings, below the permissions. Three rows show; "2 more" opens the rest
-  in place.
+  in place. In a copy whose device is away, the chip "May also use 2 things" under the title opens that part alone.
 - End is a button of its own, never a swipe. End All stands at the bottom right.
 - A notification opens the chat and allows nothing ("Notifications").
 
