@@ -17,7 +17,7 @@ mod roots;
 pub mod system;
 mod unpack;
 
-pub use download::{DownloadError, Downloader};
+pub use download::{DownloadError, Downloader, client_builder};
 pub use engine::{Engine, EngineError, Lease};
 pub use library::{Library, LibraryError, ModelState};
 pub use pin::{EngineRelease, ModelFile, Sha256Hex};

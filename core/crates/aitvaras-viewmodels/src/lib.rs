@@ -105,7 +105,7 @@ pub use agent_choice::{SwitchNote, account_label, switch_notes};
 pub use aitvaras_chat::Helper as GatewayHelper;
 pub use aitvaras_store::accepted::DeviceRole;
 pub use app_database::{AppDatabase, OpenError};
-pub use app_update::AppInstaller;
+pub use app_update::{AppInstaller, AppReleases, PackageInstaller};
 pub use approvals::{
     ApprovalCardView, ApprovalsListener, ApprovalsPatch, ExplainTarget, ServerAskView,
     ServerChoiceView, ServerConfirmView,

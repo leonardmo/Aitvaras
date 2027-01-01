@@ -111,6 +111,8 @@ class Session(
     val projectStatus: (List<ChatSignal>) -> ProjectStatus? = ::projectStatus,
     /** What the models' contexts hold, for the picker. */
     val contextSizes: ContextSizes = ContextSizes(),
+    /** This copy's version, and what it updates itself with. */
+    version: String = "", updateParts: UpdateParts? = null,
 ) {
     /** Cards of other chats over the open one. */
     val waiting = Waiting(main, cardDesk)
@@ -285,6 +287,14 @@ class Session(
     val servers = KeyedList<McpServerRow>()
     val projectActions = ProjectActions(this, main)
     val activityClearing = ActivityClearing(this)
+    val updates = Updates(this, version, updateParts)
+
+    /** From a device that runs a newer version: to the button that ends it. */
+    fun updateThisPhone(page: String) {
+        show(Place.Settings)
+        settingsPage = page
+        updates.check()
+    }
 
     /** A chat the user is about to move to another device. */
     var moving by mutableStateOf<MoveRequest?>(null)
@@ -710,14 +720,17 @@ class Session(
         fun putBack(text: String, draft: String) = if (text.isEmpty() || draft.isEmpty()) text + draft else "$text\n$draft"
 
         /** Opens the core. It blocks while the database migrates, so it runs off the main thread. */
-        suspend fun open(database: File, notifier: PhoneNotifier, files: SharedFiles, microphone: Microphone, speechEngine: File?, contextSizes: ContextSizes, main: CoroutineScope): Session {
+        suspend fun open(
+            database: File, notifier: PhoneNotifier, files: SharedFiles, microphone: Microphone, speechEngine: File?, contextSizes: ContextSizes, main: CoroutineScope,
+            version: String, updateParts: UpdateParts,
+        ): Session {
             val core = withContext(Dispatchers.IO) {
                 database.parentFile?.mkdirs()
                 files.clear()
                 // No agents on the phone until the Android spike (#110).
                 AitvarasCore.open(CoreOptions(database.path, null, agentsEnabled = false, speechEngine = speechEngine?.path), notifier)
             }
-            return over(core) { Session(core, notifier, files, main, microphone = microphone, contextSizes = contextSizes) }.also { it.drafts.begin() }
+            return over(core) { Session(core, notifier, files, main, microphone = microphone, contextSizes = contextSizes, version = version, updateParts = updateParts) }.also { it.drafts.begin() }
         }
 
         /** Whatever fails once the core is open closes it: else the next try finds the data in use. */

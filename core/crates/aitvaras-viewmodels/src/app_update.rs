@@ -5,14 +5,23 @@
 //! policy, with a card that names both versions, logs the call, and only
 //! then tells the app to install exactly that version. The app installs
 //! nothing it wasn't told to here.
+//!
+//! On Android this core does the finding too ([`AppReleases`]): it reads the
+//! signed manifest, downloads the package the user approved and checks it,
+//! all with the code the server updates itself with. The app gets a file
+//! only when everything held, checks its signing certificate and hands it to
+//! Android's installer, which asks the user once more.
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use aitvaras_model::{
     CardId, InvocationId, Mode, Provenance, Risk, Tool, ToolDefinition, ToolError, ToolOutput,
     Trigger,
 };
 use aitvaras_policy::{CallResult, Engine, PolicyError, ToolCall};
+use aitvaras_updates::{Feed, Product, Release, UpdateError, UpdateKey};
 use async_trait::async_trait;
 use serde_json::{Value, json};
 
@@ -27,6 +36,130 @@ pub const APP_UPDATE_TOOL: &str = "device.update";
 #[cfg_attr(feature = "ffi", uniffi::export(with_foreign))]
 pub trait AppInstaller: Send + Sync {
     fn install(&self, version: String) -> Option<String>;
+}
+
+/// The Android app's half: checks the package at `path` against the running
+/// app (its name, its signing certificate, its version) and hands it to
+/// Android's installer. Returns why it can't, or `None` once Android has it.
+/// The file is gone afterwards.
+#[cfg_attr(feature = "ffi", uniffi::export(with_foreign))]
+pub trait PackageInstaller: Send + Sync {
+    fn install(&self, path: String, version: String) -> Option<String>;
+}
+
+const ANDROID: Product = Product {
+    name: "aitvaras-android",
+    manifest: "aitvaras-android-update.json",
+};
+const MAX_PACKAGE_BYTES: u64 = 512 * 1024 * 1024;
+/// A phone may be on a slow network; a silent one is given up on sooner.
+const DOWNLOAD: Duration = Duration::from_secs(60 * 60);
+const PACKAGE: &str = "aitvaras-update.apk";
+
+/// Where the Android app's releases come from, and the key they must be
+/// signed with.
+#[derive(Clone, Debug)]
+pub struct AppReleases {
+    key: UpdateKey,
+    feed: Feed,
+}
+
+impl AppReleases {
+    /// `key` is the public update key built into the app (base64).
+    /// `test_feed` is for the build type that tries updates with a stand-in
+    /// for GitHub; it has to be on this computer. A release has none.
+    pub fn new(key: &str, test_feed: Option<String>) -> Result<Self, CoreError> {
+        let key = UpdateKey::from_base64(key).ok_or_else(|| CoreError::Invalid {
+            message: "This build has no update key, so it can't update itself.".into(),
+        })?;
+        let feed = match test_feed {
+            None => Feed::github(),
+            Some(base) => {
+                // 10.0.2.2: the computer an emulator runs on.
+                let port = ["http://127.0.0.1:", "http://10.0.2.2:"]
+                    .iter()
+                    .find_map(|start| base.strip_prefix(start));
+                if port.is_none_or(|port| port.parse::<u16>().is_err()) {
+                    return Err(CoreError::Invalid {
+                        message: "A test feed has to be on this computer.".into(),
+                    });
+                }
+                Feed {
+                    base,
+                    allow_http: true,
+                }
+            }
+        };
+        Ok(Self { key, feed })
+    }
+
+    async fn newest(&self, running: &str) -> Result<Option<Release>, UpdateError> {
+        let builder = aitvaras_models::installed::client_builder()?;
+        let client = aitvaras_updates::http_client(builder, &self.feed)?;
+        let found = aitvaras_updates::check(&client, &self.feed, &self.key, ANDROID, running);
+        Ok(found.await?.filter(|r| is_newer(running, &r.version)))
+    }
+
+    /// The newest version, if it is newer than `running` and signed.
+    pub async fn check(&self, running: &str) -> Result<Option<String>, CoreError> {
+        let found = self.newest(running).await.map_err(unreachable)?;
+        Ok(found.map(|release| release.version))
+    }
+
+    /// Downloads exactly `approved` into `folder` and checks it. Nothing is
+    /// left there on an error.
+    async fn fetch(
+        &self,
+        running: &str,
+        approved: &str,
+        folder: &Path,
+    ) -> Result<PathBuf, UpdateError> {
+        // Read again: what the user approved has to be what is signed now.
+        let release = self
+            .newest(running)
+            .await?
+            .filter(|release| release.version == approved)
+            .ok_or_else(|| {
+                UpdateError::Manifest(format!("{approved} is no longer the newest version"))
+            })?;
+        let builder = aitvaras_models::installed::client_builder()?.timeout(DOWNLOAD);
+        let client = aitvaras_updates::http_client(builder, &self.feed)?;
+        let url = self.feed.url(&format!(
+            "download/v{}/{}",
+            release.version, release.asset.file
+        ))?;
+        std::fs::create_dir_all(folder)?;
+        let path = folder.join(PACKAGE);
+        let sha256 = &release.asset.sha256;
+        let done =
+            aitvaras_updates::download_to(&client, &url, &path, sha256, MAX_PACKAGE_BYTES).await;
+        if done.is_err() {
+            let _ = std::fs::remove_file(&path);
+        }
+        done.map(|()| path)
+    }
+}
+
+fn unreachable(error: UpdateError) -> CoreError {
+    CoreError::Unreachable {
+        message: error.to_string(),
+    }
+}
+
+/// How an approved version gets installed.
+pub(crate) enum Install {
+    /// The app's own updater does it all.
+    App {
+        installer: Arc<dyn AppInstaller>,
+        /// The new version needs the user's OK for its Keychain item.
+        keychain_asks: bool,
+    },
+    /// This core downloads and checks it, then Android installs it.
+    Android {
+        releases: AppReleases,
+        folder: PathBuf,
+        installer: Arc<dyn PackageInstaller>,
+    },
 }
 
 /// A version as releases are numbered: `major.minor.patch`, digits only.
@@ -51,17 +184,13 @@ pub fn is_newer(running: &str, offered: &str) -> bool {
 
 /// Asks for the user's OK and, once given, has the app install `offered`.
 /// `Ok(true)`: installing started; `Ok(false)`: the user said no.
-/// `keychain_asks`: the new version needs the user's OK for its Keychain
-/// item (a Mac app without an Apple team, D32), which the card says.
-#[allow(clippy::too_many_arguments)]
 pub(crate) async fn update_app(
     engine: &Engine,
     ids: &dyn aitvaras_model::IdSource,
     app: String,
     running: String,
     offered: String,
-    keychain_asks: bool,
-    installer: Arc<dyn AppInstaller>,
+    install: Install,
     on_approval: impl FnOnce(CardId, String) + Send + 'static,
 ) -> Result<bool, CoreError> {
     if !is_newer(&running, &offered) {
@@ -74,8 +203,7 @@ pub(crate) async fn update_app(
         app,
         running,
         offered: offered.clone(),
-        keychain_asks,
-        installer,
+        install,
         definition: ToolDefinition {
             name: APP_UPDATE_TOOL.into(),
             title: "Update this device?".into(),
@@ -132,8 +260,10 @@ pub(crate) async fn update_app_on_its_own(
         app,
         running,
         offered: offered.clone(),
-        keychain_asks: false,
-        installer,
+        install: Install::App {
+            installer,
+            keychain_asks: false,
+        },
         definition: ToolDefinition {
             name: APP_UPDATE_TOOL.into(),
             title: "Update this device".into(),
@@ -179,12 +309,15 @@ pub(crate) fn standing_call(input: Value) -> ToolCall {
 const KEYCHAIN_ASKS: &str = " After updating, enter your Mac password once and choose \
     Always Allow, so the new version can open your saved keys.";
 
+/// Android never lets an app replace itself without asking, and closes it
+/// while it does.
+const ANDROID_ASKS: &str = "Android asks once more and closes the app. Open it again afterwards.";
+
 struct UpdateApp {
     app: String,
     running: String,
     offered: String,
-    keychain_asks: bool,
-    installer: Arc<dyn AppInstaller>,
+    install: Install,
     definition: ToolDefinition,
 }
 
@@ -204,23 +337,46 @@ impl Tool for UpdateApp {
     }
 
     fn describe(&self, _: &Value) -> String {
-        let mut text = format!(
-            "Update {} from {} to {}. It quits and opens again.",
-            self.app, self.running, self.offered
-        );
-        if self.keychain_asks {
-            text.push_str(KEYCHAIN_ASKS);
-        }
-        text
+        let (after, keychain) = match &self.install {
+            Install::App { keychain_asks, .. } => ("It quits and opens again.", *keychain_asks),
+            Install::Android { .. } => (ANDROID_ASKS, false),
+        };
+        format!(
+            "Update {} from {} to {}. {after}{}",
+            self.app,
+            self.running,
+            self.offered,
+            if keychain { KEYCHAIN_ASKS } else { "" }
+        )
     }
 
     async fn run(&self, _: Value) -> Result<ToolOutput, ToolError> {
-        let installer = self.installer.clone();
         let version = self.offered.clone();
-        let refused = tokio::task::spawn_blocking(move || installer.install(version))
-            .await
-            .map_err(|_| ToolError::Failed("The update was cancelled.".into()))?;
-        match refused {
+        let refused = match &self.install {
+            Install::App { installer, .. } => {
+                let installer = installer.clone();
+                tokio::task::spawn_blocking(move || installer.install(version)).await
+            }
+            Install::Android {
+                releases,
+                folder,
+                installer,
+            } => {
+                let package = releases
+                    .fetch(&self.running, &version, folder)
+                    .await
+                    .map_err(|error| ToolError::Failed(error.to_string()))?;
+                let installer = installer.clone();
+                tokio::task::spawn_blocking(move || {
+                    let refused =
+                        installer.install(package.to_string_lossy().into_owned(), version);
+                    let _ = std::fs::remove_file(package);
+                    refused
+                })
+                .await
+            }
+        };
+        match refused.map_err(|_| ToolError::Failed("The update was cancelled.".into()))? {
             Some(reason) => Err(ToolError::Failed(reason)),
             None => Ok(ToolOutput {
                 summary: format!("Installing {} {}", self.app, self.offered),
