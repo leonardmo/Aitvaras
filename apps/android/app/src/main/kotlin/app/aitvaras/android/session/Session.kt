@@ -373,6 +373,7 @@ class Session(
         val rows = byUse(projects.rows, allChats)
         val row = rows.firstOrNull { it.id == project } ?: rows.firstOrNull { it.newChatPlace == newPlace && drafts.waits(it.newChatPlace) }
             ?: rows.firstOrNull { drafts.waits(it.newChatPlace) } ?: rows.firstOrNull() ?: return
+        wanted = null
         newChat = drafts[row.newChatPlace].chat?.takeIf { it.goesOn }?.also { it.readDefaults() } ?: NewChat(this, row)
         newPlace = row.newChatPlace
     }

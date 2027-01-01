@@ -972,6 +972,11 @@ pub enum Action {
     ReplaceMcpSecret {
         secret: crate::proposals::ProposalCredential,
     },
+    /// The first key of a web server nobody gave one yet, for the device that
+    /// gets this. It has no name, so `field` in it is empty.
+    AddMcpKey {
+        secret: crate::proposals::ProposalCredential,
+    },
 }
 
 impl Action {

@@ -121,7 +121,7 @@ const settingsPages = {
       row('Photo library', 'http://192.0.2.20/mcp<br>Off everywhere', `<span class="s-next" data-ui="page:mcp-one">${ic('chevronRight', 14, 'dim')}</span>`, { lead: tile('image') }))}
     <div class="row"><button class="btn secondary sm" data-ui="page:mcp-add">Add server…</button><span class="label">or ask an agent to set one up</span></div>`,
   'mcp-one': () => `<button class="btn plain sm s-back" data-ui="page:mcp">${ic('chevronLeft', 14)}MCP servers</button><h3>Issue tracker</h3>
-    ${group('Server', row('https://mcp.example.com/mcp', 'Web address', btn('Edit…')), row('Authorization', 'Each device keeps its own, and never shows it', btn('Replace…')), row('On this Mac', 'Connected, 3 tools', btn('Check Again')))}
+    ${group('Server', row('https://mcp.example.com/mcp', 'Web address', btn('Edit…')), row('Authorization', 'Each device keeps its own, and never shows it', btn('Replace…')), row('Key', 'None yet. Only for a server that asks for one. Shown instead of Authorization while it has no key', btn('Add Key…')), row('On this Mac', 'Connected, 3 tools', btn('Check Again')))}
     ${group('Projects', row('Garden planner', '', sw(true)), row('Website', '', sw(false)))}
     ${group('Tools', row('close_issue', '', popup('Critical')), row('create_issue', 'The server changed it since you set this', popup('Changes')), row('find_issues', '', popup('Reads')))}
     <p class="label">Ask runs reads by itself. Auto also runs changes. Critical tools always ask, except in Full access.</p>

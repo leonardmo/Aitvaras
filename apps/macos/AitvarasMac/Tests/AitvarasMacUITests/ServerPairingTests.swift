@@ -228,6 +228,26 @@ final class ServerPairingTests: XCTestCase {
         XCTAssertTrue(settings.connecting.isEmpty, "this Mac tries nothing with it")
         try await session.core.deleteMcpServer(serverId: tracker)
 
+        // So does its first one; then both devices name it.
+        let keyless = try await session.core.addMcpServer(input: McpServerInput(
+            name: "wiki", kind: .http, target: "https://127.0.0.1:9/mcp", args: [],
+            settings: [], runsLocallyOnly: false, allProjects: true))
+        try await until("the server without a key") { settings.mcpServers.rows.contains { $0.id == keyless } }
+        let wiki = try XCTUnwrap(settings.mcpServers.rows.first { $0.id == keyless })
+        XCTAssertTrue(settings.takesFirstKey(wiki))
+        given = false
+        for _ in 0..<100 where !given {
+            given = (try? await settings.replaceSecret(
+                nil, of: wiki, with: "example-key", on: server.id, among: session.devices)) != nil
+            if !given { try await Task.sleep(for: .milliseconds(50)) }
+        }
+        XCTAssertTrue(given)
+        XCTAssertTrue(settings.connecting.isEmpty, "this Mac tries nothing with it")
+        try await until("the key's name") {
+            settings.mcpServers.rows.first { $0.id == keyless }?.secretSettings == ["Authorization"]
+        }
+        try await session.core.deleteMcpServer(serverId: keyless)
+
         // The server's folder picker starts in its (temporary) home.
         let home = await session.listFolder(nil, on: .device(server.id), hidden: false)
         XCTAssertEqual(

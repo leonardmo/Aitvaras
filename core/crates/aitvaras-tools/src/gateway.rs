@@ -4,10 +4,11 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
+use std::time::Duration;
 
 use aitvaras_model::{
-    DefinitionHash, Grant, InvocationId, ProjectId, Provenance, Risk, StoredMark, Tool,
-    ToolDefinition, Trigger,
+    ConnectProblem, DefinitionHash, Grant, InvocationId, ProjectId, Provenance, Risk, StoredMark,
+    Tool, ToolDefinition, Trigger,
 };
 use aitvaras_policy::{CallResult, CallReview, Engine, ReviewVerdict, StopReason, ToolCall};
 use aitvaras_store::mcp::{self, McpServerRecord};
@@ -92,6 +93,10 @@ impl NoEntry {
         }
     }
 }
+
+/// How long a server may take to say whether it has a sign-in. Later, its key
+/// is taken as the user gave it.
+pub const ASK_WITHIN: Duration = Duration::from_secs(20);
 
 /// One tool the gateway offers a launch right now.
 pub(crate) struct Entry {
@@ -227,6 +232,29 @@ impl Gateway {
                 )
             })
             .collect())
+    }
+
+    /// Whether a server wants a sign-in in the browser rather than a key, as
+    /// far as it can be told within [`ASK_WITHIN`]. The caller must authorize
+    /// the connection.
+    pub async fn wants_sign_in(&self, record: &McpServerRecord, folder: &Path) -> bool {
+        let known = self.sign_ins().borrow().get(&record.id).cloned();
+        match known {
+            Some(SignInState::SignedIn | SignInState::Waiting(_)) => return true,
+            Some(SignInState::Failed(SignInError::Unsupported)) => return false,
+            _ => {}
+        }
+        let asked = async {
+            // Its refusal can name where the sign-in is.
+            let refused = match self.check_server(record, folder).await {
+                Ok(_) => self.sign_ins().borrow().contains_key(&record.id),
+                Err(error) => error.problem() == ConnectProblem::SignInNeeded,
+            };
+            refused && self.inner.sign_ins.offers(record).await
+        };
+        tokio::time::timeout(ASK_WITHIN, asked)
+            .await
+            .unwrap_or(false)
     }
 
     /// Starts a browser sign-in to one of the user's servers and waits for

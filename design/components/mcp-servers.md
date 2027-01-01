@@ -27,6 +27,14 @@ Settings under "All devices", since a server is set up once for all of them.
     which device: this one, or another that is online and lets this one use it, such as
     a server without a screen. The new value goes to that device's secret store and
     nowhere else; the other devices keep theirs.
+  - **The first key.** A web server nobody gave a key has the row "Key", "None yet. Only
+    for a server that asks for one", with Add key…. Its sheet is the one of Replace… and
+    follows the same rules: one chosen device gets the key and keeps it, and a device that
+    doesn't let this one use it refuses. That device first asks the server. One with a sign-in in the
+    browser takes no key, because a server that names a key is signed in to on no device any
+    more. From then on every device's page names it ("Authorization") and has
+    Replace…. The row is missing for a server without encryption, for one that only
+    another device has, and on a Mac that knows of a sign-in.
   - **This device's connection**, with the steps of the connect card.
   - **The projects**, each with its switch.
   - **Each tool** as Reads, Changes or Critical, up to eight, then "Show all 312
@@ -89,12 +97,11 @@ Settings under "All devices", since a server is set up once for all of them.
 - **On a phone** Settings adds, switches and removes servers, but doesn't connect to
   them: a phone runs no chats, so a sign-in or key there would serve nothing. The page
   says that each device that runs chats connects by itself, and where to sign in. A server's
-  page there offers only the user's other devices for Replace…, since the phone keeps no
-  key, and none while none can be reached. It lists the
+  page there offers only the user's other devices for Replace… and Add key…, since the phone
+  keeps no key, and neither button while none can be reached. It lists the
   tools somebody marked, on any device: only a device that connects knows the others.
 - **The Linux server** has no pages. What is changed on another device's page applies
-  there too, and it gets its key with Replace… from one of them. A server that nobody
-  gave a key yet names none: its first one is entered on the Mac, or on the card of a chat.
+  there too, and it gets its key with Add key… or Replace… from one of them.
 - **A project's own list** (`ListedServersCard`): the names, where they come from,
   Not Now and Review. Review puts one card per server in the chat.
 - Agents add servers through a proposal card (`transcript-and-cards.md`).

@@ -80,6 +80,7 @@ fun ServersPage(session: Session, back: () -> Unit) {
 internal fun ServerPage(session: Session, server: McpServerRow, open: (String?) -> Unit) {
     var editing by remember { mutableStateOf(false) }
     var replacing by remember { mutableStateOf<String?>(null) }
+    var adding by remember { mutableStateOf(false) }
     // This phone keeps no key; the devices that run chats each have their own.
     val devices = session.devices.filter { it.takesChats }
     var marking by remember { mutableStateOf<McpToolRow?>(null) }
@@ -93,6 +94,7 @@ internal fun ServerPage(session: Session, server: McpServerRow, open: (String?) 
                 for (name in server.secretSettings) {
                     ListRow(name, "Each device keeps its own, and never shows it", symbol = R.drawable.sym_lock, onClick = { replacing = name }.takeIf { devices.isNotEmpty() }) { if (devices.isNotEmpty()) Next("Replace…") }
                 }
+                if (server.takesFirstKey) ListRow("Key", ServerWords.NO_KEY, symbol = R.drawable.sym_lock, onClick = { adding = true }.takeIf { devices.isNotEmpty() }) { if (devices.isNotEmpty()) Next("Add key…") }
             }
         }
         item(key = "projects") {
@@ -114,7 +116,8 @@ internal fun ServerPage(session: Session, server: McpServerRow, open: (String?) 
         item(key = "remove") { Box(Modifier.padding(top = T.Space.xl)) { AitvarasButton("Remove Server…", Modifier.fillMaxWidth(), ButtonKind.Destructive) { removing = true } } }
     }
     if (editing) Sheet("Change the address", { editing = false }) { EditAddress(session, server) { editing = false; if (it != null) open(it) } }
-    replacing?.let { name -> Sheet("Replace $name", { replacing = null }) { ReplaceSecret(session, server, name, devices) { replacing = null } } }
+    replacing?.let { name -> Sheet("Replace $name", { replacing = null }) { GiveKey(session, server, name, devices) { replacing = null } } }
+    if (adding) Sheet("Add a key", { adding = false }) { GiveKey(session, server, null, devices) { adding = false } }
     marking?.let { tool ->
         Sheet(tool.tool, { marking = null }) {
             OptionList(ToolMarkKind.entries.map { Option(it, ServerWords.mark(it), ServerWords.means(it)) }, tool.mark) {
@@ -167,9 +170,12 @@ private fun EditAddress(session: Session, server: McpServerRow, close: (String?)
     }
 }
 
-/** A new value for one of a server's secrets, sent to the one device that is to keep it. */
+/** A web server nobody gave a key yet. Only a device that connects to it knows whether it wants one. */
+private val McpServerRow.takesFirstKey get() = kind == McpServerKind.HTTP && secretSettings.isEmpty() && !unencrypted && !onlyHere
+
+/** A new value for the secret [name] of a server, or without one its first key, sent to the one device that is to keep it. */
 @Composable
-private fun ReplaceSecret(session: Session, server: McpServerRow, name: String, devices: List<PairedDevice>, close: () -> Unit) {
+private fun GiveKey(session: Session, server: McpServerRow, name: String?, devices: List<PairedDevice>, close: () -> Unit) {
     var chosen by remember { mutableStateOf(devices.firstOrNull()?.id) }
     var value by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -177,16 +183,16 @@ private fun ReplaceSecret(session: Session, server: McpServerRow, name: String, 
     // Gone while the sheet was open: never to another device instead.
     val device = devices.firstOrNull { it.id == chosen }
     Column(verticalArrangement = Arrangement.spacedBy(T.Space.md)) {
-        AskText("The new value goes to the device you choose, and only there. This phone doesn't keep it.")
+        AskText(if (name == null) ServerWords.FIRST_KEY else "The new value goes to the device you choose, and only there. This phone doesn't keep it.")
         OptionList(devices.map { Option(it.id, it.row.name) }, chosen ?: "") { chosen = it }
-        SecretField("New value", value) { value = it }
+        SecretField(if (name == null) "Key" else "New value", value) { value = it }
         problem?.let { QuietLine(R.drawable.sym_error, it, wraps = true, tint = T.Color.State.failed()) }
-        AitvarasButton(if (busy) "Replacing…" else "Replace", Modifier.fillMaxWidth(), ButtonKind.Primary, enabled = !busy && device != null && value.isNotBlank()) {
+        AitvarasButton(if (name == null) { if (busy) "Checking…" else "Add" } else if (busy) "Replacing…" else "Replace", Modifier.fillMaxWidth(), ButtonKind.Primary, enabled = !busy && device != null && value.isNotBlank()) {
             busy = true
             problem = null
             session.act {
                 try {
-                    device?.core?.replaceMcpSecret(server.id, name, value)
+                    if (name == null) device?.core?.addMcpKey(server.id, value) else device?.core?.replaceMcpSecret(server.id, name, value)
                     close()
                 } catch (error: CancellationException) {
                     throw error
@@ -206,7 +212,9 @@ private const val SHOWN = 8
 internal object ServerWords {
     const val MARKS = "Ask runs reads by itself. Auto also runs changes. Critical tools always ask, except in Full access."
     const val NO_TOOLS = "This phone doesn't connect to servers, so it shows a tool once you set what it counts as on a computer."
-    const val ELSEWHERE = "Each device that runs chats connects to a server by itself. If one wants a sign-in or its first key, open Settings, MCP servers on that device."
+    const val ELSEWHERE = "Each device that runs chats connects to a server by itself. If one wants a sign-in, open Settings, MCP servers on that device."
+    const val NO_KEY = "None yet. Only for a server that asks for one"
+    const val FIRST_KEY = "The key goes to the device you choose, and only there. This phone doesn't keep it. That device first checks that the server has no sign-in in the browser."
 
     fun kind(server: McpServerRow) = listOfNotNull(if (server.kind == McpServerKind.HTTP) "Web address" else "Command", "only on this device".takeIf { server.onlyHere }, "not encrypted".takeIf { server.unencrypted }).joinToString()
 

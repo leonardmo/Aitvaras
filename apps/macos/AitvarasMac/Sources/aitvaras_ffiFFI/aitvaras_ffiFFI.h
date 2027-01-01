@@ -1474,6 +1474,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_add_agent(uint64_t ptr, RustBu
 uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_add_full_access_hour(uint64_t ptr, RustBuffer chat_id
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_ADD_MCP_KEY
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_ADD_MCP_KEY
+uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_add_mcp_key(uint64_t ptr, RustBuffer server_id, RustBuffer value
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_ADD_MODEL_SERVER
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_ADD_MODEL_SERVER
 uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_add_model_server(uint64_t ptr, RustBuffer name, RustBuffer address
@@ -3526,6 +3531,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_add_agent(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_ADD_FULL_ACCESS_HOUR
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_ADD_FULL_ACCESS_HOUR
 uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_add_full_access_hour(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_ADD_MCP_KEY
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_ADD_MCP_KEY
+uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_add_mcp_key(void
     
 );
 #endif

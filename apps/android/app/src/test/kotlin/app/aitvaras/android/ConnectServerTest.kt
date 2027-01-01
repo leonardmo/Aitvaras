@@ -270,4 +270,38 @@ class ConnectServerTest {
         assertEquals(listOf(listOf("t", "Authorization", "example-key")), chosen.keys)
         compose.onNodeWithContentDescription("New value").assertDoesNotExist()
     }
+
+    /** The same way for the first one, where nobody gave the server any. */
+    @Test
+    fun aFirstKeyGoesToTheChosenDevice() {
+        val bare = tracker().copy(secretSettings = emptyList())
+        phone.mcpServers.onPatches(listOf(McpServersPatch.Reset(listOf(bare))))
+        compose.setContent { AitvarasTheme(dark = false) { ServersPage(session) {} } }
+        compose.onNodeWithText("tracker").performClick()
+        compose.onNodeWithText(ServerWords.NO_KEY).assertExists()
+        compose.onNodeWithText("Add key…").assertDoesNotExist()
+        kotlinx.coroutines.runBlocking { session.connect(NoKeys, java.io.File("peers"), "Phone", "0") }
+        val chosen = SilentRemote()
+        phone.remotes["server"] = chosen
+        fun row(id: String) = DeviceRow(id, "My $id", true, DeviceLink.ONLINE, null, false, null, true)
+        phone.devices.onPatches(listOf(DevicesPatch.Reset(listOf(row("laptop"), row("server")))))
+        compose.onNodeWithText("Add key…").performClick()
+        compose.onNodeWithText("My server").performClick()
+        compose.onNodeWithContentDescription("Key").performTextInput("example-key")
+        compose.onNodeWithText("Add").performClick()
+        compose.waitForIdle()
+        // Refused: the sheet stays, with what was typed.
+        compose.onNodeWithText("Add").assertIsDisplayed()
+        chosen.takesKeys = true
+        compose.onNodeWithText("Add").performClick()
+        compose.waitForIdle()
+        assertTrue(phone.remote.keys.isEmpty())
+        assertEquals(listOf(listOf("t", "example-key")), chosen.keys)
+        compose.onNodeWithContentDescription("Key").assertDoesNotExist()
+        // It has one now, and no key goes to a server without encryption or one that only the phone has.
+        for (server in listOf(tracker(), bare.copy(unencrypted = true), bare.copy(onlyHere = true), bare.copy(kind = McpServerKind.STDIO))) {
+            phone.mcpServers.onPatches(listOf(McpServersPatch.Reset(listOf(server))))
+            compose.onNodeWithText("Add key…").assertDoesNotExist()
+        }
+    }
 }

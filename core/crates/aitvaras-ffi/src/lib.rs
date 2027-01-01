@@ -2956,6 +2956,13 @@ impl RemoteCore {
         self.run(async move { r.set_web_search(input).await }).await
     }
 
+    /// The first key of a web server nobody gave one yet, on that device.
+    pub async fn add_mcp_key(&self, server_id: String, value: String) -> Result<(), CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.add_mcp_key(server_id, value).await })
+            .await
+    }
+
     /// A new value for one of an MCP server's secrets on that device.
     pub async fn replace_mcp_secret(
         &self,

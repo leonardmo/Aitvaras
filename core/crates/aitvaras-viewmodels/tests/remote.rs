@@ -5989,6 +5989,88 @@ async fn a_servers_key_goes_to_the_device_it_is_for() {
     }
 }
 
+/// A server nobody gave a key yet gets its first one from another device's
+/// page, which keeps none. Attacks: a device that may not use this one, no
+/// key at all, a server that runs as a command and one without encryption.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_servers_first_key_goes_to_the_device_it_is_for() {
+    use aitvaras_viewmodels::McpServerKind::{Http, Stdio};
+    let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let mut ids = Vec::new();
+    for (name, kind, target) in [
+        ("tracker", Http, "https://127.0.0.1:9/mcp"),
+        ("plain", Http, "http://127.0.0.1:9/mcp"),
+        ("command", Stdio, "/usr/bin/true"),
+        ("later", Http, "https://127.0.0.1:9/mcp"),
+    ] {
+        let input = aitvaras_viewmodels::McpServerInput {
+            name: name.into(),
+            kind,
+            target: target.into(),
+            args: vec![],
+            settings: vec![],
+            runs_locally_only: false,
+            all_projects: true,
+        };
+        ids.push(server.core.add_mcp_server(input).await.unwrap());
+    }
+    let [tracker, plain, command, later] = ids.try_into().unwrap();
+    let kept = |peer: &Peer, id: &str| {
+        let key = peer.keys.get(id.parse().unwrap(), "Authorization");
+        key.map(|key| key.to_string())
+    };
+    let add = |id: &str, key: &str| remote.add_mcp_key(id.into(), key.into());
+    assert!(add(&tracker, " ").await.is_err());
+    add(&tracker, "first-key").await.unwrap();
+    assert_eq!(kept(&server, &tracker).as_deref(), Some("Bearer first-key"));
+    assert_eq!(kept(&mac, &tracker), None, "only the device it is for");
+    let log = server.core.store();
+    let log = log.read(|c| aitvaras_store::activity::range(c, 1, 100));
+    let entry = log.unwrap().into_iter().rfind(|e| e.tool == "mcp.set_key");
+    let by = entry.unwrap().provenance.input.unwrap_or_default();
+    assert!(by.contains(&device(2).to_hex()[..12]), "who sent it: {by}");
+    // Every device's page names it from now on, and has Replace….
+    let id: uuid::Uuid = tracker.parse().unwrap();
+    tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let found = mac.core.store();
+            let found = found.read(|c| aitvaras_store::mcp::get_mcp_server(c, id));
+            let definition = found.unwrap().map(|server| server.definition.transport);
+            if matches!(definition, Some(aitvaras_model::McpTransport::Http { headers, .. })
+                if headers.iter().any(|header| header.name == "Authorization"))
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the key's name synced");
+
+    for refused in [&plain, &command, &uuid::Uuid::new_v4().to_string()] {
+        assert!(add(refused, "first-key").await.is_err());
+        assert_eq!(kept(&server, refused), None);
+    }
+    server
+        .core
+        .set_device_access(&device(2).to_hex(), false, None)
+        .await
+        .unwrap();
+    assert!(add(&later, "first-key").await.is_err());
+    assert_eq!(kept(&server, &later), None);
+    for peer in [&server, &mac] {
+        for file in std::fs::read_dir(peer.dir.path()).unwrap() {
+            let file = file.unwrap().path();
+            if file.is_file() {
+                let bytes = std::fs::read(&file).unwrap();
+                let found = bytes.windows(9).any(|part| part == b"first-key");
+                assert!(!found, "{}", file.display());
+            }
+        }
+    }
+}
+
 #[path = "restricted/remote.rs"]
 mod restricted_chats;
 

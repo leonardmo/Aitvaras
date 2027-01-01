@@ -6656,6 +6656,11 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
     func addFullAccessHour(chatId: String) async throws 
     
     /**
+     * The first key of a web server nobody gave one yet, on that device.
+     */
+    func addMcpKey(serverId: String, value: String) async throws 
+    
+    /**
      * Adds a model server on that device; its list comes with the device's
      * page.
      */
@@ -7104,6 +7109,25 @@ open func addFullAccessHour(chatId: String)async throws   {
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_remotecore_add_full_access_hour(
                         self.uniffiCloneHandle(),FfiConverterString.lower(chatId)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * The first key of a web server nobody gave one yet, on that device.
+     */
+open func addMcpKey(serverId: String, value: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_add_mcp_key(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(serverId),FfiConverterString.lower(value)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -10530,6 +10554,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_add_full_access_hour() != 45507) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_add_mcp_key() != 35248) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_add_model_server() != 11437) {

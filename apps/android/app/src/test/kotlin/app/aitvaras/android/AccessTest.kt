@@ -68,6 +68,11 @@ class AccessTest {
         online(DeviceLink.ONLINE)
         assertNull(session.chat)
         assertEquals(Place.Settings, session.place)
+        online(null)
+        session.openWhenKnown("server", "c")
+        session.startNewChat()
+        online(DeviceLink.ONLINE)
+        assertNull(session.chat)
     }
 
     @Test

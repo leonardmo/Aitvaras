@@ -1051,6 +1051,51 @@ async fn settings_connects_a_server_the_user_added() {
     ));
 }
 
+/// A server's first key names it for every device, and none of them would
+/// sign in any more: the device that gets it asks the server first.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_with_a_sign_in_takes_no_first_key() {
+    let s = setup().await;
+    let server = s.core.add_mcp_server(web("tracker", &s.world.url())).await;
+    let server = server.unwrap();
+    let id: uuid::Uuid = server.parse().unwrap();
+    let give = || s.core.set_mcp_server_key(&server, "example-key".into());
+    let keyless = || {
+        let record = aitvaras_store::mcp::get_mcp_server;
+        let record = s.core.store().read(|conn| record(conn, id)).unwrap();
+        let aitvaras_model::McpTransport::Http { headers, .. } =
+            record.unwrap().definition.transport
+        else {
+            panic!("a web server")
+        };
+        headers.is_empty() && s.secrets.get(id, "Authorization").is_none()
+    };
+    // Neither before anybody signed in, nor after.
+    let refused = give().await.unwrap_err().to_string();
+    assert!(refused.contains("a sign-in in the browser"), "{refused}");
+    assert!(keyless());
+    assert_eq!(
+        s.core.connect_mcp_server(&server).await.unwrap(),
+        McpConnection::SignIn
+    );
+    assert!(give().await.is_err(), "while its page waits");
+    come_back(&s.world.sign_in_on(&s.page().await)).await;
+    s.sign_in(|sign_in| sign_in.status == McpSignInStatus::SignedIn)
+        .await;
+    assert!(give().await.is_err());
+    assert!(keyless());
+    assert_eq!(
+        tools_in(s.core.connect_mcp_server(&server).await.unwrap()),
+        1
+    );
+    let sent = s.world.mcp.all();
+    assert!(
+        sent.iter()
+            .all(|request| request.bearer() != Some("example-key"))
+    );
+    assert!(!s.on_disk("example-key") && !s.logged().contains("example-key"));
+}
+
 /// What Settings does is in the activity log (D14), and only a web server
 /// connects there: a command runs after its own card.
 #[tokio::test(flavor = "multi_thread")]

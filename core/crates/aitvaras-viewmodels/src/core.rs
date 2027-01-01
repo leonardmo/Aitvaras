@@ -6786,6 +6786,19 @@ impl RemoteDevice {
         self.done(Action::SetWebSearch { input }).await
     }
 
+    /// Gives that device the first key of a web server. Sent directly like a
+    /// card's credentials, never queued.
+    pub async fn add_mcp_key(&self, server: String, value: String) -> Result<(), CoreError> {
+        self.done(Action::AddMcpKey {
+            secret: crate::proposals::ProposalCredential {
+                server,
+                field: String::new(),
+                value,
+            },
+        })
+        .await
+    }
+
     /// Replaces the value of one of an MCP server's secrets on that device.
     /// Sent directly like a card's credentials, never queued.
     pub async fn replace_mcp_secret(

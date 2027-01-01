@@ -150,14 +150,17 @@ struct KeyAction {
     definition: ToolDefinition,
     store: Store,
     secrets: Arc<dyn McpSecrets>,
-    server: Uuid,
+    server: McpServerRecord,
     key: Zeroizing<String>,
+    /// For its first key: asks the server whether it takes one at all. Once a
+    /// server names a key, no device signs in to it any more.
+    ask: Option<(Arc<Gateway>, PathBuf)>,
 }
 
 impl fmt::Debug for KeyAction {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("KeyAction")
-            .field("server", &self.server)
+            .field("server", &self.server.id)
             .finish_non_exhaustive()
     }
 }
@@ -173,7 +176,14 @@ impl Tool for KeyAction {
     }
 
     async fn run(&self, _input: Value) -> Result<ToolOutput, ToolError> {
-        let (server, key, secrets) = (self.server, self.key.clone(), self.secrets.clone());
+        if let Some((gateway, folder)) = &self.ask
+            && gateway.wants_sign_in(&self.server, folder).await
+        {
+            return Err(ToolError::Failed(
+                "This server has a sign-in in the browser, so it takes no key.".into(),
+            ));
+        }
+        let (server, key, secrets) = (self.server.id, self.key.clone(), self.secrets.clone());
         self.store
             .write(move |ctx| {
                 ctx.add_mcp_key(server, |header| {
@@ -514,18 +524,40 @@ impl Core {
         }
     }
 
-    /// Settings: the key of a server without a browser sign-in.
+    /// Settings: the key of a server without a browser sign-in, on this
+    /// device.
     pub async fn set_mcp_server_key(&self, server: &str, key: String) -> Result<(), CoreError> {
+        self.set_mcp_server_key_for(server, key, None).await
+    }
+
+    pub(crate) async fn set_mcp_server_key_for(
+        &self,
+        server: &str,
+        key: String,
+        requested_by: Option<&DeviceId>,
+    ) -> Result<(), CoreError> {
         let record = self.hosted_server(super::mcp_server_id(server)?).await?;
         let title = format!("Save the key of {}", record.definition.name);
+        // The store refuses one that waits on its card, and one whose key has
+        // a name already has no sign-in.
+        let first = key_count(&record) == 0 && !record.pending_review;
+        let ask = match &self.gateway {
+            Some(gateway) if first => {
+                let folder = self.chats.folder(ProjectId::GENERAL).await;
+                let folder = folder.map_err(|message| CoreError::Invalid { message })?;
+                Some((gateway.clone(), folder))
+            }
+            _ => None,
+        };
         let action = Arc::new(KeyAction {
             definition: user_action("mcp.set_key", &title),
             store: self.store.clone(),
             secrets: self.mcp_secrets.clone(),
-            server: record.id,
+            server: record,
             key: Zeroizing::new(key),
+            ask,
         });
-        run_for_user(self, action).await
+        run_for_user_on(self, action, requested_by).await
     }
 
     /// A server's page: the address the user typed. Returns the server's ID,

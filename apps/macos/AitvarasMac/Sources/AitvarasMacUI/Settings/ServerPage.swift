@@ -12,6 +12,7 @@ struct ServerPage: View {
     let open: (String?) -> Void
     @State private var editing = false
     @State private var replacing: Secret?
+    @State private var addingKey = false
     @State private var removing = false
     @State private var showsAll = false
 
@@ -38,6 +39,12 @@ struct ServerPage: View {
                             .accessibilityLabel("Replace \(name)…")
                     }
                 }
+                if model.takesFirstKey(server) {
+                    SettingsRow(label: "Key", hint: ServerWords.noKey) {
+                        Button("Add Key…") { addingKey = true }
+                            .buttonStyle(.aitvaras(.secondary, size: .sm))
+                    }
+                }
                 if server.kind == .http { HostedServerRow(server: server, model: model) }
             }
             SettingsGroup(title: "Projects") {
@@ -56,11 +63,8 @@ struct ServerPage: View {
                 .buttonStyle(.aitvaras(.destructive))
         }
         .sheet(isPresented: $editing) { EditAddressSheet(server: server, model: model) { open($0) } }
-        .sheet(item: $replacing) { 
-            ReplaceSecretSheet(
-                server: server, name: $0.id, model: model,
-                devices: server.onlyHere ? [] : devices.filter(\.takesChats))
-        }
+        .sheet(item: $replacing) { giveKey($0.id) }
+        .sheet(isPresented: $addingKey) { giveKey(nil) }
         .confirmationDialog("Remove \(server.name)?", isPresented: $removing) {
             Button("Remove", role: .destructive) {
                 model.deleteServer(server)
@@ -69,6 +73,12 @@ struct ServerPage: View {
         } message: {
             Text("Agents can no longer use it on any of your devices.")
         }
+    }
+
+    private func giveKey(_ name: String?) -> some View {
+        GiveKeySheet(
+            server: server, name: name, model: model,
+            devices: server.onlyHere ? [] : devices.filter(\.takesChats))
     }
 
     @ViewBuilder private var tools: some View {
@@ -112,6 +122,7 @@ struct ServerPage: View {
 enum ServerWords {
     static let marks = "Ask runs reads by itself. Auto also runs changes. Critical tools always ask, except in Full access."
     static let gone = "This device isn't connected any more."
+    static let noKey = "None yet. Only for a server that asks for one"
     static let changed = "The server changed it since you set this"
 
     static func noTools(_ server: McpServerRow) -> String {
@@ -168,26 +179,33 @@ struct EditAddressSheet: View {
     }
 }
 
-/// A new value for one of a server's secrets, on this Mac or on another device,
-/// such as a server without a screen. Only that device gets it.
-struct ReplaceSecretSheet: View {
+/// A new value for one of a server's secrets, or without a name its first
+/// key, on this Mac or on another device, such as a server without a screen.
+/// Only that device gets it.
+struct GiveKeySheet: View {
     let server: McpServerRow
-    let name: String
+    let name: String?
     let model: SettingsModel
     var devices: [PairedDevice] = []
     @State private var value = ""
     @State private var place: String?
 
     private var note: String {
-        guard let place else { return "The new value goes to this Mac's Keychain. Your other devices keep theirs." }
+        let what = name == nil ? "The key" : "The new value"
+        func others(_ device: String) -> String {
+            name == nil
+                ? "Your other devices each need it too. \(device) first checks that the server has no sign-in in the browser."
+                : "Your other devices keep theirs."
+        }
+        guard let place else { return "\(what) goes to this Mac's Keychain. \(others("This Mac"))" }
         guard let device = devices.first(where: { $0.id == place }) else { return ServerWords.gone }
-        return "The new value goes to \(device.name). Your other devices keep theirs."
+        return "\(what) goes to \(device.name). \(others(device.name))"
     }
 
     var body: some View {
         ServerFieldSheet(
-            title: "Replace \(name)",  note: note,
-            action: "Replace", canSave: !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            title: name.map { "Replace \($0)" } ?? "Add a key", note: note,
+            action: name == nil ? "Add" : "Replace", canSave: !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         ) {
             VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) {
                 if !devices.isEmpty || place != nil {
@@ -199,7 +217,7 @@ struct ReplaceSecretSheet: View {
                         }
                     }
                 }
-                SecureField("New value", text: $value)
+                SecureField(name == nil ? "Key" : "New value", text: $value)
             }
         } save: {
             try await model.replaceSecret(name, of: server, with: value, on: place, among: devices)

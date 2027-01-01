@@ -295,6 +295,43 @@ final class SettingsTests: XCTestCase {
             try await settings.replaceSecret("X-Key", of: try XCTUnwrap(row()), with: "example-key", on: "gone")
             XCTFail("the chosen device isn't there, and this Mac must not take its place")
         } catch { XCTAssertEqual(AppSession.describe(error), ServerWords.gone) }
+        XCTAssertFalse(settings.takesFirstKey(try XCTUnwrap(row())), "it has one")
+    }
+
+    /// Add Key… on a server's page (mcp-servers.md, "The first key").
+    func testAServersFirstKey() async throws {
+        let settings = session.settings
+        func add(_ name: String, _ kind: McpServerKind, _ target: String) async throws -> McpServerRow {
+            let id = try await session.core.addMcpServer(input: McpServerInput(
+                name: name, kind: kind, target: target, args: [], settings: [],
+                runsLocallyOnly: false, allProjects: true))
+            try await until(name) { settings.mcpServers.rows.contains { $0.id == id } }
+            return try XCTUnwrap(settings.mcpServers.rows.first { $0.id == id })
+        }
+        let command = try await add("command", .stdio, "/usr/bin/true")
+        XCTAssertFalse(settings.takesFirstKey(command))
+        let plain = try await add("plain", .http, "http://127.0.0.1:9/mcp")
+        XCTAssertFalse(settings.takesFirstKey(plain), "no key without encryption")
+        let server = try await add("tracker", .http, "https://127.0.0.1:9/mcp")
+        XCTAssertTrue(settings.takesFirstKey(server))
+        for status: McpSignInStatus in [.needed, .again, .waiting, .signedIn] {
+            settings.show([McpSignIn(serverId: server.id, status: status, host: nil, url: nil, problem: nil)])
+            XCTAssertFalse(settings.takesFirstKey(server), "it has a sign-in")
+        }
+        settings.show([])
+        do {
+            try await settings.replaceSecret(nil, of: server, with: "example-key", on: "gone")
+            XCTFail("the chosen device isn't there, and this Mac must not take its place")
+        } catch { XCTAssertEqual(AppSession.describe(error), ServerWords.gone) }
+        XCTAssertEqual(settings.mcpServers.rows.first { $0.id == server.id }?.secretSettings, [])
+        // Its store for keys opens with the device's own key.
+        await session.connectDevices(
+            keys: MemoryKeyStore(), peersFile: directory.appendingPathComponent("peers.json"),
+            name: "Test Mac", version: "0.0.0")
+        try await settings.replaceSecret(nil, of: server, with: "example-key")
+        try await until("the key's name") {
+            settings.mcpServers.rows.first { $0.id == server.id }?.secretSettings == ["Authorization"]
+        }
     }
 
     /// A corrected address or key is tried at once, and an attempt with the

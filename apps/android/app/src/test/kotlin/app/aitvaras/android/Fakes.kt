@@ -79,6 +79,11 @@ internal class SilentRemote : RemoteCore(NoHandle) {
         keys += listOf(serverId, setting, value)
     }
 
+    override suspend fun addMcpKey(serverId: String, value: String) {
+        if (!takesKeys) throw IllegalStateException("x")
+        keys += listOf(serverId, value)
+    }
+
     var chats: ChatsListener? = null
     var details: DeviceListener? = null
     var projects: ProjectsListener? = null

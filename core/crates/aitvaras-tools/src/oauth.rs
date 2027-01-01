@@ -695,6 +695,25 @@ impl SignIns {
         }
     }
 
+    /// Whether the server has a sign-in in the browser. Starts none.
+    pub(crate) async fn offers(&self, record: &McpServerRecord) -> bool {
+        let (Some(account), McpTransport::Http { url, .. }) =
+            (self.account(record), &record.definition.transport)
+        else {
+            return false;
+        };
+        let challenge = lock(&account.challenge).clone();
+        let Ok(url) = Url::parse(url) else {
+            return false;
+        };
+        let Ok(manager) = new_manager(&url).await else {
+            return false;
+        };
+        let found = discover(&manager, &url, challenge.as_deref()).await;
+        // Without registration this app can't use it (`prepare`).
+        found.is_ok_and(|metadata| metadata.registration_endpoint.is_some())
+    }
+
     /// Starts a sign-in: finds the service, registers this app there and
     /// listens for the browser. A new one replaces the server's last one.
     pub(crate) async fn begin(

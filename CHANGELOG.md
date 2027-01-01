@@ -30,7 +30,7 @@ Notable changes per release. The format follows
 - **Search on the Mac** finds chats by their title and shows the text around a match.
 - A project can be renamed from its menu on the Mac.
 - **A page for each MCP server** in Settings, on the Mac and the phone: change its
-  address and keep its key, replace a key on any of your devices, a Linux server too, and set
+  address and keep its key, give any of your devices its key, a Linux server too, and set
   each tool to Reads, Changes or Critical. A server that moves to another host never gets
   the old key, sign-in or Always allow.
 
@@ -48,6 +48,10 @@ Notable changes per release. The format follows
 
 ### Fixed
 
+- A card that nobody answered before its agent crashed no longer turns into "Answered"
+  when the agent asks again.
+- On the phone, a pressed notification that waited for its device no longer takes you
+  away from the page you went to meanwhile.
 - **A subchat runs on its parent's account.** Until now it took the oldest account of
   its agent, also when the chat ran on another one. Where the parent's account isn't
   available, the card says which one is used instead.

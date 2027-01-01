@@ -1004,6 +1004,12 @@ impl ScreenHost {
                     .await?;
                 Reply::Done
             }
+            Action::AddMcpKey { secret } => {
+                let (server, key) = (secret.server, secret.value);
+                core.set_mcp_server_key_for(&server, key, Some(&from))
+                    .await?;
+                Reply::Done
+            }
             Action::ReplaceMcpSecret { secret } => {
                 let crate::proposals::ProposalCredential {
                     server,

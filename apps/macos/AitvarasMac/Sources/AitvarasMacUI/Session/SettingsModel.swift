@@ -312,21 +312,40 @@ public final class SettingsModel {
         return id
     }
 
-    /// On this Mac, or on the device `place`, which then tries the server by
-    /// itself. One that is gone from `devices` gets nothing, and nor does
+    /// A web server nobody gave a key yet, unless this Mac knows that it has
+    /// a sign-in in the browser.
+    func takesFirstKey(_ server: McpServerRow) -> Bool {
+        guard server.kind == .http, server.secretSettings.isEmpty, !server.unencrypted else { return false }
+        switch signIns[server.id]?.status {
+        case .needed, .again, .waiting, .signedIn: return false
+        case .failed, nil: return true
+        }
+    }
+
+    /// A new value for the secret `name`, or without one the server's first
+    /// key. On this Mac, or on the device `place`, which then tries the server
+    /// by itself. One that is gone from `devices` gets nothing, and nor does
     /// this Mac instead.
     func replaceSecret(
-        _ name: String, of server: McpServerRow, with value: String, on place: String? = nil,
+        _ name: String?, of server: McpServerRow, with value: String, on place: String? = nil,
         among devices: [PairedDevice] = []
     ) async throws {
         if let place {
             guard let device = devices.first(where: { $0.id == place }) else {
                 throw CoreError.Invalid(message: ServerWords.gone)
             }
-            try await device.remote.replaceMcpSecret(serverId: server.id, setting: name, value: value)
+            if let name {
+                try await device.remote.replaceMcpSecret(serverId: server.id, setting: name, value: value)
+            } else {
+                try await device.remote.addMcpKey(serverId: server.id, value: value)
+            }
             return
         }
-        try await core.replaceMcpSecret(serverId: server.id, setting: name, value: value)
+        if let name {
+            try await core.replaceMcpSecret(serverId: server.id, setting: name, value: value)
+        } else {
+            try await core.setMcpServerKey(serverId: server.id, key: value)
+        }
         if server.kind == .http { connect(server.id, again: true) }
     }
 
