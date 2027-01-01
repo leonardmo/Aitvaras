@@ -81,6 +81,15 @@ pub enum SignInError {
     Cancelled,
 }
 
+/// Whether a server has a sign-in in the browser that Aitvaras can use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SignInOffer {
+    Yes,
+    No,
+    /// It can't be reached, or didn't say.
+    Unknown,
+}
+
 /// A started sign-in. Nothing opens by itself: the app opens `url` when the
 /// user taps, next to `host` in large type (agents.md, "Signing in").
 #[derive(Clone, PartialEq, Eq)]
@@ -300,6 +309,8 @@ pub(crate) struct Account {
     /// The address that refused a call on a running connection. Some servers
     /// let anyone connect and list their tools.
     refused_call: Mutex<Option<String>>,
+    /// The address a sign-in was tried at and found none this app can use.
+    has_none: Mutex<Option<String>>,
 }
 
 impl fmt::Debug for Account {
@@ -607,6 +618,7 @@ impl SignIns {
                     challenge: Mutex::new(None),
                     too_little: Mutex::new(None),
                     refused_call: Mutex::new(None),
+                    has_none: Mutex::new(None),
                 })
             })
             .clone()
@@ -695,23 +707,46 @@ impl SignIns {
         }
     }
 
-    /// Whether the server has a sign-in in the browser. Starts none.
-    pub(crate) async fn offers(&self, record: &McpServerRecord) -> bool {
+    /// Whether this device keeps a sign-in to the server.
+    pub(crate) fn has_saved(&self, record: &McpServerRecord) -> bool {
+        let McpTransport::Http { url, .. } = &record.definition.transport else {
+            return false;
+        };
+        self.account(record)
+            .is_some_and(|account| account.for_url(url).is_some())
+    }
+
+    /// Whether a sign-in was tried at this address and found none this app
+    /// can use, which the server's own answer doesn't always say.
+    pub(crate) fn found_none(&self, record: &McpServerRecord) -> bool {
+        let McpTransport::Http { url, .. } = &record.definition.transport else {
+            return false;
+        };
+        self.account(record)
+            .is_some_and(|account| lock(&account.has_none).as_ref() == Some(url))
+    }
+
+    /// Whether the server names a sign-in in the browser. Starts none.
+    pub(crate) async fn offer(&self, record: &McpServerRecord) -> SignInOffer {
         let (Some(account), McpTransport::Http { url, .. }) =
             (self.account(record), &record.definition.transport)
         else {
-            return false;
+            return SignInOffer::No;
         };
         let challenge = lock(&account.challenge).clone();
         let Ok(url) = Url::parse(url) else {
-            return false;
+            return SignInOffer::No;
         };
         let Ok(manager) = new_manager(&url).await else {
-            return false;
+            return SignInOffer::Unknown;
         };
-        let found = discover(&manager, &url, challenge.as_deref()).await;
-        // Without registration this app can't use it (`prepare`).
-        found.is_ok_and(|metadata| metadata.registration_endpoint.is_some())
+        match discover(&manager, &url, challenge.as_deref()).await {
+            // Without registration this app can't use it (`prepare`).
+            Ok(metadata) if metadata.registration_endpoint.is_none() => SignInOffer::No,
+            Ok(_) => SignInOffer::Yes,
+            Err(SignInError::Unsupported | SignInError::Unsafe(_)) => SignInOffer::No,
+            Err(_) => SignInOffer::Unknown,
+        }
     }
 
     /// Starts a sign-in: finds the service, registers this app there and
@@ -742,6 +777,9 @@ impl SignIns {
         let waiting = match prepared {
             Ok(waiting) => waiting,
             Err(error) => {
+                if error == SignInError::Unsupported {
+                    *lock(&account.has_none) = Some(url.clone());
+                }
                 self.end_flow(record.id, id, SignInState::Failed(error.clone()));
                 return Err(error);
             }

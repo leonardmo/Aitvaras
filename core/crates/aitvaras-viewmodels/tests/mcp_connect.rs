@@ -1096,6 +1096,137 @@ async fn a_server_with_a_sign_in_takes_no_first_key() {
     assert!(!s.on_disk("example-key") && !s.logged().contains("example-key"));
 }
 
+/// This device, signed in to its server, started again: the secrets stay and
+/// what the last run knew doesn't.
+async fn after_a_restart(s: &Setup) -> (Arc<Core>, String) {
+    let server = s.core.add_mcp_server(web("tracker", &s.world.url())).await;
+    let server = server.unwrap();
+    s.core.connect_mcp_server(&server).await.unwrap();
+    come_back(&s.world.sign_in_on(&s.page().await)).await;
+    s.sign_in(|sign_in| sign_in.status == McpSignInStatus::SignedIn)
+        .await;
+    let copy = s.dir.path().join("copy.sqlite");
+    let file = rusqlite::Connection::open(s.dir.path().join("core.sqlite")).unwrap();
+    file.execute("VACUUM INTO ?1", [copy.to_str().unwrap()])
+        .unwrap();
+    let mut config = CoreConfig::new(copy);
+    config.home = Some(s.dir.path().to_path_buf());
+    config.agents = AgentSource::Custom {
+        launcher: Arc::new(FakeLauncher::default()),
+        input_ids: SequentialIds::new(),
+    };
+    config.gateway_helper = Some(GatewayHelper {
+        program: "/nonexistent/aitvaras-mcp".into(),
+        args: vec![],
+    });
+    config.mcp_secrets = Some(s.secrets.clone());
+    let core = Core::open(config, RecordingNotifier::new()).await.unwrap();
+    (core, server)
+}
+
+const HAS_SIGN_IN: &str = "has a sign-in in the browser";
+const CANT_TELL: &str = "couldn't find out";
+
+/// A saved sign-in counts whatever the server says right now: one that names
+/// its sign-in only in a refusal, or that doesn't answer at all.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_saved_sign_in_stays_when_a_first_key_comes_after_a_restart() {
+    for (hidden, down) in [(false, false), (true, false), (false, true)] {
+        let s = setup().await;
+        s.world.change(|b| b.hidden_metadata = hidden);
+        let (core, server) = after_a_restart(&s).await;
+        if down {
+            let busy = Instead::status("initialize", "503 Service Unavailable");
+            s.world.change(|b| b.instead = Some(busy));
+        }
+        let said = core.set_mcp_server_key(&server, "example-key".into()).await;
+        let said = said.unwrap_err().to_string();
+        assert!(said.contains(HAS_SIGN_IN), "{hidden} {down}: {said}");
+    }
+}
+
+/// Only a server that clearly has no sign-in takes a first key. Here the key
+/// then ends at the rule for servers without encryption.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_first_key_needs_a_clear_answer() {
+    type Change = fn(&mut aitvaras_testkit::tracker::Behaviour);
+    let cases: [(&str, Change, &str); 7] = [
+        (
+            "lists for anyone, but calls want a sign-in",
+            |b| {
+                b.valid = vec![String::new()];
+                b.calls_need_sign_in = true;
+            },
+            HAS_SIGN_IN,
+        ),
+        ("hidden", |b| b.hidden_metadata = true, HAS_SIGN_IN),
+        (
+            "down",
+            |b| {
+                b.no_metadata = true;
+                b.valid = vec![String::new()];
+                b.instead = Some(Instead::status("initialize", "503 Service Unavailable"));
+            },
+            CANT_TELL,
+        ),
+        (
+            "its sign-in service is down",
+            |b| b.services = Some(vec!["http://127.0.0.1:9".into()]),
+            CANT_TELL,
+        ),
+        ("only a key", |b| b.no_metadata = true, "HTTPS"),
+        (
+            "open to anyone",
+            |b| {
+                b.no_metadata = true;
+                b.valid = vec![String::new()];
+            },
+            "HTTPS",
+        ),
+        (
+            "a sign-in this app can't register for",
+            |b| b.metadata = serde_json::json!({ "registration_endpoint": null }),
+            "HTTPS",
+        ),
+    ];
+    for (name, change, expected) in cases {
+        let s = setup().await;
+        s.world.change(change);
+        let server = s.core.add_mcp_server(web("tracker", &s.world.url())).await;
+        let given = s
+            .core
+            .set_mcp_server_key(&server.unwrap(), "example-key".into())
+            .await;
+        let said = given.unwrap_err().to_string();
+        assert!(said.contains(expected), "{name}: {said}");
+    }
+    // A sign-in tried in vain says more than the server does, but only about
+    // the address it was tried at.
+    let s = setup().await;
+    s.world
+        .change(|b| b.register_status = Some("403 Forbidden"));
+    let server = s.core.add_mcp_server(web("tracker", &s.world.url())).await;
+    let server = server.unwrap();
+    let tried = s.core.connect_mcp_server(&server).await.unwrap();
+    assert_eq!(tried, McpConnection::NeedsKey { problem: None });
+    for (address, expected) in [
+        (s.world.url(), "HTTPS"),
+        (format!("{}?v=2", s.world.url()), HAS_SIGN_IN),
+    ] {
+        let same = s.core.set_mcp_server_address(&server, address).await;
+        assert_eq!(same.unwrap(), server);
+        let given = s.core.set_mcp_server_key(&server, "example-key".into());
+        let said = given.await.unwrap_err().to_string();
+        assert!(said.contains(expected), "{said}");
+    }
+    let server = s.core.add_mcp_server(web("gone", UNREACHABLE)).await;
+    let given = s
+        .core
+        .set_mcp_server_key(&server.unwrap(), "example-key".into())
+        .await;
+    assert!(given.unwrap_err().to_string().contains(CANT_TELL));
+}
+
 /// What Settings does is in the activity log (D14), and only a web server
 /// connects there: a command runs after its own card.
 #[tokio::test(flavor = "multi_thread")]
@@ -1112,10 +1243,10 @@ async fn settings_actions_are_logged() {
             all_projects: true,
         })
     };
-    let server = add("tracker", McpServerKind::Http, UNREACHABLE).await;
+    let server = s.core.add_mcp_server(keyed("tracker", UNREACHABLE)).await;
     let server = server.unwrap();
     let connected = s.core.connect_mcp_server(&server).await.unwrap();
-    assert!(matches!(connected, McpConnection::Failed { .. }));
+    assert_eq!(connected, McpConnection::NeedsKey { problem: None });
     assert_eq!(s.log(), ["mcp.add", "mcp.connect"]);
     s.core
         .set_mcp_server_key(&server, "example-key".into())
@@ -2060,6 +2191,18 @@ fn tools_in(connection: McpConnection) -> usize {
     }
 }
 
+/// One whose key has a name already, but no value on this device.
+fn keyed(name: &str, target: &str) -> McpServerInput {
+    let key = aitvaras_viewmodels::McpSettingInput {
+        name: "Authorization".into(),
+        value: None,
+    };
+    McpServerInput {
+        settings: vec![key],
+        ..web(name, target)
+    }
+}
+
 fn web(name: &str, target: &str) -> McpServerInput {
     McpServerInput {
         name: name.into(),
@@ -2112,7 +2255,7 @@ async fn a_server_of_this_device_stays_on_its_host() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_servers_page_changes_it_and_keeps_its_key() {
     let s = setup().await;
-    let id = s.core.add_mcp_server(web("tracker", UNREACHABLE)).await;
+    let id = s.core.add_mcp_server(keyed("tracker", UNREACHABLE)).await;
     let id = id.unwrap();
     let key = |id: &str| s.secrets.get(id.parse().unwrap(), "Authorization");
     s.core

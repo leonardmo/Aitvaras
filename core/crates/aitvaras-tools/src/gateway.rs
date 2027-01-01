@@ -24,7 +24,7 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::launch::{self, GivenUp, Launch, LaunchContext, LaunchRegistration, Launches};
-use crate::oauth::{self, Prompt, SignInError, SignInState, SignIns};
+use crate::oauth::{self, Prompt, SignInError, SignInOffer, SignInState, SignIns};
 use crate::own::AitvarasTool;
 use crate::secrets::McpSecrets;
 use crate::session::Session;
@@ -94,8 +94,7 @@ impl NoEntry {
     }
 }
 
-/// How long a server may take to say whether it has a sign-in. Later, its key
-/// is taken as the user gave it.
+/// How long a server may take to say whether it has a sign-in.
 pub const ASK_WITHIN: Duration = Duration::from_secs(20);
 
 /// One tool the gateway offers a launch right now.
@@ -234,27 +233,44 @@ impl Gateway {
             .collect())
     }
 
-    /// Whether a server wants a sign-in in the browser rather than a key, as
-    /// far as it can be told within [`ASK_WITHIN`]. The caller must authorize
-    /// the connection.
-    pub async fn wants_sign_in(&self, record: &McpServerRecord, folder: &Path) -> bool {
+    /// Whether a server has a sign-in in the browser, asked for at most
+    /// [`ASK_WITHIN`]. The caller must authorize the connection.
+    pub async fn sign_in_offer(&self, record: &McpServerRecord, folder: &Path) -> SignInOffer {
+        // What is saved counts whatever the server says right now.
+        if self.inner.sign_ins.has_saved(record) {
+            return SignInOffer::Yes;
+        }
         let known = self.sign_ins().borrow().get(&record.id).cloned();
-        match known {
-            Some(SignInState::SignedIn | SignInState::Waiting(_)) => return true,
-            Some(SignInState::Failed(SignInError::Unsupported)) => return false,
-            _ => {}
+        if let Some(SignInState::SignedIn | SignInState::Waiting(_)) = known {
+            return SignInOffer::Yes;
+        }
+        if self.inner.sign_ins.found_none(record) {
+            return SignInOffer::No;
         }
         let asked = async {
             // Its refusal can name where the sign-in is.
-            let refused = match self.check_server(record, folder).await {
-                Ok(_) => self.sign_ins().borrow().contains_key(&record.id),
-                Err(error) => error.problem() == ConnectProblem::SignInNeeded,
+            let reached = match self.check_server(record, folder).await {
+                Ok(_) => true,
+                Err(error) => match error.problem() {
+                    ConnectProblem::Status(status) => {
+                        (400..500).contains(&status) && status != 408 && status != 429
+                    }
+                    ConnectProblem::SignInNeeded
+                    | ConnectProblem::KeyRefused
+                    | ConnectProblem::Protocol
+                    | ConnectProblem::TooManyTools
+                    | ConnectProblem::ToolListTooLong => true,
+                    _ => false,
+                },
             };
-            refused && self.inner.sign_ins.offers(record).await
+            match self.inner.sign_ins.offer(record).await {
+                SignInOffer::No if !reached => SignInOffer::Unknown,
+                offer => offer,
+            }
         };
         tokio::time::timeout(ASK_WITHIN, asked)
             .await
-            .unwrap_or(false)
+            .unwrap_or(SignInOffer::Unknown)
     }
 
     /// Starts a browser sign-in to one of the user's servers and waits for

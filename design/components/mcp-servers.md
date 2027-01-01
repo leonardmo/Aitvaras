@@ -32,7 +32,10 @@ Settings under "All devices", since a server is set up once for all of them.
     follows the same rules: one chosen device gets the key and keeps it, and a device that
     doesn't let this one use it refuses. That device first asks the server. One with a sign-in in the
     browser takes no key, because a server that names a key is signed in to on no device any
-    more. From then on every device's page names it ("Authorization") and has
+    more. Neither does one that can't be reached or doesn't answer clearly within 20 seconds:
+    the sheet stays open and says to try again. A sign-in this device keeps counts
+    whatever the server says. Closing the sheet meanwhile doesn't stop the check or take the key
+    back. From then on every device's page names it ("Authorization") and has
     Replace…. The row is missing for a server without encryption, for one that only
     another device has, and on a Mac that knows of a sign-in.
   - **This device's connection**, with the steps of the connect card.

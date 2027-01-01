@@ -324,14 +324,11 @@ final class SettingsTests: XCTestCase {
             XCTFail("the chosen device isn't there, and this Mac must not take its place")
         } catch { XCTAssertEqual(AppSession.describe(error), ServerWords.gone) }
         XCTAssertEqual(settings.mcpServers.rows.first { $0.id == server.id }?.secretSettings, [])
-        // Its store for keys opens with the device's own key.
-        await session.connectDevices(
-            keys: MemoryKeyStore(), peersFile: directory.appendingPathComponent("peers.json"),
-            name: "Test Mac", version: "0.0.0")
-        try await settings.replaceSecret(nil, of: server, with: "example-key")
-        try await until("the key's name") {
-            settings.mcpServers.rows.first { $0.id == server.id }?.secretSettings == ["Authorization"]
-        }
+        do {
+            try await settings.replaceSecret(nil, of: server, with: "example-key")
+            XCTFail("nothing here can ask whether it has a sign-in")
+        } catch {}
+        XCTAssertEqual(settings.mcpServers.rows.first { $0.id == server.id }?.secretSettings, [])
     }
 
     /// A corrected address or key is tried at once, and an attempt with the

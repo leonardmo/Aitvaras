@@ -146,6 +146,8 @@ async fn peer(
 /// How a test peer answers besides its core.
 enum Intercept {
     No,
+    /// Nothing is intercepted: no MCP server the peer asks has a sign-in.
+    NoSignIns,
     /// Nothing is intercepted: the peer keeps these copies of the agent
     /// CLIs, and every new one passes its test.
     Copies(Arc<aitvaras_models::copies::Copies>),
@@ -249,6 +251,9 @@ async fn peer_with(
             aitvaras_mesh::MemorySecretStore::new(),
         )));
     config.mcp_secrets = Some(keys.clone());
+    if let Intercept::NoSignIns = &intercept {
+        config.mcp_offer = Some(aitvaras_tools::SignInOffer::No);
+    }
     let core = Core::open(config, RecordingNotifier::new()).await.unwrap();
     if !models.is_empty() {
         *launcher.models.lock().unwrap() = models;
@@ -259,7 +264,10 @@ async fn peer_with(
         assert!(!stored.is_empty());
     }
     let (mesh, mut inbox) = net.join_identity(key(n));
-    if !matches!(intercept, Intercept::No | Intercept::Copies(_)) {
+    if !matches!(
+        intercept,
+        Intercept::No | Intercept::NoSignIns | Intercept::Copies(_)
+    ) {
         let (forward, received) = tokio::sync::mpsc::channel(32);
         let mut all = std::mem::replace(&mut inbox, received);
         tokio::spawn(async move {
@@ -6024,7 +6032,24 @@ async fn a_servers_key_goes_to_the_device_it_is_for() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_servers_first_key_goes_to_the_device_it_is_for() {
     use aitvaras_viewmodels::McpServerKind::{Http, Stdio};
-    let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+    let net = MemoryNetwork::new();
+    let window = Duration::from_secs(60);
+    let info = Arc::new(Info("server"));
+    let server = peer_with(
+        &net,
+        1,
+        true,
+        None,
+        window,
+        info,
+        Vec::new(),
+        Intercept::NoSignIns,
+    )
+    .await;
+    let mac = peer(&net, 2, false, None, window).await;
+    let link = server.mesh.open_pairing().encode();
+    mac.core.pair(&link).await.unwrap();
+    approving::may_use_each_other(&[&server.core, &mac.core]).await;
     let remote = mac.core.on(&device(1).to_hex()).unwrap();
     let mut ids = Vec::new();
     for (name, kind, target) in [

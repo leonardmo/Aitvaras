@@ -22,7 +22,7 @@ use aitvaras_store::mcp::{
 };
 use aitvaras_store::proposals::{self, Asks, Proposal, ServerCheck};
 use aitvaras_store::{Change, Store, StoreError, WriteCtx, chats};
-use aitvaras_tools::{Gateway, McpSecrets, SignInError, SignInState};
+use aitvaras_tools::{Gateway, McpSecrets, SignInError, SignInOffer, SignInState};
 use serde_json::Value;
 use tokio::sync::broadcast;
 use uuid::Uuid;
@@ -154,7 +154,24 @@ struct KeyAction {
     key: Zeroizing<String>,
     /// For its first key: asks the server whether it takes one at all. Once a
     /// server names a key, no device signs in to it any more.
-    ask: Option<(Arc<Gateway>, PathBuf)>,
+    ask: Option<Ask>,
+}
+
+/// The question whether a server has a sign-in.
+struct Ask {
+    gateway: Arc<Gateway>,
+    folder: PathBuf,
+    /// Tests: the answer.
+    answer: Option<SignInOffer>,
+}
+
+impl Ask {
+    async fn offer(&self, server: &McpServerRecord) -> SignInOffer {
+        match self.answer {
+            Some(answer) => answer,
+            None => self.gateway.sign_in_offer(server, &self.folder).await,
+        }
+    }
 }
 
 impl fmt::Debug for KeyAction {
@@ -176,12 +193,20 @@ impl Tool for KeyAction {
     }
 
     async fn run(&self, _input: Value) -> Result<ToolOutput, ToolError> {
-        if let Some((gateway, folder)) = &self.ask
-            && gateway.wants_sign_in(&self.server, folder).await
-        {
-            return Err(ToolError::Failed(
-                "This server has a sign-in in the browser, so it takes no key.".into(),
-            ));
+        if let Some(ask) = &self.ask {
+            let why = match ask.offer(&self.server).await {
+                SignInOffer::No => None,
+                SignInOffer::Yes => {
+                    Some("This server has a sign-in in the browser, so it takes no key.")
+                }
+                SignInOffer::Unknown => Some(
+                    "Aitvaras couldn't find out whether this server has a sign-in in the \
+                     browser. Try again when it can be reached.",
+                ),
+            };
+            if let Some(why) = why {
+                return Err(ToolError::Failed(why.into()));
+            }
         }
         let (server, key, secrets) = (self.server.id, self.key.clone(), self.secrets.clone());
         self.store
@@ -541,13 +566,16 @@ impl Core {
         // The store refuses one that waits on its card, and one whose key has
         // a name already has no sign-in.
         let first = key_count(&record) == 0 && !record.pending_review;
-        let ask = match &self.gateway {
-            Some(gateway) if first => {
-                let folder = self.chats.folder(ProjectId::GENERAL).await;
-                let folder = folder.map_err(|message| CoreError::Invalid { message })?;
-                Some((gateway.clone(), folder))
-            }
-            _ => None,
+        let ask = if first {
+            let folder = self.chats.folder(ProjectId::GENERAL).await;
+            let folder = folder.map_err(|message| CoreError::Invalid { message })?;
+            Some(Ask {
+                gateway: self.running_gateway()?,
+                folder,
+                answer: self.mcp_offer,
+            })
+        } else {
+            None
         };
         let action = Arc::new(KeyAction {
             definition: user_action("mcp.set_key", &title),

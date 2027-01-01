@@ -59,7 +59,7 @@ pub mod upstream;
 
 pub use gateway::{ASK_WITHIN, Gateway, GatewayError, GatewayServer, LaunchConnection};
 pub use launch::{CallReviewer, CallState, GatewayToken, LaunchContext, LaunchRegistration};
-pub use oauth::{Prompt, SignInError, SignInState};
+pub use oauth::{Prompt, SignInError, SignInOffer, SignInState};
 pub use own::AitvarasTool;
 pub use page::PageTool;
 pub use search::{SearchTool, WebSearch};

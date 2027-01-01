@@ -191,6 +191,9 @@ pub struct CoreConfig {
     pub model_network: Option<Arc<dyn aitvaras_models::Network>>,
     /// Tests: a fake in place of the search services on the internet.
     pub search_at: Option<String>,
+    /// Tests: whether every web server has a sign-in, in place of asking it.
+    /// A key needs HTTPS, which their servers don't have.
+    pub mcp_offer: Option<aitvaras_tools::SignInOffer>,
     /// The network chats watch; the system's when `None` and the installed
     /// CLIs run. Tests inject a fake.
     pub chat_network: Option<Arc<dyn aitvaras_chat::Network>>,
@@ -270,6 +273,7 @@ impl CoreConfig {
             move_retry: Duration::from_secs(5),
             model_network: None,
             search_at: None,
+            mcp_offer: None,
             chat_network: None,
             ollama: None,
             copies: None,
@@ -306,6 +310,7 @@ pub struct Core {
     pub(crate) mcp_secrets: Arc<dyn aitvaras_tools::McpSecrets>,
     device_secrets: Option<Arc<crate::DeviceSecrets>>,
     gateway: Option<Arc<Gateway>>,
+    mcp_offer: Option<aitvaras_tools::SignInOffer>,
     runtime: Handle,
     frame: Duration,
     metrics: Arc<Metrics>,
@@ -907,6 +912,7 @@ impl Core {
             engine,
             chats,
             gateway,
+            mcp_offer: config.mcp_offer,
             mcp_secrets,
             device_secrets,
             runtime: Handle::current(),
