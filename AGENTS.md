@@ -102,8 +102,10 @@ with `swift test --filter <Suite>` in `apps/macos/AitvarasMac`.
   person or one service needs is an MCP server, a skill or a command the agent
   runs. Aitvaras's own base is no special case: the agent CLIs it drives, git
   and its hosts, SSH, and a protocol or format. If you see no general way, ask the
-  maintainer before you build it. `make rules` fails on a new or longer list
-  (`scripts/word-lists.txt` holds the old ones, which only shrink).
+  maintainer before you build it. `make rules` fails on a new or longer
+  plain list (`scripts/word-lists.txt` holds the existing ones and says which may
+  grow); other shapes are for the reviewer. A list that only closes something, such as
+  files an agent may never read, may grow to stop a leak.
 - **Apple Silicon only** for Mac builds.
 - **No risky workflows.** GitHub Actions use `pull_request` for anything
   that touches a PR's code. `pull_request_target` and `workflow_run` run

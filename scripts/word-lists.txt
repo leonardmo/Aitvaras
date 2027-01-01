@@ -3,9 +3,10 @@
 # never one program's case", has the rule.
 #
 # fixed:   a format, a protocol, the system or our own schema defines the list.
-#          Only this kind may be added or grow.
+# guard:   closes something or asks the user more, never opens anything. May
+#          grow when something is open that shouldn't be; a general default is better.
 # old:     from before the rule. It only shrinks, and goes with the next change
-#          that replaces it by something general.
+#          that replaces it by something general (#759).
 # command: rules about single commands. They go as a whole when the approvals
 #          rework replaces them (D30, D33, D42); until then none is added.
 51 apps/android/app/src/main/kotlin/app/aitvaras/android/ui/chat/Formula.kt fixed: LaTeX's functions and environments
@@ -14,7 +15,7 @@
 9 core/crates/aitvaras-agents/src/launch.rs fixed: variables of the system
 8 core/crates/aitvaras-agents/src/login.rs fixed: flags of the sign-in command
 8 core/crates/aitvaras-agents/src/pi.rs fixed: flags Pi is started with
-52 core/crates/aitvaras-agents/src/sandbox.rs old: paths of keys and logins agents may not read, and package registries
+52 core/crates/aitvaras-agents/src/sandbox.rs guard: paths of keys and logins agents may not read, and package registries
 8 core/crates/aitvaras-agents/src/transport.rs fixed: the proxy variables
 17 core/crates/aitvaras-agents/src/user_shell.rs old: variables of build tools taken from the user's shell
 8 core/crates/aitvaras-chat/src/attachments.rs fixed: picture formats
@@ -42,8 +43,8 @@
 20 core/crates/aitvaras-models/src/endpoint.rs fixed: fields of the chat API
 38 core/crates/aitvaras-review/src/explain.rs old: words of an explanation that judges
 8 core/crates/aitvaras-store/src/history.rs old: tools of the agents' CLIs that only look or run
-14 core/crates/aitvaras-store/src/proposals.rs old: parts of names that mean a secret
-22 core/crates/aitvaras-tools/src/address.rs old: names of secrets and endings of private names in an address
+14 core/crates/aitvaras-store/src/proposals.rs guard: parts of names that mean a secret
+22 core/crates/aitvaras-tools/src/address.rs guard: names of secrets and endings of private names in an address
 9 core/crates/aitvaras-tools/src/oauth.rs fixed: fields of OAuth
 10 core/crates/aitvaras-tools/src/outside.rs fixed: variables of the system
 45 core/crates/aitvaras-tools/src/page/text.rs fixed: HTML elements

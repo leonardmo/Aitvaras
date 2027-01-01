@@ -87,9 +87,12 @@ rules; D17). CI counts only lists of texts in the code.
 - The same thing in other clothes: a list in a data file or a prompt, one
   split into short pieces or built from parts, a chain of `if name == …`, a tool
   or screen for one service, an area or permission for one program.
-- `scripts/word-lists.txt`: a new or bigger number needs "fixed:", and the reason
-  must be true: a format, a protocol, the system or our own schema defines the
-  list. "old:" and "command:" never grow. Weakening the check itself is a Must fix.
+- Names spread over pairs (`("postgres", 1), …`), match arms with an answer each,
+  or comparisons: the check doesn't count them.
+- `scripts/word-lists.txt`: a new, bigger or renamed entry needs a true reason.
+  "fixed:" means that a format, a protocol, the system or our own schema defines
+  the list; "guard:" that it only closes something or asks more. Weakening the
+  check itself is a Must fix.
 - No finding: the agent CLIs, git and its hosts, SSH, protocols, formats, and
   examples in tests and docs.
 

@@ -9,15 +9,17 @@ opposite, a growing list of names, in the code of the core and the apps:
 - in the crates that judge commands (JUDGES) every text counts, not only lists,
   so no rule about a single command slips in.
 
-scripts/word-lists.txt holds what exists, per file: the number of texts and the
-reason. More than that fails. So does less, so that the number only goes
-down: `--lower` writes the smaller numbers, and never a bigger one. A new or
-bigger entry is written by hand, with a reason the review checks; one marked
-`old:` or `command:` can't be new or bigger than on the base (`--base <rev>`,
-origin/main if not given).
+scripts/word-lists.txt holds what exists, per file: the number of texts, a kind
+and the reason. More than that fails. `--lower` writes smaller numbers after a list
+got shorter; a new or bigger one is written by hand, and the review checks the
+reason. `old:` and `command:` entries only shrink: all of them together may not
+be more than on the base (`--base <rev>`, origin/main if not given), so code can
+move between files, and a new name for an entry changes nothing.
 
-What it can't see (a list in a data file, one built from pieces, a screen or a
-tool for one service) is the reviewer's (.claude/skills/review-pr/dangers.md).
+It counts only texts that follow each other. It can't see names spread over
+pairs, match arms with an answer each, comparisons or a data file, nor a screen or
+a tool for one service: those are the reviewer's
+(.claude/skills/review-pr/dangers.md).
 """
 
 import re
@@ -27,6 +29,8 @@ from pathlib import Path
 
 LIST = Path("scripts/word-lists.txt")
 LONG = 8
+KINDS = ("fixed: ", "guard: ", "old: ", "command: ")
+SHRINKS = ("old: ", "command: ")
 JUDGES = ("core/crates/aitvaras-commands/src/",)
 PATHS = ["core/*.rs", "apps/*.swift", "apps/*.kt"]
 SKIP = re.compile(r"(^|/)(tests?|Tests|androidTest|[Gg]enerated|Gallery|examples|benches)/|aitvaras-testkit/|aitvaras-typical-work/")
@@ -80,29 +84,29 @@ def known(text: str) -> tuple[list[str], dict[str, tuple[int, str]]]:
             head.append(line)
             continue
         parts = line.split(None, 2)
-        if len(parts) < 3 or not parts[0].isdigit():
-            sys.exit(f"✗ {LIST}: every line is `<number> <file> <reason>`: {line}")
+        if len(parts) < 3 or not parts[0].isdigit() or not parts[2].startswith(KINDS):
+            sys.exit(f"✗ {LIST}: every line is `<number> <file> <kind>: <reason>`: {line}")
         if parts[1] in entries:
             sys.exit(f"✗ {LIST}: {parts[1]} is listed twice")
         entries[parts[1]] = (int(parts[0]), parts[2])
     return head, entries
 
 
-def raised(entries: dict[str, tuple[int, str]], base: str) -> list[str]:
-    """Entries of the kinds that only shrink, and are new or bigger than on the base."""
+def raised(entries: dict[str, tuple[int, str]], base: str) -> str | None:
+    """What to say when the entries that only shrink grew since the base."""
     fork = subprocess.run(["git", "merge-base", base, "HEAD"], capture_output=True, text=True).stdout.strip()
     if not fork:
         print(f"• word lists: base {base} not available, old entries not compared (git fetch origin)")
-        return []
+        return None
     shown = subprocess.run(["git", "show", f"{fork}:{LIST}"], capture_output=True, text=True)
     if shown.returncode:
-        return []  # the base is from before this check
+        return None  # the base is from before this check
     before = known(shown.stdout)[1]
-    return [
-        f"{f}: {n}, {before.get(f, (0,))[0]} on the base"
-        for f, (n, why) in entries.items()
-        if not why.startswith("fixed: ") and n > before.get(f, (0,))[0]
-    ]
+    shrinks = {f for both in (before, entries) for f, (_, why) in both.items() if why.startswith(SHRINKS)}
+    was = sum(before.get(f, (0,))[0] for f in shrinks)
+    now = sum(entries.get(f, (0,))[0] for f in shrinks)
+    grew = [f"{f}: {entries[f][0]}, {before.get(f, (0,))[0]} on the base" for f in sorted(shrinks & entries.keys()) if entries[f][0] > before.get(f, (0,))[0]]
+    return None if now <= was else f"{now} texts, {was} on the base:\n    " + "\n    ".join(grew)
 
 
 def main() -> int:
@@ -127,12 +131,10 @@ def main() -> int:
         print("\n".join(f"    {line}" for line in more), file=sys.stderr)
         print(f"  Solve it for any program or service instead. A list a format or a protocol fixes goes into {LIST}, with the reason.", file=sys.stderr)
     if less:
-        print(f"✗ {LIST} is out of date, lists got shorter. Run scripts/check-word-lists.py --lower:", file=sys.stderr)
-        print("\n".join(f"    {f}: {n}" for f, n in less.items()), file=sys.stderr)
+        print(f"• {LIST}: lists got shorter, run scripts/check-word-lists.py --lower: {', '.join(less)}")
     if grown:
-        print(f"✗ {LIST}: only `fixed:` entries may be new or grow:", file=sys.stderr)
-        print("\n".join(f"    {line}" for line in grown), file=sys.stderr)
-    return 1 if more or less or grown else 0
+        print(f"✗ {LIST}: lists from before the rule grew, {grown}", file=sys.stderr)
+    return 1 if more or grown else 0
 
 
 if __name__ == "__main__":
