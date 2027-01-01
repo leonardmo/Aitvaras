@@ -22,7 +22,7 @@ Catalog: sections "Settings" and "Empty states".
 The sidebar says where a setting applies. A search field is on top; a result
 jumps to its setting.
 
-- **All devices:** Chats, MCP servers (`mcp-servers.md`), Permissions (what was
+- **All devices:** Chats, Dictation, MCP servers (`mcp-servers.md`), Permissions (what was
   allowed for good, per project, each with Remove). A command allowed for chats
   on Pi is a row with the command in mono, exactly as it is stored, and "For
   chats on Pi, in" its folder as the hint. While there is one, the page says
@@ -36,6 +36,15 @@ jumps to its setting.
   then "Small model" (for local models "The chat's own model", so none is loaded for
   it), then the models the agent has here. A model picked on another device that this
   one doesn't list shows by its id. Local models start off.
+- **All devices, Dictation** has one group, **Words**, with one setting, "Your
+  words": "Names and terms. What sounds like one is always written like this." The
+  words are a list, each with **Remove** (a ✕ on the Mac, which shows on hover and
+  with the keyboard), and a field below it, "Add a word", that Return adds. A word is
+  2 to 60 characters, a list has at most 200; the field says why it refuses one: "This
+  word is there already.", "At most 200 words." Empty, only the field shows. The
+  project's page has the same in its group **Dictation**, "Words for dictation":
+  "For this project, on top of your words for all projects." They add up, so it
+  shows no "Default".
 - **This device** has the group **Dictation** with one row, the speech model:
   "Parakeet v3" with "669 MB, by NVIDIA (CC BY 4.0). Speech becomes text on this
   device only." as the hint, and at its end **Licenses…** (the model's and the

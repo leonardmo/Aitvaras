@@ -74,6 +74,59 @@ Decision: D40. What the user sees: `design/components/composer.md`, "Dictation".
   reads from their files. The way that asks Android itself needs Java set up at
   every start and ends the download without a word if it isn't.
 
+### Terms
+
+The engine writes rare words as ordinary ones that sound alike: "Uni FFI" for
+`UniFFI`, "Howalski" for Kowalski. So what it heard is compared with the terms
+of the message's chat (`core/crates/aitvaras-dictation/src/terms.rs`).
+
+- **Where terms come from,** the strongest first: the user's own words (Settings,
+  "Dictation", and the project's page), a few names Aitvaras brings along, the
+  project's name, and what the user and the agent wrote in the chat's last 400
+  messages, with the names of attached files and of the files in the project's
+  folder on this device. A new subchat has its parent's. At most 200 come from
+  the chat and the files.
+- **What counts as one:** a word whose shape no ordinary word has (`loadSession`,
+  `max_tokens`, `main.cpp`, `Zephyr-7B`), and a word that has a capital everywhere
+  in the chat, also within a sentence. Plain lowercase words never, and there is no
+  list of ordinary words: what gets lost are rare words, and the chat has them.
+- **When a word is replaced:** only when it sounds like the term, by rules for
+  German and English. In addition the engine has to have been unsure of it: it says
+  how sure it is of each part of a word, and it is sure of nearly all ordinary
+  ones. Two kinds need no doubt if they sound the same: a term with such a shape,
+  and the user's own words, because the user said how they are written. Otherwise
+  the text stays as it was heard.
+- **Terms are data (D19).** They change how a dictated word is written and nothing
+  else. Words with letters that only look like ours aren't terms.
+- **A chat's terms stay in that chat,** those of a restricted one (D20) too. Nothing
+  is collected or stored: they are read when the recording becomes text.
+- **Nothing leaves the device and it works offline.** A chat on another device has
+  its terms from its copy here. That device's files aren't asked for.
+- **It never costs the text.** Without terms, or if they take longer than two
+  seconds, the message comes as it was heard.
+- **A server has no part in it:** nobody dictates into one. It passes the user's
+  words on between devices like every setting for all devices.
+
+**Measured** with sentences read by the Mac's voices, three for each sentence, in
+both languages. Each row's sentences were written after the rules were fixed; the
+first set then led to two corrections, the second to one that changed no number.
+
+| | Engine alone | Terms (this) | Hints for the engine |
+|---|---|---|---|
+| First set: terms written right | 14 of 66 | 49 of 66 | 30 of 66 |
+| First set: ordinary sentences changed | 0 of 90 | 1 of 90 | 9 of 90 |
+| Second set, a chat with 110 terms: written right | 3 of 66 | 51 of 66 | 18 of 66 |
+| Second set: ordinary sentences changed | 0 of 90 | 2 of 90 | 27 of 90 |
+
+**Hints for the engine while it listens** were tried and left out. whisper.cpp has
+none for this model, so its decoder would need a patch that every update has to
+carry. They found fewer terms and damaged ordinary sentences, more so with more
+terms, and nothing says which word they changed. The column shows the strength that
+found the most.
+
+`cargo test -p aitvaras-dictation --test live -- --ignored` runs recordings of your
+own through the real engine and model (the variables are in `tests/live.rs`).
+
 ## Meeting mode
 
 - **Sessions.** A recording is an explicit session with start and stop. The

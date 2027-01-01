@@ -1737,6 +1737,12 @@ Every composer takes speech instead of typing, with any agent.
   pinned commit. It is native code that reads outside data, so a crash or a
   hole in it stays outside the app (D31), and it can be replaced without
   changing the app.
+- **Rare words are corrected from the chat they are for.** Names, models, files and
+  identifiers of that chat and its project, and the user's own words, are written as
+  they are there when the engine heard something that sounds like them and wasn't
+  sure. There is no list of ordinary words, no term gets from one chat into another,
+  and when in doubt the text stays as it was heard. Each change is underlined and can
+  be undone.
 - **Dictation never sends what failed.** A recording that was interrupted waits
   for the user; trying again puts the text into the message, not into the chat.
   → [features/voice-and-meetings.md](features/voice-and-meetings.md), "Dictation"
