@@ -10,6 +10,8 @@ public final class ActivityFollowState {
     public internal(set) var isFollowing = true
     public internal(set) var newer: UInt64 = 0
     public internal(set) var total: UInt64 = 0
+    /// Its rows came, so an empty list means an empty log.
+    public internal(set) var hasLoaded = false
 }
 
 /// The activity list: a windowed list of fixed-height rows, newest first,
@@ -122,6 +124,7 @@ public final class ActivityListController: NSObject {
         let change = window.apply(patches)
         state.newer = window.newer
         state.total = window.total
+        state.hasLoaded = true
 
         adjust {
             if change.touchesRows { update(reset: change.reset) }

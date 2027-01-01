@@ -223,7 +223,7 @@ const memoryPage = () => mainWindow(`${header(`${ic('memory')}Memory<span class=
     <div class="group-title">Memories</div><div class="group">${memoryRow('The tomatoes are sown in the first week of April', 'From “Plan the week”, yesterday', tag('folder', 'Garden planner'))}${memoryRow('Tests for the site run with npm test', 'From “Fix flaky sync test”, last week', tag('folder', 'Website'))}${memoryRow('Is allergic to peanuts', 'You added it, last month', tag('lock', 'Local models only'))}</div>
   </div></div>`, { page: 'memory' });
 const activityRow = (name, tone, title, sub, time, extra = '') => `<div class="s-act"><span class="s-tile ${tone}">${ic(name, 12)}</span><div class="text">${title}<div class="hint">${sub}</div></div>${extra}<span class="label num">${time}</span></div>`;
-const activityPage = () => mainWindow(`${header(`${ic('activity')}Activity<span class="grow"></span><span class="s-field s-search w">${ic('search', 13)}<span class="ph">Search activity</span></span>`)}
+const activityPage = () => mainWindow(`${header(`${ic('activity')}Activity<span class="grow"></span>${popup('This Mac')}<span class="s-field s-search w">${ic('search', 13)}<span class="ph">Search activity</span></span>`)}
   <div class="s-page s-scroll"><div class="s-col">
     <div class="group-title">Waiting for you</div>${card('download', 'Update this device', '<p>aitvarasd 1.3 to the newest release</p>', allow(false), { sub: 'Home server' })}
     <div class="group-title" style="margin-top:16px">Today</div><div class="group">
@@ -438,7 +438,7 @@ export function addSurfaces(helpers) {
     <div class="group s-list">${[['garden', ''], ['website', 'git'], ['recipes', 'git'], ['travel', '']].map(([n, g]) => `<div class="s-file ${n === 'website' ? 'on' : ''}">${ic('folder', 14)}<span class="title">${n}</span>${g ? tag('branch', 'git') : ''}${ic('chevronRight', 12, 'dim')}</div>`).join('')}</div><label class="s-checkline">${sw(false)}<span>Show hidden folders</span></label>`, btn('Cancel', 'secondary', { size: '' }) + btn('Use “website”', 'primary', { size: '' }), { width: 460, sub: 'On Home server', left: btn('Use Default', 'plain', { size: '' }) })}
     ${lbl('Empty')}${sheet('Folder for Website', `<div class="group s-list"><div class="s-empty small"><p>No folders here</p></div></div>`, btn('Cancel', 'secondary', { size: '' }) + btn('Use This Folder', 'primary', { size: '' }), { width: 460, sub: 'On Home server', left: btn('Use Default', 'plain', { size: '' }) })}</div>`));
 
-  section('activity-page', 'Activity page', 'What Aitvaras did and why. Waiting approvals come first, in full. Below, one line per action; press it for the details. Opens from the sidebar’s activity icon.', () => h`${one(() => activityPage())}
+  section('activity-page', 'Activity page', 'What Aitvaras did and why. Waiting approvals come first, in full. Below, one line per action; press it for the details. The menu in the header chooses whose log it is. Opens from the sidebar’s activity icon.', () => h`${one(() => activityPage())}
     ${lbl('Details of one entry, and an empty page')}${two(() => h`<div class="s-duo even"><div class="s-menu glass s-ctx"><b>Ran 14 commands</b><p>3 deleted files</p><div class="s-code">rm -rf target</div><p class="label">Claude Code, Website, Full access, 14:32 on This Mac</p></div><div class="empty">${mark(64, { gray: true })}<h3>Nothing yet</h3><p>What agents do shows up here.</p></div></div>`)}`);
 
   section('memory', 'Memory page', 'Everything remembered, with where it came from. Search and three filters. The ••• menu of an entry: Edit, Always Known, Local Models Only, Show History, Move to Trash.', () => h`${one(() => memoryPage())}
@@ -451,7 +451,7 @@ export function addSurfaces(helpers) {
     ${group('Files and devices', row('Files', 'Each device downloads the code by itself. Unpushed work and ignored files such as .env don’t come along.', popup('Git')))}
     ${group('Chats', row('New chats start with', '', popup('Last used')), row('New chats run on', '', popup('This Mac')), row('Copies on', 'Lets other devices read these chats', popup('All devices')))}
     ${group('Worktrees', row('Folder', '~/Aitvaras/Worktrees/Website', btn('Change…')), row('aitvaras/chat-21bc', 'No chat uses it anymore', btn('Show in Finder')))}
-    ${group('Builds', row('Setup command', 'Runs once in each new worktree, inside the sandbox, before the agent starts.', field('npm ci')), row('Build caches', '412 MB on this Mac', btn('Clear')))}
+    ${group('Builds', row('Setup command', 'Runs once in each new worktree, inside the sandbox, before the agent starts.', field('npm ci')), row('Build caches', '412 MB on this Mac', btn('Clear')), row('Build caches', '1.2 GB on Home server', btn('Clear')))}
     ${group('What agents may use', row('Skills and instructions in this folder', '4 found', btn('Show', 'plain')), row('MCP servers', 'Calendar, Issue tracker', btn('Change…')))}
   </div></div>`, { height: 960, page: 'project' })));
 

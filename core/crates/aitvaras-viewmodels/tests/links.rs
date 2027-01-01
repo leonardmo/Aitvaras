@@ -88,6 +88,20 @@ impl World {
         })
     }
 
+    /// What [`LinkedTool`]'s find says to a chat that can or can't propose.
+    fn finds(&self, proposes: bool) -> String {
+        let spec = LaunchSpec::new(self.c.h.dir.path(), Profile::default_home("default"));
+        let (_, state) = tokio::sync::watch::channel(CallState {
+            mode: Mode::Auto,
+            turn: None,
+        });
+        let launch = LaunchContext::new(&spec, "claude", Some(self.chat), Some(self.here), state)
+            .with_proposals(proposes);
+        let [find, _] = LinkedTool::all(self.c.h.core.store());
+        let find = find.for_launch(&launch).unwrap();
+        find.definition().description.clone()
+    }
+
     async fn find(&self, project: ProjectId, task: &str) -> Value {
         let out = self.tools(project)[0].run(json!({"task": task})).await;
         serde_json::from_str(&out.unwrap().summary).unwrap()
@@ -134,6 +148,9 @@ impl World {
 #[tokio::test]
 async fn before_the_approval_an_agent_gets_only_the_name() {
     let w = world().await;
+    // A chat that can't propose the link isn't told to.
+    assert!(w.finds(true).contains("aitvaras_propose_configuration"));
+    assert!(!w.finds(false).contains("propose"));
     let found = w.find(w.here, "How is the dimmer wired?").await;
     assert_eq!(
         found["projects"],

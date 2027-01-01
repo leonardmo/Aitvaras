@@ -16,7 +16,10 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::core::RemoteDevice;
 use crate::diff::{Edit, keyed_diff};
+use crate::error::CoreError;
+use crate::remote::wire::Action;
 use crate::subscription::Screen;
 
 /// The tool a removal passes (D14).
@@ -368,5 +371,16 @@ impl Tool for AllowCommandTool {
             summary,
             detail: None,
         })
+    }
+}
+
+impl RemoteDevice {
+    /// [`crate::Core::allow_command`], for the project's folder there.
+    pub async fn allow_command(&self, project: &str, command: &str) -> Result<(), CoreError> {
+        self.done(Action::AllowCommand {
+            project: project.to_owned(),
+            command: command.to_owned(),
+        })
+        .await
     }
 }

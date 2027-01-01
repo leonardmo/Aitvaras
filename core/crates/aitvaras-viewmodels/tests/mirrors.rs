@@ -217,7 +217,7 @@ async fn peer_with_filter(
                             action: Action::SendMessageWithAttachments { .. },
                         }),
                     ) => Some(Response::Error {
-                        message: "malformed app message".into(),
+                        message: "the other device answered: malformed app message".into(),
                     }),
                     (
                         AttachmentFilter::RestrictMidPull(done),

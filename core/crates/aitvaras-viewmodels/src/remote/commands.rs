@@ -114,8 +114,18 @@ fn no_screen() -> CoreError {
     }
 }
 
-/// Whether `from` may see `screen`, as far as commands go. Everything else
-/// was checked before.
+/// For what only a user in an app asks: not a server, which has none.
+pub(super) async fn needs_screen(core: &Core, from: DeviceId) -> Result<(), CoreError> {
+    if has_screen(core, from).await {
+        return Ok(());
+    }
+    Err(CoreError::NotAllowed {
+        message: "Only a device with a screen can do this on another one.".into(),
+    })
+}
+
+/// Whether `from` may see `screen`, as far as commands and the activity log
+/// go. Everything else was checked before.
 pub(super) async fn may_see(
     core: &Core,
     from: DeviceId,
@@ -127,6 +137,9 @@ pub(super) async fn may_see(
     );
     if commands && !has_screen(core, from).await {
         return Err(no_screen());
+    }
+    if matches!(spec, ScreenSpec::Activity { .. }) {
+        needs_screen(core, from).await?;
     }
     Ok(())
 }

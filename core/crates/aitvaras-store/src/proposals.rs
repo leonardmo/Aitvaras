@@ -839,21 +839,47 @@ fn describe(conn: &Connection, request: &ChangeRequest) -> Result<Diff, StoreErr
     })
 }
 
-pub fn credential_field(name: &str) -> bool {
-    let name = name.to_ascii_lowercase();
-    name.split(['_', '-']).any(|word| {
-        matches!(
-            word,
-            "authorization"
-                | "cookie"
-                | "credential"
-                | "credentials"
-                | "key"
-                | "password"
-                | "secret"
-                | "token"
-        )
-    })
+/// Parts of a name that mean something secret. Harmless texts with one of
+/// them ("keyboard") count too: then the user fills the field in.
+const SECRET_PARTS: [&str; 14] = [
+    "key",
+    "token",
+    "secret",
+    "pass",
+    "pwd",
+    "auth",
+    "cred",
+    "login",
+    "bearer",
+    "cookie",
+    "jwt",
+    "dsn",
+    "signature",
+    "private",
+];
+/// The same, too short to look for inside other words.
+const SECRET_WORDS: [&str; 5] = ["pw", "pat", "pin", "psk", "otp"];
+
+/// Whether a field's name, or another text, says it holds a credential,
+/// also where it runs its words together (`APIKEY`, `dbPw`, `GITHUB_PAT2`).
+pub fn credential_field(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    // `dbPw` and `dbPW` are two words.
+    let mut words = String::new();
+    let mut before = ' ';
+    for c in text.chars() {
+        if c.is_ascii_uppercase() && !before.is_ascii_uppercase() {
+            words.push(' ');
+        }
+        words.push(c.to_ascii_lowercase());
+        before = c;
+    }
+    let word = |text: &str| {
+        text.split(|c: char| !c.is_ascii_alphanumeric())
+            .map(|word| word.trim_end_matches(|c: char| c.is_ascii_digit()))
+            .any(|word| SECRET_WORDS.contains(&word))
+    };
+    SECRET_PARTS.iter().any(|part| lower.contains(part)) || word(&lower) || word(&words)
 }
 
 fn describe_batch(conn: &Connection, requests: &[ChangeRequest]) -> Result<Vec<Diff>, StoreError> {
@@ -905,13 +931,24 @@ pub fn stage(
     stage_from(ctx, chat, project, provenance, requests)
 }
 
+/// Whether a value is an address with a login in it, such as a database's
+/// `scheme://user:password@host`.
+fn holds_a_login(value: &str) -> bool {
+    value.split("://").skip(1).any(|rest| {
+        let host = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+        host.contains('@')
+    })
+}
+
 /// What a proposed server may contain: secrets only as fields the user fills
 /// in, and nothing that hides on the card. Writes a web address the way it
 /// will be reached.
 pub fn check_server(name: &str, transport: &mut Transport) -> Result<(), StoreError> {
     if transport.fields().iter().any(|field| {
         if let Some(value) = &field.public_value
-            && (credential_field(&field.name) || value.chars().any(char::is_control))
+            && (credential_field(&field.name)
+                || holds_a_login(value)
+                || value.chars().any(char::is_control))
         {
             return true;
         }
@@ -1008,8 +1045,7 @@ fn stage_from(
         .as_deref()
         .ok_or(StoreError::Refused("No active turn."))?;
     let record = chats::get(ctx.conn(), chat)?.ok_or(StoreError::NotFound("chat"))?;
-    // A subchat's reach the user through its parent (#595).
-    if !record.user_started && record.parent.is_none() {
+    if !record.proposes() {
         return Err(StoreError::Refused(
             "Only a chat the user started can propose configuration changes. Tell the user to \
              ask for it in one of theirs.",

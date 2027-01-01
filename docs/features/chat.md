@@ -1310,8 +1310,8 @@ its agent did. No model writes them.
 
 **Configuration proposals** (D16) of a subchat go the same way: the parent can
 turn one down with a reason or pass it on, with the same two tools. Only the user
-approves. Today a chat the user didn't start can't propose at all; a subchat can,
-because its proposals reach the user only this way.
+approves. Today a chat the user didn't start can't propose at all, and isn't
+offered the tool; a subchat can, because its proposals reach the user only this way.
 
 **Approvals and plans** go to the user at once, because an approval is never a
 model's to give (D14). The card appears in the subchat and in its parent, with

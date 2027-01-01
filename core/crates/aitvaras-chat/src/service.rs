@@ -346,6 +346,8 @@ struct Session {
     /// Pi reads its tools once, so a turn after one was set up or removed
     /// starts it again, resuming.
     launched_search: AtomicBool,
+    /// Whether it was offered the tool to propose changes (D16).
+    launched_proposes: AtomicBool,
     /// The program it was started from ([`Launcher::runs`]).
     launched_program: Mutex<Option<PathBuf>>,
     /// The running agent's access to Aitvaras's tools; `None` without it.
@@ -3215,6 +3217,7 @@ impl ChatService {
             || *lock(&session.launched_instructions) != instructions
             || *lock(&session.launched_hosts) != hosts
             || session.launched_search.load(Ordering::SeqCst) != search
+            || session.launched_proposes.load(Ordering::SeqCst) != record.proposes()
             || *lock(&session.launched_program) != self.launcher.runs(session.kind)
             || !usable
             || (record.mark.restricted && !session.launched_local.load(Ordering::SeqCst))
@@ -3280,6 +3283,7 @@ impl ChatService {
             // model. Unreadable counts as restricted.
             mark: current.as_ref().map_or(Mark::UNKNOWN, |now| now.mark),
             subchat: record.parent.is_some(),
+            proposes: record.proposes(),
         };
         // As the sandbox knows it: the hook guard and the overlap warnings
         // compare with it.
@@ -3340,6 +3344,9 @@ impl ChatService {
         *lock(&session.launched_instructions) = instructions;
         *lock(&session.launched_hosts) = hosts;
         session.launched_search.store(search, Ordering::SeqCst);
+        session
+            .launched_proposes
+            .store(record.proposes(), Ordering::SeqCst);
         *lock(&session.launched_program) = program;
         *lock(&session.cwd) = Some(launch_cwd.clone());
         *lock(&session.list_folder) = list_folder;
@@ -5071,6 +5078,7 @@ impl ChatService {
             launched_instructions: Mutex::default(),
             launched_hosts: Mutex::default(),
             launched_search: AtomicBool::new(false),
+            launched_proposes: AtomicBool::new(false),
             launched_program: Mutex::new(None),
             tools: Mutex::new(None),
             cwd: Mutex::new(None),

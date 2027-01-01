@@ -36,4 +36,4 @@
 # Defines the branch rules and required checks
 ^scripts/configure-github\.sh$
 # Release signing, publishing, and the versions updates compare (D32)
-^scripts/(mac-sign|mac-sign-check|install-mac|mac-version|server-version|publish-release|sign-update-manifest|update-key|mac-appcast|sparkle-tools)\.sh$
+^scripts/(mac-sign|mac-sign-check|mac-update-settings-check|install-mac|mac-version|server-version|publish-release|sign-update-manifest|update-key|mac-appcast|sparkle-tools)\.sh$
