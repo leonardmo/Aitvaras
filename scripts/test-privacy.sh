@@ -50,4 +50,19 @@ if printf '%s\n' "Signed-off-by: someone <person@${real_domain}>" | "$checker" -
     echo 'Expected another address on the support domain to be rejected' >&2
     exit 1
 fi
+
+# Two names of OpenSSH's protocol look like addresses. Exactly those are
+# allowed: no other one on that domain, and nothing before or after them.
+ssh_domain='openssh.com'
+for name in session-bind publickey-hostbound-v00; do
+    printf '%s\n' "if name != \"${name}@${ssh_domain}\" {" | "$checker" --text >/dev/null
+    for other in "x${name}@${ssh_domain}" "a.${name}@${ssh_domain}" "${name}x@${ssh_domain}" \
+        "${name}@${ssh_domain}.net" "${name}@mail.${ssh_domain}" \
+        "${name}@${ssh_domain} person@${ssh_domain}"; do
+        if printf 'Name: %s\n' "$other" | "$checker" --text >/dev/null 2>&1; then
+            echo "Expected '$other' to be rejected" >&2
+            exit 1
+        fi
+    done
+done
 echo "✓ privacy check tests passed"
