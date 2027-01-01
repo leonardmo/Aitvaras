@@ -262,3 +262,76 @@ fn history_excludes_attachment_reads_and_subsequent_shell_output() {
         })
         .unwrap();
 }
+
+/// An update that reads the chats again doesn't hold the start up (it took
+/// over a minute on a device with many chats): it happens bit by bit,
+/// writes go on, a restart continues it, and what was found stays found.
+#[test]
+fn reading_every_chat_again_happens_after_the_start() {
+    const ROWS: u64 = 400;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("aitvaras.db");
+    let peer = common::open(dir.path(), 1);
+    let chat = ChatId::new(peer.ids.as_ref());
+    let project = peer
+        .store
+        .write_blocking(move |ctx| {
+            let project = ctx.create_project("Example")?.id;
+            chats::create(ctx, &NewChat::by_user(chat, project, "claude", "First"))?;
+            let words = "lantern harbour ".repeat(2_000);
+            let rows: Vec<_> = (1..=ROWS)
+                .map(|seq| {
+                    let text = format!("row{seq} {words}");
+                    let row = json!({"row":"assistant","commentary":false,"text":text});
+                    (seq, row.to_string())
+                })
+                .collect();
+            chats::write_rows(ctx, chat, &rows)?;
+            Ok(project)
+        })
+        .unwrap();
+    let found = |store: &aitvaras_store::Store, word: &str| {
+        let word = word.to_owned();
+        store
+            .read(move |c| history::search(c, scope(project, false, false), &word, ""))
+            .unwrap()
+            .iter()
+            .map(|hit| hit.matching_rows)
+            .sum::<u32>()
+    };
+    assert_eq!(found(&peer.store, "lantern"), ROWS as u32);
+    drop(peer);
+    // As a version that reads the rows differently finds it, and a mark
+    // that tells an old entry from a new one.
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "DELETE FROM meta WHERE key='history_index_v3';
+             UPDATE history_docs SET kind='old' WHERE seq>0;",
+        )
+        .unwrap();
+    let old = |store: &aitvaras_store::Store| {
+        let sql = "SELECT count(*) FROM history_docs WHERE kind='old'";
+        store
+            .read(|c| Ok(c.query_row(sql, [], |r| r.get::<_, i64>(0))?))
+            .unwrap()
+    };
+    let peer = common::open(dir.path(), 2);
+    assert!(common::backlog(&peer.store) > 0, "the start waited for it");
+    assert_eq!(found(&peer.store, "lantern"), ROWS as u32);
+    peer.store
+        .write_blocking(move |ctx| {
+            let row = json!({"row":"user","accepted":true,"text":"meanwhile"});
+            chats::write_rows(ctx, chat, &[(ROWS + 1, row.to_string())])
+        })
+        .unwrap();
+    assert!(common::backlog(&peer.store) > 0, "the write waited for it");
+    assert_eq!(found(&peer.store, "meanwhile"), 1);
+    drop(peer);
+    let peer = common::open(dir.path(), 3);
+    assert!(old(&peer.store) > 0, "stopping waited for it");
+    common::indexed(&peer.store);
+    assert_eq!(old(&peer.store), 0);
+    assert_eq!(found(&peer.store, "lantern"), ROWS as u32);
+    assert_eq!(found(&peer.store, "meanwhile"), 1);
+}

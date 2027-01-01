@@ -1023,7 +1023,10 @@ above; the Mac or the phone in the user's hand only shows it.
   answers, tool calls with their arguments, tool output (the up to 16 KB a
   row shows), thinking and attachment names. Matching ignores case and
   accents. Each word matches a prefix, and all words must match the same
-  row. The index updates with stored rows and rebuilds on open if missing.
+  row. The index updates with stored rows. When an update reads them differently,
+  or the index is missing, the writer makes it again bit by bit while it has
+  nothing else to do, also across restarts; the app never waits for that at the
+  start, and what was found before is found meanwhile.
   A partial answer stays live until it becomes a row. New rows keep the
   activity panel's thinking summary (up to 1,200 bytes) alongside the
   following tool, plan, request or answer. Memory, project history,
