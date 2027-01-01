@@ -58,6 +58,14 @@ impl KeyAsk {
         format!("{:016x}", self.number)
     }
 
+    pub(super) fn seconds(&self) -> u64 {
+        self.seconds
+    }
+
+    pub(super) fn is_for_a_command(&self) -> bool {
+        self.command.is_some()
+    }
+
     /// Whether `approval` is for this request, by its number. What it allows
     /// is checked when it is taken.
     pub fn is_answered_by(&self, approval: &str) -> bool {
@@ -110,6 +118,18 @@ impl Prepared {
     /// What the approval key signs, after the user's check.
     pub fn to_sign(&self) -> Result<Vec<u8>, KeyError> {
         self.draft.to_sign()
+    }
+
+    /// What the system's check says, from this device's own list.
+    pub fn words(&self) -> String {
+        let server = &self.server.name;
+        match &self.allows {
+            Allows::Time { seconds } => {
+                let time = super::time_words(*seconds);
+                format!("Let agents use “{server}” for {time}")
+            }
+            Allows::Command { .. } => format!("Let agents run one command on “{server}”"),
+        }
     }
 
     /// The approval, with that signature (DER).

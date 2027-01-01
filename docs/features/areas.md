@@ -271,7 +271,7 @@ project always allows the server, the card is about that alone:
 
 > **Use the agents' key for "home"?**
 > alex@home.example.net
-> - For 8 hours, in this chat, on Work Mac.
+> - For 8 hours, in this chat.
 >
 > Don't allow · Only this command · Allow for 8 hours
 

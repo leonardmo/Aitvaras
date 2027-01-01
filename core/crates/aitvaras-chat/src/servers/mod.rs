@@ -44,7 +44,10 @@ use tokio::sync::watch;
 use crate::github::{clean, hides};
 use agents::AgentKeys;
 pub use agents::{CannotSign, KeyAsk, Pick, Prepared, key_asks, prepare};
-pub use card::{ServerAsk, ServerCard, ServerConfirm, answer_scope, answer_words, server_card};
+pub use card::{
+    KeyNeed, ServerAsk, ServerCard, ServerConfirm, answer_scope, answer_words, server_card,
+    time_words,
+};
 use config::Roots;
 use connection::{AgentSignIn, Connection, Connections, Ended, Refused};
 use identity::Known;

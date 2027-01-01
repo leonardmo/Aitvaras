@@ -48,6 +48,25 @@ pub struct ServerAskView {
     pub can_always: bool,
     /// Whose server it is: "yes" is `approve`, "no" is `deny`.
     pub confirm: Option<ServerConfirmView>,
+    /// The agents' key signs in there (D48): each yes needs one check of the
+    /// user per entry, on a device with an approval key.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub approvals: Vec<KeyNeedView>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct KeyNeedView {
+    /// As the card names it. The check's words come from `prepare_approval`.
+    pub server: String,
+    /// Passed on unread to `prepare_approval`.
+    pub ask: String,
+    /// Such as "8 hours".
+    pub time: String,
+    /// "Only this command" can be offered, too.
+    pub only_command: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -308,6 +327,14 @@ impl ApprovalCardView {
                 no: confirm.no,
                 warns: confirm.warns,
             }),
+            approvals: (card.approvals.into_iter())
+                .map(|need| KeyNeedView {
+                    server: need.server,
+                    ask: need.ask,
+                    time: need.time,
+                    only_command: need.only_command,
+                })
+                .collect(),
         });
         ApprovalCardView {
             id: card.id.to_string(),

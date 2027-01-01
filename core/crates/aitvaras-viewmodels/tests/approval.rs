@@ -3279,6 +3279,63 @@ async fn approval_keys_travel_signed_and_only_from_screens() {
         everywhere(expected).await;
     }
 
+    // Attacks 2 and 3: the phone writes the check's words from its own list,
+    // and signs nothing for a server that isn't in it.
+    let keys: std::collections::BTreeSet<_> = ["ssh-ed25519 AAAA".to_owned()].into();
+    let id = aitvaras_ssh_keys::ServerId::new("alex", &keys);
+    let home = aitvaras_store::agent_keys::AgentServer {
+        id: id.as_str().into(),
+        name: "home".into(),
+        account: "alex".into(),
+        address: "home.example.net".into(),
+        port: 2222,
+        keys,
+    };
+    mac.core.set_agent_server(home, false).await.unwrap();
+    let login = aitvaras_ssh_keys::Approver::from_point(&point(4).unwrap());
+    let login = login.unwrap().text();
+    let ask = |server: &str| {
+        serde_json::json!({ "number": 7, "server": server, "login": login, "seconds": 28_800,
+            "command": "uptime" })
+        .to_string()
+    };
+    eventually(async || {
+        phone.catch_up().await;
+        phone
+            .core
+            .prepare_approval(&ask(id.as_str()), false)
+            .is_ok()
+    })
+    .await;
+    let prepared = phone.core.prepare_approval(&ask(id.as_str()), false);
+    let prepared = prepared.unwrap();
+    assert_eq!(prepared.words(), "Let agents use “home” for 8 hours");
+    assert_eq!(prepared.place(), "alex@home.example.net, port 2222");
+    let once = phone.core.prepare_approval(&ask(id.as_str()), true);
+    assert_eq!(
+        once.unwrap().words(),
+        "Let agents run one command on “home”"
+    );
+    let other = format!("aitvaras-{}", "0".repeat(64));
+    for (on, ask) in [
+        (&phone, ask(&other)),
+        (&phone, "{}".into()),
+        // It has no approval key that counts.
+        (&server, ask(id.as_str())),
+    ] {
+        server.catch_up().await;
+        assert!(on.core.prepare_approval(&ask, false).is_err());
+    }
+    // Only the phone's own key finishes it.
+    let sign = |seed: u8| {
+        let prepared = phone.core.prepare_approval(&ask(id.as_str()), false);
+        let prepared = prepared.unwrap();
+        let signature: Signature = secret(seed).sign(&prepared.to_sign().unwrap());
+        prepared.finish(signature.to_der().as_bytes())
+    };
+    assert!(sign(1).is_err());
+    assert!(sign(2).is_ok());
+
     mac.core.unpair(&phone.id()).await.unwrap();
     eventually(async || {
         for device in [&server, &mac] {

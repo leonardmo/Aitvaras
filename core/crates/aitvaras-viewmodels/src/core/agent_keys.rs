@@ -1,7 +1,7 @@
 //! The agents' own SSH keys across the user's devices (D48): what this device
 //! says about them, and answers to cards that need the user's check.
 
-use aitvaras_chat::servers::{KeyAsk, key_asks};
+use aitvaras_chat::servers::{KeyAsk, Pick, Prepared, key_asks, prepare};
 use aitvaras_model::{ApprovalCard, ApprovalScope};
 use aitvaras_ssh_keys::{Approver, ServerId};
 use aitvaras_store::agent_keys::{AgentServer, Checks, Choice, Says, Statement, next_at};
@@ -63,7 +63,65 @@ fn needed(card: &ApprovalCard, scope: ApprovalScope) -> Vec<KeyAsk> {
         .collect()
 }
 
+/// An approval before the user's check, made by the device the user is at from
+/// its own list of servers. Nothing in it comes from the card but the request.
+#[derive(Debug)]
+pub struct PreparedApproval {
+    prepared: Prepared,
+}
+
+impl PreparedApproval {
+    /// What the system's check says: "Let agents use “home” for 8 hours".
+    pub fn words(&self) -> String {
+        self.prepared.words()
+    }
+
+    /// The server as this device has it in its list, for the card's place.
+    pub fn place(&self) -> String {
+        let server = &self.prepared.server;
+        let port = match server.port {
+            22 => String::new(),
+            port => format!(", port {port}"),
+        };
+        format!("{}@{}{port}", server.account, server.address)
+    }
+
+    /// What the approval key signs, after the check.
+    pub fn to_sign(&self) -> Result<Vec<u8>, CoreError> {
+        self.prepared.to_sign().map_err(cannot)
+    }
+
+    /// The approval, for `approve_with_key` or `approve_servers_with_keys`.
+    /// `signature` is the approval key's, as both systems give it (DER).
+    pub fn finish(self, signature: &[u8]) -> Result<String, CoreError> {
+        self.prepared.finish(signature).map_err(cannot)
+    }
+}
+
+fn cannot(error: impl std::fmt::Display) -> CoreError {
+    CoreError::Invalid {
+        message: format!("This can't be approved here: {error}."),
+    }
+}
+
 impl Core {
+    /// Prepares the approval a card asks for (`KeyNeedView::ask`) on this
+    /// device, wherever the chat runs.
+    pub fn prepare_approval(
+        &self,
+        ask: &str,
+        only_command: bool,
+    ) -> Result<PreparedApproval, CoreError> {
+        let ask: KeyAsk = serde_json::from_str(ask).map_err(cannot)?;
+        let me = self.mesh_link()?.network.local_id().to_hex();
+        let pick = match only_command {
+            true => Pick::OnlyThisCommand,
+            false => Pick::Time,
+        };
+        let prepared = prepare(&self.store, &me, &ask, pick).map_err(cannot)?;
+        Ok(PreparedApproval { prepared })
+    }
+
     /// Answers a card. One that asks for the agents' key needs the user's
     /// approval with it, whoever answers and however: a notification, an older
     /// app and another device's click have none. `on` is the device it was

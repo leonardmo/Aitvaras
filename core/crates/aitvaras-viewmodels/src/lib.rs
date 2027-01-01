@@ -71,7 +71,6 @@ pub mod waiting;
 pub mod web_search;
 mod window;
 
-#[doc(hidden)]
 pub use crate::core::attention::Pace as AttentionPace;
 pub use crate::core::commands::{CommandStart, CommandStop, RunCommand};
 pub use crate::core::conversation::MessageTool;
@@ -107,7 +106,7 @@ pub use aitvaras_store::accepted::DeviceRole;
 pub use app_database::{AppDatabase, OpenError};
 pub use app_update::AppInstaller;
 pub use approvals::{
-    ApprovalCardView, ApprovalsListener, ApprovalsPatch, ExplainTarget, ServerAskView,
+    ApprovalCardView, ApprovalsListener, ApprovalsPatch, ExplainTarget, KeyNeedView, ServerAskView,
     ServerChoiceView, ServerConfirmView,
 };
 pub use changes::{
@@ -123,6 +122,8 @@ pub use commands::{
     CommandRow, CommandState, CommandsListener, TerminalColor, TerminalCursor, TerminalInput,
     TerminalKey, TerminalLine, TerminalListener, TerminalPatch, TerminalSpan, TerminalStyle,
 };
+#[doc(hidden)]
+pub use core::agent_keys::PreparedApproval;
 pub use core::mcp_connect::McpConnection;
 pub use demo::DemoAction;
 pub use error::CoreError;
