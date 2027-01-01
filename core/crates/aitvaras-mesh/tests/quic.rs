@@ -315,7 +315,7 @@ async fn pin_removed_from_the_trust_store_cuts_off_an_open_connection() {
     assert_eq!(count(&seen), 1);
     // And the server no longer sends to it either.
     let err = server.request(phone.local_id(), vec![], DEADLINE).await;
-    assert_eq!(err, Err(MeshError::NotPaired(phone.local_id())));
+    assert_eq!(err, Err(MeshError::NotTrusted(phone.local_id())));
     server.close().await;
 }
 
@@ -689,7 +689,7 @@ async fn a_device_revoked_while_in_doubt_stays_out() {
     d.heard.store(true, Ordering::SeqCst);
     assert_eq!(
         ask(&d.me, d.device).await,
-        Err(MeshError::NotPaired(d.device))
+        Err(MeshError::NotTrusted(d.device))
     );
     assert!(ask(&d.new, d.me.local_id()).await.is_err());
     until("all ended", || d.me.open_connections() == 0).await;

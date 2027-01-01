@@ -79,6 +79,10 @@ Notable changes per release. The format follows
   tool to leave the sandbox, which was gone, and kept to limits that no longer held.
 - **The first start after an update no longer waits for the search.** On a device with
   many chats it could take over a minute. The index is now made while the app runs.
+- **Pairing and unpairing leave nothing half done.** A pairing that fails no longer
+  shows the device as removed, a device you unpair while it lets this one in isn't
+  removed for all your devices, and when Stop Waiting can't be stored, the device says
+  so and goes on waiting.
 
 ### Security
 
