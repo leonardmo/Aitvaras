@@ -3233,8 +3233,8 @@ async fn full_access_chosen_during_a_turn_outlives_its_end() {
 }
 
 /// The turn ends without the CLI saying so: a Stop that didn't reach it, or
-/// a restart. The mode the user chose stays, and an agent that still runs
-/// outside is shown as that until the next turn starts one inside.
+/// a restart. The mode the user chose stays, and the agent that ran outside
+/// doesn't go on there: it ends with the turn, and the next one starts inside.
 #[tokio::test(flavor = "multi_thread")]
 async fn leaving_full_access_holds_after_an_end_the_cli_didnt_report() {
     use aitvaras_model::Mode;
@@ -3250,11 +3250,11 @@ async fn leaving_full_access_holds_after_an_end_the_cli_didnt_report() {
             continue;
         }
         assert!(outside.interrupted.load(Ordering::SeqCst));
-        assert_eq!(s.service.sandbox(&s.chat(chat)), (false, Some(true)));
+        assert!(outside.shut_down.load(Ordering::SeqCst));
+        assert_eq!(s.service.sandbox(&s.chat(chat)), (true, None));
         s.service.send(chat, "after").await.unwrap();
         s.wait_until("the relaunch", |_| (fake.launched() == 3).then_some(()))
             .await;
-        assert!(outside.shut_down.load(Ordering::SeqCst));
         assert!(fake.modes.lock().unwrap()[2].sandboxed());
     }
 }

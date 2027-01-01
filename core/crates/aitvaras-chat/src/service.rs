@@ -66,6 +66,7 @@ mod reconnect;
 mod restricted;
 mod setup;
 mod steer;
+mod stop;
 pub use restricted::{SENSITIVE_TOOL, SensitiveQuestion};
 mod worktrees;
 pub use overlap::Sibling;
@@ -1931,12 +1932,17 @@ impl ChatService {
         turn: u64,
     ) {
         let service = Arc::clone(self);
+        let input = turn_input.id;
         self.runtime.spawn(async move {
             let run = Arc::clone(&service).run_turn(session.clone(), record, turn_input, turn);
-            if caught(run).await.is_err() {
-                service
-                    .turn_broke(&session, || session.is_current(turn))
-                    .await;
+            match caught(run).await {
+                Ok(true) => {}
+                Ok(false) => service.end_unsent(&session, input, turn).await,
+                Err(_) => {
+                    service
+                        .turn_broke(&session, || session.is_current(turn))
+                        .await;
+                }
             }
         });
     }
@@ -2032,7 +2038,7 @@ impl ChatService {
 
     /// Pause future automation even when there is no turn to interrupt.
     /// `ours`: to go on after an outage, not by the user.
-    async fn pause_automation(&self, chat: ChatId, ours: bool) -> Result<(), ChatError> {
+    async fn pause_automation(self: &Arc<Self>, chat: ChatId, ours: bool) -> Result<(), ChatError> {
         let record = self.record(chat).await?;
         let session = self.session(&record, parse_agent(&record.agent)?);
         // Before any write, which can take a while: an approval that comes
@@ -2066,13 +2072,17 @@ impl ChatService {
     }
 
     /// Stops the chat's turn, if one runs.
-    async fn stop_turn(&self, chat: ChatId, session: &Arc<Session>) -> Result<(), ChatError> {
+    async fn stop_turn(
+        self: &Arc<Self>,
+        chat: ChatId,
+        session: &Arc<Session>,
+    ) -> Result<(), ChatError> {
         // At the turn boundary the handoff holds the sending lock while the
         // chat is idle. Cancel the queued command even during that handoff.
         if self.stop_compaction(session) && !self.record(chat).await?.status.is_active() {
             return Ok(());
         }
-        let (session, stopped) = {
+        let (session, stopping) = {
             // The session may have been replaced while this waited; what
             // runs now is what stops.
             let (session, _sending) = self.locked_session(chat).await?;
@@ -2088,31 +2098,18 @@ impl ChatService {
                 .store
                 .write(move |ctx| chats::revoke_title(ctx, chat))
                 .await;
-            (session, stopped)
+            let stopping = stop::Stopped {
+                number: stopped,
+                turn: session.open_turn().await,
+                agent: session.agent(),
+            };
+            (session, stopping)
         };
         // Let completion events proceed while the CLI acknowledges Stop.
-        if !session.is_current(stopped) {
+        if !session.is_current(stopping.number) {
             return Ok(());
         }
-        let interrupted = match session.agent() {
-            Some(agent) => agent.interrupt().await.is_ok(),
-            None => false,
-        };
-        if !interrupted {
-            let _sending = session.sending.lock().await;
-            if self.is_current(&session)
-                && session.is_current(stopped)
-                && self.record(chat).await?.status.is_active()
-            {
-                self.end_turn(
-                    &session,
-                    Some(Marker::Stopped(TurnOutcome::Interrupted)),
-                    ChatStatus::Stopped,
-                )
-                .await;
-            }
-        }
-        Ok(())
+        self.interrupt(&session, stopping).await
     }
 
     fn stop_compaction(&self, session: &Session) -> bool {
@@ -2872,13 +2869,14 @@ impl ChatService {
 
     // MARK: Turns
 
+    /// Runs a turn up to its message. Whether the agent was given that.
     async fn run_turn(
         self: Arc<Self>,
         session: Arc<Session>,
         mut record: ChatRecord,
         mut turn_input: TurnInput,
         turn: u64,
-    ) {
+    ) -> bool {
         // Not under `launching`: it can take minutes, and a new mode or the
         // archive waits for that lock.
         if session.agent().is_none() {
@@ -2890,11 +2888,11 @@ impl ChatService {
             *lock(&session.setup_stopped) = stopped.clone();
             let over = || !session.is_current(turn) || self.closing.is_cancelled();
             if over() {
-                return;
+                return false;
             }
             self.set_up_worktree(&session, &record, stopped).await;
             if over() {
-                return;
+                return false;
             }
         }
         let agent = {
@@ -2904,7 +2902,7 @@ impl ChatService {
             // Before the check: a Stop from here on finds this launch's.
             *lock(&session.launch_stopped) = CancellationToken::new();
             if !session.is_current(turn) {
-                return;
+                return false;
             }
             let web = self.web_access().await;
             let wanted = LaunchMode::of(&record, web);
@@ -2930,7 +2928,7 @@ impl ChatService {
                     self.end_turn(&session, Some(notice), ChatStatus::Failed)
                         .await;
                 }
-                return;
+                return false;
             }
             match session.agent() {
                 Some(agent) => agent,
@@ -2955,14 +2953,14 @@ impl ChatService {
                             )
                             .await;
                         }
-                        return;
+                        return false;
                     }
                 },
             }
         };
         // Stopped while the agent started.
         if !session.is_current(turn) {
-            return;
+            return false;
         }
         turn_input.catch_up = self.catch_up(&session).await;
         let instructions = turn_input
@@ -2974,7 +2972,7 @@ impl ChatService {
             (facts, instructions) => facts.or(instructions),
         };
         if !session.is_current(turn) {
-            return;
+            return false;
         }
         let pending = if agent.takes_facts(&turn_input) {
             self.message_facts(&session, &mut turn_input).await;
@@ -2983,7 +2981,7 @@ impl ChatService {
             BTreeSet::new()
         };
         if !session.is_current(turn) {
-            return;
+            return false;
         }
         let note = turn_input
             .catch_up
@@ -2997,7 +2995,7 @@ impl ChatService {
                 self.end_turn(&session, Some(notice), ChatStatus::Failed)
                     .await;
             }
-            return;
+            return false;
         }
         let sent = agent.send(turn_input).await;
         if sent.is_ok() && session.is_current(turn) {
@@ -3023,6 +3021,7 @@ impl ChatService {
             )
             .await;
         }
+        true
     }
 
     /// Watches the hooks the chat worktree and checkout use when those
