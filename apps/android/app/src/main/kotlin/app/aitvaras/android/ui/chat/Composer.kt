@@ -125,6 +125,8 @@ fun Composer(session: Session, chat: OpenChat) {
                 { session.act { device.core.keepChatModel(chat.id) } },
             )
         }
+        // Before its first rows, the screen says it.
+        if (chat.id in device.row.unreadChats && chat.transcript.hasLoaded) UnreadNote()
         Notes(session, chat, device)
         DictationLines(session.dictation, chat.written.place)
         val subchats = chat.subchats.rows
@@ -277,6 +279,13 @@ internal fun ServerLine(server: ServerView, stop: () -> Unit) {
         LineButton("Stop", Modifier.semantics { contentDescription = "Stop ${server.title}" }, stop)
     }
 }
+
+/** A newer version on the chat's device sends something this phone can't read. */
+@Composable
+internal fun UnreadNote() = Text(
+    "Update this phone to see all of this chat.", Modifier.fillMaxWidth().padding(start = T.Space.lg, end = T.Space.sm, top = T.Space.md),
+    color = T.Color.Text.secondary(), style = TypeRole.Footnote.style(),
+)
 
 /** What waits or stands still in this chat, above the field. */
 @Composable

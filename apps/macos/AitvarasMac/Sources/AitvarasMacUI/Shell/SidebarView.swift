@@ -111,6 +111,9 @@ struct SidebarView: View {
         if let outdated = session.devices.first(where: { $0.row.link == .updateNeeded }) {
             return SidebarNotice(kind: .device(outdated.id), text: outdated.row.updateNotice, button: "Open")
         }
+        if let unread = session.devices.first(where: { $0.isOnline && $0.row.unread }) {
+            return SidebarNotice(kind: .device(unread.id), text: unread.row.unreadNotice, button: "Open")
+        }
         if case .available(let version) = session.updates.state {
             return SidebarNotice(kind: .update, text: "Aitvaras \(version) is ready", button: "Update")
         }

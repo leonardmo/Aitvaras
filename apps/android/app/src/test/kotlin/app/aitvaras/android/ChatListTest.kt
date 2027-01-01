@@ -9,8 +9,10 @@ import uniffi.aitvaras_viewmodels.ProjectMirrors
 import kotlinx.coroutines.CompletableDeferred
 import androidx.compose.runtime.snapshots.Snapshot
 import app.aitvaras.android.ui.chats.line
+import app.aitvaras.android.ui.chats.trouble
 import app.aitvaras.android.ui.chat.loading
 import app.aitvaras.android.ui.chat.ChatScreen
+import app.aitvaras.android.ui.chat.Composer
 import app.aitvaras.android.ui.DockFace.Instead.Why
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -265,16 +267,49 @@ class ChatListTest {
         compose.mainClock.advanceTimeBy(100)
         compose.onNodeWithText("Getting the chat from mac…").assertDoesNotExist()
         devices("mac" to DeviceLink.CONNECTING)
-        assertEquals("Connecting to mac…", mac.loading)
+        assertEquals("Connecting to mac…", mac.loading("a"))
         devices("mac" to DeviceLink.OFFLINE)
-        assertEquals("mac can't be reached now. The chat comes when it's back.", mac.loading)
+        assertEquals("mac can't be reached now. The chat comes when it's back.", mac.loading("a"))
         devices("mac" to DeviceLink.UPDATE_NEEDED)
-        assertEquals("mac needs an update.", mac.loading)
+        assertEquals("mac needs an update.", mac.loading("a"))
         phone.devices.onPatches(listOf(DevicesPatch.Reset(listOf(DeviceRow("mac", "mac", true, DeviceLink.ONLINE, null, false, null, false)))))
-        assertEquals("mac doesn't allow this phone.", mac.loading)
+        assertEquals("mac doesn't allow this phone.", mac.loading("a"))
         // The list says the same, instead of calling each of them offline.
         devices("mac" to DeviceLink.CONNECTING)
         assertEquals("Connecting to mac…", session.allChats.single().line)
+    }
+
+    /** #744: a newer version on the other device sends something this one can't read. */
+    @Test
+    fun anUnreadableChatSaysToUpdateThisPhone() {
+        val session = session(chat("a"))
+        val mac = session.devices.first()
+        fun unread(vararg chats: String) = phone.devices.onPatches(listOf(DevicesPatch.Reset(listOf(
+            DeviceRow("mac", "mac", true, DeviceLink.ONLINE, null, false, null, true, unread = chats.isNotEmpty(), unreadChats = chats.toList()),
+        ))))
+        assertNull(mac.trouble(copies = false))
+        unread("a")
+        assertEquals("Update this phone to see everything from mac", mac.trouble(copies = false))
+        assertEquals("Getting the chat from mac…", mac.loading("b"))
+        session.open(mac, "a")
+        compose.mainClock.autoAdvance = false
+        compose.setContent { AitvarasTheme(dark = false) { CompositionLocalProvider(LocalDock provides DockState()) { Box { ChatScreen(session, session.chat!!); Composer(session, session.chat!!) } } } }
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.onNodeWithText("Update this phone to see this chat.").assertExists()
+        compose.onNodeWithText("Update this phone to see all of this chat.").assertDoesNotExist()
+        // A part is there: it stays, with the line above the message box.
+        val live = TranscriptLive(state = ChatState.SEEN, queue = emptyList(), stop = null, nextWakeupMs = null)
+        compose.runOnUiThread {
+            phone.remotes["mac"]!!.transcripts["a"]!!.onPatches(listOf(TranscriptPatch.Reset(emptyList(), 0uL, 0uL, live, null)))
+            Snapshot.sendApplyNotifications()
+        }
+        compose.mainClock.advanceTimeBy(500)
+        compose.onNodeWithText("Update this phone to see this chat.").assertDoesNotExist()
+        compose.onNodeWithText("Update this phone to see all of this chat.").assertExists()
+        compose.runOnUiThread { unread(); Snapshot.sendApplyNotifications() }
+        compose.mainClock.advanceTimeBy(500)
+        compose.onNodeWithText("Update this phone to see all of this chat.").assertDoesNotExist()
+        assertNull(mac.trouble(copies = false))
     }
 
     @Test

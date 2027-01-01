@@ -131,7 +131,7 @@ fun ChatScreen(session: Session, chat: OpenChat) {
             DockRoom(room, density, with(density) { header.toDp() } + 10.dp - GAP / 2, 20.dp, 42.dp - GAP / 2),
             cardsBelow = chat.device?.let { countedBelow(it, chat.id, chat.transcript, chat.subchats.rows).size } ?: 0,
         )
-        if (!chat.transcript.hasLoaded) key(chat) { LoadingChat(chat.device?.loading ?: "Opening the chat…", chat.device?.let { it.isCurrent || it.row.link == DeviceLink.CONNECTING } != false, Modifier.align(Alignment.Center)) }
+        if (!chat.transcript.hasLoaded) key(chat) { LoadingChat(chat.device?.loading(chat.id) ?: "Opening the chat…", chat.device?.let { it.isCurrent && chat.id !in it.row.unreadChats || it.row.link == DeviceLink.CONNECTING } != false, Modifier.align(Alignment.Center)) }
         chat.device?.let { device ->
             Box(
                 Modifier.align(Alignment.BottomCenter).offset { IntOffset(0, -dock.room - T.Space.sm.roundToPx()) }.onSizeChanged { cards = it.height }
@@ -168,8 +168,9 @@ internal fun LoadingChat(text: String, comes: Boolean, modifier: Modifier = Modi
 private const val SLOW_MS = 500L
 
 /** What a chat there that hasn't loaded yet waits for. */
-internal val PairedDevice.loading: String
-    get() = when {
+internal fun PairedDevice.loading(chat: String): String =
+    when {
+        isCurrent && chat in row.unreadChats -> "Update this phone to see this chat."
         isCurrent -> "Getting the chat from ${row.name}…"
         row.link == DeviceLink.OFFLINE -> "${row.name} can't be reached now. The chat comes when it's back."
         row.link == DeviceLink.CONNECTING -> awayWords

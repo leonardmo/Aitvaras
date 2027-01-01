@@ -127,6 +127,8 @@ public final class AppSession {
     @ObservationIgnored private let firstContentGate = FirstContentGate<Screen>([.projects, .approvals, .chats, .activity, .drafts])
     @ObservationIgnored let notifier: MacNotifier
     @ObservationIgnored private let keepAwake = KeepAwake()
+    @ObservationIgnored private let noNap = NoNap()
+    @ObservationIgnored private let lookout: Lookout
 
     private enum Screen { case projects, approvals, chats, activity, drafts }
 
@@ -172,6 +174,7 @@ public final class AppSession {
         self.notifier = notifier
         self.userCheck = userCheck
         presence = UserPresence(core: core)
+        lookout = Lookout { [core] in try? await core.lookForDevices() }
         var requestWindow: (WindowRequest) -> Void = { _ in }
         activity = ActivityListController { requestWindow($0) }
         settings = SettingsModel(core: core)
@@ -246,6 +249,8 @@ public final class AppSession {
         subscriptions.append(core.subscribeCommands(listener: PatchFeed<CommandRow> { [weak self] in
             self?.commands.show($0)
         }))
+        subscriptions.append(core.subscribeWork(listener: noNap))
+        lookout.start()
         subscriptions.append(core.subscribeAgents(listener: AgentsFeed { [weak self] in self?.agents = $0 }))
         subscriptions.append(core.subscribeUsage(listener: PatchFeed<UsagePatch> { [weak self] patches in
             for case .reset(let agents) in patches { self?.usage = agents }
@@ -316,6 +321,7 @@ public final class AppSession {
         subchats = nil
         await waiting.chats.close()
         presence.stop()
+        lookout.stop()
         // Ends the agent CLIs; running turns show as stopped next time.
         await core.shutdown()
         for device in devices { await device.close() }
@@ -326,6 +332,7 @@ public final class AppSession {
         groupSubscription = nil
         pairingOffer = nil
         for subscription in subscriptions { await subscription.close() }
+        noNap.close()
         await activitySubscription?.close()
         subscriptions = []
         activitySubscription = nil
