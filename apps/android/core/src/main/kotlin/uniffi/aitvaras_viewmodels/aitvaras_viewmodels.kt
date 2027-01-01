@@ -12588,6 +12588,12 @@ data class DeviceDetails (
      * has to be updated first.
      */
     var `programs`: List<AgentProgram>? = null 
+    , 
+    /**
+     * It shows its activity log and its build caches to devices that may
+     * use it, and takes commands for Pi from them. An older peer doesn't.
+     */
+    var `showsActivity`: kotlin.Boolean = false 
     
 ){
     
@@ -12619,6 +12625,7 @@ public object FfiConverterTypeDeviceDetails: FfiConverterRustBuffer<DeviceDetail
             FfiConverterSequenceTypeModelServerRow.read(buf),
             FfiConverterOptionalTypeWebSearchView.read(buf),
             FfiConverterOptionalSequenceTypeAgentProgram.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -12637,7 +12644,8 @@ public object FfiConverterTypeDeviceDetails: FfiConverterRustBuffer<DeviceDetail
             FfiConverterOptionalTypeBundledPi.allocationSize(value.`pi`) +
             FfiConverterSequenceTypeModelServerRow.allocationSize(value.`modelServers`) +
             FfiConverterOptionalTypeWebSearchView.allocationSize(value.`webSearch`) +
-            FfiConverterOptionalSequenceTypeAgentProgram.allocationSize(value.`programs`)
+            FfiConverterOptionalSequenceTypeAgentProgram.allocationSize(value.`programs`) +
+            FfiConverterBoolean.allocationSize(value.`showsActivity`)
     )
 
     override fun write(value: DeviceDetails, buf: ByteBuffer) {
@@ -12656,6 +12664,7 @@ public object FfiConverterTypeDeviceDetails: FfiConverterRustBuffer<DeviceDetail
             FfiConverterSequenceTypeModelServerRow.write(value.`modelServers`, buf)
             FfiConverterOptionalTypeWebSearchView.write(value.`webSearch`, buf)
             FfiConverterOptionalSequenceTypeAgentProgram.write(value.`programs`, buf)
+            FfiConverterBoolean.write(value.`showsActivity`, buf)
     }
 }
 

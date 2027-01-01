@@ -1538,6 +1538,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_agent_models(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_remotecore_allow_command(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_allow_proposal_again(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_answer_access(
@@ -1557,6 +1559,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_cancel_login(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_cancel_message(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_remotecore_clear_project_caches(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_confirm_model_server(
     ): Int
@@ -1612,6 +1616,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_preview_move(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_remotecore_project_cache_size(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_relay_login(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_remove_agent(
@@ -1631,6 +1637,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_review_proposal_server(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_run_command(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_remotecore_search_activity(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_send_command_output(
     ): Int
@@ -1677,6 +1685,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_stop_chat(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_stop_command(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_remotecore_subscribe_activity(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_subscribe_approvals(
     ): Int
@@ -2217,6 +2227,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_agent_models(`ptr`: Long,`agent`: RustBufferChatAgent.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_aitvaras_ffi_fn_method_remotecore_allow_command(`ptr`: Long,`projectId`: RustBuffer.ByValue,`command`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_allow_proposal_again(`ptr`: Long,`id`: RustBuffer.ByValue,`revision`: Int,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_answer_access(`ptr`: Long,`device`: RustBuffer.ByValue,`allowed`: Byte,`askedMs`: Long,
@@ -2236,6 +2248,8 @@ internal object UniffiLib {
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_cancel_login(`ptr`: Long,`login`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_cancel_message(`ptr`: Long,`chatId`: RustBuffer.ByValue,`message`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_remotecore_clear_project_caches(`ptr`: Long,`projectId`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_confirm_model_server(`ptr`: Long,`serverId`: RustBuffer.ByValue,`shown`: RustBuffer.ByValue,
     ): Long
@@ -2291,6 +2305,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_preview_move(`ptr`: Long,`chatId`: RustBuffer.ByValue,`device`: RustBuffer.ByValue,`folder`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_remotecore_project_cache_size(`ptr`: Long,`projectId`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_relay_login(`ptr`: Long,`login`: RustBuffer.ByValue,`port`: Short,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_remove_agent(`ptr`: Long,`account`: RustBuffer.ByValue,
@@ -2310,6 +2326,8 @@ internal object UniffiLib {
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_review_proposal_server(`ptr`: Long,`proposal`: RustBuffer.ByValue,`server`: RustBuffer.ByValue,`picks`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_run_command(`ptr`: Long,`click`: RustBufferRunCommand.ByValue,
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_remotecore_search_activity(`ptr`: Long,`query`: RustBuffer.ByValue,`limit`: Int,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_send_command_output(`ptr`: Long,`runId`: RustBuffer.ByValue,
     ): Long
@@ -2356,6 +2374,8 @@ internal object UniffiLib {
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_stop_chat(`ptr`: Long,`chatId`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_stop_command(`ptr`: Long,`runId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_remotecore_subscribe_activity(`ptr`: Long,`window`: RustBufferWindowRequest.ByValue,`listener`: Long,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_subscribe_approvals(`ptr`: Long,`listener`: Long,uniffi_out_err: Pointer, 
     ): Long
@@ -3171,6 +3191,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_agent_models() and 0xFFFF) != 19273) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_allow_command() and 0xFFFF) != 36948) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_allow_proposal_again() and 0xFFFF) != 50972) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -3199,6 +3222,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_cancel_message() and 0xFFFF) != 6567) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_clear_project_caches() and 0xFFFF) != 35537) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_confirm_model_server() and 0xFFFF) != 4339) {
@@ -3282,6 +3308,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_preview_move() and 0xFFFF) != 29203) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_project_cache_size() and 0xFFFF) != 23032) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_relay_login() and 0xFFFF) != 31185) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -3310,6 +3339,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_run_command() and 0xFFFF) != 3052) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_search_activity() and 0xFFFF) != 9870) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_send_command_output() and 0xFFFF) != 38077) {
@@ -3379,6 +3411,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_stop_command() and 0xFFFF) != 3012) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_subscribe_activity() and 0xFFFF) != 33131) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_subscribe_approvals() and 0xFFFF) != 44576) {
@@ -12401,6 +12436,11 @@ public interface RemoteCoreInterface {
      */
     fun `agentModels`(`agent`: ChatAgent): List<ChatModel>
     
+    /**
+     * Lets chats on Pi run one exact command in the project's folder there.
+     */
+    suspend fun `allowCommand`(`projectId`: kotlin.String, `command`: kotlin.String)
+    
     suspend fun `allowProposalAgain`(`id`: kotlin.String, `revision`: kotlin.UInt)
     
     /**
@@ -12433,6 +12473,11 @@ public interface RemoteCoreInterface {
     suspend fun `cancelLogin`(`login`: kotlin.String)
     
     suspend fun `cancelMessage`(`chatId`: kotlin.String, `message`: kotlin.String)
+    
+    /**
+     * Deletes them. Refused while an agent works in the project there.
+     */
+    suspend fun `clearProjectCaches`(`projectId`: kotlin.String)
     
     /**
      * Only for the user's own tap, with the row's `confirmable` as it was
@@ -12554,6 +12599,12 @@ public interface RemoteCoreInterface {
     suspend fun `previewMove`(`chatId`: kotlin.String, `device`: kotlin.String, `folder`: kotlin.String?): MovePreview
     
     /**
+     * How much room the packages take there that agents' builds downloaded
+     * in this project, in bytes.
+     */
+    suspend fun `projectCacheSize`(`projectId`: kotlin.String): kotlin.ULong
+    
+    /**
      * Listens on this device's `localhost:<port>` for the login's browser
      * callback and relays it. Fails when the port is taken.
      */
@@ -12586,6 +12637,11 @@ public interface RemoteCoreInterface {
      * after the user's click (D43).
      */
     suspend fun `runCommand`(`click`: RunCommand): CommandStart
+    
+    /**
+     * Searches that device's activity log.
+     */
+    suspend fun `searchActivity`(`query`: kotlin.String, `limit`: kotlin.UInt): ActivitySearch
     
     /**
      * Sends a command's output to its chat there. Only the user's click
@@ -12684,6 +12740,11 @@ public interface RemoteCoreInterface {
      * Also when that device can't be reached: then it gets the Stop later.
      */
     suspend fun `stopCommand`(`runId`: kotlin.String): CommandStop
+    
+    /**
+     * That device's own activity log, windowed like this device's.
+     */
+    fun `subscribeActivity`(`window`: WindowRequest, `listener`: ActivityListener): WindowScreenSubscription
     
     fun `subscribeApprovals`(`listener`: ApprovalsListener): ScreenSubscription
     
@@ -12980,6 +13041,33 @@ open class RemoteCore: Disposable, AutoCloseable, RemoteCoreInterface
     
 
     
+    /**
+     * Lets chats on Pi run one exact command in the project's folder there.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `allowCommand`(`projectId`: kotlin.String, `command`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_remotecore_allow_command(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`projectId`),
+        FfiConverterString.lower(`command`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
     override suspend fun `allowProposalAgain`(`id`: kotlin.String, `revision`: kotlin.UInt) {
@@ -13221,6 +13309,32 @@ open class RemoteCore: Disposable, AutoCloseable, RemoteCoreInterface
                 
         FfiConverterString.lower(`chatId`),
         FfiConverterString.lower(`message`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Deletes them. Refused while an agent works in the project there.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `clearProjectCaches`(`projectId`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_remotecore_clear_project_caches(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`projectId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
@@ -13921,6 +14035,32 @@ open class RemoteCore: Disposable, AutoCloseable, RemoteCoreInterface
 
     
     /**
+     * How much room the packages take there that agents' builds downloaded
+     * in this project, in bytes.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `projectCacheSize`(`projectId`: kotlin.String) : kotlin.ULong {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_remotecore_project_cache_size(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`projectId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_u64(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_u64(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_u64(future) },
+        // lift function
+        { FfiConverterULong.lift(it) },
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
      * Listens on this device's `localhost:<port>` for the login's browser
      * callback and relays it. Fails when the port is taken.
      */
@@ -14153,6 +14293,32 @@ open class RemoteCore: Disposable, AutoCloseable, RemoteCoreInterface
         { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_rust_buffer(future) },
         // lift function
         { FfiConverterTypeCommandStart.lift(it) },
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Searches that device's activity log.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `searchActivity`(`query`: kotlin.String, `limit`: kotlin.UInt) : ActivitySearch {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_remotecore_search_activity(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`query`),
+        FfiConverterUInt.lower(`limit`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_rust_buffer(future, continuation).let { RustBufferActivitySearch.create(it.capacity.toULong(), it.len.toULong(), it.data) } },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeActivitySearch.lift(it) },
         // Error FFI converter
         CoreExceptionExternalErrorHandler,
     )
@@ -14772,6 +14938,24 @@ open class RemoteCore: Disposable, AutoCloseable, RemoteCoreInterface
         CoreExceptionExternalErrorHandler,
     )
     }
+
+    
+    /**
+     * That device's own activity log, windowed like this device's.
+     */override fun `subscribeActivity`(`window`: WindowRequest, `listener`: ActivityListener): WindowScreenSubscription {
+            return FfiConverterTypeWindowScreenSubscription.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_aitvaras_ffi_fn_method_remotecore_subscribe_activity(
+        it,
+        
+        FfiConverterTypeWindowRequest.lower(`window`),
+        FfiConverterTypeActivityListener.lower(`listener`),_status)
+}
+    }
+    )
+    }
+    
 
     override fun `subscribeApprovals`(`listener`: ApprovalsListener): ScreenSubscription {
             return FfiConverterTypeScreenSubscription.lift(
