@@ -13,7 +13,7 @@ use std::time::Duration;
 use aitvaras_agents::transcript::{Marker, Row};
 use aitvaras_agents::{AgentKind, TurnOutcome};
 use aitvaras_chat::{Sibling, TurnContext};
-use aitvaras_model::{ChatId, ProjectId};
+use aitvaras_model::{ChatId, Mode, ProjectId};
 use aitvaras_store::chats::ChatStatus;
 use common::{FakeAgent, FakeLauncher, Setup, poll, setup, wait_sent};
 use tokio::sync::Semaphore;
@@ -67,47 +67,86 @@ impl TurnContext for Held {
     }
 }
 
-/// The agent finishes starting while Stop waits for its answer (#600). It
-/// takes the Stop, but never had the message, so nothing it says ends the
-/// turn. It stays for the next message.
+/// Holds every turn from here on until the gate closes.
+fn hold(s: &Setup) -> Arc<Held> {
+    let held = Arc::new(Held {
+        gate: Semaphore::new(0),
+        waits: AtomicBool::new(false),
+    });
+    s.service.set_context(held.clone());
+    held
+}
+
+/// The agent has just started when Stop comes, and never had the message, so
+/// nothing it says could end the turn (#600). It stays for the next message.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stop_before_the_message_went_out_ends_the_turn() {
-    for answers in [true, false] {
-        let fake = Arc::new(FakeLauncher::default());
-        let s = setup(fake.clone()).await;
-        let held = Arc::new(Held {
-            gate: Semaphore::new(0),
-            waits: AtomicBool::new(false),
-        });
-        s.service.set_context(held.clone());
-        let chat = start(&s).await;
-        poll("the turn to be held", || held.waits.load(SeqCst)).await;
-        let agent = fake.latest();
-        // It sends no event for a Stop.
-        agent.late_interrupt.store(true, SeqCst);
-        agent.holds_interrupt.store(true, SeqCst);
-        let service = Arc::clone(&s.service);
-        let stop = tokio::spawn(async move { service.stop(chat).await });
-        poll("the interrupt", || agent.interrupted.load(SeqCst)).await;
-        if answers {
-            agent.holds_interrupt.store(false, SeqCst);
-            stop.await.unwrap().unwrap();
-            held.gate.close();
-        } else {
-            held.gate.close();
-            wait_status(&s, chat, ChatStatus::Stopped).await;
-            agent.holds_interrupt.store(false, SeqCst);
-            stop.await.unwrap().unwrap();
-        }
-        wait_status(&s, chat, ChatStatus::Stopped).await;
-        assert!(agent.sent().is_empty());
-        assert_eq!(stops(&s, chat), 1);
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let held = hold(&s);
+    let chat = start(&s).await;
+    poll("the turn to be held", || held.waits.load(SeqCst)).await;
+    let agent = fake.latest();
+    s.service.stop(chat).await.unwrap();
+    assert_eq!(s.chat(chat).status, ChatStatus::Stopped);
+    held.gate.close();
 
-        s.service.send(chat, "second").await.unwrap();
-        assert_eq!(wait_sent(&agent, 1).await, ["second"]);
-        assert!(!agent.shut_down.load(SeqCst));
-        assert_eq!(fake.launched(), 1);
-    }
+    s.service.send(chat, "second").await.unwrap();
+    assert_eq!(wait_sent(&agent, 1).await, ["second"]);
+    assert_eq!(stops(&s, chat), 1);
+    assert!(!agent.shut_down.load(SeqCst));
+    assert_eq!(fake.launched(), 1);
+}
+
+/// An idle agent refuses a Stop, as the real ones do. That is no reason to
+/// end it, and what it runs in the background, over a message it never got.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_before_the_next_message_went_out_keeps_the_agent() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, agent) = running(&s, &fake).await;
+    agent.end_turn();
+    wait_status(&s, chat, ChatStatus::Idle).await;
+    agent.refuses_interrupt.store(true, SeqCst);
+    let held = hold(&s);
+    s.service.send(chat, "second").await.unwrap();
+    poll("the turn to be held", || held.waits.load(SeqCst)).await;
+    s.service.stop(chat).await.unwrap();
+    assert_eq!(s.chat(chat).status, ChatStatus::Stopped);
+    held.gate.close();
+
+    s.service.send(chat, "third").await.unwrap();
+    assert_eq!(wait_sent(&agent, 2).await, ["first", "third"]);
+    assert!(!agent.shut_down.load(SeqCst));
+    assert_eq!(fake.launched(), 1);
+}
+
+/// The same, with an agent outside the sandbox and Full access switched off
+/// meanwhile: that one doesn't stay.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_before_the_message_leaves_no_agent_outside_the_sandbox() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, inside) = running(&s, &fake).await;
+    inside.end_turn();
+    wait_status(&s, chat, ChatStatus::Idle).await;
+    s.service.set_mode(chat, Mode::FullAccess).await.unwrap();
+    s.service.send(chat, "outside").await.unwrap();
+    poll("the agent outside", || fake.launched() == 2).await;
+    let outside = fake.latest();
+    wait_sent(&outside, 1).await;
+    outside.end_turn();
+    wait_status(&s, chat, ChatStatus::Idle).await;
+
+    let held = hold(&s);
+    s.service.send(chat, "held").await.unwrap();
+    poll("the turn to be held", || held.waits.load(SeqCst)).await;
+    s.service.set_mode(chat, Mode::Ask).await.unwrap();
+    assert!(!outside.shut_down.load(SeqCst));
+    s.service.stop(chat).await.unwrap();
+    assert!(outside.shut_down.load(SeqCst));
+    held.gate.close();
+    assert_eq!(outside.sent(), ["outside"]);
 }
 
 /// The turn ends, and with it the process, which may still be at work
@@ -175,4 +214,46 @@ async fn the_turn_after_a_stop_is_left_alone() {
     assert_eq!(s.chat(chat).status, ChatStatus::Running);
     assert!(!agent.shut_down.load(SeqCst));
     assert_eq!((stops(&s, chat), fake.launched()), (1, 1));
+}
+
+/// The same when the CLI never answered the Stop and its turn ended by
+/// itself: the time runs out during the next turn.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unanswered_stop_leaves_the_next_turn_alone() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, agent) = running(&s, &fake).await;
+    agent.hangs_interrupt.store(true, SeqCst);
+    let service = Arc::clone(&s.service);
+    let stop = tokio::spawn(async move { service.stop(chat).await });
+    poll("the interrupt", || agent.interrupted.load(SeqCst)).await;
+    agent.end_turn();
+    s.wait_until("the turn's end", |s| {
+        (!s.chat(chat).status.is_active()).then_some(())
+    })
+    .await;
+    s.service.send(chat, "second").await.unwrap();
+    wait_sent(&agent, 2).await;
+    assert!(!stop.is_finished());
+    stop.await.unwrap().unwrap();
+    assert_eq!(s.chat(chat).status, ChatStatus::Running);
+    assert!(!agent.shut_down.load(SeqCst));
+}
+
+/// The turn is over for the CLI, which refuses the Stop, and its last events
+/// are still on their way.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_as_the_turn_ends_keeps_the_agent() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, agent) = running(&s, &fake).await;
+    agent.refuses_interrupt.store(true, SeqCst);
+    let service = Arc::clone(&s.service);
+    let stop = tokio::spawn(async move { service.stop(chat).await });
+    poll("the interrupt", || agent.interrupted.load(SeqCst)).await;
+    agent.end_turn();
+    stop.await.unwrap().unwrap();
+    assert!(!s.chat(chat).status.is_active());
+    assert!(!agent.shut_down.load(SeqCst));
+    assert_eq!(stops(&s, chat), 0);
 }
