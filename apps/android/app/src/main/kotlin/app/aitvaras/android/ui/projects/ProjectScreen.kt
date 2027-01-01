@@ -14,6 +14,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -234,8 +235,8 @@ private fun Caches(session: Session, project: String, device: PairedDevice) {
     val context = LocalContext.current
     var size by remember { mutableStateOf<Result<ULong>?>(null) }
     var clearing by remember { mutableStateOf(false) }
-    LaunchedEffect(device, clearing) {
-        if (clearing) return@LaunchedEffect
+    var cleared by remember { mutableIntStateOf(0) }
+    LaunchedEffect(device, cleared) {
         size = try {
             Result.success(device.core.projectCacheSize(project))
         } catch (error: CancellationException) {
@@ -258,6 +259,7 @@ private fun Caches(session: Session, project: String, device: PairedDevice) {
                     device.core.clearProjectCaches(project)
                 } finally {
                     clearing = false
+                    cleared++
                 }
             }
         }

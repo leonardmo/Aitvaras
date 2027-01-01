@@ -756,6 +756,7 @@ struct CacheRow: View {
     let place: Place
     @State private var size: Result<UInt64, Error>?
     @State private var clearing = false
+    @State private var cleared = 0
 
     var body: some View {
         SettingsRow(label: "Build caches", hint: Self.hint(size, on: place == .mac ? "this Mac" : session.name(of: place))) {
@@ -764,14 +765,14 @@ struct CacheRow: View {
                 Task {
                     await session.clearCaches(of: project, on: place)
                     clearing = false
+                    cleared += 1
                 }
             }
             .buttonStyle(.aitvaras(.secondary, size: .sm))
             .disabled(clearing || ((try? size?.get()) ?? 0) == 0)
             .help("The next build downloads what it needs again")
         }
-        .task(id: clearing) {
-            guard !clearing else { return }
+        .task(id: cleared) {
             do {
                 size = .success(try await session.cacheSize(of: project, on: place))
             } catch {

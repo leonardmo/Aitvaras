@@ -235,7 +235,7 @@ async fn a_command_is_allowed_for_a_folder_only_the_server_has() {
         .unwrap();
     let folder = folder.canonicalize().unwrap();
     let entry = format!("npm test in {}", folder.display());
-    assert_eq!(grants(&d.server), [entry.clone()]);
+    assert_eq!(grants(&d.server), std::slice::from_ref(&entry));
     let by = asked(&d.server, "permissions.allow_command").pop().unwrap();
     assert!(by.unwrap().starts_with("request from device "));
     let deadline = tokio::time::Instant::now() + Duration::from_secs(20);

@@ -194,7 +194,7 @@ internal class SilentRemote : RemoteCore(NoHandle) {
     val caches = mutableMapOf<String, ULong>()
     val allowed = mutableListOf<Pair<String, String>>()
     var upkeepProblem: Exception? = null
-    override suspend fun projectCacheSize(projectId: String): ULong = upkeepProblem?.let { throw it } ?: caches[projectId] ?: 0uL
+    override suspend fun projectCacheSize(projectId: String): ULong = caches[projectId] ?: 0uL
     override suspend fun clearProjectCaches(projectId: String) {
         upkeepProblem?.let { throw it }
         caches -= projectId
