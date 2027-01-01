@@ -250,7 +250,10 @@ class LayoutTest {
     fun subchatsFitAtTwiceTheTextSize() {
         fun chat(id: String, title: String, state: ChatState) = restricted(state, restricted = false).copy(id = id, title = title, unseen = state == ChatState.FINISHED)
         fun subchat(chat: ChatSummary, step: String, since: ULong? = null) = PlacedSubchat(null, SubchatRow(chat, step, 0u, since, emptyList(), emptyList(), emptyList()))
-        val choice = WorkerChoice("server", "Home server", ChatAgent.CODEX, "a-model", "medium", worktrees = true, online = false)
+        val choice = WorkerChoice(
+            "server", "Home server", ChatAgent.CODEX, "a-model", "medium", worktrees = true, online = false,
+            account = "codex@b2", accountName = "Private", accountNote = "This chat's account “Work” isn't available on Home server. The subchat runs on “Private”.",
+        )
         fun card(state: WorkerState) = WorkerCard(
             "s", "a", "p", "It can run meanwhile.", listOf(choice, choice.copy(effort = "high")), WorkerEdit("Check the migration", 0u, ChatMode.AUTO, true), state, true,
         )
@@ -262,7 +265,8 @@ class LayoutTest {
             ChatRow(ChatOnDevice("server", "Server", waits), fold = SubchatFold(2, true, ProjectStatus(ProjectStatusKind.NEEDS_YOU, "Subchat needs you: Docs"))) {}
         }
         assertTargets()
-        assertEquals(emptyList<String>(), cutOff())
+        // The chip cuts an account's name on purpose; the line below it has it in full.
+        assertEquals(emptyList<String>(), cutOff(setOf(" · Private")))
     }
 
     /** A page of its own height, so it isn't one of [Everything]. */

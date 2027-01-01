@@ -39,7 +39,7 @@ struct ChatPane: View {
                         .buttonStyle(.aitvaras(.primary))
                 }
             }
-            WithTerminal(commands: session.commands, chat: terminalChat) {
+            WithTerminal(commands: terminal?.commands, chat: terminal?.chat) {
                 if displaysChanges, let changes {
                     ChangesPane(model: changes, session: session)
                         .task(id: summary?.state) { await changes.refresh() }
@@ -62,10 +62,13 @@ struct ChatPane: View {
         }
     }
 
-    /// Commands run only from this Mac's own chats.
-    private var terminalChat: String? {
-        guard openMirror == nil, let chat = session.openChat, chat.place == .mac else { return nil }
-        return chat.id
+    /// The open chat's commands, on the device that runs it. A copy starts
+    /// none, but keeps the panel of what its device ran when it went away.
+    private var terminal: (commands: Commands, chat: String)? {
+        let place = openMirror.map { Place.device($0.owner) } ?? session.openChat?.place
+        guard let id = openMirror?.chat.id ?? session.openChat?.id, let place,
+              let commands = session.commands(on: place) else { return nil }
+        return (commands, id)
     }
 
     private var displaysChanges: Bool { hasChanges && showingChanges }
@@ -925,6 +928,10 @@ struct Composer: View {
                         stopAll: { session.stopAll(chat.id, on: chat.place) })
                         .id(chat.id)
                 }
+            }
+            if let chat = session.openChat, let servers = openSummary?.servers, !servers.isEmpty {
+                ServerLines(servers: servers) { server in Task { await session.endServer(server, for: chat) } }
+                    .disabled(!isReachable(chat.place))
             }
             if session.showsLocalModelWarning, (openSummary?.agent ?? newChoice.agent) == .pi {
                 LocalModelNotice(read: session.readLocalModelWarning)

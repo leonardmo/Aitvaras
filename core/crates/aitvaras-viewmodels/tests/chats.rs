@@ -2143,3 +2143,198 @@ async fn cancel_on_the_card_restages_the_attachments() {
         .unwrap();
     assert_eq!(again.attachments.len(), 1);
 }
+
+struct Permissions(
+    tokio::sync::mpsc::UnboundedSender<aitvaras_viewmodels::permissions::PermissionsPatch>,
+);
+
+impl aitvaras_viewmodels::permissions::PermissionsListener for Permissions {
+    fn on_patches(&self, patches: Vec<aitvaras_viewmodels::permissions::PermissionsPatch>) {
+        for patch in patches {
+            let _ = self.0.send(patch);
+        }
+    }
+}
+
+/// A card for servers takes exactly the answers it asks for, and what the
+/// project always allows shows on the chat until Settings takes it back (D42).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_card_for_servers_takes_its_own_answers() {
+    use aitvaras_model::{
+        ApprovalCard, ApprovalScope, CardId, CardState, InvocationId, Provenance, Trigger,
+    };
+    let c = open_chats().await;
+    let core = &c.h.core;
+    let chat = core
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Look")
+        .await
+        .unwrap();
+    let id = aitvaras_model::ChatId(chat.parse().unwrap());
+    let card = |n: u128, tool: &str, detail: serde_json::Value| ApprovalCard {
+        id: CardId(uuid::Uuid::from_u128(n)),
+        invocation: InvocationId(uuid::Uuid::from_u128(n)),
+        project: Some(ProjectId::GENERAL),
+        tool: tool.into(),
+        tool_title: "Servers".into(),
+        definition_hash: aitvaras_model::DefinitionHash("x".into()),
+        risk: aitvaras_model::Risk::Confirmable,
+        summary: "Servers".into(),
+        detail: detail.to_string(),
+        warnings: vec![],
+        blocked: None,
+        once_only: true,
+        provenance: Provenance {
+            chat: Some(id),
+            agent: Some("claude".into()),
+            input: None,
+            device: None,
+            trigger: Trigger::Agent,
+        },
+        created_ms: 1,
+        state: CardState::Pending,
+    };
+    let server =
+        |name: &str| serde_json::json!({ "server": name, "access": "look", "place": "a@b" });
+    let ask = "aitvaras_ask_server";
+    let cards = [
+        card(
+            1,
+            ask,
+            serde_json::json!({ "servers": [server("home"), server("nas")] }),
+        ),
+        card(
+            2,
+            ask,
+            serde_json::json!({ "identity": "changed", "server": "home", "place": "a@b" }),
+        ),
+        card(
+            3,
+            "aitvaras_server",
+            serde_json::json!({ "server": "home", "command": "reboot", "place": "a@b" }),
+        ),
+    ];
+    let ids: Vec<_> = cards.iter().map(|card| card.id.to_string()).collect();
+    core.store()
+        .write(move |ctx| {
+            for card in &cards {
+                aitvaras_store::approvals::insert(ctx, card)?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let state = |n: u128| {
+        let id = CardId(uuid::Uuid::from_u128(n));
+        let card = core
+            .store()
+            .read(|conn| aitvaras_store::approvals::get(conn, id));
+        card.unwrap().unwrap().state
+    };
+    let names = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+    for (look, change) in [
+        (&[][..], &[][..]),
+        (&["other"], &[]),
+        (&["home"], &["home"]),
+    ] {
+        let answer = core.approve_servers(&ids[0], names(look), names(change), false);
+        assert!(answer.await.is_err());
+    }
+    // Neither a server's identity nor one command there takes it, and none of
+    // them holds for the project by the usual button.
+    for card in &ids[1..] {
+        let answer = core.approve_servers(card, names(&["home"]), vec![], false);
+        assert!(answer.await.is_err());
+    }
+    for (n, card) in ids.iter().enumerate() {
+        assert!(core.approve(card, true).await.is_err());
+        assert!(state(n as u128 + 1).is_pending());
+        // No small model says what it does: the rules for it aren't written.
+        let target = aitvaras_viewmodels::ExplainTarget::Card { card: card.clone() };
+        assert!(!matches!(core.explain(&target).await, Ok(Some(_))));
+    }
+    core.approve_servers(&ids[0], names(&["nas"]), names(&["home"]), true)
+        .await
+        .unwrap();
+    let scope = ApprovalScope::Servers {
+        look: 2,
+        change: 1,
+        always: true,
+    };
+    assert_eq!(state(1), CardState::Approved { scope, on: None });
+
+    // What it leaves in Settings.
+    let me = core.store().device_hex();
+    core.store()
+        .write(move |ctx| {
+            let area = aitvaras_store::servers::Area {
+                server: "home".into(),
+                place: "{}".into(),
+                changes: true,
+            };
+            aitvaras_store::servers::allow_always(ctx, &me, id, "a@b", &area)?;
+            aitvaras_store::servers::join(ctx, &me, id, "home")
+        })
+        .await
+        .unwrap();
+    let chats = ChatsMirror::new();
+    let _s = core.subscribe_chats(chats.clone());
+    let shown = || chats.get(&chat).map_or(0, |chat| chat.servers.len());
+    chats.deliveries.until(|| shown() == 1).await;
+    let (sender, mut rows) = tokio::sync::mpsc::unbounded_channel();
+    let _permissions = core.subscribe_permissions(std::sync::Arc::new(Permissions(sender)));
+    let Some(aitvaras_viewmodels::permissions::PermissionsPatch::Reset { rows }) =
+        rows.recv().await
+    else {
+        panic!("no rows");
+    };
+    assert_eq!(
+        rows[0].tool,
+        "Work on your server “home” (a@b): look and change"
+    );
+    core.remove_grant(&rows[0].id).await.unwrap();
+    chats.deliveries.until(|| shown() == 0).await;
+    core.shutdown().await;
+}
+
+/// The user's servers stand on the chat until the user ends them (D42).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_chats_servers_show_and_end() {
+    let c = open_chats().await;
+    let core = &c.h.core;
+    let chat = core
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Look")
+        .await
+        .unwrap();
+    let chats = ChatsMirror::new();
+    let _s = core.subscribe_chats(chats.clone());
+    let id = aitvaras_model::ChatId(chat.parse().unwrap());
+    core.store()
+        .write(move |ctx| {
+            for (server, changes) in [("nas", true), ("home", false)] {
+                let area = aitvaras_store::servers::Area {
+                    server: server.into(),
+                    place: "{}".into(),
+                    changes,
+                };
+                aitvaras_store::servers::allow(ctx, id, &area)?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let shown = |chats: &ChatsMirror| -> Vec<(String, bool)> {
+        let servers = chats
+            .get(&chat)
+            .map(|chat| chat.servers)
+            .unwrap_or_default();
+        servers.into_iter().map(|s| (s.name, s.changes)).collect()
+    };
+    let both = [("home".to_owned(), false), ("nas".to_owned(), true)];
+    chats.deliveries.until(|| shown(&chats) == both).await;
+    core.end_server(&chat, "nas").await.unwrap();
+    chats.deliveries.until(|| shown(&chats) == both[..1]).await;
+    // One that isn't there changes nothing.
+    core.end_server(&chat, "nas").await.unwrap();
+    assert!(core.end_server("x", "home").await.is_err());
+    core.shutdown().await;
+}

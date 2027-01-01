@@ -195,7 +195,7 @@ final class ActivityRowView: NSTableCellView {
         time.stringValue = Date(timeIntervalSince1970: TimeInterval(row.createdMs) / 1000)
             .formatted(.dateTime.hour().minute())
         warnings = CommandWarnings.line(row.warnings)
-        toolTip = [row.tool, warnings, row.detail].compactMap(\.self).joined(separator: "\n")
+        toolTip = [row.tool, info, warnings, row.detail].compactMap(\.self).joined(separator: "\n")
         tile.outcome = row.outcome
         isHighlighted = highlighted
         applyColors()
@@ -243,6 +243,10 @@ final class ActivityRowView: NSTableCellView {
         popover.contentViewController = NSHostingController(rootView:
             ScrollView {
                 VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) {
+                    // Whole here: the line may have had no room for it.
+                    Text(info)
+                        .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     Text(details)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)

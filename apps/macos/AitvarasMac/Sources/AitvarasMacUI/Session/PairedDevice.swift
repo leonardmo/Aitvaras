@@ -61,6 +61,8 @@ public final class PairedDevice {
     /// Per agent, why it can't offer a model another device has (#637).
     public private(set) var modelNotes: [ChatAgent: [String]] = [:]
 
+    /// What the user runs there from its chats (D43).
+    let commands: Commands
     @ObservationIgnored let remote: RemoteCore
     /// Runs after its chats, approval cards or page changed.
     @ObservationIgnored var onChange: () -> Void = {}
@@ -68,10 +70,15 @@ public final class PairedDevice {
     @ObservationIgnored var onNews: (ChatNews) -> Void = { _ in }
     @ObservationIgnored private var subscriptions: [ScreenSubscription] = []
 
-    init(row: DeviceRow, remote: RemoteCore) {
+    init(row: DeviceRow, remote: RemoteCore, report: @escaping @MainActor (Error) -> Void) {
         id = row.id
         self.row = row
         self.remote = remote
+        commands = Commands(core: remote, device: row.name, report: report)
+        commands.follow(device: row.name, reach: reach)
+        subscriptions.append(remote.subscribeCommands(listener: PatchFeed<CommandRow> { [weak self] in
+            self?.commands.show($0)
+        }))
         subscriptions.append(remote.subscribeProjects(listener: PatchFeed<ProjectsPatch> { [weak self] in
             self?.projects.apply($0)
         }))
@@ -95,6 +102,7 @@ public final class PairedDevice {
                 self.details = details
                 self.relays.keep(only: details.logins)
             }
+            self.commands.follow(device: self.name, reach: self.reach)
             self.onChange()
         }))
         refreshModels()
@@ -141,6 +149,7 @@ public final class PairedDevice {
 
     func update(_ row: DeviceRow) {
         if row != self.row { self.row = row }
+        commands.follow(device: row.name, reach: reach)
         refreshModels()
     }
 
@@ -424,6 +433,13 @@ enum ChatTarget: @unchecked Sendable {
         return URL(filePath: path)
     }
 
+    /// Brings a picture of a chat on another device to this Mac.
+    func openPicture(chat: String, seq: UInt64, _ picture: RemotePicture, asked: Bool) async throws -> String {
+        guard case .device(let r) = self else { throw CoreError.NotFound(message: "The picture isn't there.") }
+        return try await r.openPicture(
+            chatId: chat, seq: seq, reference: picture.reference, version: picture.version, asked: asked)
+    }
+
     func allowProposalAgain(id: String, revision: UInt32) async throws {
         switch self {
         case .mac(let core): try await core.allowProposalAgain(id: id, revision: revision)
@@ -469,6 +485,20 @@ enum ChatTarget: @unchecked Sendable {
         switch self {
         case .mac(let c): try await c.markChatSeen(chatId: chat)
         case .device(let r): try await r.markChatSeen(chatId: chat)
+        }
+    }
+
+    func approveServers(card: String, look: [String], change: [String], always: Bool) async throws {
+        switch self {
+        case .mac(let c): try await c.approveServers(cardId: card, look: look, change: change, always: always)
+        case .device(let r): try await r.approveServers(cardId: card, look: look, change: change, always: always)
+        }
+    }
+
+    func endServer(chat: String, server: String) async throws {
+        switch self {
+        case .mac(let c): try await c.endServer(chatId: chat, server: server)
+        case .device(let r): try await r.endServer(chatId: chat, server: server)
         }
     }
 

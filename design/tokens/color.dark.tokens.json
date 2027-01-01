@@ -257,6 +257,11 @@
       "$type": "number",
       "$value": 0.42,
       "$description": "Opacity of the backdrop gradient under the sidebar."
+    },
+    "terminalDim": {
+      "$type": "number",
+      "$value": 0.7,
+      "$description": "Opacity of what a program prints as dim, and of the caret over the text, in a terminal."
     }
   }
 }

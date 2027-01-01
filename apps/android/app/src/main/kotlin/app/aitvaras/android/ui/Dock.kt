@@ -207,7 +207,8 @@ fun Dock(session: Session, source: BlurSource, state: DockState) {
     val face = DockFace.of(session)
     val current = if (face == DockFace.None) DockFace.Bar else face
     val wideNow = current != DockFace.Bar
-    val composer = face.composer
+    // The terminal's page covers the composer.
+    val composer = if (session.terminal == null) face.composer else null
     DisposableEffect(composer) {
         session.dictation.shows(composer)
         onDispose {}

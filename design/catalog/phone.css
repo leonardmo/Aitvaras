@@ -331,6 +331,13 @@
 .is-big .ph-head .ph-text > span { display: none; } .is-big .ph-editor { font-size: 24px; line-height: 28px; bottom: 16px; white-space: nowrap; } .is-big .ph-scroll { padding-top: 150px; }
 .is-solid .glass { backdrop-filter: none; -webkit-backdrop-filter: none; background: var(--color-surface-card); }
 
+/* The terminal of a suggested command, over the chat. */
+.ph-term { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 8px; padding: 44px 12px 20px; background: var(--color-surface-content); } [data-keys] .ph-term { bottom: 240px; padding-bottom: 8px; }
+.ph-term .terminal { margin: 0; overflow-wrap: anywhere; border-radius: var(--radius-sm-touch); } .ph-term-head { display: flex; align-items: center; gap: 8px; min-height: 48px; font-size: var(--text-body); } .ph-term-head b { flex: 1; } .ph-term-head .risk { color: var(--color-risk-text); }
+.ph-term-place { font-size: var(--text-caption); color: var(--color-text-secondary); } .ph-term-out { flex: 1; min-height: 0; overflow: auto; } .ph-term .grow { flex: 1; }
+.ph-term-keys { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; } .ph-term-keys button { display: grid; place-items: center; height: 48px; border: 0; padding: 0; border-radius: var(--radius-sm-touch); background: var(--color-fill-secondary); color: var(--color-text-primary); font-size: var(--text-footnote); } .ph-term-keys .on { background: var(--color-surface-selection); }
+.ph-term-foot { display: flex; justify-content: flex-end; gap: 8px; }
+
 /* Reduce Motion: nothing travels, fades stay. */
 .reduce-motion:not(.play-anyway) .ph-screen { --move: 1ms linear; } .reduce-motion:not(.play-anyway) .ph-ring::before { animation: none; }
 @media (prefers-reduced-motion: reduce) { body:not(.play-anyway) .ph-screen { --move: 1ms linear; } body:not(.play-anyway) .ph-ring::before { animation: none; } }

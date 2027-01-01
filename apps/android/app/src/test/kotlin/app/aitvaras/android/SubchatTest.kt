@@ -30,6 +30,7 @@ import app.aitvaras.android.session.OpenChat
 import app.aitvaras.android.session.PlacedSubchat
 import app.aitvaras.android.session.Session
 import app.aitvaras.android.session.StartOffer
+import app.aitvaras.android.ui.chat.AccountChoice
 import app.aitvaras.android.session.StartPicks
 import app.aitvaras.android.session.SubchatCard
 import app.aitvaras.android.session.Subchats
@@ -212,10 +213,10 @@ class SubchatTest {
         )
         val picks = StartPicks(choices)
         assertEquals(listOf(0, 3, 6), picks.devices)
-        assertEquals(1, picks.index("a", ChatAgent.CLAUDE_CODE, "big", "high"))
-        assertEquals("an effort that isn't offered", 0, picks.index("a", ChatAgent.CLAUDE_CODE, "big", "max"))
-        assertEquals("the agent alone", 2, picks.index("a", ChatAgent.CODEX, null, "high"))
-        assertNull("only the other device has it", picks.index("a", ChatAgent.CLAUDE_CODE, "small", "low"))
+        assertEquals(1, picks.index("a", ChatAgent.CLAUDE_CODE, null, "big", "high"))
+        assertEquals("an effort that isn't offered", 0, picks.index("a", ChatAgent.CLAUDE_CODE, null, "big", "max"))
+        assertEquals("the agent alone", 2, picks.index("a", ChatAgent.CODEX, null, null, "high"))
+        assertNull("only the other device has it", picks.index("a", ChatAgent.CLAUDE_CODE, null, "small", "low"))
         assertEquals(listOf(5, 5, 6, 6, 0, 0), listOf(picks.move(1, "b"), picks.move(0, "b"), picks.move(2, "c"), picks.move(0, "c"), picks.move(0, "gone"), picks.move(99, "b")))
     }
 
@@ -234,6 +235,58 @@ class SubchatTest {
         // A sensitive chat: only its local models.
         val local = StartOffer.of(listOf(choice("a", ChatAgent.PI, "server/qwen", "")), listOf(account), servers)
         assertEquals(listOf(ChatAgent.PI) to listOf("qwen"), local.agents to local.servers!!.single().models.map { it.id })
+    }
+
+    /** Each account has its own row and models, and a pick stays on it (D47). */
+    @Test
+    fun theCardsSheetHasARowPerAccount() {
+        fun own(account: String?, name: String?, model: String, effort: String = "low") = choice("a", ChatAgent.CLAUDE_CODE, model, effort).copy(account = account, accountName = name)
+        fun account(id: String, title: String) = AgentAccount(id, ChatAgent.CLAUDE_CODE, title, "", SignInState.SIGNED_IN, null, null, emptyList(), null)
+        // The parent's account comes first; this phone doesn't know the last one.
+        val choices = listOf(
+            own("claude@work", "Work", "big"), own("claude@work", "Work", "big", "high"), own("claude", "Main account", "big"),
+            own("claude", "Main account", "small"), own("claude@new", "New", "big"),
+        )
+        val known = listOf(account("claude", "Claude Code"), account("claude@work", "Claude Code (Work)"))
+        val offer = StartOffer.of(choices, known, null)
+        assertEquals(listOf("claude@work", "claude", "claude@new"), offer.accounts.map { it.id })
+        assertEquals(listOf("Claude Code (Work)", "Claude Code", "Claude Code (New)"), offer.accounts.map { it.title })
+        assertEquals(listOf(listOf("big"), listOf("big", "small"), listOf("big")), offer.accounts.map { row -> row.models.map { it.id } })
+        assertTrue("a row for each", AccountChoice(offer.accounts, "claude@work").tiles)
+
+        val picks = StartPicks(choices)
+        fun index(account: String?, model: String?, effort: String = "low") = picks.index("a", ChatAgent.CLAUDE_CODE, account, model, effort)
+        assertEquals(1, index("claude@work", "big", "high"))
+        assertEquals("the main account, with an effort it has", 2, index("claude", "big", "high"))
+        assertEquals(4, index("claude@new", "big"))
+        assertNull("only the main account has it", index("claude@work", "small"))
+
+        // Another device: the account of the same name, else its first one.
+        val there = listOf(own("claude", "Work", "big"), own("claude@q", "private", "big")).map { it.copy(device = "b") }
+        assertEquals(2, StartPicks(listOf(own("claude@p", "Private", "big")) + there).move(0, "b"))
+        assertEquals(1, StartPicks(listOf(own("claude@p", "Team", "big")) + there).move(0, "b"))
+
+        // An older device names no account: it takes its first one.
+        val old = own(null, null, "big")
+        assertEquals("claude", StartOffer.accountOf(old, known))
+        assertEquals(listOf("claude"), StartOffer.of(listOf(old), known, null).accounts.map { it.id })
+        assertEquals(0, StartPicks(listOf(old)).index("a", ChatAgent.CLAUDE_CODE, "claude", "big", "low"))
+    }
+
+    /** The user picks another account in the sheet: Start is for that one, and the card says so. */
+    @Test
+    fun anotherAccountPickedOnTheCardIsTheOneThatStarts() {
+        val decided = mutableListOf<WorkerEdit?>()
+        val work = choice("a", ChatAgent.CODEX, "c", "low").copy(account = "codex", accountName = "Work")
+        val private = work.copy(account = "codex@b2", accountName = "Private", accountNote = "This chat runs on “Work”, the subchat on “Private”.")
+        val card = WorkerCard("s", "a", "p", "Because", listOf(work, private), WorkerEdit("Check it", 0u, ChatMode.ASK, false), WorkerState.DRAFT, false)
+        compose.setContent { WorkerStart(card, null, { null }, {}) { decided += it } }
+        compose.onNodeWithText(private.accountNote!!).assertDoesNotExist()
+        compose.onNodeWithContentDescription("Codex (Work)", substring = true).performClick()
+        compose.onNodeWithText("Codex (Private)").performClick()
+        compose.onNodeWithText(private.accountNote!!).assertExists()
+        compose.onNodeWithText("Start").performClick()
+        assertEquals(listOf(1u), decided.map { it!!.choice })
     }
 
     @Test

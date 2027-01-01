@@ -44,8 +44,11 @@ public final class AppSession {
     public private(set) var openChat: OpenChat? {
         didSet { tellNotifier() }
     }
-    /// The commands the user runs from chats on this Mac (D39).
+    /// The commands the user runs from chats on this Mac (D39). Each paired
+    /// device has its own (`commands(on:)`).
     let commands: Commands
+    /// The pictures that came from other devices.
+    private let pictures = PictureShelf()
     /// The open chat's subchats; `nil` in a copy and in a subchat.
     private(set) var subchats: Subchats?
     /// Cards of other chats over the open one.
@@ -402,6 +405,26 @@ public final class AppSession {
     /// and it lets this Mac in.
     func isCurrent(owner: String) -> Bool {
         device(owner)?.isCurrent ?? false
+    }
+
+    /// The commands the user runs on a device; none once it isn't paired.
+    func commands(on place: Place) -> Commands? {
+        switch place {
+        case .mac: commands
+        case .device(let id): device(id)?.commands
+        }
+    }
+
+    private func commands(on target: ChatTarget) -> Commands? {
+        switch target {
+        case .mac: commands
+        case .device(let remote): devices.first { $0.remote === remote }?.commands
+        }
+    }
+
+    /// Those of the device that has the chat, also for a copy of it.
+    func commands(of chat: PlacedChat) -> Commands? {
+        commands(on: chat.mirror.map { .device($0.owner) } ?? chat.place)
     }
 
     /// How much this Mac sees of a mirror's owner.
@@ -980,6 +1003,15 @@ public final class AppSession {
         }
     }
 
+    /// Ends the chat's work on one of the user's servers.
+    func endServer(_ server: String, for chat: OpenChat) async {
+        do {
+            try await chat.target.endServer(chat: chat.id, server: server)
+        } catch {
+            lastError = Self.describe(error)
+        }
+    }
+
     /// A local model's agent leaves the sandbox, or comes back into it.
     func setLeavesSandbox(_ leaves: Bool, for chat: OpenChat) async {
         do {
@@ -1445,10 +1477,17 @@ public final class AppSession {
                 }
                 return { try await target.explain(named) }
             },
-            offer: target.isMac ? { [weak self] seq, command in
-                guard let self, let chat else { return nil }
-                return RunOffer(commands: commands, command: SuggestedCommand(chat: chat, seq: seq, command: command))
-            } : nil)
+            offer: { [weak self] seq, command in
+                guard let self, let id = chat ?? openChat?.id, let commands = commands(on: target) else { return nil }
+                return RunOffer(commands: commands, command: SuggestedCommand(chat: id, seq: seq, command: command))
+            },
+            picture: target.isMac ? nil : { [weak self] seq, picture in
+                guard let self, let id = chat ?? openChat?.id else { return nil }
+                return PictureOffer(
+                    picture: picture, chat: id, seq: seq, shelf: pictures,
+                    fetch: { try await target.openPicture(chat: id, seq: seq, picture, asked: $0) },
+                    show: { [weak self] in self?.attachmentPreview = URL(filePath: $0) })
+            })
     }
 
     // MARK: Other devices (#146)
@@ -1526,7 +1565,7 @@ public final class AppSession {
                 known.update(row)
                 next.append(known)
             } else if let remote = try? core.device(device: row.id) {
-                let device = PairedDevice(row: row, remote: remote)
+                let device = PairedDevice(row: row, remote: remote) { [weak self] in self?.lastError = Self.describe($0) }
                 device.onChange = { [weak self] in
                     self?.followAsks()
                     self?.markOpenChatSeen()
@@ -1811,6 +1850,13 @@ public final class AppSession {
         } else {
             run(target) { try await $0.approve(card: id, forProject: forProject) }
         }
+    }
+
+    /// The answers on a card for servers, by their names.
+    func approveServers(_ card: PlacedCard, look: [String], change: [String], always: Bool) {
+        guard let target = target(card.place) else { return }
+        let id = card.card.id
+        run(target) { try await $0.approveServers(card: id, look: look, change: change, always: always) }
     }
 
     public func deny(_ card: PlacedCard) {

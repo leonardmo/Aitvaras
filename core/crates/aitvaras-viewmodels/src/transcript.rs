@@ -33,7 +33,7 @@ use uuid::Uuid;
 use crate::activity::WindowRequest;
 use crate::approvals::labels;
 use crate::chats::ChatState;
-use crate::markdown::{Markdown, MdBlock, MdBlockKind, Places, may_turn_up};
+use crate::markdown::{ImageSource, Markdown, MdBlock, MdBlockKind, Places, may_turn_up};
 use crate::memory::{self, MemoryLineView};
 use crate::metrics::Metrics;
 use crate::proposals::ProposalLineView;
@@ -812,6 +812,10 @@ pub(crate) struct TranscriptScreen {
     /// Shown on this device, so attachments carry their path here; not for
     /// a screen served to another device, where the path means nothing.
     pub(crate) local: bool,
+    /// The user can run suggested commands from this screen (D39).
+    pub(crate) runs: bool,
+    /// The app is on another device and can ask for the pictures.
+    pub(crate) pictures: bool,
     pub(crate) service: Arc<ChatService>,
     pub(crate) listener: Arc<dyn TranscriptListener>,
     pub(crate) metrics: Arc<Metrics>,
@@ -838,6 +842,8 @@ struct Context<'a> {
     mirror: bool,
     /// The chat's files are on this device.
     files_here: bool,
+    /// The user can run the commands the agent suggests.
+    runs: bool,
     conn: &'a Connection,
     /// The chat's ID, as memory changes name it.
     chat: String,
@@ -980,9 +986,8 @@ impl Context<'_> {
                         _ => text,
                     },
                 );
-                // A command runs where the chat is, for now only from the
-                // app there (D39).
-                if self.files_here {
+                // A command runs where the chat is (D39), never from a copy.
+                if self.runs {
                     answer.offer_commands();
                 }
                 TranscriptItem::Assistant {
@@ -1254,15 +1259,69 @@ fn is_proposal_line(item: &TranscriptItem) -> bool {
     )
 }
 
-fn missing_picture(item: &TranscriptItem) -> bool {
+fn pictures(item: &TranscriptItem) -> impl Iterator<Item = &ImageSource> {
     let markdown = match item {
-        TranscriptItem::Assistant { answer, .. } => answer,
-        TranscriptItem::Plan { plan, .. } => plan,
-        _ => return false,
+        TranscriptItem::Assistant { answer, .. } => Some(answer),
+        TranscriptItem::Plan { plan, .. } => Some(plan),
+        _ => None,
     };
-    markdown.blocks.iter().any(
-        |block| matches!(&block.kind, MdBlockKind::Image { source, .. } if may_turn_up(source)),
-    )
+    let blocks = markdown.into_iter().flat_map(|markdown| &markdown.blocks);
+    blocks.filter_map(|block| match &block.kind {
+        MdBlockKind::Image { source, .. } => Some(source),
+        _ => None,
+    })
+}
+
+fn missing_picture(item: &TranscriptItem) -> bool {
+    pictures(item).any(may_turn_up)
+}
+
+/// The file of the picture `reference` if the stored row `seq` of a chat
+/// here really shows it. All of it is found out from the row again, as for
+/// the screen: the asking device only names the picture.
+pub(crate) fn picture_in_row(
+    conn: &Connection,
+    service: &ChatService,
+    chat: ChatId,
+    seq: u64,
+    reference: &str,
+) -> Result<Option<std::path::PathBuf>, StoreError> {
+    let Some(record) = chats::get(conn, chat)? else {
+        return Ok(None);
+    };
+    let Some(row) = chats::range(conn, chat, seq, seq)?
+        .pop()
+        .and_then(|stored| serde_json::from_str::<Row>(&stored.json).ok())
+    else {
+        return Ok(None);
+    };
+    let mut turns = Turns::default();
+    turns.load(
+        Some((seq, seq)),
+        record.rev,
+        record.rows,
+        |first, last| chats::range(conn, chat, first, last),
+        |since, first, last| chats::changed_since(conn, chat, since, first, last),
+    )?;
+    let context = Context {
+        conn,
+        mirror: false,
+        files_here: false,
+        runs: false,
+        chat: chat.to_string(),
+        live: &service.live(chat),
+        placed: &BTreeMap::new(),
+        places: Places::new(service.folder_in(conn, chat, record.project)?).over_mesh(),
+        turns: Some(&turns),
+        attachments: None,
+    };
+    let item = drawn(|| context.item(seq, &row))?;
+    let shows = pictures(&item).any(
+        |source| matches!(source, ImageSource::Elsewhere { reference: there, .. } if there == reference),
+    );
+    Ok(shows
+        .then(|| context.places_at(seq).picture_file(reference))
+        .flatten())
 }
 
 /// The command, path or query in one line. When the input says nothing: the
@@ -1391,6 +1450,7 @@ pub(crate) fn waiting_rows(
         conn,
         mirror: false,
         files_here: false,
+        runs: false,
         chat: chat.to_string(),
         live: &live,
         placed: &BTreeMap::new(),
@@ -1597,7 +1657,11 @@ impl Screen for TranscriptScreen {
                 _ => None,
             };
             let mut places = Places::new(folder);
-            if !files_here {
+            if self.mirror {
+                places = places.elsewhere();
+            } else if self.pictures {
+                places = places.over_mesh();
+            } else if !self.local {
                 places = places.elsewhere();
             }
             let range = request.range(total);
@@ -1655,6 +1719,7 @@ impl Screen for TranscriptScreen {
                 conn,
                 mirror: self.mirror,
                 files_here,
+                runs: self.runs && !self.mirror,
                 chat: chat.to_string(),
                 live: &live,
                 placed: &placed,

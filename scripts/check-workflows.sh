@@ -4,7 +4,9 @@
 # scripts/check-rules.sh (make rules, make check, CI).
 #
 #   scripts/check-workflows.sh            # .github/workflows of this checkout
-#   scripts/check-workflows.sh <dir>      # another folder (used by the tests)
+#   scripts/check-workflows.sh <dir> [settings]
+#                                         # another folder, and what stands in for
+#                                         # scripts/configure-github.sh (tests)
 #
 # 1. Privileged triggers. pull_request_target and workflow_run run with the
 #    repository's write token and secrets, also for a stranger's fork PR.
@@ -20,6 +22,9 @@
 #    bodies, messages, branch names, labels) must never be expanded with
 #    ${{ }} into a command. Pass it through an `env:` variable instead; a
 #    line that only assigns an environment variable is allowed.
+# 3. Required checks. GitHub waits forever for a required check that no job
+#    reports, so every name in scripts/configure-github.sh must be the name
+#    of a job in a workflow that runs on every pull request.
 #
 # If a rule blocks something legitimate, change the rule here with a test in
 # scripts/test-workflows.sh; don't rename things to dodge it.
@@ -27,12 +32,15 @@ set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
 DIR=${1:-.github/workflows}
+SETTINGS=${2:-}
+[[ $# -eq 0 ]] && SETTINGS=scripts/configure-github.sh
 
 # Workflows allowed to use privileged triggers. Adding one also needs the
 # maintainer to add it to the repository's Actions policy.
 PRIVILEGED=(publication-privacy.yml security-label.yml)
 
 FAILED=0
+REPORTED=""
 fail() { echo "✗ $1" >&2; FAILED=1; }
 
 shopt -s nullglob
@@ -40,6 +48,33 @@ for file in "$DIR"/*.yml "$DIR"/*.yaml; do
     name=$(basename "$file")
     # Comments don't count, so strip them before matching.
     body=$(sed -E 's/(^|[[:space:]])#.*$//' "$file")
+
+    # 3. The jobs a pull request always gets, for the end: `pull_request`
+    #    without a filter on paths or branches, and with every push if it
+    #    lists types. A filter in braces isn't read, so it doesn't count.
+    REPORTED+=$(awk '
+        function value(s) {
+            sub(/^[^:]*:[[:space:]]*/, "", s); sub(/[[:space:]]+$/, "", s)
+            if (s ~ /^".*"$/ || s ~ /^\047.*\047$/) s = substr(s, 2, length(s) - 2)
+            return s
+        }
+        function finish() { if (job != "") names[++count] = job; job = "" }
+        /^[^[:space:]]/ {
+            finish(); part = $0; sub(/:.*/, "", part); gsub(/["\047]/, "", part); event = ""
+            if (part == "on" && $0 !~ /[{]/ && $0 ~ /[^a-z_]pull_request([^a-z_]|$)/) runs = 1
+        }
+        part == "on" && /^  [a-z_]+:/ { event = $1; if ($0 ~ /^  pull_request:[[:space:]]*$/) runs = 1 }
+        part == "on" && event == "pull_request:" && /^    [a-z-]+:/ { key = $1 }
+        part == "on" && event == "pull_request:" && key == "types:" { types = types " " $0 " " }
+        part == "on" && event == "pull_request:" && /^    (paths|paths-ignore|branches|branches-ignore):/ { filtered = 1 }
+        part == "jobs" && /^  [A-Za-z0-9_-]+:/ { finish(); job = $1; sub(/:$/, "", job) }
+        part == "jobs" && /^    name:/ { job = value($0) }
+        END {
+            finish(); gsub(/[^a-z_]+/, " ", types)
+            if (types != "" && (types !~ / opened / || types !~ / reopened / || types !~ / synchronize /)) filtered = 1
+            if (runs && !filtered) for (i = 1; i <= count; i++) print names[i]
+        }
+    ' <<< "$body")$'\n'
 
     # 2. Script injection (every workflow).
     if hits=$(grep -nE '\$\{\{[^}]*(github\.head_ref|github\.event\.[A-Za-z0-9_.]*\.(title|body|message|name|email|label|ref|head_branch|description))[^}]*\}\}' <<< "$body" \
@@ -93,6 +128,16 @@ for file in "$DIR"/*.yml "$DIR"/*.yaml; do
         END { finish() }
     ' <<< "$body")
 done
+
+# 3. Required checks.
+if [[ -n "$SETTINGS" ]]; then
+    required=$(sed -nE 's/.*\{"context": *"([^"]*)".*/\1/p' "$SETTINGS")
+    [[ -n "$required" ]] || fail "$SETTINGS: found no required checks to compare with the workflows"
+    while IFS= read -r check; do
+        [[ -z "$check" ]] || grep -qxF -- "$check" <<< "$REPORTED" \
+            || fail "$SETTINGS requires the check \"$check\", but no job with that name runs on every pull request, so no PR could merge"
+    done <<< "$required"
+fi
 
 [[ "$FAILED" -eq 0 ]] && echo "✓ workflow checks passed"
 exit "$FAILED"

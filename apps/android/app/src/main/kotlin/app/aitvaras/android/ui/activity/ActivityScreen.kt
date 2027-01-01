@@ -74,9 +74,12 @@ import uniffi.aitvaras_viewmodels.ExplainTarget
 @Composable
 fun WaitingCardView(session: Session, device: PairedDevice, card: ApprovalCardView, inputs: CardInputs, open: (() -> Unit)? = null, chat: String? = null) = RequestCard(
     RequestContent.of(card.title, card.summary, card.detail, card.warnings, card.blocked, title = card.title, hosts = card.hosts, command = card.command).copy(unreviewed = card.unreviewed).allowing(card.alwaysCommand).forChat(card.forChat)
-        .publishing(card.publish, card.title),
+        .publishing(card.publish, card.title).onServer(card.server, card.title),
     ActivityWords.place(card.projectName, chat, device.row.name), card.canAllowForProject, inputs,
-    conversation = card.conversation, forChat = card.forChat, open = open, explain = session.explain(device, card.chat, ExplainTarget.Card(card.id)),
+    conversation = card.conversation, forChat = card.forChat, open = open,
+    // The core doesn't explain commands on a server.
+    explain = if (card.server == null) session.explain(device, card.chat, ExplainTarget.Card(card.id)) else null,
+    approveServers = { look, change, always -> session.act { device.core.approveServers(card.id, look, change, always) } },
     deny = { session.act { device.core.deny(card.id, null) } },
     approve = { forProject -> session.act { device.core.approve(card, forProject) } },
 )

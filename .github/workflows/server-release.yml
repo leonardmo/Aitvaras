@@ -109,7 +109,7 @@ jobs:
       # once its AppArmor profile is loaded: first the failure, then each
       # install's way of loading it. `aitvarasd probe` runs the sandbox's
       # self-test; the CLIs aren't installed here, so only its sandbox line
-      # counts. Also under no_new_privs, as the systemd units run it.
+      # counts. Also under no_new_privs, as aitvarasd runs it.
       - name: Sandbox in the archive and the .deb
         env:
           VERSION: ${{ steps.version.outputs.version }}

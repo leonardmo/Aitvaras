@@ -138,6 +138,18 @@ extension GallerySample {
                                 PublishText(label: "src/sync.rs, line 40", text: "Is 5 seconds enough?"),
                             ]), title: "Review pull request 12"),
                 buttons: allow(always: false)), CardInputs()),
+            // One of the user's servers, and a command there that always asks (D42).
+            (CardContent(
+                request: RequestContent(tool: "", summary: "", detail: "", warnings: [])
+                    .onServer(server, title: "Work on your server “home”?"),
+                buttons: buttons(server)), CardInputs()),
+            (CardContent(
+                request: RequestContent(tool: "", summary: "", detail: "", warnings: ["Restarts or shuts down the machine"])
+                    .onServer(
+                        ServerAskView(
+                            place: "alex@home.example.net", lines: [], reason: nil, command: "sudo reboot", keys: [],
+                            asks: [], canAlways: false, confirm: nil), title: "Run this on “home”?"),
+                buttons: allow(always: false)), CardInputs()),
             request("mcp__calendar__add_event", #"{"title":"Water the tomatoes","when":"Saturday 9:00"}"#),
             (CardContent(
                 symbol: "questionmark.circle", title: question.prompt, tone: .needsYou, body: .questions([question]),
@@ -148,8 +160,71 @@ extension GallerySample {
                     RowButton(title: "Keep planning", kind: .normal) {},
                     RowButton(title: "Approve plan", kind: .primary) {},
                 ]), CardInputs()),
+            // Several servers on one card, and whose server it is (D42).
+            asking(severalServers, "Work on these servers?"),
+            asking(newServer, "Is “home” your server?"),
+            asking(changedServer, "The identity of “home” has changed"),
         ]
     }
+
+    @MainActor private static func buttons(_ server: ServerAskView) -> [RowButton] {
+        server.buttons(CardInputs(), deny: {}, approve: {}, allow: { _, _, _ in }) ?? []
+    }
+
+    @MainActor private static func asking(_ server: ServerAskView, _ title: String) -> (CardContent, CardInputs) {
+        (CardContent(
+            request: RequestContent(tool: "", summary: "", detail: "", warnings: []).onServer(server, title: title),
+            buttons: buttons(server)), CardInputs())
+    }
+
+    private static let key = "ssh-ed25519 SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"
+
+    static let severalServers = ServerAskView(
+        place: "", lines: server.lines, reason: "To move the backup.", command: nil,
+        keys: ["home: \(key)", "backup: \(key)"],
+        asks: server.asks + [ServerChoiceView(server: "backup", place: "alex@backup.example.net", change: false)],
+        canAlways: true, confirm: nil)
+
+    static let newServer = ServerAskView(
+        place: "alex@home.example.net",
+        lines: [
+            PublishText(
+                label: "",
+                text: "The device this chat runs on has never connected to it. Is this really your server?"),
+            PublishText(
+                label: "To check it",
+                text: "On the server itself, or in your provider's console, run ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub and compare it with the key below."),
+        ], reason: nil, command: nil, keys: [key], asks: [], canAlways: false,
+        confirm: ServerConfirmView(yes: "Yes, it's mine", no: "Don't connect", warns: false))
+
+    static let changedServer = ServerAskView(
+        place: "alex@home.example.net",
+        lines: [
+            PublishText(
+                label: "",
+                text: "It shows another key than when you last connected. That's normal after a reinstall, but it can also mean that someone is in between. If you don't know why it changed, don't connect."),
+            PublishText(
+                label: "", text: "Everything you allowed for this server has ended, in every chat and project."),
+            PublishText(label: "The key before", text: key),
+        ], reason: nil, command: nil, keys: ["ssh-ed25519 SHA256:n4bQgYhMfWWaL+qgxVrQFaO/TxsrC4Is0V1sFbDwCgg"],
+        asks: [], canAlways: false,
+        confirm: ServerConfirmView(yes: "Connect anyway", no: "Don't connect", warns: true))
+
+    static let server = ServerAskView(
+        place: "alex@home.example.net",
+        lines: [
+            PublishText(
+                label: "Only look",
+                text: "Runs a short list of commands that only read, also with admin rights. It can see almost everything there, private files included."),
+            PublishText(
+                label: "Look and change",
+                text: "Can change everything there, also with admin rights. Deleting data, restarting the machine, passwords and a few other things still ask."),
+            PublishText(
+                label: "",
+                text: "Nothing on this computer can be changed from there. It ends with this chat, or when you end it."),
+        ], reason: "To find out why the backup stopped.", command: nil,
+        keys: [key], asks: [ServerChoiceView(server: "home", place: "alex@home.example.net", change: true)],
+        canAlways: true, confirm: nil)
 
     static let proposal = ProposalView(
         id: "p", revision: 1, status: "pending", mayRepeat: false,

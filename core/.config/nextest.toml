@@ -4,6 +4,15 @@
 slow-timeout = { period = "10s", terminate-after = 6 }
 fail-fast = false
 
+# These start thousands of processes, which the system does one after another:
+# side by side each would take as long as all of them.
+[test-groups]
+shells = { max-threads = 2 }
+
+[[profile.default.overrides]]
+filter = 'package(aitvaras-commands) & binary(shells)'
+test-group = "shells"
+
 [profile.ci]
 slow-timeout = { period = "10s", terminate-after = 6 }
 fail-fast = false

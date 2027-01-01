@@ -22,7 +22,9 @@ suites run weekly instead.
    bogus IDs, approval racing Stop, partial writes. A happy-path-only test is
    incomplete.
 5. **Every test has a time limit.** A stuck test fails within a minute under
-   its own name. A whole suite never hangs.
+   its own name. A whole suite never hangs. The limit is only for stuck tests: a
+   machine that builds something else is ten times slower, so a test needs seconds
+   alone, and waits for what it expects, never for a certain time or order.
 6. **No leftovers.** Tests own their temp dirs and child processes and clean
    them up. A leftover check runs after every suite.
 
@@ -264,6 +266,21 @@ cargo-deny`) to run exactly what CI runs.
   listens is in `aitvaras-viewmodels/tests/listening.rs`. The Mac's half is
   `JoiningTests`: three sessions over loopback with a fake Touch ID, where
   a check that is closed or fails must change nothing.
+- **Pictures of a chat on another device** (#698):
+  `aitvaras-viewmodels/tests/pictures_elsewhere.rs` attacks the path between two
+  cores: an unpaired, a not allowed and a withdrawn device, a replay, another
+  device's lease, a picture the row doesn't show or that is outside the folder,
+  and a file replaced after it was asked for. An expired lease is a unit test in
+  `files.rs`.
+- **Suggested commands on another device** (D43, #692):
+  `aitvaras-viewmodels/tests/commands_elsewhere.rs` runs real shells over an
+  in-memory mesh. The attacks: an unpaired, a revoked and a not allowed device,
+  a server that clicks, a click for another chat or for a command that isn't on
+  the screen, a risky one without its second click, replayed clicks and keys,
+  and a Stop that has to wait for the connection. Against the real binary, with
+  a stand-in CLI that says what it is told:
+  `aitvarasd/tests/move_chats.rs` (also on Linux) and the Mac app's
+  `ServerPairingTests` (set `AITVARASD_BIN`). The phone's half is `CommandsTest`.
 - **Accounts from the server's terminal** (#344):
   `aitvarasd/tests/accounts.rs` runs the real binary with stand-in CLIs: a
   first and a second account, a pasted code, an unknown account that starts
@@ -498,8 +515,8 @@ before merging a sandbox change. Container mode (D31) is meant for Docker's
 default confinement, so check `nothing_gets_out_in_container_mode` and
 `started_linux` inside a plain `docker run` (no `--security-opt`) after changing it. The server
 release workflow checks the shipped installs on Ubuntu 24.04: the archive's
-and the .deb's AppArmor profiles (also under `no_new_privs`, as the
-systemd units run) and the image's container mode.
+and the .deb's AppArmor profiles (also under `no_new_privs`, as
+`aitvarasd` runs) and the image's container mode.
 
 Fixtures a CLI can't produce on demand (a usage-limit stop) are written by
 hand from recorded shapes and say `"source": "hand-written"` in their meta

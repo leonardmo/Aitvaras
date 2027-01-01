@@ -203,6 +203,9 @@ struct ModelChip: View {
     var accounts: [AgentAccount] = []
     /// Each account can be picked; else only the agent (a project's default).
     var picksAccount = true
+    /// The account's name on the chip where it is always said, also the main
+    /// one's (a subchat's start card).
+    var accountName: String?
     /// In a running chat: what switching to each other account does, by its
     /// id, for the word after its name and the line under it.
     var switching: [String: SwitchNote] = [:]
@@ -258,7 +261,7 @@ struct ModelChip: View {
             symbol: symbol,
             tone: gone || retired ? .risk : .neutral, opensMenu: true,
             detail: gone || retired || effort.isEmpty ? nil : effort.capitalized,
-            account: gone || retired ? nil : accountLabel(accounts: accounts, account: choice.account),
+            account: gone || retired ? nil : accountName ?? accountLabel(accounts: accounts, account: choice.account),
             detailGives: true,
             shortens: !gone)
         ) { close in

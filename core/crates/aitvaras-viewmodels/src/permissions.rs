@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use aitvaras_model::{
-    AllowedCommand, Grant, ProjectId, Risk, Tool, ToolDefinition, ToolError, ToolOutput,
+    AllowedCommand, Grant, ProjectId, Risk, ServerGrant, Tool, ToolDefinition, ToolError,
+    ToolOutput,
 };
 use aitvaras_store::ops::{self, grant_entity};
 use aitvaras_store::{Change, Store, StoreError, chats};
@@ -45,12 +46,16 @@ pub struct GrantRow {
 /// A grant's tool as the user knows it: the command itself for an entry of
 /// the list.
 pub(crate) fn name(tool: &str) -> String {
+    if let Some(server) = ServerGrant::from_tool(tool) {
+        return server.words();
+    }
     AllowedCommand::from_tool(tool).map_or_else(|| tool.to_owned(), |entry| entry.command)
 }
 
 /// The rows, by project name, then tool. Grants of deleted projects don't
 /// count and aren't shown.
 pub(crate) fn load(store: &Store) -> Result<Vec<GrantRow>, StoreError> {
+    let me = store.device_hex();
     store.read(|conn| {
         let projects = ops::list_projects(conn)?;
         let grants = ops::active_grants(conn)?;
@@ -66,6 +71,12 @@ pub(crate) fn load(store: &Store) -> Result<Vec<GrantRow>, StoreError> {
                     folder: command.as_ref().map(|entry| entry.folder.clone()),
                     tool: if let Some(entry) = command {
                         entry.command
+                    } else if let Some(server) = ServerGrant::from_grant(grant) {
+                        if server.device() == me {
+                            server.words()
+                        } else {
+                            format!("{}, on another device", server.words())
+                        }
                     } else if grant.tool == aitvaras_model::conversation::SEND {
                         "Conversations across this project, including future chats".into()
                     } else if let Some(pair) = grant.tool.strip_prefix("aitvaras_message_chat/") {

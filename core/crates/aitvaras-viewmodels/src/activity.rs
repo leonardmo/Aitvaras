@@ -19,8 +19,11 @@ use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::sync::Arc;
 
-use aitvaras_model::{ActivityEntry, ChatId, DecidedBy, Outcome, ProjectId};
-use aitvaras_store::{Change, Store, StoreError, activity, chats, ops};
+use aitvaras_chat::servers;
+use aitvaras_model::{
+    ActivityEntry, ApprovalCard, ApprovalScope, CardState, ChatId, DecidedBy, Outcome, ProjectId,
+};
+use aitvaras_store::{Change, Store, StoreError, activity, approvals, chats, ops};
 use serde::{Deserialize, Serialize};
 
 use crate::metrics::Metrics;
@@ -133,8 +136,13 @@ fn title(conn: &rusqlite::Connection, chat: ChatId) -> Result<Option<String>, St
 }
 
 impl ActivityRow {
-    fn new(entry: &ActivityEntry, names: &HashMap<ProjectId, String>, titles: &Titles) -> Self {
-        let (outcome, outcome_text) = describe(&entry.outcome);
+    fn new(
+        entry: &ActivityEntry,
+        names: &HashMap<ProjectId, String>,
+        titles: &Titles,
+        card: Option<&ApprovalCard>,
+    ) -> Self {
+        let (outcome, outcome_text) = describe(&entry.outcome, card);
         ActivityRow {
             seq: entry.seq,
             id: entry.id.to_string(),
@@ -160,21 +168,58 @@ impl ActivityRow {
     }
 }
 
-fn describe(outcome: &Outcome) -> (ActivityOutcome, String) {
+/// The card the user answered for an entry, for what was said and where.
+fn answered(
+    conn: &rusqlite::Connection,
+    entry: &ActivityEntry,
+) -> Result<Option<ApprovalCard>, StoreError> {
+    match &entry.outcome {
+        Outcome::Succeeded {
+            decided_by: DecidedBy::User { .. },
+        }
+        | Outcome::Failed {
+            decided_by: DecidedBy::User { .. },
+            ..
+        }
+        | Outcome::Denied { .. } => approvals::by_invocation(conn, entry.invocation),
+        _ => Ok(None),
+    }
+}
+
+/// `card` is the one the user answered, if there was one.
+fn describe(outcome: &Outcome, card: Option<&ApprovalCard>) -> (ActivityOutcome, String) {
+    // Only when it was another device than this one.
+    let on = match card.map(|card| &card.state) {
+        Some(CardState::Approved { on: Some(on), .. } | CardState::Denied { on: Some(on), .. }) => {
+            format!(" on {on}")
+        }
+        _ => String::new(),
+    };
     let how = |by: &DecidedBy| match by {
-        DecidedBy::Policy => "automatically",
-        DecidedBy::FullAccess => "without asking (Full access)",
-        DecidedBy::Grant => "allowed for this project",
-        DecidedBy::Reviewer => "after the reviewer checked it",
-        DecidedBy::User {
-            scope: aitvaras_model::ApprovalScope::Pair,
-        } => "after you connected these chats",
-        DecidedBy::User {
-            scope: aitvaras_model::ApprovalScope::Once,
-        } => "after you allowed it once",
-        DecidedBy::User {
-            scope: aitvaras_model::ApprovalScope::Project,
-        } => "after you allowed it for this project",
+        DecidedBy::Policy => "automatically".to_owned(),
+        DecidedBy::FullAccess => "without asking (Full access)".to_owned(),
+        DecidedBy::Grant => "allowed for this project".to_owned(),
+        DecidedBy::Reviewer => "after the reviewer checked it".to_owned(),
+        DecidedBy::User { scope } => {
+            // Each server has an answer of its own (D42).
+            let words =
+                card.and_then(|card| servers::answer_words(&card.tool, &card.detail, *scope));
+            let identity = card
+                .and_then(|card| servers::server_card(&card.tool, &card.detail))
+                .is_some_and(|card| card.confirm.is_some());
+            match (words, scope) {
+                (Some(words), _) => format!("after you chose{on}: {words}"),
+                _ if identity => format!("after you confirmed it{on}"),
+                (_, ApprovalScope::Pair) => format!("after you connected these chats{on}"),
+                (_, ApprovalScope::Once) => format!("after you allowed it once{on}"),
+                (_, ApprovalScope::Project) => {
+                    format!("after you allowed it for this project{on}")
+                }
+                (_, ApprovalScope::Servers { .. }) => {
+                    format!("after you chose what it may do{on}")
+                }
+            }
+        }
     };
     match outcome {
         Outcome::Succeeded { decided_by } => (
@@ -187,8 +232,11 @@ fn describe(outcome: &Outcome) -> (ActivityOutcome, String) {
         ),
         Outcome::Denied {
             reason: Some(reason),
-        } => (ActivityOutcome::Denied, format!("You denied it: {reason}")),
-        Outcome::Denied { reason: None } => (ActivityOutcome::Denied, "You denied it".to_owned()),
+        } => (
+            ActivityOutcome::Denied,
+            format!("You denied it{on}: {reason}"),
+        ),
+        Outcome::Denied { reason: None } => (ActivityOutcome::Denied, format!("You denied it{on}")),
         Outcome::Cancelled => (
             ActivityOutcome::Cancelled,
             "Stopped before it ran".to_owned(),
@@ -318,10 +366,18 @@ impl ActivityScreen {
                 unknown.insert(title(conn, chat)?);
             }
         }
-        Ok(entries
+        entries
             .iter()
-            .map(|entry| ActivityRow::new(entry, &next.names, &next.titles))
-            .collect())
+            .map(|entry| {
+                let card = answered(conn, entry)?;
+                Ok(ActivityRow::new(
+                    entry,
+                    &next.names,
+                    &next.titles,
+                    card.as_ref(),
+                ))
+            })
+            .collect()
     }
 }
 

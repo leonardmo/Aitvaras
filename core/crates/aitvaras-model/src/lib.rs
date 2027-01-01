@@ -32,6 +32,7 @@ pub mod provenance;
 pub mod record;
 pub mod risk;
 pub mod search;
+pub mod server_grants;
 pub mod settings;
 mod text;
 pub mod tool;
@@ -54,14 +55,16 @@ pub use record::{
     TOO_LONG_TO_REVIEW,
 };
 pub use risk::Risk;
+pub use server_grants::ServerGrant;
 pub use text::hides;
 pub use tool::{
-    ASK_REPOSITORY_TOOL, CONFIGURATION_PROPOSAL_TOOL, DefinitionHash, FixedCall, GIT_FETCH_TOOL,
-    GIT_PUSH_TOOL, GITHUB_POST_TOOL, GITHUB_TOOL, MEMORY_TOOLS, MemoryEffect, MemoryReceipt,
-    OPEN_PAGE_TOOL, READ_SETTINGS_TOOL, RESULT_NOTE, RUN_WITH_HOSTS_TOOL, RUN_WITH_PORTS_TOOL,
-    RUNNING_SERVERS_TOOL, Screening, Tool, ToolDefinition, ToolError, ToolOutput, WEB_SEARCH_TOOL,
-    history_call, is_configuration_proposal_call, is_memory_call, is_open_page, is_run_with_hosts,
-    is_run_with_ports, is_running_servers, is_web_search, own_tool_name,
+    ASK_REPOSITORY_TOOL, ASK_SERVER_TOOL, CONFIGURATION_PROPOSAL_TOOL, DefinitionHash, FixedCall,
+    GIT_FETCH_TOOL, GIT_PUSH_TOOL, GITHUB_POST_TOOL, GITHUB_TOOL, MEMORY_TOOLS, MemoryEffect,
+    MemoryReceipt, OPEN_PAGE_TOOL, READ_SETTINGS_TOOL, RESULT_NOTE, RUN_WITH_HOSTS_TOOL,
+    RUN_WITH_PORTS_TOOL, RUNNING_SERVERS_TOOL, SERVER_TOOL, Screening, Tool, ToolDefinition,
+    ToolError, ToolOutput, WEB_SEARCH_TOOL, history_call, is_configuration_proposal_call,
+    is_memory_call, is_open_page, is_run_with_hosts, is_run_with_ports, is_running_servers,
+    is_web_search, own_tool_name, server_tool,
 };
 pub use usage::{FIVE_HOURS, MOST_LIMITS, UsageLimit, UsageLimits, WEEK, names_model, plain_name};
 pub use warning::{CommandWarning, Computer};

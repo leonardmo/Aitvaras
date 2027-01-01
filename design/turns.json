@@ -265,6 +265,94 @@
     {"name": "Hidden characters in a commit's subject are spelled out", "tool": "aitvaras_git_push", "input": {"what": "push", "repository": "https://github.com/alex/site", "branch": "topic", "from": null, "commit": "5f2c", "commits": ["5f2c Safe\u202egnihton"], "count": 1, "asks_because": ["Changes what GitHub Actions runs"]}, "title": "Push topic", "place": "https://github.com/alex/site, in your name", "texts": [["1 new commit", "5f2c Safe⟨U+202E⟩gnihton"]], "warnings": ["Changes what GitHub Actions runs"]},
     {"name": "Bringing a branch up to date", "tool": "aitvaras_git_push", "input": {"what": "update", "repository": "github.com/alex/site", "number": 12, "pull_request": true, "branch": "topic", "commit": "5f2c", "from_branch": "main"}, "title": "Update topic from main", "place": "github.com/alex/site, in your name", "texts": [["", "Merges what is new in main into the branch on GitHub."]]}
   ],
+  "servers": [
+    {
+      "name": "A server is one question with two kinds of yes",
+      "tool": "aitvaras_ask_server",
+      "input": {"servers": [{"server": "home", "access": "change", "place": "alex@home.example.net", "keys": ["ssh-ed25519 SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"], "may_look": false}], "reason": "To find out why the backup stopped."},
+      "title": "Work on your server “home”?",
+      "place": "alex@home.example.net",
+      "lines": [["Only look", "Runs a short list of commands that only read, also with admin rights. It can see almost everything there, private files included."], ["Look and change", "Can change everything there, also with admin rights. Deleting data, restarting the machine, passwords and a few other things still ask."], ["", "Nothing on this computer can be changed from there. It ends with this chat, or when you end it."]],
+      "reason": "To find out why the backup stopped.",
+      "keys": ["ssh-ed25519 SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"],
+      "asks": [["home", "alex@home.example.net", "change"]],
+      "buttons": ["Don't allow", "Only look", "Look and change"]
+    },
+    {
+      "name": "It may look already and asks to change",
+      "tool": "aitvaras_ask_server",
+      "input": {"servers": [{"server": "home", "access": "change", "place": "alex@home.example.net, port 2222", "keys": ["ssh-ed25519 SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"], "may_look": true}], "reason": null},
+      "title": "Change things on your server “home”?",
+      "place": "alex@home.example.net, port 2222",
+      "lines": [["Only look", "As it may already."], ["Look and change", "Can change everything there, also with admin rights. Deleting data, restarting the machine, passwords and a few other things still ask."], ["", "Nothing on this computer can be changed from there. It ends with this chat, or when you end it."]],
+      "keys": ["ssh-ed25519 SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"],
+      "asks": [["home", "alex@home.example.net, port 2222", "change"]],
+      "buttons": ["Don't allow", "Only look", "Look and change"]
+    },
+    {
+      "name": "Asked only to look, looking is the main answer",
+      "tool": "aitvaras_ask_server",
+      "input": { "servers": [{ "server": "home", "access": "look", "place": "alex@home.example.net", "keys": ["ssh-ed25519 SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"], "may_look": false }], "reason": null },
+      "title": "Work on your server “home”?",
+      "place": "alex@home.example.net",
+      "lines": [["Only look", "Runs a short list of commands that only read, also with admin rights. It can see almost everything there, private files included."], ["Look and change", "Can change everything there, also with admin rights. Deleting data, restarting the machine, passwords and a few other things still ask."], ["", "Nothing on this computer can be changed from there. It ends with this chat, or when you end it."]],
+      "keys": ["ssh-ed25519 SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"],
+      "asks": [["home", "alex@home.example.net", "look"]],
+      "buttons": ["Don't allow", "Look and change", "Only look"]
+    },
+    {
+      "name": "Two servers are one card, each with its own answer, and only what the agent asked for is selected",
+      "tool": "aitvaras_ask_server",
+      "input": {"servers": [{"server": "home", "access": "change", "place": "alex@home.example.net", "keys": ["ssh-ed25519 SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"], "may_look": false}, {"server": "backup", "access": "look", "place": "alex@backup.example.net", "keys": ["ssh-ed25519 SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"], "may_look": false}], "reason": "To move the backup."},
+      "title": "Work on these servers?",
+      "place": "",
+      "lines": [["Only look", "Runs a short list of commands that only read, also with admin rights. It can see almost everything there, private files included."], ["Look and change", "Can change everything there, also with admin rights. Deleting data, restarting the machine, passwords and a few other things still ask."], ["", "Nothing on this computer can be changed from there. It ends with this chat, or when you end it."]],
+      "reason": "To move the backup.",
+      "keys": ["home: ssh-ed25519 SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU", "backup: ssh-ed25519 SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"],
+      "asks": [["home", "alex@home.example.net", "change"], ["backup", "alex@backup.example.net", "look"]],
+      "buttons": ["Don't allow", "Allow"]
+    },
+    {
+      "name": "An address the agent made up is contacted only after a yes",
+      "tool": "aitvaras_ask_server",
+      "input": {"identity": "stranger", "server": "new.example.net", "place": "alex@new.example.net", "keys": []},
+      "title": "Contact “new.example.net” for the first time?",
+      "place": "alex@new.example.net",
+      "lines": [["", "It isn't in your SSH settings, and the device this chat runs on has never connected to it. The agent gave this name. Aitvaras would only ask it who it is, and then show you that."]],
+      "buttons": ["Don't connect", "Contact it"]
+    },
+    {
+      "name": "A new server is a question of its own, with its key",
+      "tool": "aitvaras_ask_server",
+      "input": {"identity": "new", "server": "home", "place": "alex@home.example.net", "keys": ["ssh-ed25519 SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"], "also": "nas"},
+      "title": "Is “home” your server?",
+      "place": "alex@home.example.net",
+      "lines": [["", "The device this chat runs on has never connected to it. Is this really your server?"], ["To check it", "On the server itself, or in your provider's console, run ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub and compare it with the key below."], ["", "That device already knows this same server as “nas”."]],
+      "keys": ["ssh-ed25519 SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"],
+      "buttons": ["Don't connect", "Yes, it's mine"]
+    },
+    {
+      "name": "A changed key is a warning that leads to no",
+      "tool": "aitvaras_ask_server",
+      "input": {"identity": "changed", "server": "home", "place": "alex@home.example.net", "keys": ["ssh-ed25519 SHA256:n4bQgYhMfWWaL+qgxVrQFaO/TxsrC4Is0V1sFbDwCgg"], "old_keys": ["ssh-ed25519 SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"]},
+      "title": "The identity of “home” has changed",
+      "place": "alex@home.example.net",
+      "lines": [["", "It shows another key than when you last connected. That's normal after a reinstall, but it can also mean that someone is in between. If you don't know why it changed, don't connect."], ["", "Everything you allowed for this server has ended, in every chat and project."], ["The key before", "ssh-ed25519 SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"]],
+      "keys": ["ssh-ed25519 SHA256:n4bQgYhMfWWaL+qgxVrQFaO/TxsrC4Is0V1sFbDwCgg"],
+      "warns": true,
+      "buttons": ["Connect anyway", "Don't connect"]
+    },
+    {
+      "name": "A command there that always asks says what it does",
+      "tool": "aitvaras_server",
+      "input": {"server": "home", "command": "sudo rm -rf /srv/old && sudo reboot", "timeout_seconds": 120, "place": "alex@home.example.net", "looks": false, "does": ["Deletes data", "Restarts or shuts down the machine"]},
+      "title": "Run this on “home”?",
+      "place": "alex@home.example.net",
+      "warnings": ["Deletes data", "Restarts or shuts down the machine"],
+      "command": "sudo rm -rf /srv/old && sudo reboot",
+      "buttons": ["Deny", "Allow once"]
+    }
+  ],
   "proposalLines": [
     { "name": "Accepted", "answer": "approved", "line": "You accepted: Language", "allowAgain": false },
     { "name": "The user's no", "answer": "rejected", "turnedDown": true, "line": "You declined: Language", "allowAgain": true },
@@ -303,7 +391,7 @@
     {"name": "Its device starts it", "state": "starting", "title": "Starting on Home server", "waits": false},
     {"name": "Started, with its title", "state": "started", "subchat": "Check the migration", "title": "Started: Check the migration", "button": "Open", "waits": false},
     {"name": "Started, and not in the list yet", "state": "started", "title": "Started a subchat", "button": "Open", "waits": false},
-    {"name": "It couldn't start", "state": "failed", "title": "Couldn't start. Its device, agent or model may no longer be available", "button": "Dismiss", "waits": false}
+    {"name": "It couldn't start", "state": "failed", "title": "Couldn't start. Its device, account or model may no longer be available", "button": "Dismiss", "waits": false}
   ],
   "waiting": [
     {"name": "Sent while the agent works", "working": true, "message": {"fitsTurn": true}, "note": "Sends when the turn is done", "buttons": ["Send in between", "Interrupt now"]},

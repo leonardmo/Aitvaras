@@ -135,6 +135,10 @@ pub struct RemoteClient {
     told_asks: Mutex<HashMap<(DeviceId, String), u64>>,
     /// Counts up when every subscription should ask its device now.
     nudge: watch::Sender<u64>,
+    /// Commands of other devices (D43).
+    pub(super) away: Mutex<super::commands::Away>,
+    /// The pictures that may come from each device at once.
+    pictures: Mutex<HashMap<DeviceId, Arc<tokio::sync::Semaphore>>>,
 }
 
 impl std::fmt::Debug for RemoteClient {
@@ -143,7 +147,22 @@ impl std::fmt::Debug for RemoteClient {
     }
 }
 
+/// More would push out each other's leases there, and fill a slow connection.
+const PICTURES_AT_ONCE: usize = 3;
+
 impl RemoteClient {
+    /// The turn of one picture from `device`; it ends when this is dropped.
+    pub(crate) async fn picture_turn(
+        &self,
+        device: DeviceId,
+    ) -> Option<tokio::sync::OwnedSemaphorePermit> {
+        let turns = lock(&self.pictures)
+            .entry(device)
+            .or_insert_with(|| Arc::new(tokio::sync::Semaphore::new(PICTURES_AT_ONCE)))
+            .clone();
+        turns.acquire_owned().await.ok()
+    }
+
     pub(crate) fn new(
         core: Weak<crate::Core>,
         mesh: Arc<dyn Mesh>,
@@ -187,6 +206,8 @@ impl RemoteClient {
             rests: watch::channel(false).0,
             nudge: watch::channel(0).0,
             told_asks: Mutex::default(),
+            away: Mutex::default(),
+            pictures: Mutex::default(),
         })
     }
 

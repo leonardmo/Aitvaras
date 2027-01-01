@@ -23,6 +23,7 @@ aitvaras-store.workspace = true
 aitvaras-tools.workspace = true
 rusqlite.workspace = true
 async-trait.workspace = true
+base64.workspace = true
 # Scales attached images to the model's limits (PNG, JPEG, GIF, WebP).
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 serde.workspace = true

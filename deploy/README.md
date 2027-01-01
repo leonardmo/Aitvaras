@@ -20,6 +20,14 @@ aitvarasd pair
 from `~/.local/bin/`, puts Pi, which runs local models, in
 `~/.local/lib/aitvarasd/lib/aitvarasd/`, installs the user unit and starts it. To keep it
 running while you're logged out: `sudo loginctl enable-linger <user>`.
+
+**`sudo` in commands you run from a chat (D43).** The unit file of 0.3.1 and earlier
+stops it ("no new privileges"). The `.deb` brings its new unit file along; for an
+archive, run `install.sh` from a newer one. After the `.deb`, load it:
+`systemctl --user daemon-reload && systemctl --user restart aitvarasd`.
+What agents and MCP servers start can't use `sudo` itself. That is no wall against an
+agent with Full access, which can do what your user can.
+
 `aitvarasd probe` checks the agent CLIs, Pi and that the sandbox works here.
 
 Updates: the Devices page offers them. Updating is a `confirmable` call,

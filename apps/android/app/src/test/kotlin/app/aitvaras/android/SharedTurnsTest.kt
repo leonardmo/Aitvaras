@@ -66,6 +66,15 @@ import uniffi.aitvaras_viewmodels.TranscriptRow
 import uniffi.aitvaras_viewmodels.TurnActivity
 import uniffi.aitvaras_viewmodels.TurnPhase
 import uniffi.aitvaras_viewmodels.TurnStuck
+import app.aitvaras.android.session.ServerAnswer
+import app.aitvaras.android.session.ServerAnswers
+import app.aitvaras.android.ui.ButtonKind
+import app.aitvaras.android.ui.chat.serverButtons
+import app.aitvaras.android.ui.chat.serverWords
+import uniffi.aitvaras_viewmodels.ChatServer
+import uniffi.aitvaras_viewmodels.ServerAskView
+import uniffi.aitvaras_viewmodels.ServerChoiceView
+import uniffi.aitvaras_viewmodels.ServerConfirmView
 
 /** design/turns.json: the Mac app tests the same cases (`SharedTurnsTests.swift`), so a chat reads the same on both. */
 @RunWith(RobolectricTestRunner::class)
@@ -234,6 +243,65 @@ class SharedTurnsTest {
             assertEquals(name, null, content.more)
             assertEquals(name, warnings.isNotEmpty(), content.risky)
         }
+    }
+
+    /** A server's card says all the core says, and has its own answers. */
+    @Test
+    fun theSameServerCards() {
+        val cards = cases.getJSONArray("servers").map { it as JSONObject }
+        assertTrue(cards.isNotEmpty())
+        for (case in cards) {
+            val name = case.getString("name")
+            val title = case.getString("title")
+            val lines = case.optJSONArray("lines").map { it as JSONArray }.map { it.getString(0) to it.getString(1) }
+            val keys = case.optJSONArray("keys").map { it as String }
+            val warnings = case.optJSONArray("warnings").map { it as String }
+            val buttons = case.getJSONArray("buttons").map { it as String }
+            val command = if (case.has("command")) case.getString("command") else null
+            val reason = if (case.has("reason")) case.getString("reason") else null
+            val asks = case.optJSONArray("asks").map { it as JSONArray }.map { ServerChoiceView(it.getString(0), it.getString(1), it.getString(2) == "change") }
+            val warns = case.optBoolean("warns")
+            // The core sends the labels of a question about whose server it is.
+            val confirm = if (case.getString("tool") == "aitvaras_server" || asks.isNotEmpty()) null else (if (warns) buttons.reversed() else buttons).let { (no, yes) -> ServerConfirmView(yes, no, warns) }
+            val place = case.getString("place")
+            val view = ServerAskView(place, lines.map { PublishText(it.first, it.second) }, reason, command, keys, asks, asks.isNotEmpty(), confirm)
+            val content = RequestContent.of(title, "s", "{\"command\":\"x\"}", warnings, title = title).onServer(view, title)
+            assertEquals(name, title to place.ifEmpty { null }, content.title to content.reason)
+            assertEquals(name, command, content.command)
+            assertEquals(name, null, content.detail)
+            assertEquals(name, lines.map { it.second } + listOfNotNull(reason, keys.joinToString("\n").ifEmpty { null }), content.texts.map { it.second })
+            assertEquals(name, warnings.isNotEmpty() || warns, content.risky)
+            // Each button does what it says.
+            val sent = mutableListOf<String>()
+            val answers = ServerAnswers()
+            val shown = serverButtons(view, answers, { sent += "no" }, { sent += "yes" }) { look, change, always -> sent += "$look $change $always" }
+            if (shown == null) {
+                assertEquals(name, listOf("Deny", "Allow once"), buttons)
+                continue
+            }
+            assertEquals(name, buttons, shown.map { it.title })
+            assertEquals(name, listOf(shown.last()), shown.filter { it.kind == ButtonKind.Primary })
+            for (button in shown) button.action()
+            val expected = buttons.map {
+                when (it) {
+                    "Only look" -> "[home] [] false"
+                    "Look and change" -> "[] [home] false"
+                    "Allow" -> "[backup] [home] false"
+                    "Contact it", "Yes, it's mine", "Connect anyway" -> "yes"
+                    else -> "no"
+                }
+            }
+            assertEquals(name, expected, sent)
+            if (asks.size < 2) continue
+            answers[asks[0]] = ServerAnswer.Not
+            answers.always = true
+            shown.last().action()
+            assertEquals(name, "[backup] [] true", sent.last())
+            answers[asks[1]] = ServerAnswer.Not
+            assertEquals(name, false, answers.any(asks))
+        }
+        assertEquals("home: look and change", serverWords(ChatServer("home", true)))
+        assertEquals("nas: only look", serverWords(ChatServer("nas", false)))
     }
 
     @Test

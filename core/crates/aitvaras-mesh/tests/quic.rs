@@ -2320,3 +2320,34 @@ async fn a_restless_device_cant_hide_that_another_one_is_gone() {
     restless.close().await;
     l.close().await;
 }
+
+/// The request got lost and its sender gave up. When the way is free again on
+/// the same connection, it must not arrive after all.
+#[tokio::test]
+async fn a_request_given_up_never_arrives_late() {
+    let start = |id| QuicMesh::start(id, TrustStore::new(), QuicConfig::listener(loopback()));
+    let identity = || DeviceIdentity::generate().expect("identity");
+    let (a, _rx) = start(identity()).await.expect("start");
+    let (b, rx) = start(identity()).await.expect("start");
+    let seen = echo(rx);
+    let (relay, on) = switched_relay(b.local_addr().expect("addr"), Duration::ZERO).await;
+    a.pair(&b.open_pairing(vec![relay])).await.expect("pair");
+    ask(&a, b.local_id()).await.expect("connected");
+    let before = count(&seen);
+
+    on.store(false, Ordering::SeqCst);
+    let short = Duration::from_millis(300);
+    let lost = a.request(b.local_id(), b"late".to_vec(), short).await;
+    assert_eq!(lost, Err(MeshError::Timeout));
+    on.store(true, Ordering::SeqCst);
+    // What was lost is sent again before these are answered.
+    until("back", || a.open_connections() >= 1).await;
+    for _ in 0..3 {
+        ask(&a, b.local_id()).await.expect("back");
+        tokio::time::sleep(short).await;
+    }
+    assert_eq!(count(&seen), before + 3, "the late one arrived");
+    assert_eq!(a.open_connections(), 1, "on the same connection");
+    a.close().await;
+    b.close().await;
+}

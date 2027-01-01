@@ -21,8 +21,11 @@ struct MarkdownPart {
     }
 
     struct ImageFile {
-        let path: String
+        /// Where it is on this Mac; nil for one that is on another device.
+        var path: String?
         let pixels: CGSize
+        /// What brings it from another device; nil while nothing can.
+        var offer: PictureOffer? = nil
         /// Opened on click: the link around the picture (a badge).
         var link: URL? = nil
     }
@@ -100,14 +103,16 @@ struct MarkdownPart {
 /// Markdown blocks to transcript parts.
 @MainActor
 enum MarkdownLayouts {
-    /// `offer` makes the Run button of a command the core offers.
+    /// `offer` makes the Run button of a command the core offers, `picture`
+    /// brings a picture from another device.
     static func parts(
-        _ markdown: Markdown, color: SwiftUI.Color, offer: ((String) -> RunOffer?)? = nil
+        _ markdown: Markdown, color: SwiftUI.Color, offer: ((String) -> RunOffer?)? = nil,
+        picture: ((RemotePicture) -> PictureOffer?)? = nil
     ) -> [RowLayout.Part] {
         var parts: [RowLayout.Part] = []
         var previous: MdBlock?
         for block in markdown.blocks {
-            var part = part(block, color: color, offer: offer)
+            var part = part(block, color: color, offer: offer, picture: picture)
             if let previous {
                 part.spaceBefore = spacing(after: previous, before: block)
             }
@@ -134,7 +139,8 @@ enum MarkdownLayouts {
     }
 
     static func part(
-        _ block: MdBlock, color: SwiftUI.Color, offer: ((String) -> RunOffer?)? = nil
+        _ block: MdBlock, color: SwiftUI.Color, offer: ((String) -> RunOffer?)? = nil,
+        picture: ((RemotePicture) -> PictureOffer?)? = nil
     ) -> MarkdownPart {
         let content: MarkdownPart.Content = switch block.kind {
         case .paragraph(let spans):
@@ -152,6 +158,11 @@ enum MarkdownLayouts {
             case .file(let path, let width, let height):
                 .image(alt: alt, file: .init(
                     path: path, pixels: CGSize(width: Int(width), height: Int(height)),
+                    link: link.flatMap(URL.init(string:))))
+            case .elsewhere(let reference, let width, let height, let bytes, let version, let small):
+                .image(alt: alt, file: .init(
+                    pixels: CGSize(width: Int(width), height: Int(height)),
+                    offer: picture?(RemotePicture(reference: reference, version: version, bytes: bytes, small: small)),
                     link: link.flatMap(URL.init(string:))))
             case .remote(let url):
                 // A badge goes where its link goes, not to the picture.
