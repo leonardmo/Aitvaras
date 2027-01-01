@@ -24,7 +24,8 @@ settings page, with the title and search in the header.
 - **Whose log:** each device keeps its own (D8). With another device that runs
   chats, a menu in the header (on the phone, a row above the days) chooses one:
   this device first, which it opens with, then the others by name. A paired
-  phone isn't in it. The approval cards stay, from every device. Search,
+  phone isn't in it, and another Mac joins once it has answered: until then
+  nothing tells it from a phone. The approval cards stay, from every device. Search,
   details and Explain work the same in each. Long details of another device are
   cut and end with "…".
   A device that can't show its log says why in place of the list: "Home server

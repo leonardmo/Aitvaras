@@ -63,6 +63,7 @@ class UpkeepTest {
     private val phone = SilentCore()
     private val server = phone.remote
     private val mac = SilentRemote().also { phone.remotes["mac"] = it }
+    private val tablet = SilentRemote().also { phone.remotes["tablet"] = it }
     private val session = Session(phone, PhoneNotifier(app), SharedFiles(app), CoroutineScope(Dispatchers.Unconfined), foldedStatus = { _, _ -> null }, cardDesk = { NoCards })
 
     init {
@@ -165,7 +166,7 @@ class UpkeepTest {
         show { ProjectScreen(session, "garden") }
         exists("5.0 MB on Home server")
         exists("Mac needs an update to show this")
-        compose.onNodeWithText("Tablet", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("on Tablet", substring = true, ignoreCase = true).assertDoesNotExist()
         compose.onNodeWithText("Setup command").assertDoesNotExist()
 
         server.upkeepProblem = CoreException.Invalid("An agent works in this project.")
