@@ -208,6 +208,24 @@ app-android: bindings-android ## Debug build of the Android app
 	else rm -f $(ANDROID_LIBRARIES)/libaitvaras-dictate.so; fi
 	cd apps/android && ./gradlew -q :app:assembleDebug
 
+# What a release holds, unsigned: the core and the speech engine for arm64,
+# shrunk, with the version and the public update key from the environment
+# (.github/workflows/android-release.yml, scripts/install-android.sh).
+release-android: ## Release build of the Android app, unsigned (AITVARAS_ANDROID_VERSION, AITVARAS_UPDATE_PUBLIC_KEY)
+	@printf '%s' "$$AITVARAS_ANDROID_VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+ [0-9]+$$' || { echo 'AITVARAS_ANDROID_VERSION="$$(scripts/android-version.sh)" make release-android'; exit 1; }
+	scripts/core-android.sh --release
+	scripts/dictate-build.sh android-aarch64 "$(ANDROID_ENGINE)"
+	cp "$(ANDROID_ENGINE)" $(ANDROID_LIBRARIES)/libaitvaras-dictate.so
+	cd apps/android && ./gradlew -q :app:$(or $(ANDROID_TASK),assembleRelease)
+
+# Updates the app on a connected phone from this checkout, signed as a
+# release (CONTRIBUTING.md, "Android releases"). Asks for the key's password.
+install-android: ## Build, sign as a release, check and install Aitvaras on the connected phone (SERIAL=<adb serial> with several)
+	scripts/install-android.sh
+
+test-android-release: ## Tests the Android release scripts with throwaway keys: another signature, a changed package, wrong versions (needs the SDK)
+	scripts/test-android-release.sh
+
 # The design system (design/README.md): tokens, generated code, contrast,
 # motion choreography and the composer sizing tests. npm ci runs only when
 # design/node_modules is missing.
