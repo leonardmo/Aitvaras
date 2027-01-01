@@ -646,6 +646,59 @@ async fn a_long_repetition_at_the_end_of_a_turn_ends_nothing() {
     }
 }
 
+/// A memory saved after the answer doesn't end it, whether the call comes in
+/// the same message or in the next one (#683). Any other call does.
+#[tokio::test(start_paused = true)]
+async fn an_answer_before_a_saved_memory_is_the_answer() {
+    for (text, tool, without) in [
+        ("All fixed.", "mcp__aitvaras__aitvaras_memory_save", false),
+        ("I look it up.", "mcp__aitvaras__aitvaras_memory_find", true),
+        ("I run it.", "bash", true),
+        ("", "mcp__aitvaras__aitvaras_memory_save", true),
+    ] {
+        for together in [true, false] {
+            let call = json!({ "type": "toolCall", "id": "c1", "name": tool, "arguments": {} });
+            let says = |content: Vec<Value>| {
+                json!({ "type": "message_end", "message": { "role": "assistant",
+                    "content": content, "stopReason": "toolUse", "usage": {} } })
+            };
+            let text_part = json!({ "type": "text", "text": text });
+            let mut frames = if together {
+                vec![says(vec![text_part, call])]
+            } else {
+                vec![says(vec![text_part]), says(vec![call])]
+            };
+            frames.extend([
+                started("c1", tool),
+                question(1, "c1", tool, json!({})),
+                ended("c1", tool, true),
+                json!({ "type": "agent_settled" }),
+            ]);
+            let sink = pi_that_waits(frames);
+            let agent = running(&sink, PermissionPolicy::FullAccess).await;
+            let events = allowed_events(&agent).await;
+            let ended = events.iter().find_map(|event| match event {
+                AgentEvent::TurnEnded { without_answer, .. } => Some(*without_answer),
+                _ => None,
+            });
+            assert_eq!(ended, Some(without), "{tool} {text:?} {together}");
+            let note = events.iter().find_map(|event| match event {
+                AgentEvent::Message {
+                    role: aitvaras_agents::Role::Assistant,
+                    commentary,
+                    ..
+                } => Some(*commentary),
+                _ => None,
+            });
+            assert_eq!(
+                note,
+                (!text.is_empty()).then_some(together && without),
+                "{tool}"
+            );
+        }
+    }
+}
+
 /// Aitvaras's step list: no question in any mode of a chat, also in Plan,
 /// where the gate asks about the gateway's other tools.
 #[tokio::test(start_paused = true)]

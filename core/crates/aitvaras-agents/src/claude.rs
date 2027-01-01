@@ -857,7 +857,8 @@ struct Turn {
     accepted: Vec<InputId>,
     /// The last thing that happened was a tool finishing.
     after_tool: bool,
-    /// It said something since the last tool result, step lists aside.
+    /// It said something since the last tool result, apart from those that
+    /// leave an answer the answer (`steps::keeps_answer`).
     said: bool,
     /// It hit a limit: when that resets, and its name.
     usage_limit: Option<(Option<u64>, Option<String>)>,
@@ -897,7 +898,7 @@ struct ClaudeProtocol {
     denied: HashMap<String, String>,
     started_tools: HashSet<String>,
     /// The running calls of the step list.
-    step_calls: HashSet<String>,
+    quiet_calls: HashSet<String>,
     streamed_thinking: HashSet<String>,
     streaming_message: Option<String>,
     local_command: Option<LocalCommand>,
@@ -1240,7 +1241,12 @@ impl ClaudeProtocol {
             .or_else(|| message_id.clone())
             .unwrap_or_default();
         let blocks = message["content"].as_array().cloned().unwrap_or_default();
-        let has_tool = blocks.iter().any(|block| block["type"] == "tool_use");
+        let commentary = !steps::may_end_with(
+            blocks
+                .iter()
+                .filter(|block| block["type"] == "tool_use")
+                .map(|block| (block["name"].as_str().unwrap_or_default(), &block["input"])),
+        );
         let mut texts = Vec::new();
         for block in &blocks {
             match block["type"].as_str() {
@@ -1282,8 +1288,8 @@ impl ClaudeProtocol {
                     if let Some(steps) = steps {
                         out.events.push(AgentEvent::PlanUpdated { steps });
                     }
-                    if steps::is_call(&name) {
-                        self.step_calls.insert(call.to_owned());
+                    if steps::keeps_answer(&name, &block["input"]) {
+                        self.quiet_calls.insert(call.to_owned());
                     }
                     if self.started_tools.insert(call.to_owned()) {
                         out.events.push(AgentEvent::ToolStarted {
@@ -1307,7 +1313,7 @@ impl ClaudeProtocol {
                 role: Role::Assistant,
                 text,
                 input: None,
-                commentary: has_tool,
+                commentary,
             });
         }
     }
@@ -1388,10 +1394,11 @@ impl ClaudeProtocol {
                 None => ToolStatus::Succeeded,
             };
             self.task_answered(call, &block["content"].to_string());
-            // An answer may come with the last step list. It is still one.
-            let steps = self.step_calls.remove(call);
+            // An answer may come before the last step list or a memory it
+            // saves. It is still one.
+            let quiet = self.quiet_calls.remove(call);
             if let Some(turn) = &mut self.turn {
-                turn.said &= steps;
+                turn.said &= quiet;
                 turn.after_tool = !turn.said;
             }
             out.events.push(AgentEvent::ToolFinished {
@@ -1567,7 +1574,7 @@ impl ClaudeProtocol {
         self.control_inputs.retain(|id, _| !inputs.contains(id));
         self.requests.clear();
         self.started_tools.clear();
-        self.step_calls.clear();
+        self.quiet_calls.clear();
         self.streamed_thinking.clear();
         let without_answer = outcome == TurnOutcome::Completed && turn.after_tool;
         let carried: Vec<InputId> = self

@@ -111,7 +111,7 @@ async fn a_turns_work_shows_in_one_panel() {
     });
     until(&|w| panel(w).is_some_and(|p| p.steps[0].state == ActivityStepState::Done)).await;
     assert_eq!(panel(&mirror.window()).unwrap().entries.len(), 2);
-    agent.emit(says("Finished: fixed it.\n\nIt works now.", false));
+    agent.emit(says("It works now.\n\nIn short: fixed it.", false));
     agent.emit(AgentEvent::TurnEnded {
         inputs: Vec::new(),
         outcome: TurnOutcome::Completed,
@@ -121,11 +121,11 @@ async fn a_turns_work_shows_in_one_panel() {
     until(&|w| panel(w).is_some_and(|p| p.phase == TurnPhase::Finished)).await;
     let window = mirror.window();
     let done = panel(&window).unwrap();
-    assert_eq!(done.narration.as_deref(), Some("Finished: fixed it."));
+    assert_eq!(done.narration.as_deref(), Some("Fixed it."));
     assert_eq!(done.steps[0].state, ActivityStepState::Done);
     assert!(done.started_ms.is_some() && done.stopped_ms.is_some());
     let shown: Vec<_> = window.rows.iter().filter(|row| !row.grouped).collect();
     assert_eq!(shown.len(), 2, "the message and the answer");
     let answer = serde_json::to_string(&shown[1].item).unwrap();
-    assert!(!answer.contains("Finished:") && answer.contains("It works now."));
+    assert!(!answer.contains("In short") && answer.contains("It works now."));
 }

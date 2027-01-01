@@ -5,6 +5,7 @@
 //! plan is. So a list always belongs to the chat whose agent wrote it, and a
 //! call has no side effect that would need the policy (D14).
 
+use aitvaras_model::is_memory_write;
 use aitvaras_model::usage::plain_name;
 use serde_json::Value;
 
@@ -21,6 +22,26 @@ pub fn is_call(tool: &str) -> bool {
         .and_then(|rest| rest.strip_prefix(GATEWAY_SERVER))
         .and_then(|rest| rest.strip_prefix("__"))
         == Some(SET_STEPS_TOOL)
+}
+
+/// Whether a call leaves an answer before it the answer: this list, or a
+/// change to a memory. Any other call may be what the text only announced.
+pub fn keeps_answer(tool: &str, input: &Value) -> bool {
+    is_call(tool) || is_memory_write(tool, input)
+}
+
+/// Whether the text in one message with these calls may be the answer: what they
+/// do is over with it. A list with something left to do isn't.
+pub fn may_end_with<'a>(mut calls: impl Iterator<Item = (&'a str, &'a Value)>) -> bool {
+    calls.all(|(tool, input)| {
+        is_memory_write(tool, input)
+            || is_call(tool)
+                && read(input).is_ok_and(|steps| {
+                    steps
+                        .iter()
+                        .all(|step| step.status == StepStatus::Completed)
+                })
+    })
 }
 
 /// The list in a call. One bad step refuses all of it, rather than showing

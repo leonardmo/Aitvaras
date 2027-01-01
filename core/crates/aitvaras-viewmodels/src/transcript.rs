@@ -1702,7 +1702,20 @@ impl Screen for TranscriptScreen {
                     }
                 }
             }
+            let workers = if self.mirror {
+                Vec::new()
+            } else {
+                crate::core::workers::load(conn, chat)?
+            };
+            let drafts = |card: &crate::core::workers::WorkerCard| {
+                card.state == crate::core::workers::WorkerState::Draft
+            };
+            let asks = !self.mirror
+                && (workers.iter().any(drafts)
+                    || aitvaras_store::proposals::needs_user(conn, chat)?);
             let now = Now {
+                asks,
+                places: Some(&places),
                 turned_down: &turned_down,
                 stuck: stuck.as_ref(),
                 active: status.is_active(),
@@ -1723,7 +1736,7 @@ impl Screen for TranscriptScreen {
                 chat: chat.to_string(),
                 live: &live,
                 placed: &placed,
-                places,
+                places: places.clone(),
                 turns: Some(&self.turns),
                 attachments: (self.local && !self.mirror)
                     .then(|| (self.service.attachments(), chat)),
@@ -1738,11 +1751,7 @@ impl Screen for TranscriptScreen {
                 state: ChatState::new(status, unseen),
                 context: ContextGauge::from_live(&live),
                 queue,
-                workers: if self.mirror {
-                    Vec::new()
-                } else {
-                    crate::core::workers::load(conn, chat)?
-                },
+                workers,
                 proposals: if self.mirror {
                     Vec::new()
                 } else {
