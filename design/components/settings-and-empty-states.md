@@ -36,6 +36,15 @@ jumps to its setting.
   then "Small model" (for local models "The chat's own model", so none is loaded for
   it), then the models the agent has here. A model picked on another device that this
   one doesn't list shows by its id. Local models start off.
+- **Agent keys**, also under All devices (`docs/features/areas.md`, "The agents' own keys"),
+  has two groups. **Approval devices:** a row per Mac and phone with its approval key, and
+  on a device without one **Turn On…**; one that waits has **Confirm…** on the devices
+  that can; each has Remove. With only one, the line below says "If you lose Pixel, every server
+  has to be set up again. Turn on a second device." **Servers:** a row per server with who and where,
+  the switch **Agents use their own key**, **How long** (1 hour, 8 hours, 1 day, 7 days, Until I
+  turn it off), **Notify me each time** (off), Test and Remove. **Add Server…** shows the lines to copy, with where
+  they belong, and Test. The switch is greyed until the test has passed. Empty: "Agents use your
+  own SSH keys."
 - **This device** has the group **Dictation** with one row, the speech model:
   "Parakeet v3" with "669 MB, by NVIDIA (CC BY 4.0). Speech becomes text on this
   device only." as the hint, and at its end **Licenses…** (the model's and the

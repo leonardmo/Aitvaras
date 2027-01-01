@@ -1,6 +1,6 @@
 # Areas: one yes for a place, not for every command
 
-Decision: D42. Related: D13 (keys), D14 (policy), D19 (outside text), D30 (fixed
+Decisions: D42, and D48 for the agents' own keys. Related: D13 (keys), D14 (policy), D19 (outside text), D30 (fixed
 list), D31 (sandbox), D33 (reviewer), D34 (subchats).
 
 An **area** is a place outside the sandbox where a chat may work after one yes,
@@ -162,8 +162,8 @@ seatbelt: a script that is already on the server can do anything, and only its n
 - **With whatever the user's own `ssh` uses:** their settings in `~/.ssh/config`, ordinary key files
   in `~/.ssh`, or a key agent. Aitvaras never reads a key and never asks for a passphrase or
   password (D13). A key with a passphrase has to be unlocked by the user: when the server doesn't
-  accept the sign-in, the message says how (`ssh-add` in a terminal; on a Linux server also `IdentityAgent` in the SSH settings, because a service doesn't see a terminal's key agent). Whose key signs in is part of the yes. Today there is
-  one value, the user's own; keys that belong to agents would be another.
+  accept the sign-in, the message says how (`ssh-add` in a terminal; on a Linux server also `IdentityAgent` in the SSH settings, because a service doesn't see a terminal's key agent). Whose key signs in is part of the yes: the user's
+  own, or the agents' ("The agents' own keys" below).
 - **One connection per area.** Aitvaras opens it when it is first needed and runs every
   command through it, so a key agent that asks for a fingerprint does it once per connection. The
   connection's socket is in a folder no sandbox reaches. It closes with the area, after 30 minutes
@@ -213,3 +213,133 @@ connects again. It counts on the device that runs the chat.
 - The Aitvaras chat, background jobs and restricted chats without web access don't have the tools.
 - `run_outside_sandbox` stays as it is: a card each time.
 - A small model's explanation of a command (D30): a command on a server has none yet.
+
+## The agents' own keys
+
+Decision: D48. A server can be worked on with the user's own keys (above) or with keys
+that belong to the agents alone. Then the server itself checks each approval, and the
+user's own keys aren't used there at all. The user chooses it per server, and everything
+else in this file stays as it is.
+
+**Two kinds of key:**
+
+- **The login key** signs in. Each device that runs chats has one, and it never leaves that
+  device: on the Mac it is in the Secure Enclave, on a Linux server it exists only in
+  Aitvaras's memory and is a new one after each start. Alone it opens nothing.
+- **The approval key** says yes. Each Mac and each phone has one in its secure hardware, where
+  nobody can read it out. A server has none: it may ask, never approve.
+
+A yes is an **OpenSSH certificate**: the approval key signs that this login key may sign in
+on this one server until a certain time. The server checks it with what OpenSSH brings,
+version 7.6 or later. Aitvaras adds no program there and has no cryptography of its own.
+
+### The check
+
+- **On the phone:** fingerprint or another strong biometric, never the PIN. A newly added
+  fingerprint ends the phone's approval key.
+- **On the Mac:** Touch ID, or the login password.
+- **Each certificate needs a new one.** Nothing is remembered between two, in no mode: Full access, the
+  reviewer, "Always in this project" and an agent can't replace it.
+
+**The device that signs decides what it signs.** It gets only which server, which login key,
+how long and, for a single command, its text. It looks up the server in its own list,
+writes the card and the certificate from that, and signs nothing it
+didn't show. The agent's reason is never part of it. If it doesn't have that server in its list, it
+doesn't sign.
+
+### How long
+
+- **One approval is for one chat and one server.** 8 hours unless the user set another time for the server;
+  the choices are 1 hour, 8 hours, 1 day, 7 days and "Until I turn it off", which asks
+  again every 7 days. No certificate is longer than that.
+- **Only this command:** on a card for a single command. The certificate holds the exact
+  command, the server runs nothing else with it, and it ends after 5 minutes. Aitvaras uses it once and closes the
+  connection after it. What the command calls on the server can still be anything.
+- **The connection ends with the certificate.** The server wouldn't close it, so Aitvaras does.
+- **It starts 5 minutes early,** for clocks that differ.
+- **"Always in this project"** remembers what the chat may do there. Each new certificate still needs
+  the check.
+
+### The cards
+
+When the chat needs the user's yes to the server and a certificate, it is one card: the
+card for the server with one more well, "Agents' key: for 8 hours, in this chat". The
+answer asks for the fingerprint. When only the certificate is missing, because it ended or the
+project always allows the server, the card is about that alone:
+
+> **Use the agents' key for "home"?**
+> alex@home.example.net
+> - For 8 hours, in this chat, on Work Mac.
+>
+> Don't allow · Only this command · Allow for 8 hours
+
+Several servers on one card need one check each, one after the other. A notification can't answer such a card; it opens the app.
+A device without an approval key shows the card and says on which devices it can be answered.
+
+### While a key is in use
+
+The chat shows a button of normal size with a key and the server's name ("home"). It opens
+what the chat may do there, until when, who approved it on which device, and **End now**. End
+now ends the area, deletes the certificate and closes the connection. Each certificate is in
+the activity log: when, which chat and server, how long, approved on which device; so is its
+end. A notification for each use of a key is off and can be turned on per server.
+
+### Setting it up on a server
+
+By hand in this version, in Settings → Agent keys:
+
+1. **Turn on the approval key** on a Mac or a phone. When another device has one already, that one
+   has to confirm the new one, with its own check. So does a phone that made a new key
+   after a new fingerprint. With only one approval device, a line says that losing it means setting up every server again.
+2. **Add a server:** one this device knows. Aitvaras shows a text to copy, one line for each approval
+   device, for `~/.ssh/authorized_keys` of that user there. Each line lets in
+   only certificates for this server and allows no forwarding and no terminal.
+3. **Test** signs in with it once. Only after that do the agents use their key there.
+
+Then the server has a switch, **Agents use their own key**. Turning it on or off ends
+every yes for that server, because whose key signs in is part of it. **When the server doesn't accept
+the agents' key, Aitvaras says so and never falls back to the user's own.**
+
+### When a device is lost
+
+Removing a device ends at once, on every other device, what it approved: certificates are deleted
+and connections closed. Its approval key no longer counts in Aitvaras. Two things remain until its lines are
+gone from the servers, and Aitvaras says so with the lines to remove:
+
+- A phone's approval key still counts there, but works only with the user's fingerprint.
+- A removed Mac or Linux server can still use the certificates it has until they end.
+
+### Attacks
+
+Written before the code; each is a regression test.
+
+| # | Attack | What stops it |
+|---|---|---|
+| 1 | An agent, a grant, the reviewer, Full access or a notification answers for the user | no certificate without the approval key, and that needs the check |
+| 2 | The device that asks names one server and means another | the signer finds the server by its identity in its own list and shows that name and address |
+| 3 | The agent's text gets onto the card or into the certificate | the signer takes no free text but the command, which it shows whole |
+| 4 | A command hides something (control characters, long gaps) | refused before it is shown, as everywhere |
+| 5 | Longer than 7 days, a start far ahead, further rights, an unknown option | the signer builds the certificate itself; the asking device refuses one that isn't what it asked for |
+| 6 | A certificate of one server, chat, login key or command is used for another | the name in the certificate, the login key, and Aitvaras's own record per chat |
+| 7 | An answer is sent twice, or to an old card | each request has a random number and counts once |
+| 8 | A paired Linux server makes itself an approval device | only devices the user accepted as ones with a screen count, and another approval device confirms |
+| 9 | A synced entry changes an approval key or the address behind a name | entries are signed by the device that made them; a server's identity is made from its user and host keys |
+| 10 | A removed or never paired device sends a certificate | its key doesn't count, here at once |
+| 11 | Another program uses the login key through the agent's socket | it answers only the `ssh` that Aitvaras started, for that server's host key, once |
+| 12 | Another program reads the login key | Secure Enclave on the Mac; on Linux memory that other programs of the user can't open |
+| 13 | The server refuses, so that Aitvaras falls back to the user's key | the user's keys, key agent and settings aren't there for this `ssh` |
+| 14 | The certificate ended but the connection is open | Aitvaras closes it at that time, also after sleep |
+| 15 | "Only this command" runs twice, or another text | the server runs only the signed text; Aitvaras uses it once |
+| 16 | A new fingerprint on a stolen phone | the key ends |
+| 17 | Private keys or certificates in logs, the database, sync or a traffic capture | keys never leave their device; certificates only go over the encrypted connection between paired devices |
+
+**Not stopped:** somebody who controls the Mac's user account completely can change Aitvaras itself and
+what it shows. A phone as the approval device is the stronger choice. Before other people rely on
+this, somebody from outside checks it.
+
+### Not yet
+
+- Setting up a server automatically, a limited account there, servers without certificates, and
+  removing a lost device's lines from the servers.
+- A server behind a jump host: the user's own keys only.
+- The same check for turning on Full access and for the list that always asks.

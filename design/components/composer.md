@@ -424,6 +424,10 @@ Attached to the panel's top, under the grip, so it is where the user acts next:
   change" or "home: only look", and **End** (plain). End closes it at once,
   without a question, because the agent can only ask again. It ends it for this chat only, also
   when the project always allows the server.
+  While the agents' own key is in use there, the line is instead a **secondary button of
+  normal size**: a key glyph and "home". It opens a popover (a sheet on the phone) with what the chat may do
+  there, "Until 18:30", "Approved by you on Pixel", and **End now** (destructive, no
+  question).
 - **Catch-up:** while a switch to another agent is pending, one quiet line
   (secondary text, no buttons): "Codex catches up on 212 messages (about 80k
   tokens) with your next message", and ", more than it takes at once" when

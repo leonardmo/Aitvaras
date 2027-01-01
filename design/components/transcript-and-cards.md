@@ -129,6 +129,7 @@ A **well** is `surface.cardWell`, `radius.sm`.
 | Several servers: "Work on these servers?", the same wells, then one row per server: its name, who and where, and a menu with Not, Only look and Look and change, set to what the agent asked for | Don't allow (secondary), Allow (primary; greyed while every row says Not) |
 | Whose server it is: "Is “home” your server?", who and where, how to check, the key | Don't connect (secondary), Yes, it's mine (primary) |
 | A server's changed identity: the same with the risk color and the warning glyph, the key before and the key now | Connect anyway (secondary), Don't connect (primary) |
+| The agents' key for a server: "Use the agents' key for “home”?", who and where, one well with how long, in which chat and on which device; for a single command the command in its terminal | Don't allow (secondary), Only this command (secondary, only for a command), Allow for 8 hours (primary); each Allow has the fingerprint glyph |
 | Plan: the steps as a pending step list | Keep planning (secondary), Approve plan (primary) |
 | Question: options, and "Something else…" | Answer (primary) |
 | Proposal: what changes or is added; a secret only the user sees; what gets less secure as a risk strip | Reject (secondary), Approve (primary) |
@@ -229,6 +230,15 @@ command in its terminal, cut like any other, and what it does as the risk strip:
 Deny, Allow once. A server's identity is always a card of its own. Its two labels come from the
 core. None of these cards has an explanation by a small model yet.
 The cases are in `design/turns.json`, "servers".
+
+**With the agents' own key** (`docs/features/areas.md`, "The agents' own keys") the card
+for a server has one more well, "Agents' key: for 8 hours, in this chat", and its answers
+have the fingerprint glyph: a click or tap opens the system's check, and the card
+stays as it is when that is cancelled. The words in the check name the server and the time
+("Let agents use “home” for 8 hours"). They and the card are written by the device the
+user is at. Where that device can't approve, the answers are greyed and a line says which can: "Answer on Pixel or Work
+Mac, which have an approval key." The phone's check is biometric only; the Mac's also takes the
+login password.
 
 **Ask every time** (no Always allow): outside the sandbox, a comment or review, push, opening a pull
 request, deleting a chat, anything the Auto reviewer stopped, sensitive memories
