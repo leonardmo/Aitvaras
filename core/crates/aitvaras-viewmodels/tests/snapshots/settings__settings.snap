@@ -165,6 +165,22 @@ expression: rows
     "isDefault": true
   },
   {
+    "id": "dictation.words",
+    "name": "Your words",
+    "hint": "Names and terms. What sounds like one is always written like this.",
+    "page": "dictation",
+    "group": "Words",
+    "scope": "allDevices",
+    "sensitivity": "userOnly",
+    "control": {
+      "type": "words",
+      "most": 200,
+      "maxLength": 60
+    },
+    "valueJson": "[]",
+    "isDefault": true
+  },
+  {
     "id": "project.chats.agent",
     "name": "Agent",
     "hint": "",
@@ -244,6 +260,22 @@ expression: rows
       "maxLength": 1000
     },
     "valueJson": "\"\"",
+    "isDefault": true
+  },
+  {
+    "id": "project.dictation.words",
+    "name": "Words for dictation",
+    "hint": "For this project, on top of your words for all projects.",
+    "page": "project",
+    "group": "Dictation",
+    "scope": "project",
+    "sensitivity": "userOnly",
+    "control": {
+      "type": "words",
+      "most": 200,
+      "maxLength": 60
+    },
+    "valueJson": "[]",
     "isDefault": true
   },
   {

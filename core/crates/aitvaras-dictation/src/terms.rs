@@ -61,7 +61,7 @@ pub fn of_texts<'a>(texts: impl IntoIterator<Item = &'a str>) -> Vec<Term> {
     for text in texts {
         let mut starts = true;
         for (word, ends) in words(text) {
-            if !word.is_empty() {
+            if !word.is_empty() && is_latin(word) {
                 let one = found.entry(word.to_lowercase()).or_default();
                 *one.written.entry(word).or_default() += 1;
                 one.small |= !word.starts_with(char::is_uppercase);
@@ -115,6 +115,13 @@ fn words(text: &str) -> impl Iterator<Item = (&str, bool)> {
         })
 }
 
+/// Only letters that German, English and their neighbours write: one that
+/// merely looks like them must not get into the user's message.
+fn is_latin(word: &str) -> bool {
+    word.chars()
+        .all(|c| !c.is_alphabetic() || matches!(c, '\0'..='\u{24f}' | '\u{1e00}'..='\u{1eff}'))
+}
+
 /// A word of letters alone with one capital, its first.
 fn is_name(word: &str) -> bool {
     (4..=LONGEST).contains(&word.chars().count())
@@ -162,6 +169,21 @@ fn has_ending(word: &str) -> bool {
                 .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
             && ending.chars().any(|c| c.is_ascii_lowercase())
     })
+}
+
+/// Where the terms for the message at a place come from. It may block.
+pub trait Terms: std::fmt::Debug + Send + Sync {
+    fn terms(&self, place: &str) -> Vec<Term>;
+}
+
+/// None, so what was heard stays as it is.
+#[derive(Debug)]
+pub struct NoTerms;
+
+impl Terms for NoTerms {
+    fn terms(&self, _place: &str) -> Vec<Term> {
+        Vec::new()
+    }
 }
 
 /// A word that was replaced by a term.
@@ -387,8 +409,8 @@ fn is_meant(
     let name = term_sound.len() >= 6 && !same_letters;
     let similar = long && sure < VERY_UNSURE && apart <= SIMILAR;
     match term.kind {
-        Kind::Specific => apart <= SAME || close(UNSURE_FOR_OWN) || similar,
-        Kind::Own => close(UNSURE_FOR_OWN) || similar,
+        // For one of their own, the user said that this is how it is written.
+        Kind::Own | Kind::Specific => apart <= SAME || close(UNSURE_FOR_OWN) || similar,
         // Several ordinary words together are soon like a name.
         Kind::Name => name && (close(UNSURE) || similar && !heard.contains(char::is_whitespace)),
     }
@@ -634,7 +656,6 @@ mod tests {
     #[test]
     fn words_the_engine_was_sure_of_stay() {
         for text in [
-            "the next test is on Monday",
             "not a single cloud in the sky",
             "the llama at the zoo",
             "he used the effect",
@@ -654,6 +675,19 @@ mod tests {
             ("chart", 0.4),
         ]);
         assert_eq!(write(&unsure, &terms()).changes, []);
+    }
+
+    #[test]
+    fn a_word_of_the_users_own_is_always_written_their_way() {
+        let sure = heard(&[("the", 1.0), ("next", 1.0), ("test", 1.0), ("runs", 1.0)]);
+        assert_eq!(write(&sure, &terms()).text, "the nextest runs");
+    }
+
+    #[test]
+    fn letters_that_only_look_like_ours_make_no_term() {
+        // The "о" of both is a Cyrillic one.
+        let text = "Use GitLabCоnfig and ask Kоwalski. Then ask Kоwalski again.";
+        assert_eq!(of_texts([text]), []);
     }
 
     #[test]
@@ -683,7 +717,7 @@ mod tests {
 
     #[test]
     fn parts_that_dont_fit_the_text_count_as_sure() {
-        let mut odd = heard(&[("run", 0.1), ("next", 0.1), ("test", 0.1)]);
+        let mut odd = heard(&[("ask", 0.1), ("Howalski", 0.1), ("now", 0.1)]);
         odd.parts.pop();
         assert_eq!(write(&odd, &terms()).changes, []);
     }

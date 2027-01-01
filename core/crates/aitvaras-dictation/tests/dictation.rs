@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use aitvaras_dictation::engine::{Engine, EngineError};
+use aitvaras_dictation::terms::{Change, Kind, NoTerms, Term, Terms};
 use aitvaras_dictation::*;
 use aitvaras_models::installed::{Downloader, ModelFile, Sha256Hex, System};
 use aitvaras_testkit::file_server::FakeFileServer;
@@ -27,6 +28,32 @@ impl System for Room {
     }
     fn memory(&self) -> Option<u64> {
         Some(self.memory)
+    }
+}
+
+fn as_heard(text: &str, send: bool) -> Stage {
+    Stage::Text {
+        text: text.to_owned(),
+        changes: vec![],
+        send,
+    }
+}
+
+/// Knows one term in the chat "chat", and goes wrong in others.
+#[derive(Debug)]
+struct OneTerm;
+
+impl Terms for OneTerm {
+    fn terms(&self, place: &str) -> Vec<Term> {
+        match place {
+            "chat" => vec![Term::new("samPles", Kind::Specific)],
+            "panics" => panic!("no terms"),
+            "hangs" => {
+                std::thread::sleep(Duration::from_secs(5));
+                vec![Term::new("samPles", Kind::Specific)]
+            }
+            _ => vec![],
+        }
     }
 }
 
@@ -58,6 +85,10 @@ impl Device {
 
     /// The app starts, with an engine that does `what`.
     fn open(&self, what: &[&str]) -> Arc<Dictation> {
+        self.open_with(what, Arc::new(NoTerms))
+    }
+
+    fn open_with(&self, what: &[&str], terms: Arc<dyn Terms>) -> Arc<Dictation> {
         let model = Self::model();
         Dictation::new(Setup {
             folder: self.dir.path().join("dictation"),
@@ -73,6 +104,7 @@ impl Device {
                 disk: self.room.0,
                 memory: self.room.1,
             }),
+            terms,
         })
     }
 
@@ -143,8 +175,7 @@ async fn both_endings_give_the_text_and_the_sound_goes() {
     let dictation = device.ready(&[]).await;
     for send in [false, true] {
         let id = said(&dictation, send).await;
-        let text = "32000 samples".to_owned();
-        assert_eq!(over(&dictation, id).await, Stage::Text { text, send });
+        assert_eq!(over(&dictation, id).await, as_heard("32000 samples", send));
         // Until the app has it.
         assert_eq!(device.files(), 2);
         dictation.discard(id).unwrap();
@@ -238,8 +269,7 @@ async fn whatever_the_engine_does_the_recording_stays() {
         let dictation = device.open(&[]);
         assert_eq!(over(&dictation, id).await, Stage::Failed(Problem::Closed));
         dictation.retry(id).unwrap();
-        let text = "32000 samples".to_owned();
-        let there = Stage::Text { text, send: false };
+        let there = as_heard("32000 samples", false);
         assert_eq!(over(&dictation, id).await, there);
     }
 }
@@ -248,10 +278,7 @@ async fn whatever_the_engine_does_the_recording_stays() {
 async fn silence_and_a_click_by_mistake_give_no_text() {
     let device = Device::new().await;
     let dictation = device.ready(&["silence"]).await;
-    let nothing = Stage::Text {
-        text: String::new(),
-        send: true,
-    };
+    let nothing = as_heard("", true);
     let id = said(&dictation, true).await;
     assert_eq!(over(&dictation, id).await, nothing);
     let id = dictation.begin("chat".into()).await.unwrap();
@@ -303,10 +330,7 @@ async fn one_records_while_another_becomes_text() {
     std::fs::write(gate, "").unwrap();
     for (id, samples) in [(first, 32_000), (second, 16_000)] {
         let text = format!("{samples} samples");
-        assert_eq!(
-            over(&dictation, id).await,
-            Stage::Text { text, send: false }
-        );
+        assert_eq!(over(&dictation, id).await, as_heard(&text, false));
     }
     let places = dictation.state().await.unwrap().recordings;
     let places: Vec<_> = places.iter().map(|one| one.place.as_str()).collect();
@@ -340,7 +364,10 @@ async fn the_longest_recording_ends_and_keeps_what_fits() {
     assert!(!dictation.append(id, &minute).unwrap());
     dictation.finish(id, false).unwrap();
     // It heard all of it, in pieces.
-    let Stage::Text { text, send: false } = over(&dictation, id).await else {
+    let Stage::Text {
+        text, send: false, ..
+    } = over(&dictation, id).await
+    else {
         panic!("no text");
     };
     let heard: Vec<u64> = text
@@ -438,4 +465,34 @@ echo "{{\"text\":\"$t\"}}"
         .await
         .unwrap();
     assert_eq!(reached.text, "model");
+}
+
+#[tokio::test]
+async fn terms_are_written_and_whatever_goes_wrong_the_text_is_there() {
+    let device = Device::new().await;
+    device.ready(&[]).await;
+    let dictation = device.open_with(&[], Arc::new(OneTerm));
+    let text = async |place: &str| {
+        let id = dictation.begin(place.into()).await.unwrap();
+        dictation.append(id, &second()).unwrap();
+        dictation.finish(id, false).unwrap();
+        over(&dictation, id).await
+    };
+    let changed = Stage::Text {
+        text: "16000 samPles".into(),
+        changes: vec![Change {
+            start: 6,
+            length: 7,
+            heard: "samples".into(),
+        }],
+        send: false,
+    };
+    assert_eq!(text("chat").await, changed);
+    for place in ["other", "panics", "hangs"] {
+        assert_eq!(
+            text(place).await,
+            as_heard("16000 samples", false),
+            "{place}"
+        );
+    }
 }

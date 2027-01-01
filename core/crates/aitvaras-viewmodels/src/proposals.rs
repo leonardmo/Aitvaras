@@ -290,6 +290,7 @@ impl Tool for ConfigurationCall {
                             ValueType::Text { .. } => json!("text"),
                             ValueType::Command { .. } => json!("shell command"),
                             ValueType::Addresses => json!("addresses"),
+                            ValueType::Words { .. } => json!("list of words"),
                             ValueType::Port => json!("port"),
                             ValueType::ColorPair => json!("color pair"),
                             ValueType::Action => json!("action"),

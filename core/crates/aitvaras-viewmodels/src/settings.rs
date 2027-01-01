@@ -28,6 +28,7 @@ pub const SET_SETTING_TOOL: &str = "settings.set";
 #[serde(rename_all = "camelCase")]
 pub enum SettingsPage {
     Chats,
+    Dictation,
     McpServers,
     Permissions,
     Device,
@@ -41,6 +42,7 @@ impl From<Page> for SettingsPage {
     fn from(page: Page) -> Self {
         match page {
             Page::Chats => SettingsPage::Chats,
+            Page::Dictation => SettingsPage::Dictation,
             Page::McpServers => SettingsPage::McpServers,
             Page::Permissions => SettingsPage::Permissions,
             Page::Device => SettingsPage::Device,
@@ -130,6 +132,11 @@ pub enum SettingControl {
     ColorPair,
     /// This device's addresses to answer on; [`crate::NetworkView`] lists them.
     Addresses,
+    /// A list the user adds words to and removes them from.
+    Words {
+        most: u32,
+        max_length: u32,
+    },
     Port,
     Action,
 }
@@ -145,6 +152,10 @@ impl From<ValueType> for SettingControl {
                 max_length: u32::try_from(max).unwrap_or(u32::MAX),
             },
             ValueType::Addresses => SettingControl::Addresses,
+            ValueType::Words { most, max } => SettingControl::Words {
+                most: u32::try_from(most).unwrap_or(u32::MAX),
+                max_length: u32::try_from(max).unwrap_or(u32::MAX),
+            },
             ValueType::Port => SettingControl::Port,
             ValueType::ColorPair => SettingControl::ColorPair,
             ValueType::Action => SettingControl::Action,

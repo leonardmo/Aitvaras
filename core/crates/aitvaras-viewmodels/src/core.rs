@@ -4,6 +4,7 @@ pub(crate) mod attention;
 pub mod commands;
 pub mod conversation;
 pub mod dictation;
+mod dictation_terms;
 pub mod find;
 pub mod history;
 #[cfg(test)]
@@ -703,7 +704,7 @@ impl Core {
             model_servers.clone(),
         ));
         tools.register(search_service.clone());
-        let dictation = dictation::open(config.speech_engine, state_dir.as_ref(), &home);
+        let dictation = dictation::open(config.speech_engine, state_dir.as_ref(), &home, &store);
         tools.register(dictation::SpeechModelTool::new(dictation.clone()));
         tools.register(crate::links::LinkTool::new(store.clone()));
         tools.register(crate::moves::MoveTool::sending());

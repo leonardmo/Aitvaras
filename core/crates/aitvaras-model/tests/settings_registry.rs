@@ -100,7 +100,11 @@ fn project_settings_replace_an_all_devices_one_of_the_same_type() {
     for def in REGISTRY
         .iter()
         // The setup command has nothing to replace: it is each project's own.
-        .filter(|def| def.kind == SettingKind::Project && def.id != id::PROJECT_SETUP)
+        // A project's words for dictation add to the others.
+        .filter(|def| {
+            def.kind == SettingKind::Project
+                && ![id::PROJECT_SETUP, id::PROJECT_WORDS].contains(&def.id)
+        })
     {
         let replaced = find(def.replaces.expect("a project setting replaces one")).unwrap();
         assert_eq!(replaced.kind, SettingKind::AllDevices, "{}", def.id);
@@ -152,6 +156,21 @@ fn defaults_are_accepted_and_values_are_checked() {
     assert!(colors.accepts(&json!(["000000", "ffFFff"])));
     assert!(!colors.accepts(&json!(["000000"])));
     assert!(!colors.accepts(&json!(["00000G", "000000"])));
+    let words = find("dictation.words").unwrap();
+    assert!(words.accepts(&json!(["Kowalski", "UniFFI", "Garden Plan", "日本"])));
+    for bad in [
+        "",
+        "x",
+        " x1",
+        "...",
+        "a\nb",
+        "Kowal\u{202e}ski",
+        &"x".repeat(61),
+    ] {
+        assert!(!words.accepts(&json!([bad])), "{bad:?}");
+    }
+    assert!(!words.accepts(&json!(vec!["word"; 201])));
+    assert!(!words.accepts(&json!("Kowalski")));
     let size = find("appearance.chatTextSize").unwrap();
     assert!(size.accepts(&json!("22")));
     assert!(!size.accepts(&json!("23")), "above chat.sizeMax");

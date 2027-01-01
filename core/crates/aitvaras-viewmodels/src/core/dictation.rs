@@ -82,8 +82,28 @@ pub enum DictationStage {
     /// discards the recording. Empty when nothing was said.
     Text {
         text: String,
+        /// What was written as a term of the chat, in the order of the text.
+        changes: Vec<DictatedTerm>,
         send: bool,
     },
+}
+
+/// A term in a dictated text, in place of what the engine heard.
+#[derive(Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct DictatedTerm {
+    /// Where it is in the text, in UTF-16 units.
+    pub start: u32,
+    pub length: u32,
+    /// What undoing it puts back.
+    pub heard: String,
+}
+
+/// Without what was said.
+impl std::fmt::Debug for DictatedTerm {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("DictatedTerm")
+    }
 }
 
 /// Without what was said.
@@ -144,7 +164,22 @@ impl From<Stage> for DictationStage {
             Stage::Failed(problem) => DictationStage::Failed {
                 problem: problem.into(),
             },
-            Stage::Text { text, send } => DictationStage::Text { text, send },
+            Stage::Text {
+                text,
+                changes,
+                send,
+            } => DictationStage::Text {
+                text,
+                changes: changes
+                    .into_iter()
+                    .map(|one| DictatedTerm {
+                        start: one.start,
+                        length: one.length,
+                        heard: one.heard,
+                    })
+                    .collect(),
+                send,
+            },
         }
     }
 }
@@ -165,6 +200,7 @@ pub(super) fn open(
     program: Option<PathBuf>,
     state_dir: Option<&PathBuf>,
     home: &std::path::Path,
+    store: &aitvaras_store::Store,
 ) -> Option<Arc<Dictation>> {
     let (program, state_dir) = (program.filter(|path| path.is_file())?, state_dir?);
     Some(Dictation::new(Setup {
@@ -178,6 +214,7 @@ pub(super) fn open(
         },
         downloader: aitvaras_models::installed::Downloader::new().ok()?,
         system: Arc::new(aitvaras_models::installed::ThisSystem),
+        terms: Arc::new(super::dictation_terms::ChatTerms(store.clone())),
     }))
 }
 
