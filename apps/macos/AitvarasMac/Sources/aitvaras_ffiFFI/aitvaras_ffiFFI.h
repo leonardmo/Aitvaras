@@ -493,6 +493,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_chat_diff(uint64_t ptr, Rust
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_chat_file(uint64_t ptr, RustBuffer chat_id, RustBuffer path
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_CHECK_ANDROID_RELEASE
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_CHECK_ANDROID_RELEASE
+uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_check_android_release(uint64_t ptr, RustBuffer running, RustBuffer key, RustBuffer test_feed
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_CLEAR_ACTIVITY
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_CLEAR_ACTIVITY
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_clear_activity(uint64_t ptr, uint32_t days, uint64_t listener
@@ -1301,6 +1306,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_unpair(uint64_t ptr, RustBuf
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_UPDATE_AGENT
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_UPDATE_AGENT
 uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_update_agent(uint64_t ptr, RustBuffer agent, RustBuffer to
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_UPDATE_ANDROID_APP
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_UPDATE_ANDROID_APP
+uint64_t uniffi_aitvaras_ffi_fn_method_aitvarascore_update_android_app(uint64_t ptr, RustBuffer app, RustBuffer running, RustBuffer offered, RustBuffer key, RustBuffer test_feed, RustBuffer folder, uint64_t installer, uint64_t listener
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_AITVARASCORE_UPDATE_APP
@@ -2477,6 +2487,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_chat_file(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_CHECK_ANDROID_RELEASE
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_CHECK_ANDROID_RELEASE
+uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_check_android_release(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_CLEAR_ACTIVITY
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_CLEAR_ACTIVITY
 uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_clear_activity(void
@@ -3446,6 +3462,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_unpair(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_UPDATE_AGENT
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_UPDATE_AGENT
 uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_update_agent(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_UPDATE_ANDROID_APP
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_AITVARASCORE_UPDATE_ANDROID_APP
+uint16_t uniffi_aitvaras_ffi_checksum_method_aitvarascore_update_android_app(void
     
 );
 #endif
