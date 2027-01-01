@@ -1638,44 +1638,49 @@ async fn an_autonomous_turn_is_interrupted_if_its_start_cannot_be_saved() {
     use aitvaras_agents::{TurnOrigin, WakeReason};
     use std::sync::atomic::Ordering;
 
-    let fake = Arc::new(FakeLauncher::default());
-    let s = setup(fake.clone()).await;
-    let chat = s
-        .service
-        .start_chat(ProjectId::GENERAL, CLAUDE, "hello")
-        .await
-        .unwrap();
-    s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
-        .await;
-    let agent = fake.latest();
-    agent.end_turn();
-    s.finish_turn(chat, None).await;
-    s.store
-        .write(|ctx| {
-            ctx.conn().execute_batch(
-                "CREATE TEMP TRIGGER full BEFORE UPDATE OF edit_audit ON chats \
+    for hangs in [false, true] {
+        let fake = Arc::new(FakeLauncher::default());
+        let s = setup(fake.clone()).await;
+        let chat = s
+            .service
+            .start_chat(ProjectId::GENERAL, CLAUDE, "hello")
+            .await
+            .unwrap();
+        s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
+            .await;
+        let agent = fake.latest();
+        agent.end_turn();
+        s.finish_turn(chat, None).await;
+        agent.hangs_interrupt.store(hangs, Ordering::SeqCst);
+        s.store
+            .write(|ctx| {
+                ctx.conn().execute_batch(
+                    "CREATE TEMP TRIGGER full BEFORE UPDATE OF edit_audit ON chats \
              WHEN new.edit_audit IS NOT NULL BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
-            )?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-
-    agent.emit(AgentEvent::TurnStarted {
-        origin: TurnOrigin::Autonomous(WakeReason::Scheduled),
-    });
-    s.wait_until("the failed-start notice", |s| {
-        s.rows(chat)
-            .iter()
-            .any(|row| {
-                matches!(row, Row::Marker(Marker::Notice(message))
-            if message == "Couldn't save the start of this turn.")
+                )?;
+                Ok(())
             })
-            .then_some(())
-    })
-    .await;
-    assert!(agent.interrupted.load(Ordering::SeqCst));
-    assert!(!s.chat(chat).status.is_active());
+            .await
+            .unwrap();
+
+        agent.emit(AgentEvent::TurnStarted {
+            origin: TurnOrigin::Autonomous(WakeReason::Scheduled),
+        });
+        s.wait_until("the failed-start notice", |s| {
+            s.rows(chat)
+                .iter()
+                .any(|row| {
+                    matches!(row, Row::Marker(Marker::Notice(message))
+            if message == "Couldn't save the start of this turn.")
+                })
+                .then_some(())
+        })
+        .await;
+        assert!(agent.interrupted.load(Ordering::SeqCst));
+        assert!(!s.chat(chat).status.is_active());
+        // A CLI that never answers the interrupt ends.
+        assert_eq!(agent.shut_down.load(Ordering::SeqCst), hangs);
+    }
 }
 
 /// "Web access" (D36) applies from the next message, as a new mode does.
@@ -3262,8 +3267,8 @@ async fn full_access_chosen_during_a_turn_outlives_its_end() {
 }
 
 /// The turn ends without the CLI saying so: a Stop that didn't reach it, or
-/// a restart. The mode the user chose stays, and an agent that still runs
-/// outside is shown as that until the next turn starts one inside.
+/// a restart. The mode the user chose stays, and the agent that ran outside
+/// doesn't go on there: it ends with the turn, and the next one starts inside.
 #[tokio::test(flavor = "multi_thread")]
 async fn leaving_full_access_holds_after_an_end_the_cli_didnt_report() {
     use aitvaras_model::Mode;
@@ -3279,11 +3284,11 @@ async fn leaving_full_access_holds_after_an_end_the_cli_didnt_report() {
             continue;
         }
         assert!(outside.interrupted.load(Ordering::SeqCst));
-        assert_eq!(s.service.sandbox(&s.chat(chat)), (false, Some(true)));
+        assert!(outside.shut_down.load(Ordering::SeqCst));
+        assert_eq!(s.service.sandbox(&s.chat(chat)), (true, None));
         s.service.send(chat, "after").await.unwrap();
         s.wait_until("the relaunch", |_| (fake.launched() == 3).then_some(()))
             .await;
-        assert!(outside.shut_down.load(Ordering::SeqCst));
         assert!(fake.modes.lock().unwrap()[2].sandboxed());
     }
 }

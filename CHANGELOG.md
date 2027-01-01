@@ -46,6 +46,11 @@ Notable changes per release. The format follows
 - **An MCP server that crashed starts again** with the next call, or half a minute
   after its last start if it crashed right away. Until now it stayed away from every
   chat until Aitvaras was restarted.
+- **Stop always stops.** An agent that ignores Stop ends after 5 seconds, with its
+  process, instead of showing as running for up to a minute or working on unseen. A
+  Stop right after Send no longer leaves the chat running with nothing in it.
+- **A waiting message edited into a command**, such as `/review`, waits for a turn of
+  its own instead of going into the running one.
 
 ## [0.3.1] - 2026-12-31
 
