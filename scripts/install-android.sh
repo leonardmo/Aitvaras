@@ -36,6 +36,8 @@ adb=${ADB:-$ANDROID_HOME/platform-tools/adb}
 say() { printf '\n== %s\n' "$*"; }
 die() { echo "✗ $*" >&2; exit 1; }
 
+# android-sign.sh refuses too, but only after the build.
+[ -n "${ANDROID_SIGNING_PASSWORD_VARIABLE:-}" ] || [ ! -t 0 ] || [ -t 1 ] || die "Run this without a pipe or a file behind it: the password would be shown while you type."
 command -v "$adb" > /dev/null || die "No adb at $adb (the SDK's platform tools, or set ANDROID_HOME)."
 [ -s "$keystore" ] || die "No release key at $keystore: scripts/android-key.sh create (CONTRIBUTING.md, \"Android releases\")."
 certificate=$(cat "$keystore.sha256" 2>/dev/null || true)

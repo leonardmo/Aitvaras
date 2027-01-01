@@ -64,6 +64,7 @@ update_key() { # <pem>
 }
 
 mac() { # <p12>
+    [ ! -t 0 ] || [ -t 1 ] || die "Run this without a pipe or a file behind it: the password could be shown while you type."
     [ -s "$1" ] || die "no such file: $1"
     limited
     local openssl certificate pinned found

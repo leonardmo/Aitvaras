@@ -192,6 +192,10 @@ rm "$tmp/gh/variable"
 [ ! -e "$made" ] && ok "a refusal makes no key" || wrong "a refusal makes no key"
 expect fail "a password too short for a key" "" env THROWAWAY=short PATH="$tmp/bin:$PATH" AITVARAS_ANDROID_KEYSTORE="$made" "$root/scripts/android-key.sh" create
 [ ! -e "$made" ] && ok "a failure keeps no key" || wrong "a failure keeps no key"
+printf '#!/bin/sh\nexit 1\n' > "$tmp/bin/openssl"; chmod +x "$tmp/bin/openssl"
+expect fail "a certificate that can't be read" "nothing was kept" key create
+rm "$tmp/bin/openssl"
+[ ! -e "$made" ] && [ ! -e "$made.sha256" ] && ok "keeps no key either" || wrong "keeps no key either"
 expect pass "a key is made" "certificate" key create
 is "only its owner reads it" "$(mode "$made")" 600
 is "its certificate is beside it" "$(cat "$made.sha256")" "$(fingerprint "$made")"
@@ -223,6 +227,7 @@ typed() { PATH="$tmp/asks:$PATH" JAVA_TOOL_OPTIONS=-Duser.language=en TYPED="$TH
 expect pass "a typed password of a new key is never shown" "none shown" typed 3 "$root/scripts/android-key.sh" create
 expect pass "nor that of a backup" "none shown" typed 1 "$root/scripts/android-key.sh" backup "$tmp/drive2"
 expect fail "nor by a pipe behind it" "without a pipe" typed 1 bash -c "'$root/scripts/android-key.sh' backup '$tmp/drive2' | cat; exit \${PIPESTATUS[0]}"
+expect fail "nor by one behind signing" "without a pipe" typed 1 env -u ANDROID_SIGNING_PASSWORD_VARIABLE bash -c "'$root/scripts/android-sign.sh' '$tmp/unsigned.apk' '$tmp/typed.apk' '$tmp/typed/android.p12' | cat; exit \${PIPESTATUS[0]}"
 expect pass "nor when signing at the cable" "none shown" typed 1 env -u ANDROID_SIGNING_PASSWORD_VARIABLE "$root/scripts/android-sign.sh" "$tmp/unsigned.apk" "$tmp/typed.apk" "$tmp/typed/android.p12"
 
 echo "install over the cable"
