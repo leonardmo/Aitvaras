@@ -1266,7 +1266,6 @@ async fn a_removed_server_takes_a_new_key_only_once_it_heard() {
         let old = server.id();
         net.set_online(server.mesh.local_id(), heard);
         mac.core.unpair(&old).await.unwrap();
-        net.set_online(server.mesh.local_id(), true);
         if heard {
             eventually(async || {
                 server
@@ -1284,6 +1283,8 @@ async fn a_removed_server_takes_a_new_key_only_once_it_heard() {
         );
         assert_eq!(server.id() != old, heard, "heard: {heard}");
         if !heard {
+            // Only now: back online, it hears of the removal at any moment.
+            net.set_online(server.mesh.local_id(), true);
             assert!(server.core.prepare_pairing(true).await.unwrap());
             assert_ne!(server.id(), old);
         }

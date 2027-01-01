@@ -65,6 +65,11 @@ public final class AppController: NSObject, NSApplicationDelegate {
         }
         guard let (session, directory) = opened else { return NSApp.terminate(nil) }
         showWindow(session)
+        notifier.open = { [weak self, weak session] target in
+            NSApp.activate()
+            self?.window?.makeKeyAndOrderFront(nil)
+            session?.open(notice: target)
+        }
         launch.close()
         await sayIfItCrashed(session, directory: directory)
         await connectDevices(session, directory: directory)

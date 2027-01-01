@@ -330,6 +330,22 @@ class ChatModelsTest {
         assertEquals("", modelHint(haiku, null))
     }
 
+    /** Also with one account per agent, both ready: the usage has no room in a segment. */
+    @Test
+    fun aSubchatsCardHasTilesWhenNothingIsWrong() {
+        val session = session()
+        says(details(claude, account("codex", ChatAgent.CODEX).copy(title = "Codex of work")))
+        fun choice(agent: ChatAgent) = WorkerChoice("mac", "Mac", agent, "opus-6", "", worktrees = false, online = true)
+        val card = WorkerCard(
+            "s", "c", "general", "Because", listOf(choice(ChatAgent.CLAUDE_CODE), choice(ChatAgent.CODEX)),
+            WorkerEdit("Check it", 0u, ChatMode.ASK, false), WorkerState.DRAFT, false,
+        )
+        compose.setContent { AitvarasTheme(dark = false) { WorkerStart(card, null, { session.devices.single() }, {}, session.contextSizes) {} } }
+        compose.onNodeWithContentDescription("Claude Code, Opus 6").performClick()
+        // Only a tile has the account's own name.
+        compose.onNodeWithText("Codex of work").assertExists()
+    }
+
     /** The card that starts a subchat has the composer's sheet, with a tile per agent and the sizes that are known. */
     @Test
     fun aSubchatsCardHasTheComposersTilesAndSizes() {

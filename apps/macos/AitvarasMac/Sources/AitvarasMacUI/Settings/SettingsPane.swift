@@ -144,7 +144,10 @@ struct SettingsSidebar: View {
         entry(.thisMac, "This Mac", "laptopcomputer")
         entry(.appearance, "Appearance", "sun.max", indent: true)
         ForEach(session.devices) { device in
-            entry(.device(device.id), device.name, device.symbol, dimmed: !device.isOnline)
+            entry(
+                .device(device.id), device.name, device.symbol, dimmed: !device.isOnline,
+                hint: device.running ?? device.row.status,
+                dot: !device.isOnline ? .stopped : device.running == nil ? .finished : .running)
         }
         ForEach(session.group.waiting, id: \.id) { device in
             entry(
@@ -194,7 +197,7 @@ struct SettingsSidebar: View {
 
     private func entry(
         _ location: SettingsLocation, _ title: String, _ symbol: String,
-        indent: Bool = false, dimmed: Bool = false
+        indent: Bool = false, dimmed: Bool = false, hint: String? = nil, dot: DotState = .seen
     ) -> some View {
         let selected = session.settings.location == location
         return Button {
@@ -204,18 +207,27 @@ struct SettingsSidebar: View {
             // Icons share one column, so every title starts at the same x.
             HStack(spacing: AitvarasTokens.Space.sm) {
                 Image(systemName: symbol).frame(width: AitvarasTokens.Icon.frameMd)
-                Text(title)
+                    // The hint says it in words.
+                    .overlay(alignment: .bottomTrailing) { StateDot(state: dot).accessibilityHidden(true) }
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(title)
+                    if let hint {
+                        Text(hint)
+                            .font(.system(size: AitvarasTokens.Text.caption))
+                            .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                    }
+                }
             }
             .font(.system(size: AitvarasTokens.Text.body))
             .foregroundStyle(dimmed ? AitvarasTokens.Color.Text.secondary : AitvarasTokens.Color.Text.primary)
         }
         .buttonStyle(SidebarRowStyle(
-            selected: selected, leading: indent ? AitvarasTokens.Space.xl : AitvarasTokens.Space.sm))
+            selected: selected, leading: indent ? AitvarasTokens.Space.xl : AitvarasTokens.Space.sm, tall: hint != nil))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
-private struct GroupTitle: View {
+struct GroupTitle: View {
     let text: String
     init(_ text: String) { self.text = text }
 

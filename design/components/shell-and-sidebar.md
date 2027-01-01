@@ -45,7 +45,10 @@ Catalog: sections "App shell and sidebar", "Sidebar in detail", "Chat header" an
    `aitvaras-chat.md`. After the first build; until then the waiting count
    sits on the Activity icon.
 2. **New chat** (plain button) and a **search** icon button, which opens the
-   quick-input capsule (the same one ⌘⇧F opens).
+   quick-input capsule (the same one ⌘⇧F opens). It finds chats of every device in
+   two groups. **Chats:** the title matches; a press opens the chat. **Messages:**
+   how many match, and on a second line the text around the first, which starts
+   shortly before the match and marks it; a press opens the chat there.
 3. **Projects as boxes.** Each project is a box of its own
    (`surface.sidebarBox`, `space.sm` apart), so the list reads as projects
    and not as one block of text. On top its heading: the project's icon, its
