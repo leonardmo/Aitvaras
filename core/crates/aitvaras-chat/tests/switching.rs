@@ -1734,3 +1734,30 @@ async fn a_summary_goes_on_after_an_outage_unless_the_user_stops_it() {
         assert!(!s.rows(chat).contains(&stopped), "{:?}", s.rows(chat));
     }
 }
+
+/// Full access was chosen for the agent that runs. With a local model picked
+/// for the next message, the chat says that one runs inside, and once the
+/// turn is over Full access is too (#597).
+#[tokio::test(flavor = "multi_thread")]
+async fn full_access_ends_with_the_turn_when_a_local_model_waits() {
+    let (s, fake) = with_models().await;
+    let (chat, first) = chat_on(&s, &fake, CLAUDE, "one").await;
+    first.end_turn();
+    idle(&s, chat, ChatStatus::Idle).await;
+    s.service.set_mode(chat, Mode::FullAccess).await.unwrap();
+    s.service.send(chat, "two").await.unwrap();
+    let outside = next_agent(&s, &fake, 2).await;
+    wait_sent(&outside, 1).await;
+    s.service.set_agent(chat, PI, "m-1", "").await.unwrap();
+    let record = s.chat(chat);
+    assert_eq!(record.mode, Mode::FullAccess, "the turn keeps its mode");
+    assert_eq!(s.service.sandbox(&record), (false, Some(true)));
+
+    outside.end_turn();
+    assert!(shut_down(&outside).await);
+    s.wait_until("the mode before", |s| {
+        (s.chat(chat).mode != Mode::FullAccess).then_some(())
+    })
+    .await;
+    assert_eq!(s.service.sandbox(&s.chat(chat)), (true, None));
+}

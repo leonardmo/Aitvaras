@@ -150,6 +150,8 @@ pub struct NotificationRequest {
 #[uniffi::export(with_foreign)]
 pub trait NotificationSink: Send + Sync {
     fn post(&self, notification: NotificationRequest);
+    /// Takes down the one posted under this ID, if it still shows.
+    fn take_down(&self, id: String);
 }
 
 struct SinkNotifier(Arc<dyn NotificationSink>);
@@ -170,6 +172,10 @@ impl Notifier for SinkNotifier {
             chat: notification.chat.map(|chat| chat.to_string()),
             silent: notification.silent,
         });
+    }
+
+    fn withdraw(&self, id: &str) {
+        self.0.take_down(id.to_owned());
     }
 }
 

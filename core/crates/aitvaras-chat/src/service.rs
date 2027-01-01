@@ -1799,9 +1799,12 @@ impl ChatService {
             self.note_repository(&session, record.id, record.project)
                 .await;
         }
-        // The agent has a carried message already, under this ID.
+        // The agent has a carried message already, under this ID. One that
+        // ended just now took it along, and a new process passes over an ID
+        // its session has seen.
         let input = start
             .carried
+            .filter(|_| session.agent().is_some())
             .unwrap_or_else(|| InputId(self.input_ids.new_uuid()));
         let turn = {
             let mut state = session.state.lock().await;
@@ -1877,7 +1880,7 @@ impl ChatService {
             }
             turn
         };
-        if start.carried.is_some() && session.agent().is_some() {
+        if start.carried == Some(input) && session.agent().is_some() {
             return Ok(());
         }
         let mut turn_input = TurnInput::text(input, text);
@@ -1985,6 +1988,8 @@ impl ChatService {
             self.stop_approvals(session, None).await;
             let _ = self.set_status(chat, ChatStatus::Failed, None).await;
         }
+        // Not while a message is stored through it (`store_message`).
+        let _state = session.state.lock().await;
         let mut sessions = lock(&self.sessions);
         if sessions
             .get(&chat)
@@ -2551,7 +2556,7 @@ impl ChatService {
     /// whether the next turn will, where that differs: the sandbox changes
     /// only with the process (D14).
     pub fn sandbox(&self, record: &ChatRecord) -> (bool, Option<bool>) {
-        let next = record.sandboxed();
+        let next = record.sandboxed_next();
         let running = lock(&self.sessions)
             .get(&record.id)
             .and_then(|session| *lock(&session.launched))
@@ -2896,6 +2901,9 @@ impl ChatService {
             if let Some(tools) = tools {
                 tools.connection.end().await;
             }
+            // An agent that still starts ends itself (`attach`), or is here
+            // by then.
+            drop(session.launching.lock().await);
             let agent = lock(&session.agent).take();
             if let Some(agent) = agent {
                 agent.shutdown().await;
@@ -2938,8 +2946,8 @@ impl ChatService {
             // agent waits here and then uses that agent.
             let _launching = session.launching.lock().await;
             // Before the check: a Stop from here on finds this launch's.
-            *lock(&session.launch_stopped) = CancellationToken::new();
-            if !session.is_current(turn) {
+            *lock(&session.launch_stopped) = self.closing.child_token();
+            if !session.is_current(turn) || self.closing.is_cancelled() {
                 return;
             }
             let web = self.web_access().await;
@@ -3303,11 +3311,15 @@ impl ChatService {
             connection,
             missing_tools,
             local,
-        } = self
-            .launcher
-            .launch_chat(session.kind, &launch_cwd, start, mode, &launch)
-            .await
-            .map_err(|error| error.to_string())?;
+        } = tokio::select! {
+            launched = self
+                .launcher
+                .launch_chat(session.kind, &launch_cwd, start, mode, &launch) => {
+                launched.map_err(|error| error.to_string())?
+            }
+            // Quitting: the process of a launch that is dropped ends.
+            () = self.closing.cancelled() => return Err("Aitvaras is closing.".into()),
+        };
         if let Some(connection) = connection {
             let cards = self
                 .runtime

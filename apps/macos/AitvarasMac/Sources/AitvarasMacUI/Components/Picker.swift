@@ -264,7 +264,7 @@ struct PickerList: View {
         .onKeyPress(.downArrow) { move(1) }
         .onKeyPress(.upArrow) { move(-1) }
         .onKeyPress(.return) {
-            guard let option = options.first(where: { $0.id == highlighted }) else { return .ignored }
+            guard let option = Self.picked(highlighted, in: options) else { return .ignored }
             option.action()
             return .handled
         }
@@ -279,6 +279,11 @@ struct PickerList: View {
     private func move(_ step: Int) -> KeyPress.Result {
         highlighted = Self.next(from: highlighted, by: step, in: options)
         return .handled
+    }
+
+    /// What Return takes: a row can turn grey after the keys went to it.
+    static func picked(_ id: String?, in options: [PickerOption]) -> PickerOption? {
+        options.first { $0.id == id && $0.enabled }
     }
 
     /// The option the keys go to: from the chosen one at first, over

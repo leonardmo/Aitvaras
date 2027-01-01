@@ -469,6 +469,15 @@ impl ChatService {
             _ => return,
         }
         self.detach(&session).await;
+        // A Full access that was chosen for it ends with it, as when the
+        // user picks another agent between turns.
+        let ended = self
+            .store
+            .write(move |ctx| backends::end_left_full_access(ctx, chat))
+            .await;
+        if ended.is_ok() {
+            self.follow_children(chat).await;
+        }
     }
 
     /// Before a turn starts: applies a pending switch, or holds the
@@ -545,10 +554,14 @@ impl ChatService {
         // The new session takes the chat, locked, before the switch is
         // written: a Send that reads the new agent waits for this turn to
         // run, then joins the queue.
+        // Under the old one's state lock: a row stored through it is in
+        // what the new one counts from (`store_message`).
+        let rows = old.state.lock().await;
         let fresh = self.record(chat).await?;
         let session = ChatService::new_session(&fresh, parse_backend(&fresh.agent)?);
         let sending = Arc::clone(&session.sending).lock_owned().await;
         lock(&self.sessions).insert(chat, Arc::clone(&session));
+        drop(rows);
         // The new agent names the chat; nothing could end the old one's run.
         old.naming_ended.cancel();
         let seen = prepared.seen;

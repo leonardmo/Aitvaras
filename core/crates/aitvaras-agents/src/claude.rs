@@ -882,6 +882,8 @@ struct Turn {
     usage_limit: Option<(Option<u64>, Option<String>)>,
     failure: Option<FailureKind>,
     interrupted: bool,
+    /// Opened for messages the last turn left, and nothing came in it yet.
+    waits: bool,
     /// Context use from the last top-level assistant message.
     context: Option<(String, u64)>,
     /// The last top-level assistant message, where a fork can branch.
@@ -999,6 +1001,27 @@ impl ClaudeProtocol {
         self.pending.retain(|pending| *pending != id);
         self.steered.remove(&id);
         self.control_inputs.remove(&id);
+    }
+
+    /// The turn that waited for a message the CLI gave back after all: no
+    /// `result` comes for it.
+    fn end_empty_turn(&mut self, out: &mut Out) {
+        let empty = self.turn.as_ref().is_some_and(|turn| {
+            turn.waits
+                && turn.accepted.is_empty()
+                && turn.last_assistant.is_none()
+                && turn.context.is_none()
+                && !turn.after_tool
+        });
+        if empty && self.pending.is_empty() && self.started_tools.is_empty() {
+            self.turn = None;
+            out.events.push(AgentEvent::TurnEnded {
+                inputs: Vec::new(),
+                outcome: TurnOutcome::Completed,
+                without_answer: false,
+                fork_point: None,
+            });
+        }
     }
 
     fn accept(&mut self, id: InputId, out: &mut Out) {
@@ -1618,7 +1641,10 @@ impl ClaudeProtocol {
         // Inputs sent during this turn that the CLI hasn't answered yet get
         // a turn of their own.
         if !self.pending.is_empty() {
-            self.turn = Some(Turn::default());
+            self.turn = Some(Turn {
+                waits: true,
+                ..Turn::default()
+            });
             out.events.push(AgentEvent::TurnStarted {
                 origin: TurnOrigin::User,
             });
@@ -1754,6 +1780,7 @@ impl Protocol for ClaudeProtocol {
                         && response["response"]["cancelled"] == true
                     {
                         self.forget_input(input);
+                        self.end_empty_turn(out);
                     }
                     let result = if response["subtype"] == "success" {
                         Ok(response["response"].clone())

@@ -6,7 +6,8 @@ use std::sync::{Arc, OnceLock, Weak};
 use aitvaras_model::settings::id;
 use aitvaras_model::{CardId, CardState, ChatId, Notification, Notifier};
 use aitvaras_store::chats::ChatStatus;
-use aitvaras_store::{Store, approvals, chats, settings};
+use aitvaras_store::{Change, Store, approvals, chats, settings};
+use tokio::sync::broadcast::error::RecvError;
 
 use crate::Core;
 
@@ -83,12 +84,55 @@ fn now(store: &Store, core: &Weak<Core>, chat: ChatId) -> Option<(bool, ChatStat
     Some((stuck, record.status))
 }
 
-fn post(store: &Store, app: &dyn Notifier, mut notification: Notification) {
+fn post(
+    store: &Store,
+    app: &Arc<dyn Notifier>,
+    core: Option<&Weak<Core>>,
+    mut notification: Notification,
+) {
     if !on(store, id::NOTIFICATIONS) {
         return;
     }
     notification.silent |= !on(store, id::NOTIFICATIONS_SOUND);
+    let halted = core.and_then(|core| {
+        let halted = Halted::of(store, core, &notification)?;
+        Some((core, notification.id.clone(), halted))
+    });
     app.notify(notification);
+    if let Some((core, id, halted)) = halted {
+        take_back(core, Arc::clone(app), id, halted);
+    }
+}
+
+/// Withdraws the notification once its chat got further, like an answered
+/// card's. Holds no store, so the core can close meanwhile.
+fn take_back(core: &Weak<Core>, app: Arc<dyn Notifier>, id: String, halted: Halted) {
+    let Some(running) = core.upgrade() else {
+        return;
+    };
+    let mut changes = running.store().subscribe();
+    let core = Weak::clone(core);
+    running.runtime().spawn(async move {
+        let halted = Arc::new(halted);
+        loop {
+            let Some(running) = core.upgrade() else {
+                return;
+            };
+            let (store, of, halted) = (running.store().clone(), core.clone(), Arc::clone(&halted));
+            drop(running);
+            let over = tokio::task::spawn_blocking(move || halted.over(&store, &of));
+            if over.await.unwrap_or(true) {
+                return app.withdraw(&id);
+            }
+            loop {
+                match changes.recv().await {
+                    Ok(Change::Chats) | Err(RecvError::Lagged(_)) => break,
+                    Ok(_) => {}
+                    Err(RecvError::Closed) => return,
+                }
+            }
+        }
+    });
 }
 
 impl Notifier for ChosenNotifier {
@@ -98,7 +142,7 @@ impl Notifier for ChosenNotifier {
         let core = self.core.get().and_then(Weak::upgrade);
         let Some(core) = core.filter(|core| notification.chat.is_some() && core.has_devices())
         else {
-            return post(&self.store, &*self.app, notification);
+            return post(&self.store, &self.app, self.core.get(), notification);
         };
         let (store, app) = (self.store.clone(), Arc::clone(&self.app));
         let runtime = core.runtime().clone();
@@ -120,7 +164,7 @@ impl Notifier for ChosenNotifier {
                 let settled = answered(&store, &notification)
                     || halted.is_some_and(|halted| halted.over(&store, &core));
                 if !settled {
-                    post(&store, &*app, notification);
+                    post(&store, &app, Some(&core), notification);
                 }
             })
             .await;

@@ -576,7 +576,8 @@ As in [launch-and-notices.md](launch-and-notices.md), except for this:
   answers on the card, where everything the approval covers is visible.
 - When Android started the app by itself (a restart of the phone), a chat that
   still waits for the user says so again.
-- It goes away once the chat no longer waits or the device was answered, and
+- It goes away once the chat no longer waits, a stuck one goes on or the device was
+  answered, and
   none comes for the chat that is open on the screen.
 - While the user is active in Aitvaras on another device, a notification waits up
   to two minutes (D41). The phone stays awake for that time, because a sleeping

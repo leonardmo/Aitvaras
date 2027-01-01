@@ -291,6 +291,7 @@ impl CodexAdapter {
     pub fn new(transport: Arc<dyn Transport>, spec: LaunchSpec) -> Self {
         let protocol = CodexProtocol {
             policy: spec.policy,
+            process: uuid::Uuid::new_v4(),
             first_turn_context_pending: spec.first_turn_context.is_some(),
             ..CodexProtocol::default()
         };
@@ -299,6 +300,14 @@ impl CodexAdapter {
             spec,
             next_id: AtomicU64::new(1),
         }
+    }
+
+    /// Names this process `process`, for a recording that is the same every
+    /// time.
+    #[must_use]
+    pub fn with_process(self, process: uuid::Uuid) -> Self {
+        self.link.with(|protocol| protocol.process = process);
+        self
     }
 
     /// The models Codex offers (#282): every page of `model/list`. A page
@@ -844,13 +853,8 @@ impl Agent for CodexAdapter {
                 p.turn.as_ref().and_then(|turn| turn.id.clone()),
             )
         });
-        let id: Value = request
-            .0
-            .parse::<u64>()
-            .map(Value::from)
-            .unwrap_or_else(|_| json!(request.0));
         self.link
-            .send(&json!({ "id": id, "result": result }))
+            .send(&json!({ "id": pending.id, "result": result }))
             .await?;
         self.link.emit([AgentEvent::RequestResolved {
             id: request.clone(),
@@ -948,6 +952,8 @@ enum PendingKind {
 
 #[derive(Clone, Debug)]
 struct PendingRequest {
+    /// As Codex named it, to answer under.
+    id: Value,
     kind: PendingKind,
     call: Option<String>,
     params: Value,
@@ -988,6 +994,9 @@ struct CodexProtocol {
     pending: Vec<(InputId, u64)>,
     compaction: Option<InputId>,
     requests: HashMap<String, PendingRequest>,
+    /// In front of Codex's own request numbers, which start again with each
+    /// process: an answer meant for an earlier one names nothing here.
+    process: uuid::Uuid,
     denied: HashMap<String, String>,
     items: HashMap<String, Value>,
     completed_items: HashSet<String>,
@@ -1094,11 +1103,15 @@ impl CodexProtocol {
         });
     }
 
+    fn request_key(&self, id: &Value) -> String {
+        match id {
+            Value::String(id) => format!("{}:{id}", self.process),
+            other => format!("{}:{other}", self.process),
+        }
+    }
+
     fn server_request(&mut self, id: &Value, method: &str, params: &Value, out: &mut Out) {
-        let key = match id {
-            Value::String(id) => id.clone(),
-            other => other.to_string(),
-        };
+        let key = self.request_key(id);
         let refuse = |out: &mut Out| {
             out.frames.push(
                 json!({ "id": id, "error": { "code": -32601, "message": "Unsupported request" } }),
@@ -1193,6 +1206,7 @@ impl CodexProtocol {
         self.requests.insert(
             key.clone(),
             PendingRequest {
+                id: id.clone(),
                 kind,
                 call: call.clone(),
                 params: params.clone(),
@@ -1509,6 +1523,7 @@ impl CodexProtocol {
             self.requests.insert(
                 id.clone(),
                 PendingRequest {
+                    id: Value::Null,
                     kind: PendingKind::Plan,
                     call: None,
                     params: Value::Null,
@@ -1782,10 +1797,7 @@ impl CodexProtocol {
                 }
             }
             "serverRequest/resolved" => {
-                let key = match &params["requestId"] {
-                    Value::String(id) => id.clone(),
-                    other => other.to_string(),
-                };
+                let key = self.request_key(&params["requestId"]);
                 if self.requests.remove(&key).is_some() {
                     out.events
                         .push(AgentEvent::RequestResolved { id: RequestId(key) });

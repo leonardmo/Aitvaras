@@ -909,3 +909,56 @@ async fn a_broken_session_neither_loses_nor_repeats_a_message() {
         assert_eq!(users(&s, chat), all);
     }
 }
+
+/// The CLI goes on with a message while Full access runs out: another
+/// process gets it, under an ID that one's session hasn't seen.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_carried_message_for_a_new_process_gets_a_new_id() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, first) = running(&s, &fake).await;
+    s.service.set_full_access(chat, false).await.unwrap();
+    first.end_turn();
+    wait_status(&s, chat, ChatStatus::Idle).await;
+    s.service.send(chat, "outside").await.unwrap();
+    poll("the agent", || fake.launched() == 2).await;
+    let outside = fake.latest();
+    outside.steers.store(true, Ordering::SeqCst);
+    wait_sent(&outside, 1).await;
+    send(&s, chat, "on", SendTiming::IntoTurn).await;
+    wait_given(&outside, &["on"]).await;
+    let seen = outside.steered()[0].0;
+    s.clock.advance_ms(61 * 60_000);
+    outside.end_turn_carrying();
+    poll("the next agent", || fake.launched() == 3).await;
+    let inside = fake.latest();
+    wait_sent(&inside, 1).await;
+    assert_eq!(inside.sent(), ["on"]);
+    assert!(!inside.inputs().contains(&seen), "the same ID again");
+    assert_eq!(
+        users(&s, chat),
+        [
+            user("first", false),
+            user("outside", false),
+            user("on", false)
+        ]
+    );
+}
+
+/// Quitting while an agent still starts ends the start, and no process of it
+/// is left.
+#[tokio::test(flavor = "multi_thread")]
+async fn quitting_ends_an_agent_that_still_starts() {
+    let gate = GatedLauncher::new();
+    let s = setup(gate.clone()).await;
+    s.service
+        .start_chat(ProjectId::GENERAL, AgentKind::Claude, "first")
+        .await
+        .unwrap();
+    poll("the launch", || gate.waiting.load(Ordering::SeqCst) == 1).await;
+    let quit = tokio::time::timeout(std::time::Duration::from_secs(10), s.service.shutdown());
+    quit.await.expect("it waits for the slow start");
+    gate.open();
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert_eq!(gate.inner.launched(), 0, "the start went on");
+}
