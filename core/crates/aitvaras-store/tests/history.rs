@@ -287,6 +287,9 @@ fn reading_every_chat_again_happens_after_the_start() {
                 })
                 .collect();
             chats::write_rows(ctx, chat, &rows)?;
+            let task = aitvaras_model::handed::task(chat, false, "tidy the pantry");
+            let row = json!({"row":"user","accepted":true,"text":task});
+            chats::write_rows(ctx, chat, &[(ROWS + 1, row.to_string())])?;
             Ok(project)
         })
         .unwrap();
@@ -301,13 +304,17 @@ fn reading_every_chat_again_happens_after_the_start() {
     };
     assert_eq!(found(&peer.store, "lantern"), ROWS as u32);
     drop(peer);
-    // As a version that reads the rows differently finds it, and a mark
-    // that tells an old entry from a new one.
+    // As a version that reads the rows differently finds it, with the task
+    // as the user's words, and a mark that tells an old entry from a new one.
     rusqlite::Connection::open(&path)
         .unwrap()
         .execute_batch(
             "DELETE FROM meta WHERE key='history_index_v3';
-             UPDATE history_docs SET kind='old' WHERE seq>0;",
+             UPDATE history_docs SET kind='old' WHERE seq>0 AND kind<>'task';
+             DELETE FROM history_docs WHERE kind='task';
+             INSERT INTO history_docs(mirror,chat,seq,kind,body,files)
+               SELECT 0,chat,seq,'user',json_extract(row,'$.text'),'' FROM transcript
+               WHERE row LIKE '%pantry%';",
         )
         .unwrap();
     let old = |store: &aitvaras_store::Store| {
@@ -318,11 +325,12 @@ fn reading_every_chat_again_happens_after_the_start() {
     };
     let peer = common::open(dir.path(), 2);
     assert!(common::backlog(&peer.store) > 0, "the start waited for it");
+    assert_eq!(found(&peer.store, "pantry"), 0, "never as the user's words");
     assert_eq!(found(&peer.store, "lantern"), ROWS as u32);
     peer.store
         .write_blocking(move |ctx| {
             let row = json!({"row":"user","accepted":true,"text":"meanwhile"});
-            chats::write_rows(ctx, chat, &[(ROWS + 1, row.to_string())])
+            chats::write_rows(ctx, chat, &[(ROWS + 2, row.to_string())])
         })
         .unwrap();
     assert!(common::backlog(&peer.store) > 0, "the write waited for it");
@@ -333,5 +341,28 @@ fn reading_every_chat_again_happens_after_the_start() {
     common::indexed(&peer.store);
     assert_eq!(old(&peer.store), 0);
     assert_eq!(found(&peer.store, "lantern"), ROWS as u32);
+    assert_eq!(found(&peer.store, "pantry"), 1);
     assert_eq!(found(&peer.store, "meanwhile"), 1);
+}
+
+/// An app that starts while the one before it still closes waits for its last
+/// writes, and an index that is up to date needs none.
+#[test]
+fn a_start_waits_for_the_store_before_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("aitvaras.db");
+    drop(common::open(dir.path(), 1));
+    let before = rusqlite::Connection::open(&path).unwrap();
+    before
+        .execute_batch("BEGIN IMMEDIATE; INSERT INTO history_dirty VALUES(0,x'01',1);")
+        .unwrap();
+    drop(common::open(dir.path(), 2));
+    before.execute_batch("COMMIT; BEGIN IMMEDIATE;").unwrap();
+    let closing = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        before.execute_batch("COMMIT;").unwrap();
+    });
+    let peer = common::open(dir.path(), 3);
+    closing.join().unwrap();
+    common::indexed(&peer.store);
 }

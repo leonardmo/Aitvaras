@@ -898,7 +898,8 @@ that of the project used last.
     sooner than a minute. When the agent doesn't say which limit it was,
     Aitvaras asks it for new figures and takes the fullest limit that counts
     for the model; of several that are used up, the last to reset. Newer
-    figures correct the limit and the time while the chat waits. A reset that
+    figures correct the limit and the time while the chat waits, to a later
+    one only when that limit is used up. A reset that
     has passed is never used, and without a known one the chat waits for the
     user and says so. It stays with the device where the limit was hit: a
     Move doesn't take it along.

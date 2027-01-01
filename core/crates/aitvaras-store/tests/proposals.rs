@@ -326,7 +326,7 @@ fn a_servers_line_and_address_hold_no_credential() {
             headers: vec![],
         })
     };
-    let lines: [&[&str]; 17] = [
+    let lines: [&[&str]; 23] = [
         &["--api-key", "made-up"],
         &["--api-key=made-up"],
         &["-token", "made-up"],
@@ -344,6 +344,12 @@ fn a_servers_line_and_address_hold_no_credential() {
         &["https://example.com/mcp?api_key=made-up"],
         &["--url=https://example.com/mcp?token=made-up"],
         &["--token=https://example.com"],
+        &["--config", r#"{"apiKey":"made-up"}"#],
+        &[r#"--config={"a": {"api_key" : "made-up"}}"#],
+        &["--config", r#"{"url":"https://user:made-up@example.com"}"#],
+        &["--password", "$ecret-made-up"],
+        &["--token", "12345678"],
+        &["-c", "example-server --api-key \"made-up\""],
     ];
     for args in lines {
         let refused = stage(&store, chat, &args.concat(), local("example-server", args));
@@ -354,13 +360,21 @@ fn a_servers_line_and_address_hold_no_credential() {
     }
     let command = stage(&store, chat, "command", local("TOKEN=made-up server", &[]));
     assert!(matches!(command, Err(StoreError::Refused(_))));
-    let fine: [&[&str]; 10] = [
+    let fine: [&[&str]; 18] = [
         &["-y", "@example/server@1.2", "--stdio"],
         &["--key-file", "key.pem", "--token-path=token"],
         &["--credentials", "/home/user/key.json"],
         &["--credentials=~/key.json"],
         &["--auth", "--verbose"],
         &["--token=", "--verbose"],
+        &["-c", "exec example-server --api-key \"$API_KEY\""],
+        &["--header", "Authorization:${AUTH_HEADER}"],
+        &["--header", "Authorization: Bearer ${TOKEN}"],
+        &["--max-tokens", "4096"],
+        &["--auth-type", "none"],
+        &["--api-key-env", "API_KEY"],
+        &["--no-auth", "/data"],
+        &["--config", r#"{"apiKey":"${API_KEY}","region":"eu"}"#],
         &["run", "-e", "API_KEY", "example/server"],
         &["run", "keycloak:25.0", "author:latest"],
         &["monkey", "token-server", "https://example.com/token/"],

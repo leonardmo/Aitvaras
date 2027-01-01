@@ -763,6 +763,45 @@ async fn a_stop_that_names_no_limit_waits_for_the_fullest_one() {
     wait_sent(&agent, 2).await;
 }
 
+/// The agent said which limit it was. Older figures, and those of another
+/// agent, leave it at that.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_named_limit_stays_the_plan() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let now = s.store.now_ms() / 1000;
+    let (soon, week) = (now + 2 * 3600, now + 5 * 86_400);
+    let (chat, agent) = running(&s, &fake, "work").await;
+    agent.emit(figures((94.0, soon), (96.0, week)));
+    agent.emit(turn_ended(TurnOutcome::UsageLimit {
+        resets_at: Some(soon),
+        limit: Some("5-hour limit".into()),
+    }));
+    idle(&s, chat, ChatStatus::Stopped).await;
+    s.wait_until("the plan", |s| {
+        (!triggers(s, chat).is_empty()).then_some(())
+    })
+    .await;
+    let named = (Some("5-hour limit".to_owned()), Some(soon));
+    assert_eq!(plan(&s, chat), named);
+
+    let other = s
+        .service
+        .start_chat(ProjectId::GENERAL, AgentKind::Codex, "other")
+        .await
+        .unwrap();
+    s.wait_until("the other agent", |_| (fake.launched() == 2).then_some(()))
+        .await;
+    fake.latest().emit(figures((100.0, soon), (100.0, week)));
+    let codex = s.chat(other).agent;
+    s.wait_until("its figures", |s| {
+        let known = s.store.read(|c| aitvaras_store::usage::limits(c, &codex));
+        (!known.unwrap().limits.is_empty()).then_some(())
+    })
+    .await;
+    assert_eq!(plan(&s, chat), named, "not its limits");
+}
+
 /// Without a time nothing is guessed, and a reset that has passed is none
 /// (#638): the chat would go on at once, again and again.
 #[tokio::test(flavor = "multi_thread")]

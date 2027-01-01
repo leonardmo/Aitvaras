@@ -2204,7 +2204,7 @@ async fn outside_the_sandbox_the_tool_only_says_that_it_isnt_needed() {
         )
         .await
         .expect("answered at once, without a card");
-        assert_ne!(result.is_error, Some(true));
+        assert_eq!(result.is_error, Some(true), "the command didn't run");
         assert!(
             text(&result).contains("your own shell tool"),
             "{}",

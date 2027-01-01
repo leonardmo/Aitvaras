@@ -145,7 +145,8 @@ impl Session {
         cancelled: GivenUp,
     ) -> CallToolResult {
         if self.launch.context.unsandboxed() {
-            return CallToolResult::success(vec![ContentBlock::text(outside::ALREADY_OUTSIDE)]);
+            // Not a success: the chat would show a command that never ran.
+            return CallToolResult::error(vec![ContentBlock::text(outside::ALREADY_OUTSIDE)]);
         }
         if !self.launch.context.may_leave_sandbox() {
             return CallToolResult::error(vec![ContentBlock::text(

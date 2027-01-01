@@ -412,9 +412,10 @@ impl UsageLimits {
     }
 
     /// The limit a chat that waits for the one called `planned` waits for by
-    /// these newer figures, if they say anything about it. One with room
-    /// left never replaces a plan: after an early reset the figures start
-    /// from nothing, and say nothing about the stop.
+    /// these newer figures, if they say anything about it. A later one
+    /// counts only when it is used up, or a right plan would turn into days:
+    /// after a reset the figures start from nothing and say nothing about
+    /// the stop.
     pub fn replanned(
         &self,
         planned: Option<&str>,
@@ -423,9 +424,20 @@ impl UsageLimits {
         now: u64,
     ) -> Option<&UsageLimit> {
         let limit = self.fullest(model, now)?;
-        let known = planned.is_some_and(|name| self.called(name, now).is_some());
-        (!timed || limit.used_percent >= 100 || (known && limit.used_percent >= NEARLY_FULL))
-            .then_some(limit)
+        if !timed {
+            return Some(limit);
+        }
+        // Another model's limit, for all anyone knows.
+        if model.is_none() && !limit.is_account_window() {
+            return None;
+        }
+        let planned = planned.and_then(|name| self.called(name, now));
+        let guessed_wrong = planned.is_some_and(|planned| {
+            planned.used_percent < NEARLY_FULL
+                && limit.used_percent >= NEARLY_FULL
+                && limit.resets_at < planned.resets_at
+        });
+        (limit.used_percent >= 100 || guessed_wrong).then_some(limit)
     }
 }
 
@@ -592,6 +604,13 @@ mod tests {
         assert_eq!(to(of(60.0, 15.0), None, false).unwrap(), five);
         assert_eq!(to(of(2.0, 15.0), Some(five), true), None, "reset early");
         assert_eq!(to(of(95.0, 15.0), Some("Opus limit"), true), None);
+        assert_eq!(to(of(2.0, 92.0), Some(five), true), None, "reset, week on");
+        assert_eq!(to(of(94.0, 96.0), Some(five), true), None, "older figures");
+        // Nobody knows which model the chat runs on.
+        let mut limits = of(100.0, 15.0).limits;
+        limits.extend(UsageLimit::of_model("Opus", 100.0, Some(900), None));
+        let all: UsageLimits = limits.into_iter().collect();
+        assert_eq!(to(all, Some(five), true), None);
     }
 
     #[test]

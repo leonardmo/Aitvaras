@@ -958,24 +958,37 @@ fn address_holds_a_secret(address: &str) -> bool {
 /// says so, in a header, or in an address. The card and the database keep
 /// the line in full, and every process of the user can read it.
 fn line_holds_a_secret<'a>(line: impl Iterator<Item = &'a str>) -> bool {
+    let line: Vec<&str> = line.collect();
     // A script in one argument is a line of its own.
-    let words: Vec<&str> = line
+    let plain = line
+        .iter()
         .flat_map(|part| part.split(|c: char| c.is_whitespace() || "\"'`;".contains(c)))
-        .filter(|word| !word.is_empty())
-        .collect();
+        .map(str::to_owned);
+    // JSON in one argument: `{"apiKey":"…"}` reads as `apiKey:…`.
+    let json = line
+        .iter()
+        .filter(|part| part.contains('{') && part.contains('"'))
+        .flat_map(|part| {
+            let words = part.replace("${", "$").replace("\" :", "\":");
+            let words = words.replace(['"', '\'', '\\'], "");
+            let words = words.replace(['{', '}', '[', ']', ','], " ");
+            let words: Vec<String> = words.split_whitespace().map(str::to_owned).collect();
+            words
+        });
+    words_hold_a_secret(plain) || words_hold_a_secret(json)
+}
+
+fn words_hold_a_secret(words: impl Iterator<Item = String>) -> bool {
+    let words: Vec<String> = words.filter(|word| !word.is_empty()).collect();
     words.iter().enumerate().any(|(at, word)| {
-        let next = words.get(at + 1).copied();
+        let next = words.get(at + 1).map(String::as_str);
         if word.contains("://") {
             // Also `--url=https://…`.
-            let address =
-                word.split_once('=').map_or(
-                    *word,
-                    |(name, rest)| {
-                        if name.contains("://") { *word } else { rest }
-                    },
-                );
+            let address = word.split_once('=').map_or(word.as_str(), |(name, rest)| {
+                if name.contains("://") { word } else { rest }
+            });
             return address_holds_a_secret(address)
-                || (address != *word && names_a_secret(word, next));
+                || (address != word && names_a_secret(word, next));
         }
         names_a_secret(word, next)
     })
@@ -984,8 +997,10 @@ fn line_holds_a_secret<'a>(line: impl Iterator<Item = &'a str>) -> bool {
 /// Whether `word` names a credential, and it or the word after it has the
 /// value.
 fn names_a_secret(word: &str, next: Option<&str>) -> bool {
-    let value = |text: &str| !text.is_empty() && !points_to_a_file(text);
-    if word.eq_ignore_ascii_case("bearer") || word.eq_ignore_ascii_case("basic") {
+    let value = |text: &str| !text.is_empty() && !points_to_a_file(text) && !names_a_variable(text);
+    let is_scheme =
+        |text: &str| text.eq_ignore_ascii_case("bearer") || text.eq_ignore_ascii_case("basic");
+    if is_scheme(word) {
         return next.is_some_and(value);
     }
     let (name, own) = match word.split_once(['=', ':']) {
@@ -995,12 +1010,25 @@ fn names_a_secret(word: &str, next: Option<&str>) -> bool {
     let plain = name
         .chars()
         .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.');
-    // `--key-file` and `TOKEN_PATH` say where it is.
+    // `--key-file` and `TOKEN_PATH` say where it is, `--auth-type` which kind.
     let last = name.rsplit(['-', '_']).next().unwrap_or_default();
-    let place = ["file", "path", "dir"]
-        .iter()
-        .any(|end| last.eq_ignore_ascii_case(end));
-    if !plain || place {
+    let place = [
+        "file", "path", "dir", "env", "type", "method", "mode", "name",
+    ]
+    .iter()
+    .any(|end| last.eq_ignore_ascii_case(end));
+    if !plain {
+        return false;
+    }
+    if place {
+        // `--env=NAME=value`.
+        return own.is_some_and(|rest| names_a_secret(rest, None));
+    }
+    // `--max-tokens 4096` counts them, and `--no-auth` takes no value.
+    let number = |text: &str| !text.is_empty() && text.chars().all(|c| c.is_ascii_digit());
+    if last.eq_ignore_ascii_case("tokens") && own.or(next).is_some_and(number)
+        || (name.starts_with("--no-") && own.is_none())
+    {
         return false;
     }
     if !credential_field(name) {
@@ -1009,7 +1037,10 @@ fn names_a_secret(word: &str, next: Option<&str>) -> bool {
     }
     match own {
         // `Authorization: …` and `TOKEN='…'`, in two words.
-        Some("") => next.is_some_and(|next| !next.starts_with('-') && value(next)),
+        // `Bearer` looks at what follows it itself.
+        Some("") => {
+            next.is_some_and(|next| !next.starts_with('-') && !is_scheme(next) && value(next))
+        }
         // An image and its tag: `keycloak:25.0`.
         Some(tag) if word.contains(':') && !word.contains('=') => {
             let version = tag.trim_start_matches('v');
@@ -1023,6 +1054,20 @@ fn names_a_secret(word: &str, next: Option<&str>) -> bool {
             name.starts_with('-') && next.is_some_and(|next| !next.starts_with('-') && value(next))
         }
     }
+}
+
+/// `$API_KEY` or `${API_KEY}`: the value comes from a field of its own.
+fn names_a_variable(text: &str) -> bool {
+    text.strip_prefix('$').is_some_and(|name| {
+        let name = name
+            .strip_prefix('{')
+            .and_then(|name| name.strip_suffix('}'))
+            .unwrap_or(name);
+        name.starts_with(|c: char| c.is_ascii_uppercase() || c == '_')
+            && name
+                .chars()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+    })
 }
 
 /// `/home/user/key.json`, `~/key.json`, `./key.json`.
