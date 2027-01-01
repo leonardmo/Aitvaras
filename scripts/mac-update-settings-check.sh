@@ -5,7 +5,9 @@
 #
 # Usage: scripts/mac-update-settings-check.sh <app> <public update key>
 set -euo pipefail
-app="${1:?the app}" key="${2:?the public update key}"
+# An empty key is a build that can't update itself: it must have none, and
+# the settings all the same.
+app="${1:?the app}" key="${2?the public update key}"
 plist="$app/Contents/Info.plist"
 die() { echo "✗ $1" >&2; exit 1; }
 # A missing value reads as nothing, and so does a file that isn't a plist.

@@ -284,6 +284,7 @@ jobs:
           scripts/mac-pi-check.sh "$app"
           plist="$app/Contents/Info.plist"
           [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist")" = "$VERSION" ]
+          [ -n "$AITVARAS_UPDATE_PUBLIC_KEY" ]
           scripts/mac-update-settings-check.sh "$app" "$AITVARAS_UPDATE_PUBLIC_KEY"
 
       # The API key goes from the secret into one file in the runner's

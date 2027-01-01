@@ -1236,7 +1236,7 @@ impl CliLauncher {
         };
         if let Some(chat) = chat {
             let setup = match connection {
-                Some(_) if chat.proposes() => SETUP,
+                Some(_) if chat.proposes => SETUP,
                 Some(_) => SETUP_WITHOUT_PROPOSALS,
                 None => SETUP_WITHOUT_TOOLS,
             };
@@ -1985,7 +1985,7 @@ done
         let chat = ChatLaunch {
             mark: Default::default(),
             subchat: false,
-            user_started: true,
+            proposes: true,
             instructions: String::new(),
             account: None,
             edit_hook: None,
@@ -2001,12 +2001,8 @@ done
         };
         // Aitvaras started it, and it has no parent.
         let other = ChatLaunch {
-            user_started: false,
+            proposes: false,
             ..chat.clone()
-        };
-        let under = ChatLaunch {
-            subchat: true,
-            ..other.clone()
         };
         let resume = || SessionStart::Resume {
             session: "00000000-0000-4000-8000-000000000001".into(),
@@ -2041,13 +2037,6 @@ done
                 "helper",
                 Some(&other),
                 Some(SETUP_WITHOUT_PROPOSALS),
-            ),
-            (
-                claude,
-                SessionStart::New,
-                "helper",
-                Some(&under),
-                Some(SETUP),
             ),
             (codex, SessionStart::New, "helper", Some(&chat), Some(SETUP)),
             (codex, resume(), "helper", Some(&chat), Some(SETUP)),
@@ -2154,7 +2143,7 @@ done
         let chat = ChatLaunch {
             mark: Default::default(),
             subchat: false,
-            user_started: true,
+            proposes: true,
             instructions: String::new(),
             account: None,
             edit_hook: None,
@@ -2404,7 +2393,7 @@ mod mode_tests {
         let chat = ChatLaunch {
             mark: Default::default(),
             subchat: false,
-            user_started: true,
+            proposes: true,
             instructions: String::new(),
             account: None,
             edit_hook: None,
@@ -2545,7 +2534,7 @@ mod mode_tests {
         let chat = |model: &str, effort: &str| ChatLaunch {
             mark: Default::default(),
             subchat: false,
-            user_started: true,
+            proposes: true,
             instructions: String::new(),
             account: None,
             chat: aitvaras_model::ChatId(uuid::Uuid::from_u128(1)),
@@ -2668,7 +2657,7 @@ mod mode_tests {
         ChatLaunch {
             mark: Default::default(),
             subchat: false,
-            user_started: true,
+            proposes: true,
             instructions: String::new(),
             account: None,
             chat: aitvaras_model::ChatId(uuid::Uuid::from_u128(1)),
@@ -2895,7 +2884,7 @@ mod mode_tests {
         let mut chat = ChatLaunch {
             mark: Default::default(),
             subchat: false,
-            user_started: true,
+            proposes: true,
             instructions: "Write in German.".into(),
             account: None,
             edit_hook: None,

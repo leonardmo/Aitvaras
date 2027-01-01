@@ -839,41 +839,45 @@ fn describe(conn: &Connection, request: &ChangeRequest) -> Result<Diff, StoreErr
     })
 }
 
-/// Whether a field's name says it holds a credential, also where the name
-/// runs its words together (`APIKEY`, `PGPASSWORD`). In doubt it does: then
-/// the user fills it in, and nothing else is lost.
-pub fn credential_field(name: &str) -> bool {
-    const ANYWHERE: &[&str] = &[
-        "accesskey",
-        "apikey",
-        "authorization",
-        "cookie",
-        "credential",
-        "passphrase",
-        "passwd",
-        "password",
-        "privatekey",
-        "secret",
-        "token",
-    ];
-    /// Too short to look for inside another word.
-    const LAST: &[&str] = &["auth", "jwt", "pass", "pat"];
-    // Words that only look like one: `TOKENIZERS_PARALLELISM`, `HOTKEY`.
-    let name = name.to_ascii_lowercase().replace("tokeniz", "");
-    let joined = name.replace(['_', '-'], "");
-    if ANYWHERE.iter().any(|word| joined.contains(word)) {
-        return true;
+/// Parts of a name that mean something secret. Harmless texts with one of
+/// them ("keyboard") count too: then the user fills the field in.
+const SECRET_PARTS: [&str; 14] = [
+    "key",
+    "token",
+    "secret",
+    "pass",
+    "pwd",
+    "auth",
+    "cred",
+    "login",
+    "bearer",
+    "cookie",
+    "jwt",
+    "dsn",
+    "signature",
+    "private",
+];
+/// The same, too short to look for inside other words.
+const SECRET_WORDS: [&str; 5] = ["pw", "pat", "pin", "psk", "otp"];
+
+/// Whether a field's name, or another text, says it holds a credential,
+/// also where it runs its words together (`APIKEY`, `dbPw`, `GITHUB_PAT2`).
+pub fn credential_field(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    // `dbPw` is two words.
+    let mut words = String::new();
+    for c in text.chars() {
+        if c.is_ascii_uppercase() {
+            words.push(' ');
+        }
+        words.push(c.to_ascii_lowercase());
     }
-    let words = || {
-        name.split(['_', '-'])
+    let word = |text: &str| {
+        text.split(|c: char| !c.is_ascii_alphanumeric())
             .map(|word| word.trim_end_matches(|c: char| c.is_ascii_digit()))
-            .filter(|word| !word.is_empty())
+            .any(|word| SECRET_WORDS.contains(&word))
     };
-    words().any(|word| {
-        (word.ends_with("key") || word.ends_with("keys"))
-            && !matches!(word.trim_end_matches('s'), "hotkey" | "monkey" | "turkey")
-    }) || words().any(|word| word.ends_with("pwd") || word == "sshpass")
-        || words().next_back().is_some_and(|word| LAST.contains(&word))
+    SECRET_PARTS.iter().any(|part| lower.contains(part)) || word(&lower) || word(&words)
 }
 
 fn describe_batch(conn: &Connection, requests: &[ChangeRequest]) -> Result<Vec<Diff>, StoreError> {
@@ -1028,8 +1032,7 @@ fn stage_from(
         .as_deref()
         .ok_or(StoreError::Refused("No active turn."))?;
     let record = chats::get(ctx.conn(), chat)?.ok_or(StoreError::NotFound("chat"))?;
-    // A subchat's reach the user through its parent (#595).
-    if !record.user_started && record.parent.is_none() {
+    if !record.proposes() {
         return Err(StoreError::Refused(
             "Only a chat the user started can propose configuration changes. Tell the user to \
              ask for it in one of theirs.",

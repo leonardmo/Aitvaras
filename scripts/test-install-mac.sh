@@ -377,6 +377,19 @@ run_install "$kc_a" ALLOW_OLDER=1
 [ "$status" = 0 ] && [ "$(installed_build)" = 1.3.0.4 ] || { echo "$out" >&2; fail "ALLOW_OLDER=1"; }
 ok "ALLOW_OLDER=1 installs it anyway"
 
+say "a build without an update key"
+# It can't update itself, and is installed like any other.
+make_app "$work/old" 1.2.3 1.2.3 ""
+security unlock-keychain -p "$kc_password" "$kc_a"
+"$root/scripts/mac-sign.sh" "$work/old/Aitvaras.app" "$cert_a" --keychain "$kc_a" >/dev/null 2>&1 || fail "signing the copy without a key"
+security lock-keychain "$kc_a"
+rm -rf "$apps"; mkdir -p "$apps"
+ditto "$work/old/Aitvaras.app" "$installed"
+make_app "$work/new" 1.3.0 1.3.0.4 ""
+run_install "$kc_a"
+[ "$status" = 0 ] && [ "$(installed_build)" = 1.3.0.4 ] || { echo "$out" >&2; fail "a build without an update key wasn't installed"; }
+ok "a build without an update key replaces another one without"
+
 say "another app with the same name"
 # Another app that is called Aitvaras.app too is never replaced.
 rm -rf "$apps"; mkdir -p "$apps"

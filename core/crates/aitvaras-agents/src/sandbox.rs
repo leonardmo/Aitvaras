@@ -88,12 +88,21 @@ const MOVED: &[(&str, &[&str])] = &[
 ];
 
 /// Where `env` moves such credentials to: no agent may read them there
-/// either. `XDG_CONFIG_HOME` moves everything [`DENIED`] lists in `.config`.
+/// either. `XDG_CONFIG_HOME` moves everything [`DENIED`] lists in `.config`,
+/// and `ADB_VENDOR_KEYS` names more of `adb`'s keys.
 /// Only absolute paths, and none of [`MOVED`]'s that exists and isn't a
 /// file: `/dev/null` stands for "no config" and must stay usable.
 pub fn moved_credentials(env: &[(String, String)]) -> Vec<PathBuf> {
     let mut found = Vec::new();
     for (key, value) in env {
+        // More keys of `adb`, each a file or a folder of them.
+        if key == "ADB_VENDOR_KEYS" {
+            found.extend(std::env::split_paths(value).filter(|path| {
+                path.is_absolute()
+                    && std::fs::metadata(path).map_or(true, |at| at.is_file() || at.is_dir())
+            }));
+            continue;
+        }
         if key == "XDG_CONFIG_HOME" && Path::new(value).is_absolute() {
             let config = DENIED.iter().filter_map(|p| p.strip_prefix(".config/"));
             found.extend(config.map(|path| Path::new(value).join(path)));
@@ -1348,6 +1357,8 @@ mod tests {
         let f = fixture();
         let at = |path: &str| f.home.join(path).to_string_lossy().into_owned();
         std::fs::write(f.home.join("npmrc"), "").unwrap();
+        // One that is there, and another below that isn't.
+        std::fs::create_dir_all(f.home.join("keys/work")).unwrap();
         std::fs::create_dir_all(f.home.join("cfg/google-chrome/Default")).unwrap();
         let mut spec = spec(&f, PermissionPolicy::Auto);
         spec.profile.env = [
@@ -1359,6 +1370,10 @@ mod tests {
             ("GH_CONFIG_DIR", at("tools/gh")),
             ("ANDROID_USER_HOME", at("tools/android")),
             ("ANDROID_SDK_HOME", at("tools/sdk")),
+            (
+                "ADB_VENDOR_KEYS",
+                format!("{}:/dev/null:{}", at("keys/work"), at("keys/lab.adb_key")),
+            ),
             ("XDG_CONFIG_HOME", at("cfg")),
             ("EDITOR", at("editor")),
         ]
@@ -1373,6 +1388,8 @@ mod tests {
             "tools/gh/hosts.yml",
             "tools/android/adbkey",
             "tools/sdk/.android/adbkey",
+            "keys/work/phone.adb_key",
+            "keys/lab.adb_key",
             "cfg/pip/pip.conf",
             "cfg/gh/hosts.yml",
             "cfg/git/credentials",

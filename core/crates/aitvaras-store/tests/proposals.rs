@@ -244,6 +244,15 @@ fn a_secret_looking_field_takes_no_value_from_an_agent() {
         "DB_PASS",
         "SSHPASS",
         "GITHUB_PAT",
+        "GITHUB_PAT2",
+        "githubPat",
+        "DBPASS",
+        "dbPw",
+        "basicAuth",
+        "X-Bearer",
+        "SENTRY_DSN",
+        "JWT_VALUE",
+        "LOGIN",
         "ACCESSTOKEN",
         "ACCESS_TOKENS",
         "AUTHTOKEN",
@@ -267,28 +276,10 @@ fn a_secret_looking_field_takes_no_value_from_an_agent() {
         }
         assert!(proposals::credential_field(name), "{name}");
     }
-    for name in [
-        "REGION",
-        "AUTH_TYPE",
-        "KEYBOARD",
-        "HOTKEY",
-        "MONKEY_2",
-        "PATH",
-        "PATTERN",
-        "COMPASS",
-        "PASSIVE",
-        "TOKENIZERS_PARALLELISM",
-        "X-Tenant",
-    ] {
+    for name in ["REGION", "PATH", "PATTERN", "SPIN", "N8N_HOST", "X-Tenant"] {
         assert!(!proposals::credential_field(name), "{name}");
     }
-    stage(
-        &store,
-        chat,
-        "public",
-        server("KEYBOARD", Some("us"), false),
-    )
-    .unwrap();
+    stage(&store, chat, "public", server("REGION", Some("eu"), false)).unwrap();
     stage(&store, chat, "secure", server("PGPASSWORD", None, false)).unwrap();
 }
 

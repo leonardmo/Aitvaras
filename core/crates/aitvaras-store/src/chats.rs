@@ -252,6 +252,13 @@ impl ChatRecord {
         chosen.sandboxed()
     }
 
+    /// Whether the chat can propose configuration changes (D16): one the
+    /// user started, or a subchat, whose proposals reach the user through
+    /// its parent (#595).
+    pub fn proposes(&self) -> bool {
+        self.user_started || self.parent.is_some()
+    }
+
     /// Whether the user may choose where Pi runs: only in Full access chosen
     /// for it, and in a chat they started that is no subchat (D31).
     pub fn may_leave_sandbox(&self) -> bool {
