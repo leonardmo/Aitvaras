@@ -72,7 +72,8 @@ Notable changes per release. The format follows
 - **An agent in the sandbox can't read `adb`'s key.** Work on a connected phone goes
   through a command you approve outside the sandbox, as before.
 - **An agent that proposes an MCP server leaves more fields for you to fill in:** every
-  one whose name sounds like a credential, also when it is written as one word.
+  one whose name sounds like a credential, such as `APIKEY` or `PGPASSWORD`, and an
+  address with a login in it.
 - **Mac:** a release and `make install-mac` check every setting that keeps updates
   signed, not only some of them.
 

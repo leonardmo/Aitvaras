@@ -864,13 +864,15 @@ const SECRET_WORDS: [&str; 5] = ["pw", "pat", "pin", "psk", "otp"];
 /// also where it runs its words together (`APIKEY`, `dbPw`, `GITHUB_PAT2`).
 pub fn credential_field(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
-    // `dbPw` is two words.
+    // `dbPw` and `dbPW` are two words.
     let mut words = String::new();
+    let mut before = ' ';
     for c in text.chars() {
-        if c.is_ascii_uppercase() {
+        if c.is_ascii_uppercase() && !before.is_ascii_uppercase() {
             words.push(' ');
         }
         words.push(c.to_ascii_lowercase());
+        before = c;
     }
     let word = |text: &str| {
         text.split(|c: char| !c.is_ascii_alphanumeric())
@@ -929,13 +931,24 @@ pub fn stage(
     stage_from(ctx, chat, project, provenance, requests)
 }
 
+/// Whether a value is an address with a login in it, such as a database's
+/// `scheme://user:password@host`.
+fn holds_a_login(value: &str) -> bool {
+    value.split("://").skip(1).any(|rest| {
+        let host = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+        host.contains('@')
+    })
+}
+
 /// What a proposed server may contain: secrets only as fields the user fills
 /// in, and nothing that hides on the card. Writes a web address the way it
 /// will be reached.
 pub fn check_server(name: &str, transport: &mut Transport) -> Result<(), StoreError> {
     if transport.fields().iter().any(|field| {
         if let Some(value) = &field.public_value
-            && (credential_field(&field.name) || value.chars().any(char::is_control))
+            && (credential_field(&field.name)
+                || holds_a_login(value)
+                || value.chars().any(char::is_control))
         {
             return true;
         }

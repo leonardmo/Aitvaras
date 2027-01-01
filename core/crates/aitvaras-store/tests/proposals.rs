@@ -248,6 +248,8 @@ fn a_secret_looking_field_takes_no_value_from_an_agent() {
         "githubPat",
         "DBPASS",
         "dbPw",
+        "dbPW",
+        "userPIN",
         "basicAuth",
         "X-Bearer",
         "SENTRY_DSN",
@@ -279,6 +281,21 @@ fn a_secret_looking_field_takes_no_value_from_an_agent() {
     for name in ["REGION", "PATH", "PATTERN", "SPIN", "N8N_HOST", "X-Tenant"] {
         assert!(!proposals::credential_field(name), "{name}");
     }
+    for value in [
+        "postgres://user:password@db.example.com/app",
+        "https://token@example.com",
+        "a=1,redis://:password@192.0.2.1:6379",
+    ] {
+        let refused = stage(
+            &store,
+            chat,
+            value,
+            server("DATABASE_URL", Some(value), false),
+        );
+        assert!(matches!(refused, Err(StoreError::Refused(_))), "{value}");
+    }
+    let plain = server("SITE", Some("https://example.com/@user?a=b@c"), false);
+    stage(&store, chat, "address", plain).unwrap();
     stage(&store, chat, "public", server("REGION", Some("eu"), false)).unwrap();
     stage(&store, chat, "secure", server("PGPASSWORD", None, false)).unwrap();
 }
