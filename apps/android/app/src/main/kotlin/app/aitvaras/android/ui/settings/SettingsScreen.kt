@@ -403,7 +403,13 @@ private fun SettingControlRow(row: SettingRow, enabled: Boolean, change: (String
 }
 
 @Composable
-private fun Permissions(session: Session, back: () -> Unit) = SubPage("Permissions", back) {
+private fun Permissions(session: Session, back: () -> Unit) {
+    var adding by remember { mutableStateOf(false) }
+    SubPage("Permissions", back) { permissions(session) { adding = true } }
+    if (adding) Sheet("Allow a command", { adding = false }) { AllowCommand(session) { adding = false } }
+}
+
+private fun LazyListScope.permissions(session: Session, add: () -> Unit) {
     val grants = session.grants.rows
     if (grants.isEmpty()) item(key = "empty") { EmptyState("Nothing yet", "Always Allow on a card adds it here.") }
     for ((project, inside) in grants.groupBy { it.projectId }) group("project $project", inside.first().projectName, inside, { it.id }) { grant ->
@@ -412,9 +418,10 @@ private fun Permissions(session: Session, back: () -> Unit) = SubPage("Permissio
     if (grants.any { it.folder != null }) item(key = "note") {
         Text(
             "An allowed command can still do anything the sandbox allows: the agent can change the files it runs.",
-            color = T.Color.Text.secondary(), style = TypeRole.Footnote.style(),
+            Modifier.padding(bottom = T.Space.xl), color = T.Color.Text.secondary(), style = TypeRole.Footnote.style(),
         )
     }
+    item(key = "allow") { GlassButton("Allow Command…", kind = ButtonKind.Plain, onClick = add) }
 }
 
 /** A device's page starts with how it is doing. */

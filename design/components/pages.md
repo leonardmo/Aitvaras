@@ -21,6 +21,17 @@ settings page, with the title and search in the header.
   Commands a turn ran without asking share one line ("Ran 14 commands").
 - **Outcome tile:** a check when it ran, a red exclamation mark when it failed, and
   a neutral cross when it was denied, stopped or never ran: that is no error.
+- **Whose log:** each device keeps its own (D8). With another device that runs
+  chats, a menu in the header (on the phone, a row above the days) chooses one:
+  this device first, which it opens with, then the others by name. A paired
+  phone isn't in it. The approval cards stay, from every device. Search,
+  details and Explain work the same in each. Long details of another device are
+  cut and end with "…".
+  A device that can't show its log says why in place of the list: "Home server
+  is offline", "Home server doesn't allow this Mac", or, for an older version,
+  "Home server needs an update to show its log here". What it sent before stays
+  away, because nothing says it is still so. It loads by itself once it can.
+  When the device is unpaired, the page is back on this device's log.
 - New actions come in at the top. Who has scrolled down keeps their place and gets
   "Jump to latest" with an arrow up.
 - Pressing a line opens the details; a command's have **Explain**
@@ -80,9 +91,13 @@ and never cut ("Folder empty. The project's code isn't on this device yet.").
   worktree, inside the sandbox, before the agent starts." One line, in the
   code font; empty is none. An agent can propose one, and the card shows it
   whole.
-- **Build caches**, on the Mac: how much the packages take that agents' builds
-  downloaded in this project on this Mac, with **Clear**. While an agent works
-  in the project, Clear says so and does nothing.
+- **Build caches**, one row per device that runs chats: how much the packages
+  take that agents' builds downloaded in this project there ("412 MB on this
+  Mac", "1.2 GB on Home server"), with **Clear**. Clear is greyed at "Empty on Home server".
+  While an agent works in the project, Clear says so and does nothing. The phone
+  builds nothing, so it has only the rows of other devices. One that is offline
+  or doesn't allow this device has no row; an older version's says "Home server
+  needs an update to show this" and has no Clear.
 
 **Copy Files** copies the files from the device that still has them; the
 sentence names it. Try Again repeats what was asked for: the code, or the copy.

@@ -146,7 +146,10 @@ harnesses the user adds. Claude Code and Codex stay as they are.
 **The list of allowed commands**
 - The card offers "Always allow `npm test`" in place of "Always allow in this
   project", with the command exactly as it is stored. Settings → Permissions
-  shows and removes entries, and adds one on the Mac. Like other grants it
+  shows and removes entries, and adds one: on the Mac for its own folder, and in
+  both apps for a project's folder on another device that runs chats. That device
+  checks the command and looks up its folder itself, and only takes one from a
+  device with a screen that may use it. Like other grants it
   belongs to the project and syncs; removed on one device, it is gone on all.
 - **A command with a D30 warning** can only be allowed once.
 - **What the list isn't:** `npm test` runs project files, and the agent can

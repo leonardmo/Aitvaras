@@ -66,9 +66,10 @@ struct McpServersPage: View {
 /// All devices > Permissions: what was allowed for good, per project, each
 /// with Remove.
 struct PermissionsPage: View {
-    let model: SettingsModel
-    var projects: [ProjectRow] = []
+    let session: AppSession
     @State private var adding = false
+
+    private var model: SettingsModel { session.settings }
 
     var body: some View {
         VStack(alignment: .leading, spacing: AitvarasTokens.Space.xl) {
@@ -100,7 +101,7 @@ struct PermissionsPage: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .sheet(isPresented: $adding) { AllowCommandSheet(model: model, projects: projects) }
+        .sheet(isPresented: $adding) { AllowCommandSheet(session: session) }
     }
 
     private var allowedIn: [String] {
@@ -438,16 +439,21 @@ extension GrantRow {
     var hint: String? { folder.map { "For chats on Pi, in \($0)" } }
 }
 
-/// Allow Command: one exact command for a project's folder on this Mac, so
-/// that chats on Pi stop asking for it.
+/// Allow Command: one exact command for a project's folder on one device, so
+/// that chats on Pi there stop asking for it.
 struct AllowCommandSheet: View {
-    let model: SettingsModel
-    let projects: [ProjectRow]
+    let session: AppSession
     @Environment(\.dismiss) private var dismiss
     @State private var project = ""
+    @State private var chosen: Place?
     @State private var command = ""
     @State private var adding = false
     @State private var error: String?
+
+    private var projects: [ProjectRow] { session.projects.rows }
+    private var places: [Place] { session.placesForCommands(in: project) }
+    /// The chosen device, while it has a folder for the project.
+    private var place: Place? { chosen.flatMap { places.contains($0) ? $0 : nil } ?? places.first }
 
     var body: some View {
         VStack(alignment: .leading, spacing: AitvarasTokens.Space.lg) {
@@ -460,6 +466,16 @@ struct AllowCommandSheet: View {
             }
             Picker("Project", selection: $project) {
                 ForEach(projects, id: \.id) { Text(verbatim: $0.name).tag($0.id) }
+            }
+            if places.count > 1 {
+                Picker("Device", selection: Binding(get: { place }, set: { chosen = $0 })) {
+                    ForEach(places, id: \.self) { Text(verbatim: session.name(of: $0)).tag(Place?.some($0)) }
+                }
+            } else {
+                Text(verbatim: place.map { "For its folder on \($0 == .mac ? "this Mac" : session.name(of: $0))." }
+                    ?? "No device that can be reached has a folder for this project.")
+                    .font(.aitvaras(.footnote))
+                    .foregroundStyle(AitvarasTokens.Color.Text.secondary)
             }
             TextField("npm test", text: $command)
                 .font(.system(size: AitvarasTokens.Text.body, design: .monospaced))
@@ -488,17 +504,17 @@ struct AllowCommandSheet: View {
     }
 
     private var canAdd: Bool {
-        !adding && !project.isEmpty && !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !adding && place != nil && !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private func add() {
-        guard canAdd else { return }
+        guard canAdd, let place else { return }
         adding = true
         error = nil
         Task {
             defer { adding = false }
             do {
-                try await model.allowCommand(command, in: project)
+                try await session.allowCommand(command, in: project, on: place)
                 dismiss()
             } catch {
                 self.error = AppSession.describe(error)
