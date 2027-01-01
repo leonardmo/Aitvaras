@@ -66,6 +66,7 @@ mod reconnect;
 mod restricted;
 mod setup;
 mod steer;
+mod stop;
 pub use restricted::{SENSITIVE_TOOL, SensitiveQuestion};
 mod worktrees;
 pub use overlap::Sibling;
@@ -374,6 +375,8 @@ struct Session {
     /// Ends the wait for a model of the launch that runs now
     /// ([`ChatLaunch::stopped`]).
     launch_stopped: Mutex<CancellationToken>,
+    /// The message of a turn whose agent wasn't given it yet.
+    unsent: Mutex<Option<InputId>>,
     /// Ends the project's setup command, when it runs now.
     setup_stopped: Mutex<CancellationToken>,
     /// Held while it runs, so it runs once at a time.
@@ -1931,6 +1934,7 @@ impl ChatService {
         turn: u64,
     ) {
         let service = Arc::clone(self);
+        *lock(&session.unsent) = Some(turn_input.id);
         self.runtime.spawn(async move {
             let run = Arc::clone(&service).run_turn(session.clone(), record, turn_input, turn);
             if caught(run).await.is_err() {
@@ -2032,7 +2036,7 @@ impl ChatService {
 
     /// Pause future automation even when there is no turn to interrupt.
     /// `ours`: to go on after an outage, not by the user.
-    async fn pause_automation(&self, chat: ChatId, ours: bool) -> Result<(), ChatError> {
+    async fn pause_automation(self: &Arc<Self>, chat: ChatId, ours: bool) -> Result<(), ChatError> {
         let record = self.record(chat).await?;
         let session = self.session(&record, parse_agent(&record.agent)?);
         // Before any write, which can take a while: an approval that comes
@@ -2066,13 +2070,17 @@ impl ChatService {
     }
 
     /// Stops the chat's turn, if one runs.
-    async fn stop_turn(&self, chat: ChatId, session: &Arc<Session>) -> Result<(), ChatError> {
+    async fn stop_turn(
+        self: &Arc<Self>,
+        chat: ChatId,
+        session: &Arc<Session>,
+    ) -> Result<(), ChatError> {
         // At the turn boundary the handoff holds the sending lock while the
         // chat is idle. Cancel the queued command even during that handoff.
         if self.stop_compaction(session) && !self.record(chat).await?.status.is_active() {
             return Ok(());
         }
-        let (session, stopped) = {
+        let (session, stopping) = {
             // The session may have been replaced while this waited; what
             // runs now is what stops.
             let (session, _sending) = self.locked_session(chat).await?;
@@ -2088,31 +2096,14 @@ impl ChatService {
                 .store
                 .write(move |ctx| chats::revoke_title(ctx, chat))
                 .await;
-            (session, stopped)
+            let stopping = session.stopped(stopped).await;
+            (session, stopping)
         };
         // Let completion events proceed while the CLI acknowledges Stop.
-        if !session.is_current(stopped) {
+        if !session.is_current(stopping.number) {
             return Ok(());
         }
-        let interrupted = match session.agent() {
-            Some(agent) => agent.interrupt().await.is_ok(),
-            None => false,
-        };
-        if !interrupted {
-            let _sending = session.sending.lock().await;
-            if self.is_current(&session)
-                && session.is_current(stopped)
-                && self.record(chat).await?.status.is_active()
-            {
-                self.end_turn(
-                    &session,
-                    Some(Marker::Stopped(TurnOutcome::Interrupted)),
-                    ChatStatus::Stopped,
-                )
-                .await;
-            }
-        }
-        Ok(())
+        self.interrupt(&session, stopping).await
     }
 
     fn stop_compaction(&self, session: &Session) -> bool {
@@ -2973,18 +2964,12 @@ impl ChatService {
             (Some(facts), Some(instructions)) => Some(format!("{facts}\n{instructions}")),
             (facts, instructions) => facts.or(instructions),
         };
-        if !session.is_current(turn) {
-            return;
-        }
         let pending = if agent.takes_facts(&turn_input) {
             self.message_facts(&session, &mut turn_input).await;
             self.activity_facts(&session, &mut turn_input).await
         } else {
             BTreeSet::new()
         };
-        if !session.is_current(turn) {
-            return;
-        }
         let note = turn_input
             .catch_up
             .clone()
@@ -2997,6 +2982,9 @@ impl ChatService {
                 self.end_turn(&session, Some(notice), ChatStatus::Failed)
                     .await;
             }
+            return;
+        }
+        if !session.hand_over(turn) {
             return;
         }
         let sent = agent.send(turn_input).await;
@@ -3769,6 +3757,9 @@ impl ChatService {
                     Some(r) => r.status.is_active() && !self.waits_at_card(session, r).await,
                     None => false,
                 };
+                // The open turn is the agent's from now on, also before its
+                // message went out: a Stop goes to the agent.
+                lock(&session.unsent).take();
                 // Full access was turned off, and the agent outside the
                 // sandbox didn't end with its turn (a Stop it didn't take).
                 if let Some(record) = record.as_ref().filter(|_| !turn_runs) {
@@ -3850,7 +3841,8 @@ impl ChatService {
                         .is_err()
                 {
                     drop(state);
-                    if agent.interrupt().await.is_err() {
+                    let stop = tokio::time::timeout(pulse::STOP_WAIT, agent.interrupt());
+                    if !matches!(stop.await, Ok(Ok(()))) {
                         agent.shutdown().await;
                     }
                     self.end_turn(
@@ -4988,6 +4980,7 @@ impl ChatService {
             flag_reviews: Arc::new(tokio::sync::Semaphore::new(FLAG_REVIEWS)),
             naming: tokio::sync::Mutex::new(()),
             launch_stopped: Mutex::new(CancellationToken::new()),
+            unsent: Mutex::new(None),
             setup_stopped: Mutex::new(CancellationToken::new()),
             setting_up: tokio::sync::Mutex::new(()),
             naming_ended: CancellationToken::new(),

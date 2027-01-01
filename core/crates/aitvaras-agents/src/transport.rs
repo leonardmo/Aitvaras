@@ -532,10 +532,13 @@ impl Transport for ProcessTransport {
             return Err(TransportError::LineTooLong);
         }
         let mut guard = self.stdin.lock().await;
-        let stdin = guard.as_mut().ok_or(TransportError::Closed)?;
+        // Taken until the line is out: a caller that gives up halfway closes
+        // the input, or the next line would go on in the middle of this one.
+        let mut stdin = guard.take().ok_or(TransportError::Closed)?;
         stdin.write_all(line.as_bytes()).await?;
         stdin.write_all(b"\n").await?;
         stdin.flush().await?;
+        *guard = Some(stdin);
         Ok(())
     }
 

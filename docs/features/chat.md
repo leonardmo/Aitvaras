@@ -459,7 +459,7 @@ issues from that app that are still wanted.
     Each time a message is given to the agent it has a new ID, because Claude
     Code drops one it has seen, also after giving it back.
   - Always after the turn: a message that starts with `/` (a command needs a
-    turn of its own), any message once the user picked another agent or model
+    turn of its own, also one that an edit turned into a command), any message once the user picked another agent or model
     during the turn or ended a Full access that runs outside the sandbox, one in
     a restricted chat whose turn runs on a cloud model, or with web access and
     without the user's yes to that
@@ -862,6 +862,10 @@ that of the project used last.
   reached" where the agent didn't say which), or "Aitvaras error: category" (Copy details
   copies only the category). An agent process that ends without a word is
   "Stopped unexpectedly".
+  - **Stop always works.** An agent that refuses to stop ends at once, and one
+    that doesn't answer, or says yes and goes on, after 5 seconds: its process
+    ends with the turn, and the next message starts it again in the same
+    session. A Stop before the agent got the message leaves the agent running.
   - **Continue** sends exactly "Continue where you stopped." to the same
     session.
   - **Retry** resends what the stopped turn started with: the user's
