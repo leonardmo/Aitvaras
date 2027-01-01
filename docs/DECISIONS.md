@@ -1877,3 +1877,26 @@ subchat's text, so it is never chosen without a word.
   agent's oldest account, and the card says that it can't name it.
 - Changing this is security-relevant (AGENTS.md).
   → [features/chat.md](features/chat.md), "Subchats"
+
+### D49: Each chat says what it may do 🔍
+"Always allow" doesn't say what is allowed from then on, and a card for every command outside the
+sandbox is clicked away. So a chat gets things it may use, in plain words, and one place to end them.
+*Designed and tested, not built: until then D14, D31, D33 and D42 hold as written.*
+- **Areas grow from servers (D42) to** a folder, a port of this device, one port of another computer, one
+  phone, and a service Aitvaras starts. Nobody sorts commands: the command runs in the sandbox with only
+  what the card named opened, so a wrong name fails instead of allowing more.
+- **Only what Aitvaras can hold alone is offered,** per platform. So adb's port is never opened (a gate for one
+  phone is), control over Docker is no area, and Linux offers ports, computers, phones and services only
+  once each launch has its network namespace (D31).
+- **Cards say Once or For this chat.** Nothing is allowed for the whole project from a card; that is in the view
+  and in Settings. Changes D14's three choices and D42's checkbox. Stored permissions stay as they are.
+- **Outside the sandbox asks each time,** or, if the user picks it for this chat, the reviewer decides. Only in Auto, in a chat
+  the user started. Changes D31's "always asks" and D33. The reviewer is the only line there, so a longer fixed list always
+  asks: D42's, plus admin rights, Docker, what runs later, and what can't be read whole.
+- **What runs later** (a terminal's startup files, autostart) asks each time. The user may allow one file for a chat on purpose;
+  no folder and no reviewer's choice includes it.
+- **One view, "This chat may also …",** with End for each and for all. End stops what Aitvaras runs with it at once. What was
+  done stays done.
+- **The device that runs the chat** holds and enforces it. Devices that may use it (D35) show it and can end it.
+- Changing it is security-relevant (AGENTS.md).
+  → [features/chat-permissions.md](features/chat-permissions.md)

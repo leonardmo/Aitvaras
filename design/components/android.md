@@ -446,6 +446,16 @@ own: beside the chat there is no room.
   as a copy. The phone runs no chats, so every picture comes from another device
   (`transcript-and-cards.md`, "Code and pictures").
 
+### What a chat may do
+
+*D49, designed and not built: `transcript-and-cards.md`, "What a chat may do".*
+
+- **The card** has its three answers in one row, For this chat at the right; they stack when a label doesn't
+  fit. A quiet one ("Let the reviewer decide…") is a row below them. An area's whole row is the target of its checkbox.
+- **The line above the composer** opens "This chat may also …" as a sheet. The chat's menu has it too.
+- In the sheet End is a button of its own, never a swipe. End all stands at the bottom right.
+- A notification offers Deny and **Once**, never For this chat.
+
 ## Projects
 
 - The project page is a screen with the Mac's groups, one row per setting. A
