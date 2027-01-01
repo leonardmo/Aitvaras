@@ -64,7 +64,7 @@ pub use tool::{
     RUN_WITH_PORTS_TOOL, RUNNING_SERVERS_TOOL, SERVER_TOOL, Screening, Tool, ToolDefinition,
     ToolError, ToolOutput, WEB_SEARCH_TOOL, history_call, is_configuration_proposal_call,
     is_memory_call, is_open_page, is_run_with_hosts, is_run_with_ports, is_running_servers,
-    is_web_search, repository_tool, server_tool,
+    is_web_search, own_tool_name, server_tool,
 };
 pub use usage::{FIVE_HOURS, MOST_LIMITS, UsageLimit, UsageLimits, WEEK, names_model, plain_name};
 pub use warning::{CommandWarning, Computer};

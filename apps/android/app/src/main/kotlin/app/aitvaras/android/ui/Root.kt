@@ -25,11 +25,12 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -51,6 +52,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
 import app.aitvaras.android.device.ask
@@ -78,6 +80,16 @@ import uniffi.aitvaras_viewmodels.GroupState
 
 @Composable
 fun Root(session: Session?, start: Start<*>, crashed: Boolean, read: () -> Unit) {
+    val note = when {
+        session == null -> null
+        crashed -> ErrorNote(CRASHED, read)
+        else -> session.lastError?.let { ErrorNote(it) { session.lastError = null } }
+    }
+    CompositionLocalProvider(LocalErrorNote provides note) { Screens(session, start) }
+}
+
+@Composable
+private fun Screens(session: Session?, start: Start<*>) {
     val problem = start.problem
     Box(Modifier.fillMaxSize().background(T.Color.Surface.content())) {
         when {
@@ -92,12 +104,8 @@ fun Root(session: Session?, start: Start<*>, crashed: Boolean, read: () -> Unit)
                 PairingScreen(session)
             }
         }
-        if (crashed && session != null) CrashNote(read)
-        else session?.lastError?.let { error ->
-            Ask(null, { session.lastError = null }, null, { AitvarasButton("OK", kind = ButtonKind.Plain) { session.lastError = null } }) {
-                Text(error, color = T.Color.Text.primary(), style = TypeRole.Body.style())
-            }
-        }
+        // Among the chats it stands above the dock.
+        if (session?.group?.state != GroupState.Member) ErrorBar(Modifier.align(Alignment.BottomCenter).imePadding().padding(T.Space.lg).padding(bottom = systemBottom))
     }
 }
 
@@ -179,6 +187,10 @@ internal fun Member(session: Session) {
                 ) { ChatScreen(session, shown) }
             }
             Box(sides) { Dock(session, source, dock) }
+            Box(Modifier.align(Alignment.BottomCenter).offset { IntOffset(0, -dock.room - T.Space.sm.roundToPx()) }.then(sides)) {
+                // The terminal covers it and has its own.
+                if (session.terminal == null) ErrorBar(Modifier.padding(horizontal = Dock.edge), source)
+            }
         }
         BackHandlers(session, drag)
         Terminal(session)

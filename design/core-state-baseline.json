@@ -6,8 +6,6 @@
   "android": {
     "AddressRow": "What only a Mac or a server does, such as network addresses, is left out on the phone (android.md, \"Settings\")",
     "AgentsView": "Agents of this device: none runs on the phone, which reads each device's DeviceDetails instead",
-    "AttachmentView.sentHeight": "#534",
-    "AttachmentView.sentWidth": "#534",
     "BackendSessionView": "Goes to the core as it is, whose switchNotes says what each account gets",
     "ChangedFileRow.change": "The phone has no Changes view: the files are on the device that runs the chat (android.md, \"Chat\")",
     "ChangedFileRow.from": "The phone has no Changes view: the files are on the device that runs the chat (android.md, \"Chat\")",
@@ -22,9 +20,6 @@
     "ChangesView.pushRefusal": "The phone has no Changes view: the files are on the device that runs the chat (android.md, \"Chat\")",
     "ChangesView.upstream": "The phone has no Changes view: the files are on the device that runs the chat (android.md, \"Chat\")",
     "ChatWorktree": "No branch chip on the phone yet (android.md, \"Chat\")",
-    "ContextGauge.addedBytes": "#534",
-    "ContextGauge.canCompact": "#534",
-    "ContextGauge.compactQueued": "#534",
     "DeviceDetails.network": "What only a Mac or a server does, such as network addresses, is left out on the phone (android.md, \"Settings\")",
     "DeviceDetails.update": "What only a Mac or a server does, such as its updates, is left out on the phone (android.md, \"Settings\")",
     "McpSignIn.host": "A phone runs no chats, so it signs in to no server itself (mcp-servers.md, \"On a phone\")",

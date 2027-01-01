@@ -4,7 +4,7 @@
 
 use aitvaras_model::{
     is_configuration_proposal_call, is_memory_call, is_open_page, is_run_with_hosts,
-    is_run_with_ports, is_running_servers, is_web_search, repository_tool, server_tool,
+    is_run_with_ports, is_running_servers, is_web_search, own_tool_name, server_tool,
 };
 use serde_json::Value;
 
@@ -130,6 +130,128 @@ const WORDS: &[(&[&str], [&str; 3], &[&str])] = &[
         &["command"],
     ),
     (
+        &["aitvaras_devices"],
+        [
+            "List your devices",
+            "Listing your devices",
+            "Listed your devices",
+        ],
+        &[],
+    ),
+    (
+        &["aitvaras_project_chats"],
+        [
+            "List this project's running chats",
+            "Listing this project's running chats",
+            "Listed this project's running chats",
+        ],
+        &[],
+    ),
+    (
+        &["aitvaras_search_project_chats"],
+        [
+            "Find earlier chats",
+            "Looking for earlier chats",
+            "Looked for earlier chats",
+        ],
+        &["query", "file"],
+    ),
+    (
+        &["aitvaras_read_project_chat"],
+        [
+            "Read an earlier chat",
+            "Reading an earlier chat",
+            "Read an earlier chat",
+        ],
+        &[],
+    ),
+    (
+        &["aitvaras_message_chat"],
+        [
+            "Write to another chat",
+            "Writing to another chat",
+            "Wrote to another chat",
+        ],
+        &[],
+    ),
+    (
+        &["aitvaras_find_projects"],
+        [
+            "Find a fitting project",
+            "Looking for a fitting project",
+            "Looked for a fitting project",
+        ],
+        &["task"],
+    ),
+    (
+        &["aitvaras_read_linked_project"],
+        [
+            "Read a linked project",
+            "Reading a linked project",
+            "Read a linked project",
+        ],
+        &["path"],
+    ),
+    (
+        &["aitvaras_read_settings"],
+        [
+            "Read the settings",
+            "Reading the settings",
+            "Read the settings",
+        ],
+        &[],
+    ),
+    (
+        &["aitvaras_subchat_options"],
+        [
+            "Compare devices and models",
+            "Comparing devices and models",
+            "Compared devices and models",
+        ],
+        &[],
+    ),
+    (
+        &["aitvaras_propose_subchat"],
+        [
+            "Propose a subchat",
+            "Proposing a subchat",
+            "Proposed a subchat",
+        ],
+        &["reason"],
+    ),
+    (
+        &["aitvaras_answer_subchat"],
+        [
+            "Answer a subchat",
+            "Answering a subchat",
+            "Answered a subchat",
+        ],
+        &["answer"],
+    ),
+    (
+        &["aitvaras_ask_user"],
+        [
+            "Pass on a subchat's question",
+            "Passing on a subchat's question",
+            "Passed on a subchat's question",
+        ],
+        &[],
+    ),
+    (
+        &["aitvaras_set_title"],
+        ["Name the chat", "Naming the chat", "Named the chat"],
+        &["title"],
+    ),
+    (
+        &["aitvaras_set_steps"],
+        [
+            "Update the steps",
+            "Updating the steps",
+            "Updated the steps",
+        ],
+        &[],
+    ),
+    (
         &["toolsearch"],
         ["Look for tools", "Looking for tools", "Looked for tools"],
         &["query"],
@@ -155,6 +277,18 @@ const WORDS: &[(&[&str], [&str; 3], &[&str])] = &[
     ),
 ];
 
+/// Aitvaras's own calls whose other inputs are ids and lists, which tell
+/// nobody anything.
+const WITHOUT_FIELDS: &[&str] = &[
+    "aitvaras_read_project_chat",
+    "aitvaras_message_chat",
+    "aitvaras_read_linked_project",
+    "aitvaras_propose_subchat",
+    "aitvaras_answer_subchat",
+    "aitvaras_ask_user",
+    "aitvaras_set_steps",
+];
+
 fn words(
     tool: &str,
 ) -> Option<&'static (
@@ -172,8 +306,8 @@ fn words(
         "run_with_ports".to_owned()
     } else if is_running_servers(tool) {
         "running_servers".to_owned()
-    } else if let Some(own) = repository_tool(tool).or_else(|| server_tool(tool)) {
-        own.to_owned()
+    } else if own_tool_name(tool).starts_with("aitvaras_") {
+        own_tool_name(tool).to_owned()
     } else {
         tool.to_ascii_lowercase()
     };
@@ -218,7 +352,13 @@ pub fn target(tool: &str, input: &Value) -> String {
         .iter()
         .chain(USUAL)
         .find_map(|key| simple(&input[*key]))
-        .unwrap_or_else(|| fields(input));
+        .unwrap_or_else(|| {
+            if WITHOUT_FIELDS.contains(&own_tool_name(tool)) {
+                String::new()
+            } else {
+                fields(input)
+            }
+        });
     one_line(&text)
 }
 
@@ -306,6 +446,49 @@ mod tests {
             assert_eq!(target(tool, &input), "https://example.org/a");
         }
         assert_eq!(label("mcp__other__aitvaras_open_page", Tense::Now), None);
+    }
+
+    /// #534: no tool of Aitvaras's own shows its technical name or an id.
+    #[test]
+    fn aitvaras_own_tools_read_as_words() {
+        for (tool, input, says, about) in [
+            (
+                "aitvaras_read_project_chat",
+                json!({"chat": "0198", "cursor": [1, 2]}),
+                "Read an earlier chat",
+                "",
+            ),
+            (
+                "aitvaras_search_project_chats",
+                json!({"query": "sync", "includeArchived": true}),
+                "Looked for earlier chats",
+                "sync",
+            ),
+            (
+                "aitvaras_read_linked_project",
+                json!({"project": "0198"}),
+                "Read a linked project",
+                "",
+            ),
+            (
+                "aitvaras_answer_subchat",
+                json!({"ask": "0198", "answer": "Use main"}),
+                "Answered a subchat",
+                "Use main",
+            ),
+            ("aitvaras_devices", json!({}), "Listed your devices", ""),
+        ] {
+            for name in [
+                format!("mcp__aitvaras__{tool}"),
+                format!("codex.aitvaras.{tool}"),
+                tool.to_owned(),
+            ] {
+                assert_eq!(label(&name, Tense::Done), Some(says), "{name}");
+                assert_eq!(target(&name, &input), about, "{name}");
+            }
+            // Another server's tool of the same name isn't ours.
+            assert_eq!(label(&format!("mcp__other__{tool}"), Tense::Done), None);
+        }
     }
 
     /// Where it ran belongs to the line, not only what (D42).
