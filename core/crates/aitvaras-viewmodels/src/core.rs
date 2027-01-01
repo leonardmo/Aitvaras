@@ -2064,7 +2064,29 @@ async move {
             return Ok(());
         }
         let name = mesh.joiner.own_name().await;
-        let _trusting = self.trusting.lock().await;
+        // Late: whoever the user removes is out now, and hears who did it.
+        // Whether that counts for every device is decided in the write.
+        let cut_off = || {
+            let me = mesh.network.local_id().to_hex();
+            if self
+                .store
+                .read(move |conn| belongs(conn, &me))
+                .is_ok_and(|b| !b)
+            {
+                mesh.network.revoke(&id);
+            } else {
+                mesh.network.dismiss(&id, &name);
+            }
+        };
+        let deadline = tokio::time::Instant::now() + CUT_OFF_WITHIN;
+        // Another removal may hold this for as long as its write waits.
+        let _trusting = match tokio::time::timeout_at(deadline, self.trusting.lock()).await {
+            Ok(trusting) => trusting,
+            Err(_) => {
+                cut_off();
+                self.trusting.lock().await
+            }
+        };
         let (network, peer, by) = (mesh.network.clone(), id.to_hex(), name.clone());
         let stored = self.store.write_queued(move |ctx| {
             // Read in the write: this device may have been removed
@@ -2082,12 +2104,12 @@ async move {
         let stored = match stored {
             Ok(stored) => {
                 tokio::pin!(stored);
-                match tokio::time::timeout(CUT_OFF_WITHIN, &mut stored).await {
+                match tokio::time::timeout_at(deadline, &mut stored).await {
                     Ok(stored) => stored,
-                    // The user may be removing a stolen device, so it is out
-                    // now, even if it doesn't hear who removed it.
+                    // Also after a late lock: a round may have trusted it
+                    // again until this had it.
                     Err(_) => {
-                        mesh.network.revoke(&id);
+                        cut_off();
                         stored.await
                     }
                 }

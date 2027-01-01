@@ -2166,6 +2166,64 @@ async fn a_failed_pairing_that_cant_be_stored_goes_on_waiting() {
     let_in(&mac.core, &laptop.core).await;
 }
 
+/// A first pairing that fails leaves no key behind, also when the database
+/// is locked.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_failed_first_pairing_that_cant_be_stored_waits_for_nobody() {
+    let net = MemoryNetwork::new();
+    let server = peer(&net, "Server").await;
+    let gate = Arc::new(PinGate::default());
+    let dir = Arc::new(tempfile::tempdir().unwrap());
+    let laptop = start_with(&net, "Laptop", Arc::default(), dir, Some(gate.clone())).await;
+    gate.fails_requests.store(true, Ordering::SeqCst);
+    let link = server.link();
+    let (_lock, quiet) = lock_database(&laptop).await;
+    drop(quiet);
+    laptop.core.pair(&link).await.unwrap_err();
+    assert!(!laptop.mesh.trust().is_waiting(&server.mesh.local_id()));
+}
+
+/// Two devices removed at once while the database is locked: both are out
+/// and know who removed them before anything is stored, and both removals
+/// are stored once the database is free.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_removals_at_once_dont_wait_for_each_other() {
+    let net = MemoryNetwork::new();
+    let (server, mac, phone) = three(&net).await;
+    let removed = [&server, &phone];
+    let (lock, quiet) = lock_database(&mac).await;
+    drop(quiet);
+    let started = tokio::time::Instant::now();
+    let unpairs = removed.map(|peer| {
+        let (core, id) = (mac.core.clone(), peer.id());
+        tokio::spawn(async move { core.unpair(&id).await })
+    });
+    for peer in removed {
+        let farewell = peer.mesh.farewells();
+        eventually(async || {
+            !mac.mesh.trust().is_pinned(&peer.mesh.local_id())
+                && farewell.borrow().as_ref().is_some_and(|f| f.by == "Mac")
+        })
+        .await;
+    }
+    // The database keeps a write waiting for five seconds.
+    let cut_off = started.elapsed();
+    assert!(cut_off < Duration::from_secs(3), "out after {cut_off:?}");
+    drop(lock);
+    for unpair in unpairs {
+        unpair.await.unwrap().unwrap();
+    }
+    for peer in removed {
+        let id = peer.id();
+        let standing = mac
+            .core
+            .store()
+            .read(move |conn| aitvaras_store::devices::standing(conn, &id))
+            .unwrap();
+        assert_eq!(standing, aitvaras_store::devices::Standing::Removed);
+    }
+}
+
 /// An answer that is stored while the server's key is gone for a moment
 /// (an unpair that then can't be stored) doesn't end the waiting.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
