@@ -25,6 +25,11 @@ struct ActivityPane: View {
     private var log: DeviceLog? { session.deviceLog.flatMap { $0.device === device ? $0 : nil } }
     /// The list on screen; `nil` while the chosen device can't show its log.
     private var list: ActivityListController? { device == nil ? session.activity : log?.list }
+    /// The chosen device is newer, and nothing of its log can be read here.
+    private var unreadNote: String? {
+        guard let device, device.row.unread, log?.list.state.hasLoaded != true else { return nil }
+        return "Update this Mac to see its log."
+    }
     /// What can be searched and shown now.
     private var reachable: String? { device.flatMap { $0.takesUpkeep ? $0.id : nil } }
 
@@ -57,7 +62,7 @@ struct ActivityPane: View {
                 }
             }
             .overlay {
-                if let device, let note = device.logNote {
+                if let device, let note = device.logNote ?? unreadNote {
                     EmptyState(title: "No log from \(device.name)", text: note, look: .gray)
                 } else if let list, list.state.hasLoaded, list.state.total == 0 {
                     EmptyState(title: "Nothing yet", text: "What agents do shows up here.", look: .gray)

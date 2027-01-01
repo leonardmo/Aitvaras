@@ -30,7 +30,8 @@ settings page, with the title and search in the header.
   cut and end with "…".
   A device that can't show its log says why in place of the list: "Home server
   is offline", "Home server doesn't allow this Mac", or, for an older version,
-  "Home server needs an update to show its log here". What it sent before stays
+  "Home server needs an update to show its log here". When it is newer and its
+  log can't be read here: "Update this phone to see its log". What it sent before stays
   away, because nothing says it is still so. It loads by itself once it can.
   When the device is unpaired, the page is back on this device's log.
 - New actions come in at the top. Who has scrolled down keeps their place and gets

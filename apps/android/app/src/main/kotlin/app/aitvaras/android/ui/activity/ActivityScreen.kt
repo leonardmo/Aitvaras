@@ -174,8 +174,9 @@ fun ActivityScreen(session: Session) {
         if (others.isNotEmpty()) item(key = "device") {
             Group { ListRow("Log of", symbol = device?.row?.symbol ?: R.drawable.sym_mobile, onClick = { choosing = true }) { Next(device?.row?.name ?: "This phone") } }
         }
-        val note = device?.logNote
-        if (note != null) {
+        // A newer device, and nothing of its log can be read here.
+        val note = device?.logNote ?: "Update this phone to see its log.".takeIf { device?.row?.unread == true && !log.hasLoaded }
+        if (device != null && note != null) {
             item(key = "away") { EmptyState("No log from ${device.row.name}", note) }
             return@PlacePage
         }

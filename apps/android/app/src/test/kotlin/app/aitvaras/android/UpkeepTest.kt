@@ -148,6 +148,12 @@ class UpkeepTest {
         says(server, showsActivity = false)
         exists("Home server needs an update to show its log here.")
 
+        says(server)
+        paired(row("server", "Home server").copy(unread = true))
+        exists("Update this phone to see its log.")
+        server.log!!.onPatches(listOf(ActivityPatch.Reset(listOf(entry(3)), 1uL, 0uL)))
+        exists("Entry 3")
+
         paired()
         compose.onNodeWithText("Log of").assertDoesNotExist()
         assertNull(session.deviceLog)
