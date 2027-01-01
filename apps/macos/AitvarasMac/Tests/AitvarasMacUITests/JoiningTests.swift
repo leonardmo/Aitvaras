@@ -343,6 +343,32 @@ final class JoiningTests: XCTestCase {
         XCTAssertEqual(text(.updateNeeded, newer: true), "This Mac needs an update to sync with Server.")
     }
 
+    /// #744: what a newer version sends and this one can't read.
+    func testAnUnreadableChatSaysToUpdateThisMac() {
+        var server = row(.online)
+        server.unread = true
+        server.unreadChats = ["a"]
+        XCTAssertEqual(server.unreadNotice, "Update this Mac to see everything from Server")
+        XCTAssertEqual(server.loading(.current, chat: "a"), "Update this Mac to see this chat.")
+        XCTAssertEqual(server.loading(.current, chat: "b"), "Getting the chat from Server…")
+        XCTAssertEqual(server.unreadNote("a"), "Update this Mac to see all of this chat.")
+        XCTAssertNil(server.unreadNote("b"))
+        // Out of reach says more.
+        server.link = .offline
+        XCTAssertEqual(server.loading(.offline, chat: "a"), "Server can't be reached now. The chat comes when it's back.")
+    }
+
+    /// #565: a report names the program, not the agent's title.
+    func testAMissingAgentShowsItsInstallCommand() {
+        let tools = [
+            ToolRow(name: "claude", found: false, install: "install claude", docs: ""),
+            ToolRow(name: "codex", found: true, install: nil, docs: ""),
+        ]
+        XCTAssertEqual(ChatAgent.claudeCode.installCommand(in: tools), "install claude")
+        XCTAssertNil(ChatAgent.codex.installCommand(in: tools))
+        XCTAssertNil(ChatAgent.claudeCode.installCommand(in: []))
+    }
+
     func testACopySaysWhyItsDeviceIsAway() {
         func text(_ link: DeviceLink, mayUse: Bool? = true, newer: Bool = false) -> String {
             row(link, newer: newer).copyNote(DeviceReach(link: link, mayUse: mayUse))

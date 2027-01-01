@@ -395,7 +395,10 @@ private fun RunSettings.unnamed() = ChatModel("", if (leavesToDevice) "Device's 
 
 /** The models of the chosen account there: only what its own CLI listed, or the agent's where the device named no accounts. */
 @Composable
-private fun rememberModels(settings: RunSettings): Result<List<ChatModel>> = remember(settings.device, settings.agent, settings.accounts.models) {
+private fun rememberModels(settings: RunSettings): Result<List<ChatModel>> = remember(
+    // The last one goes up with a report of other models: the first may come after the composer opened (#565).
+    settings.device, settings.agent, settings.accounts.models, settings.device?.row?.agentsReported,
+) {
     val device = settings.device
     val agent = settings.agent
     val own = settings.accounts.models

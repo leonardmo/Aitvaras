@@ -83,6 +83,7 @@ import app.aitvaras.android.ui.dot
 import app.aitvaras.android.ui.drawable
 import app.aitvaras.android.ui.horizontal
 import app.aitvaras.android.ui.needsYouRow
+import app.aitvaras.android.ui.settings.unreadNotice
 import app.aitvaras.android.ui.shortAge
 import app.aitvaras.tokens.AitvarasGlyph
 import app.aitvaras.tokens.AitvarasTokens as T
@@ -372,9 +373,10 @@ private fun notices(session: Session): List<Notice> {
 }
 
 /** Only of a device whose chats are in the list: that another phone is off says nothing. */
-private fun PairedDevice.trouble(copies: Boolean) = when (row.link) {
+internal fun PairedDevice.trouble(copies: Boolean) = when (row.link) {
     DeviceLink.OFFLINE -> (if (row.syncsThrough == null) "${row.name} is offline" else "Can't reach ${row.name}").takeIf { copies || chats.rows.isNotEmpty() || row.hasScreen == false }
     DeviceLink.UPDATE_NEEDED -> awayWords
+    DeviceLink.ONLINE -> row.unreadNotice
     else -> null
 }
 

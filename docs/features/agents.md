@@ -30,6 +30,10 @@ Decisions: D4, D12, D13, D14, D15, D17, D34.
   the button, unless a local model can run it or a model server just doesn't
   answer. An update from a version without the list keeps every installed
   CLI. The model picker lists only what is set up on the chat's device.
+  - A device tells the others, and agents that ask which devices exist, only
+    the agents that can run there at that moment: the CLI is installed, and not
+    all of its accounts were removed. A missing CLI is reported with its
+    install command, which Add Agent… shows on every device.
 - **Account profiles.** Users add named accounts per agent, for example two
   Claude accounts and one Codex account. From the second one on, an account
   needs a name, which the picker, the chat and a handover show.
