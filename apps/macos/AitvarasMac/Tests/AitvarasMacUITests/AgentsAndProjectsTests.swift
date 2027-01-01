@@ -341,7 +341,7 @@ final class AgentsAndProjectsTests: XCTestCase {
 
         let bytes = try await session.core.projectCacheSize(projectId: id)
         XCTAssertEqual(bytes, 0)
-        await session.clearCaches(of: id)
+        await session.clearCaches(of: id, on: .mac)
         XCTAssertNil(session.lastError, "nothing to clear is fine")
     }
 
