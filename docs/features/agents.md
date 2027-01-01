@@ -563,6 +563,12 @@ A small model says in one sentence what a command does (D30). How it looks is in
   - It changes nothing but what the chat shows, so it has no card and no entry
     in the activity log. The gateway only checks the list; the adapter reads
     the steps from the agent's own call, so they can't reach another chat.
+  - After ten actions without a new list, an agent whose list still has open
+    steps gets a short reminder along with something it reads anyway: Claude
+    Code after a tool call, Pi with a tool's result, Codex as a note in its
+    thread. It costs no turn and no request, and the chat doesn't show it.
+    Before its final reply the agent checks the list once. Aitvaras never
+    marks a step itself.
   - At most 30 steps of 200 characters, shown as plain text. A list with a bad
     step is refused whole, and the last one stays.
   - A subagent's list isn't shown. The Aitvaras chat and background jobs don't

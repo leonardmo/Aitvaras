@@ -1363,7 +1363,9 @@ concrete file, command, test or page>, <then why, or what you just found>. \
 Example: \"Running the sync test 20 times to check the fix holds on slow runners.\"
 
 When a task takes several steps and you have a tool for a plan or a to-do list, keep one: \
-short steps, updated as each one starts and ends. A task of one or two actions needs none.
+short steps, updated as each one starts and ends. Before your final reply, check it once: mark \
+what you did as done, and leave open only what isn't, such as a step that waits for the user. A \
+task of one or two actions needs none.
 
 When you are done, start your reply with one last entry, in a paragraph of its own, that \
 starts with \"Finished:\". In at most three short sentences it says what you did, what came \
@@ -1461,8 +1463,8 @@ ask once with aitvaras_ask_server and then run each command there with aitvaras_
 pub const STEPS: &str = "\n\n\
 Your tool for the step list is aitvaras_set_steps of the aitvaras MCP server. For a task of three \
 or more steps, call it before the first step with the whole list, and again when a step starts or \
-ends, in the same message as your next tool calls. Before your final reply, send it once more with \
-what is done. Never call it for a shorter task, and don't mention it to the user.";
+ends, in the same message as your next tool calls. Before your final reply, check it once: send it \
+with everything you did marked as done, and leave open only what isn't. Never call it for a shorter task, and don't mention it to the user.";
 
 /// Which hosts commands reach, and how to reach another (D31), for both
 /// CLIs: a refused `curl` alone says only "403".
