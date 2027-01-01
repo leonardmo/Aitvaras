@@ -24,7 +24,7 @@ use tokio::task::JoinHandle;
 
 use crate::access::AccessAsk;
 use crate::accounts::{AgentPick, BundledPi};
-use crate::approvals::{ApprovalsListener, ApprovalsPatch};
+use crate::approvals::{ApprovalsListener, ApprovalsPatch, ExplainTarget};
 use crate::chats::{ChatMode, ChatState, ChatSummary, ChatsListener, ChatsPatch};
 use crate::core::Core;
 use crate::error::CoreError;
@@ -957,9 +957,15 @@ impl ScreenHost {
                 core.mark_chat_seen(&chat).await?;
                 Reply::Done
             }
-            Action::Explain { target } => Reply::Explained {
-                text: core.explain(&target).await?,
-            },
+            Action::Explain { target } => {
+                // An entry of the log is only for who may read the log.
+                if matches!(target, ExplainTarget::Activity { .. }) {
+                    super::commands::needs_screen(&core, from).await?;
+                }
+                Reply::Explained {
+                    text: core.explain(&target).await?,
+                }
+            }
             Action::ApprovePair { card } => {
                 let on = Some(core.device_name(&from));
                 core.approve_pair_on(&card, on).await?;
@@ -1086,10 +1092,14 @@ impl ScreenHost {
             Action::ListFolder { path, hidden } => Reply::Folder {
                 listing: core.list_folder(path, hidden).await?,
             },
-            Action::ProjectCacheSize { project } => Reply::CacheSize {
-                bytes: core.project_cache_size(&project).await?,
-            },
+            Action::ProjectCacheSize { project } => {
+                super::commands::needs_screen(&core, from).await?;
+                Reply::CacheSize {
+                    bytes: core.project_cache_size(&project).await?,
+                }
+            }
             Action::ClearProjectCaches { project } => {
+                super::commands::needs_screen(&core, from).await?;
                 core.clear_project_caches_for(&project, Some(&from)).await?;
                 Reply::Done
             }

@@ -30,7 +30,9 @@ jumps to its setting.
   change the files it runs." **Allow Command…** adds one: a popup (on
   the phone a sheet) with the project, the device whose folder it is for, and the
   command. The devices are those that can be reached, run chats and have a folder
-  for the project; with only one, it is a line of text. With none, it says "No
+  for the project; with only one, it is a line of text. If
+  the device shown goes out of reach, no other takes its place: the popup asks
+  for one ("Choose a device"), and Allow is greyed until then. With none, it says "No
   device that can be reached has a folder for this project." An older version is
   left out. A refused command says why there, and what was typed stays.
   Chats ends with **Explain commands** (transcript-and-cards.md, "Cards"): one menu

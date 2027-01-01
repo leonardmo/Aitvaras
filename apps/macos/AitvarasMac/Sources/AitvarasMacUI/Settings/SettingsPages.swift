@@ -452,8 +452,12 @@ struct AllowCommandSheet: View {
 
     private var projects: [ProjectRow] { session.projects.rows }
     private var places: [Place] { session.placesForCommands(in: project) }
-    /// The chosen device, while it has a folder for the project.
-    private var place: Place? { chosen.flatMap { places.contains($0) ? $0 : nil } ?? places.first }
+    /// It stays the one that was shown: out of reach, no other takes its
+    /// place by itself.
+    private var place: Place? {
+        guard let chosen else { return places.first }
+        return places.contains(chosen) ? chosen : nil
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: AitvarasTokens.Space.lg) {
@@ -467,8 +471,9 @@ struct AllowCommandSheet: View {
             Picker("Project", selection: $project) {
                 ForEach(projects, id: \.id) { Text(verbatim: $0.name).tag($0.id) }
             }
-            if places.count > 1 {
+            if places.count > 1 || (place == nil && !places.isEmpty) {
                 Picker("Device", selection: Binding(get: { place }, set: { chosen = $0 })) {
+                    if place == nil { Text("Choose a device").tag(Place?.none) }
                     ForEach(places, id: \.self) { Text(verbatim: session.name(of: $0)).tag(Place?.some($0)) }
                 }
             } else {
@@ -501,6 +506,8 @@ struct AllowCommandSheet: View {
         .padding(AitvarasTokens.Space.xl)
         .frame(width: AitvarasTokens.Layout.sheetWidth)
         .onAppear { project = projects.first(where: { !$0.isGeneral })?.id ?? projects.first?.id ?? "" }
+        .onChange(of: project) { if place == nil { chosen = nil } }
+        .onChange(of: place, initial: true) { _, place in if let place { chosen = place } }
     }
 
     private var canAdd: Bool {

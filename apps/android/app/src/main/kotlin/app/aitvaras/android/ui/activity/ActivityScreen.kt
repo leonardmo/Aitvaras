@@ -106,7 +106,7 @@ fun WaitingCardView(session: Session, device: PairedDevice, card: ApprovalCardVi
 fun ActivityScreen(session: Session) {
     val others = session.devices.filter { it.hasLog }
     /** The other device whose log is chosen; null is this phone. */
-    var chosen by rememberSaveable { mutableStateOf<String?>(null) }
+    var chosen by remember { mutableStateOf<String?>(null) }
     var choosing by remember { mutableStateOf(false) }
     val device = others.firstOrNull { it.id == chosen }
     val reachable = device?.takeIf { it.takesUpkeep }
@@ -126,12 +126,12 @@ fun ActivityScreen(session: Session) {
     var target by remember(device) { mutableStateOf<ULong?>(null) }
     val rows = remember(log.rows) { log.rows.asReversed() }
 
+    LaunchedEffect(query, log) { results = null }
     LaunchedEffect(query, log, log.total) {
         val words = query.trim()
-        results = null
         if (words.isEmpty() || device != null && reachable == null) return@LaunchedEffect
-        // Waits for a pause in typing; the next key cancels this.
-        delay(120)
+        // Waits for a pause in typing, or in a busy log; the next key or entry cancels this.
+        delay(if (results == null) 120 else 1_000)
         session.act {
             val found = if (reachable != null) reachable.core.searchActivity(words, 50u) else session.core.searchActivity(words, 50u)
             // Another log or other words may be chosen meanwhile.

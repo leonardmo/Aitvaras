@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,7 +46,10 @@ internal fun AllowCommand(session: Session, close: () -> Unit) {
     // Either may be gone meanwhile.
     val project = projects.firstOrNull { it.id == picked }
     val devices = project?.let { session.devicesForCommands(it.id) }.orEmpty()
-    val device = devices.firstOrNull { it.id == on } ?: devices.firstOrNull()
+    // It stays the one that was shown: out of reach, no other takes its place by itself.
+    val device = if (on == null) devices.firstOrNull() else devices.firstOrNull { it.id == on }
+    LaunchedEffect(device) { if (device != null) on = device.id }
+    val asks = devices.size > 1 || device == null && devices.isNotEmpty()
     fun add() {
         if (project == null || device == null) return
         busy = true
@@ -67,6 +71,7 @@ internal fun AllowCommand(session: Session, close: () -> Unit) {
         when (choosing) {
             Choosing.Project -> OptionList(projects.map { Option<String?>(it.id, it.name) }, picked) {
                 picked = it
+                if (it == null || session.devicesForCommands(it).none { device -> device.id == on }) on = null
                 choosing = null
             }
             Choosing.Device -> OptionList(devices.map { Option<String?>(it.id, it.row.name, symbol = it.row.symbol) }, device?.id) {
@@ -77,9 +82,9 @@ internal fun AllowCommand(session: Session, close: () -> Unit) {
                 AskText("Chats on Pi run exactly this command in the project's folder without asking. ${RequestContent.LIST_NOTE}")
                 Group {
                     ListRow("Project", onClick = { choosing = Choosing.Project }) { Next(project?.name ?: "Choose a project") }
-                    if (devices.size > 1) ListRow("Device", onClick = { choosing = Choosing.Device }) { Next(device?.row?.name.orEmpty()) }
+                    if (asks) ListRow("Device", onClick = { choosing = Choosing.Device }) { Next(device?.row?.name ?: "Choose a device") }
                 }
-                if (devices.size < 2) AskText(device?.let { "For its folder on ${it.row.name}." } ?: "No device that can be reached has a folder for this project.")
+                if (!asks) AskText(device?.let { "For its folder on ${it.row.name}." } ?: "No device that can be reached has a folder for this project.")
                 WellField(command, "Command, such as npm test", keyboard = KeyboardOptions(autoCorrectEnabled = false), mono = true) { command = it }
                 problem?.let { QuietLine(R.drawable.sym_error, it, wraps = true, tint = T.Color.State.failed()) }
                 AitvarasButton(

@@ -156,6 +156,18 @@ async fn the_servers_log_shows_follows_and_scrolls_on_the_mac() {
         .until(|| seen.window().newer == newer + 1)
         .await;
 
+    // A lost connection leaves the user where they were in the log.
+    d.net.set_online(d.server.id, false);
+    log(&d.server, vec![short("while away")]).await;
+    d.net.set_online(d.server.id, true);
+    seen.deliveries
+        .until(|| seen.window().newer == newer + 2)
+        .await;
+    assert_eq!(
+        seen.window().seqs(),
+        (old - 20..=old + 20).collect::<Vec<_>>()
+    );
+
     let hits = d
         .remote()
         .search_activity("meanwhile".into(), 10)
@@ -286,13 +298,15 @@ async fn a_device_without_the_permission_gets_none_of_it() {
 async fn a_device_without_a_screen_reads_no_log_and_allows_nothing() {
     let d = devices(&[]).await;
     log(&d.mac, vec![short("a secret step")]).await;
-    for at in [0, 1, 4] {
-        let request = requests().remove(at);
+    let caches = fill_caches(&d.mac);
+    let entry = d.mac.core.store().read(activity::count).unwrap();
+    let explain = json!({ "type": "explain", "target": { "type": "activity", "seq": entry } });
+    for request in requests().into_iter().chain([action(explain)]) {
         let answer = raw(&d.server, &d.mac, request).await.unwrap();
         assert_eq!(answer["error"]["kind"], "notAllowed", "{answer}");
         assert!(!answer.to_string().contains("secret"));
     }
-    assert!(grants(&d.mac).is_empty());
+    assert!(grants(&d.mac).is_empty() && caches.exists());
 }
 
 /// Both ways to take the permission back end the log that is open, and a

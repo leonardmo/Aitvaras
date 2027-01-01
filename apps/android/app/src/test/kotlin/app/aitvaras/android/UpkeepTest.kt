@@ -115,6 +115,9 @@ class UpkeepTest {
         compose.mainClock.advanceTimeBy(500)
         exists("Found there")
         assertEquals(listOf("there"), server.searched)
+        server.log!!.onPatches(listOf(ActivityPatch.Append(listOf(entry(4))), ActivityPatch.Counts(2uL, 0uL)))
+        compose.waitForIdle()
+        exists("Found there")
 
         choose("This phone")
         compose.onNodeWithText("Entry 3").assertDoesNotExist()
@@ -205,6 +208,29 @@ class UpkeepTest {
         compose.waitForIdle()
         assertEquals(listOf("garden" to "npm test && id"), server.allowed)
         assertTrue(closed)
+    }
+
+    @Test
+    fun noOtherDeviceTakesThePlaceOfOneThatGoesAway() {
+        phone.projects.onPatches(listOf(ProjectsPatch.Reset(listOf(project("garden")))))
+        paired(row("mac", "Mac"), row("server", "Home server"))
+        says(server)
+        says(mac)
+        for (remote in listOf(server, mac)) remote.projects!!.onPatches(listOf(ProjectsPatch.Reset(listOf(project("garden", "/srv/garden")))))
+        show { AllowCommand(session) {} }
+        compose.onNodeWithText("Device").performClick()
+        compose.onNodeWithText("Home server").performClick()
+        compose.onNode(hasSetTextAction()).performTextInput("npm test")
+        compose.onNodeWithText("Allow").assertIsEnabled()
+
+        paired(row("mac", "Mac"), row("server", "Home server", DeviceLink.OFFLINE))
+        exists("Choose a device")
+        compose.onNodeWithText("Allow").assertIsNotEnabled()
+        paired(row("mac", "Mac"), row("server", "Home server"))
+        compose.onNodeWithText("Allow").assertIsEnabled().performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("garden" to "npm test"), server.allowed)
+        assertTrue(mac.allowed.isEmpty())
     }
 
     @Test

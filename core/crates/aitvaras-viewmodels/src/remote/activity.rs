@@ -196,3 +196,53 @@ impl RemoteDevice {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn part(patch: ActivityPatch, last: bool) -> LogPart {
+        LogPart {
+            patches: vec![patch],
+            last,
+        }
+    }
+
+    fn reset(total: u64) -> ActivityPatch {
+        ActivityPatch::Reset {
+            rows: Vec::new(),
+            total,
+            newer: 0,
+        }
+    }
+
+    fn append() -> ActivityPatch {
+        ActivityPatch::Append { rows: Vec::new() }
+    }
+
+    /// The connection was lost between two parts: what came before is not
+    /// mixed with the fresh start.
+    #[test]
+    fn a_fresh_start_drops_half_of_an_older_one() {
+        let mut gathered = Gathered::default();
+        assert_eq!(gathered.add(part(reset(1), false)), None);
+        assert_eq!(gathered.add(part(append(), false)), None);
+        assert_eq!(gathered.add(part(reset(2), false)), None);
+        assert_eq!(
+            gathered.add(part(append(), true)),
+            Some(vec![reset(2), append()])
+        );
+    }
+
+    /// A device that never ends its parts fills no memory here.
+    #[test]
+    fn parts_without_an_end_are_dropped_until_a_fresh_start() {
+        let mut gathered = Gathered::default();
+        for _ in 0..MAX_PARTS * 2 {
+            assert_eq!(gathered.add(part(append(), false)), None);
+        }
+        assert!(gathered.0.is_empty());
+        assert_eq!(gathered.add(part(append(), true)), None);
+        assert_eq!(gathered.add(part(reset(3), true)), Some(vec![reset(3)]));
+    }
+}
