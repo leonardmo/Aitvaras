@@ -527,13 +527,26 @@ mod tests {
     async fn a_running_command_keeps_the_device_busy_until_quit_ends_it() {
         let s = setup(&["sleep 300"]).await;
         assert!(s.core.idle().unwrap());
+        let (tx, mut needed) = tokio::sync::mpsc::unbounded_channel();
+        let _work = s.core.subscribe_work(Arc::new(Needed(tx)));
+        assert_eq!(needed.recv().await, Some(false));
         let run = s.run(1, "sleep 300").await;
         assert!(!s.core.idle().unwrap());
+        assert_eq!(needed.recv().await, Some(true));
         s.core.forget_command(&run.to_string()).unwrap();
         assert!(s.state(run).is_some(), "still there while it runs");
         s.core.shutdown().await;
         assert_eq!(s.state(run), Some(State::Stopped));
+        assert_eq!(needed.recv().await, Some(false));
         assert!(s.core.run_command(s.click(1, "sleep 300")).await.is_err());
+    }
+
+    struct Needed(tokio::sync::mpsc::UnboundedSender<bool>);
+
+    impl crate::WorkListener for Needed {
+        fn on_work(&self, needed: bool) {
+            let _ = self.0.send(needed);
+        }
     }
 
     /// The warnings can't read fish.

@@ -63,6 +63,16 @@ Notable changes per release. The format follows
   Stop right after Send no longer leaves the chat running with nothing in it.
 - **A waiting message edited into a command**, such as `/review`, waits for a turn of
   its own instead of going into the running one.
+- **macOS no longer slows down running chats** when the Mac app is in the background.
+  An idle app still rests, and the Mac sleeps as before.
+- **The Mac finds your other devices at once** after it wakes up or changes networks.
+- **Only agents that can run are offered on other devices.** One whose accounts you
+  removed was still offered there, and its chat then failed to start. Add Agent… now
+  shows the install command for another device, and on the phone a new chat's model
+  list fills in as soon as the device has told it.
+- **A chat from a newer version of Aitvaras says so.** An app that can't read what
+  another device sends asked for it again without end and showed nothing. It now tells
+  you to update this device.
 
 ## [0.3.1] - 2026-12-31
 

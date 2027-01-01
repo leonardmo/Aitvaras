@@ -170,6 +170,13 @@ enum Intercept {
     Slow(Arc<Mutex<Vec<Vec<u8>>>>, Arc<std::sync::atomic::AtomicU64>),
     /// Reaches its model servers over this network.
     ModelsOver(Arc<HeldNetwork>),
+    /// While set, screens reach it as a newer version would send them, which
+    /// this one can't read. Counts them.
+    Newer(
+        &'static str,
+        Arc<std::sync::atomic::AtomicUsize>,
+        Arc<std::sync::atomic::AtomicUsize>,
+    ),
 }
 
 /// Once armed, the next connection to a model server keeps its thread, and
@@ -256,7 +263,7 @@ async fn peer_with(
         let (forward, received) = tokio::sync::mpsc::channel(32);
         let mut all = std::mem::replace(&mut inbox, received);
         tokio::spawn(async move {
-            while let Some(incoming) = all.recv().await {
+            while let Some(mut incoming) = all.recv().await {
                 if let Intercept::TakeStart(test) = &intercept
                     && String::from_utf8_lossy(&incoming.body).contains("\"startChat")
                     && let Some(test) = test.lock().unwrap().take()
@@ -274,6 +281,28 @@ async fn peer_with(
                     }
                     Intercept::Record(requests) => {
                         requests.lock().unwrap().push(incoming.body.clone());
+                    }
+                    Intercept::Newer(screen, left, came)
+                        if body.contains(STREAM) && matches!(*screen, STREAM | ANSWER)
+                            || body.contains(RESET)
+                                && (body.contains(screen)
+                                    || *screen == ANSWER && body.contains(TRANSCRIPT)) =>
+                    {
+                        use std::sync::atomic::Ordering::SeqCst;
+                        // Only this task counts down.
+                        if left.load(SeqCst) > 0 {
+                            left.fetch_sub(1, SeqCst);
+                            came.fetch_add(1, SeqCst);
+                            let later = "\"type\":\"later\"";
+                            let newer = match *screen {
+                                STREAM => body.replace(STREAM, later),
+                                ANSWER => body.replace(STREAM, later).replace(RESET, later),
+                                _ => body.replace(RESET, later),
+                            };
+                            incoming.body = newer.into_bytes();
+                            // Time for a check-in to overtake it.
+                            tokio::time::sleep(Duration::from_millis(20)).await;
+                        }
                     }
                     Intercept::Slow(requests, slow) => {
                         requests.lock().unwrap().push(incoming.body.clone());
@@ -6835,4 +6864,351 @@ async fn a_device_with_an_older_cli_says_which_update_it_needs() {
             .unwrap()
             .is_empty()
     );
+}
+
+/// What only the updates of an open chat, or of a list of chats, contain.
+const TRANSCRIPT: &str = "\"newer\":";
+const CHATS: &str = "\"unseen\":";
+/// A running answer, after the screen itself could be read.
+const STREAM: &str = "\"type\":\"stream\"";
+const RESET: &str = "\"type\":\"reset\"";
+/// The same, and the screen while the answer runs, which contains it.
+const ANSWER: &str = "answer";
+
+/// A paired Mac that gets the first `left` of these in a form it can't read,
+/// and a chat on the server. Gives how many of them came.
+async fn with_newer_server(
+    screen: &'static str,
+    left: usize,
+) -> (
+    Peer,
+    Peer,
+    String,
+    Arc<std::sync::atomic::AtomicUsize>,
+    Arc<std::sync::atomic::AtomicUsize>,
+) {
+    let net = MemoryNetwork::new();
+    let window = Duration::from_secs(60);
+    let left = Arc::new(std::sync::atomic::AtomicUsize::new(left));
+    let came = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let server = peer(&net, 1, true, None, window).await;
+    let mac = peer_with(
+        &net,
+        2,
+        false,
+        None,
+        window,
+        Arc::new(Info("mac")),
+        Vec::new(),
+        Intercept::Newer(screen, left.clone(), came.clone()),
+    )
+    .await;
+    let link = server.mesh.open_pairing().encode();
+    mac.core.pair(&link).await.unwrap();
+    approving::may_use_each_other(&[&server.core, &mac.core]).await;
+    let chat = server
+        .core
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Hello")
+        .await
+        .unwrap();
+    (server, mac, chat, left, came)
+}
+
+/// Longer than the ten seconds between two tries.
+async fn within_a_retry(what: &str, done: impl Fn() -> bool) {
+    for _ in 0..1_000 {
+        if done() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("{what} never came");
+}
+
+/// The Mac's row of the server, kept up to date.
+fn watch_row(
+    mac: &Peer,
+) -> (
+    Arc<Mutex<Vec<DeviceRow>>>,
+    aitvaras_viewmodels::Subscription,
+) {
+    let rows = Arc::new(Mutex::new(Vec::new()));
+    let (tx, _) = mpsc::unbounded_channel();
+    let feed = DevicesFeed {
+        rows: rows.clone(),
+        tx,
+    };
+    (rows, mac.core.subscribe_devices(Arc::new(feed)))
+}
+
+/// #744: a screen this version can't read is asked for three times, then the
+/// device's row names the chat, and nothing repeats. It recovers by itself
+/// once the screen can be read.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_screen_from_a_newer_version_isnt_asked_for_forever() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let (_server, mac, chat, left, came) = with_newer_server(TRANSCRIPT, usize::MAX).await;
+    let (rows, _devices) = watch_row(&mac);
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let transcript = TranscriptMirror::new();
+    let open = remote.subscribe_transcript(&chat, TAIL, transcript.clone());
+    let unread = || {
+        rows.lock()
+            .unwrap()
+            .first()
+            .map(|r| (r.unread, r.unread_chats.clone()))
+    };
+    eventually("the row says so", || {
+        unread() == Some((true, vec![chat.clone()]))
+    })
+    .await;
+    // Longer than the next try would take if it went on as before.
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(came.load(SeqCst), 3, "it went on asking");
+    assert_eq!(transcript.deliveries.count(), 0);
+
+    // The user opens the app again: one more try, no new round of them.
+    mac.core.look_for_devices().await;
+    eventually("one more try", || came.load(SeqCst) == 4).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(came.load(SeqCst), 4);
+
+    left.store(0, SeqCst);
+    mac.core.look_for_devices().await;
+    eventually("the chat", || transcript.deliveries.count() > 0).await;
+    // The next check finds it readable.
+    mac.core.look_for_devices().await;
+    eventually("the row is as before", || unread() == Some((false, vec![]))).await;
+
+    left.store(usize::MAX, SeqCst);
+    let closed = TranscriptMirror::new();
+    let second = remote.subscribe_transcript(&chat, TAIL, closed);
+    eventually("it says so again", || {
+        unread() == Some((true, vec![chat.clone()]))
+    })
+    .await;
+    second.close().await;
+    eventually("closing the chat ends it", || {
+        unread() == Some((false, vec![]))
+    })
+    .await;
+    open.close().await;
+}
+
+/// One update that can't be read is no reason to send the user for an update.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_unreadable_screen_is_just_asked_for_again() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let (_server, mac, chat, _left, came) = with_newer_server(TRANSCRIPT, 1).await;
+    let (rows, _devices) = watch_row(&mac);
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let transcript = TranscriptMirror::new();
+    let _open = remote.subscribe_transcript(&chat, TAIL, transcript.clone());
+    eventually("the chat", || transcript.deliveries.count() > 0).await;
+    assert_eq!(came.load(SeqCst), 1);
+    assert!(rows.lock().unwrap().iter().all(|row| !row.unread));
+}
+
+/// Only a running answer can't be read: the chat is there, and goes on soon
+/// after that ended.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_chat_that_shows_in_part_goes_on_by_itself() {
+    goes_on_after(STREAM).await;
+}
+
+/// Also when the next tries can't read anything, as the whole screen has the
+/// running answer in it: the chat already shows.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_chat_that_was_shown_goes_on_by_itself() {
+    goes_on_after(ANSWER).await;
+}
+
+async fn goes_on_after(unreadable: &'static str) {
+    use std::sync::atomic::Ordering::SeqCst;
+    let (server, mac, chat, left, _came) = with_newer_server(unreadable, 0).await;
+    let (rows, _devices) = watch_row(&mac);
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let transcript = TranscriptMirror::new();
+    let _open = remote.subscribe_transcript(&chat, TAIL, transcript.clone());
+    eventually("the chat", || transcript.deliveries.count() > 0).await;
+    left.store(usize::MAX, SeqCst);
+    let agent = Arc::new(server.launcher.latest().await);
+    let writes = tokio::spawn({
+        let agent = agent.clone();
+        async move {
+            loop {
+                agent.emit(aitvaras_agents::AgentEvent::TextDelta {
+                    item: None,
+                    text: "more ".into(),
+                });
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }
+    });
+    eventually("the row says so", || {
+        let rows = rows.lock().unwrap();
+        rows.first()
+            .is_some_and(|row| row.unread_chats == [chat.clone()])
+    })
+    .await;
+    writes.abort();
+    let _ = writes.await;
+    left.store(0, SeqCst);
+    agent.emit(message("m1", "The answer"));
+    agent.emit(aitvaras_agents::AgentEvent::TurnEnded {
+        inputs: Vec::new(),
+        outcome: aitvaras_agents::TurnOutcome::Completed,
+        without_answer: false,
+        fork_point: None,
+    });
+    let has_answer = || format!("{:?}", transcript.window()).contains("The answer");
+    within_a_retry("the answer", has_answer).await;
+}
+
+/// Counts how often the notice about an unreadable device went away.
+#[derive(Default)]
+struct Notice(Mutex<(bool, usize)>);
+
+impl aitvaras_viewmodels::DevicesListener for Notice {
+    fn on_patches(&self, patches: Vec<DevicesPatch>) {
+        for DevicesPatch::Reset { devices } in patches {
+            let unread = devices.first().is_some_and(|row| row.unread);
+            let mut now = self.0.lock().unwrap();
+            now.1 += usize::from(now.0 && !unread);
+            now.0 = unread;
+        }
+    }
+}
+
+/// A check-in that comes before the next try said anything is no sign that
+/// it can be read: the notice stays.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn looking_twice_doesnt_hide_that_a_chat_cant_be_read() {
+    let (_server, mac, chat, _left, _came) = with_newer_server(TRANSCRIPT, usize::MAX).await;
+    let notice = Arc::new(Notice::default());
+    let _devices = mac.core.subscribe_devices(notice.clone());
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let _open = remote.subscribe_transcript(&chat, TAIL, TranscriptMirror::new());
+    eventually("the notice", || notice.0.lock().unwrap().0).await;
+    for n in 0..60u64 {
+        mac.core.look_for_devices().await;
+        tokio::time::sleep(Duration::from_millis(n % 6)).await;
+        mac.core.look_for_devices().await;
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    assert_eq!(*notice.0.lock().unwrap(), (true, 0));
+}
+
+/// The chat list notifies the user, so it is back soon after it can be read,
+/// without a look or another version.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_list_of_chats_comes_back_by_itself() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let (server, mac, chat, left, came) = with_newer_server(CHATS, usize::MAX).await;
+    let (rows, _devices) = watch_row(&mac);
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let chats = ChatsMirror::new();
+    let _chats = remote.subscribe_chats(chats.clone());
+    eventually("the row says so", || {
+        let rows = rows.lock().unwrap();
+        rows.first()
+            .is_some_and(|row| row.unread && row.unread_chats.is_empty())
+    })
+    .await;
+    let tries = came.load(SeqCst);
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(came.load(SeqCst), tries, "not at once");
+    left.store(0, SeqCst);
+    let second = server
+        .core
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Another")
+        .await
+        .unwrap();
+    within_a_retry("both chats", || {
+        chats.get(&chat).is_some() && chats.get(&second).is_some()
+    })
+    .await;
+}
+
+/// Agents that ask which devices there are hear of the ones that can run
+/// here now (#565).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_agent_hears_which_agents_run_here_now() {
+    let (server, _mac, _net) = pair(
+        Some(Arc::new(FakeRunner {
+            script: PathBuf::from("/nonexistent"),
+            port: 0,
+            done: PathBuf::from("/nonexistent"),
+            state: String::new(),
+        })),
+        Duration::from_secs(60),
+    )
+    .await;
+    let directory = server.core.device_directory();
+    let here = tokio::task::spawn_blocking(move || directory.devices().remove(0))
+        .await
+        .unwrap();
+    assert!(here.this_device);
+    let names: Vec<_> = here.models.iter().map(|m| m.name.as_str()).collect();
+    assert_eq!(names, ["claude", "codex"]);
+    assert_eq!(here.capabilities, ["chats"]);
+}
+
+/// What [`aitvaras_viewmodels::Core::subscribe_work`] said, in order.
+#[derive(Default)]
+struct Needed(Mutex<Vec<bool>>);
+
+impl aitvaras_viewmodels::WorkListener for Needed {
+    fn on_work(&self, needed: bool) {
+        self.0.lock().unwrap().push(needed);
+    }
+}
+
+/// #585: an app is needed while a chat works there or another device has one
+/// open, and not a moment longer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_device_is_needed_while_a_chat_works_or_is_open_elsewhere() {
+    let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+    let needed = Arc::new(Needed::default());
+    let work = server.core.subscribe_work(needed.clone());
+    let said = |so_far: &[bool]| *needed.0.lock().unwrap() == so_far;
+    eventually("idle at first", || said(&[false])).await;
+
+    let chat = server
+        .core
+        .start_chat(&general(), ChatAgent::ClaudeCode, "Hello")
+        .await
+        .unwrap();
+    eventually("a chat runs", || said(&[false, true])).await;
+    server
+        .launcher
+        .latest()
+        .await
+        .emit(aitvaras_agents::AgentEvent::TurnEnded {
+            inputs: Vec::new(),
+            outcome: aitvaras_agents::TurnOutcome::Completed,
+            without_answer: false,
+            fork_point: None,
+        });
+    eventually("its turn ended", || said(&[false, true, false])).await;
+
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    // Lists are always kept, so they don't count.
+    let chats = ChatsMirror::new();
+    let _chats = remote.subscribe_chats(chats.clone());
+    chats.deliveries.until(|| chats.get(&chat).is_some()).await;
+    assert!(said(&[false, true, false]));
+    let transcript = TranscriptMirror::new();
+    let open = remote.subscribe_transcript(&chat, TAIL, transcript.clone());
+    eventually("the Mac has it open", || said(&[false, true, false, true])).await;
+    open.close().await;
+    eventually("the Mac closed it", || {
+        said(&[false, true, false, true, false])
+    })
+    .await;
+
+    work.close().await;
+    server.core.send_message(&chat, "More").await.unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(said(&[false, true, false, true, false]), "told after close");
 }

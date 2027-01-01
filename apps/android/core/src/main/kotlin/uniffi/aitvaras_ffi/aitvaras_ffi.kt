@@ -157,6 +157,7 @@ import uniffi.aitvaras_viewmodels.FfiConverterTypeWaitingView
 import uniffi.aitvaras_viewmodels.FfiConverterTypeWebSearchInput
 import uniffi.aitvaras_viewmodels.FfiConverterTypeWebSearchListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeWindowRequest
+import uniffi.aitvaras_viewmodels.FfiConverterTypeWorkListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeWorkerEdit
 import uniffi.aitvaras_viewmodels.FfiConverterTypeWorktreeRemovalResult
 import uniffi.aitvaras_viewmodels.FolderListing
@@ -218,6 +219,7 @@ import uniffi.aitvaras_viewmodels.WaitingView
 import uniffi.aitvaras_viewmodels.WebSearchInput
 import uniffi.aitvaras_viewmodels.WebSearchListener
 import uniffi.aitvaras_viewmodels.WindowRequest
+import uniffi.aitvaras_viewmodels.WorkListener
 import uniffi.aitvaras_viewmodels.WorkerEdit
 import uniffi.aitvaras_viewmodels.WorktreeRemovalResult
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferAccessRow
@@ -309,6 +311,7 @@ import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferWaitingView
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferWebSearchInput
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferWebSearchListener
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferWindowRequest
+import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferWorkListener
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferWorkerEdit
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferWorktreeRemovalResult
 
@@ -1495,6 +1498,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_web_search(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_work(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_suggests_worktree(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_time_to_notify(
@@ -1540,6 +1545,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_add_agent(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_add_full_access_hour(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_remotecore_add_mcp_key(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_add_model_server(
     ): Int
@@ -2144,6 +2151,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_web_search(`ptr`: Long,`listener`: Long,uniffi_out_err: Pointer, 
     ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_work(`ptr`: Long,`listener`: Long,uniffi_out_err: Pointer, 
+    ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_suggests_worktree(`ptr`: Long,`projectId`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_time_to_notify(`ptr`: Long,`owner`: RustBuffer.ByValue,
@@ -2227,6 +2236,8 @@ internal object UniffiLib {
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_add_agent(`ptr`: Long,`agent`: RustBufferChatAgent.ByValue,`name`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_add_full_access_hour(`ptr`: Long,`chatId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_remotecore_add_mcp_key(`ptr`: Long,`serverId`: RustBuffer.ByValue,`value`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_add_model_server(`ptr`: Long,`name`: RustBuffer.ByValue,`address`: RustBuffer.ByValue,
     ): Long
@@ -3121,6 +3132,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_web_search() and 0xFFFF) != 41370) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_work() and 0xFFFF) != 18764) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_suggests_worktree() and 0xFFFF) != 52355) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -3188,6 +3202,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_add_full_access_hour() and 0xFFFF) != 45507) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_add_mcp_key() and 0xFFFF) != 35248) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_add_model_server() and 0xFFFF) != 11437) {
@@ -5153,6 +5170,13 @@ public interface AitvarasCoreInterface {
      * The search service chats on local models use on this device.
      */
     fun `subscribeWebSearch`(`listener`: WebSearchListener): ScreenSubscription
+    
+    /**
+     * Whether this device is needed now: a chat or command runs here, or
+     * another device has one of its chats open. For an app whose system
+     * slows it down in the background (macOS).
+     */
+    fun `subscribeWork`(`listener`: WorkListener): ScreenSubscription
     
     /**
      * The composer's default for "Work in a worktree".
@@ -9732,6 +9756,25 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
 
     
     /**
+     * Whether this device is needed now: a chat or command runs here, or
+     * another device has one of its chats open. For an app whose system
+     * slows it down in the background (macOS).
+     */override fun `subscribeWork`(`listener`: WorkListener): ScreenSubscription {
+            return FfiConverterTypeScreenSubscription.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_work(
+        it,
+        
+        FfiConverterTypeWorkListener.lower(`listener`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * The composer's default for "Work in a worktree".
      */
     @Throws(CoreException::class)
@@ -12502,6 +12545,11 @@ public interface RemoteCoreInterface {
     suspend fun `addFullAccessHour`(`chatId`: kotlin.String)
     
     /**
+     * The first key of a web server nobody gave one yet, on that device.
+     */
+    suspend fun `addMcpKey`(`serverId`: kotlin.String, `value`: kotlin.String)
+    
+    /**
      * Adds a model server on that device; its list comes with the device's
      * page.
      */
@@ -13017,6 +13065,33 @@ open class RemoteCore: Disposable, AutoCloseable, RemoteCoreInterface
                 uniffiHandle,
                 
         FfiConverterString.lower(`chatId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
+     * The first key of a web server nobody gave one yet, on that device.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `addMcpKey`(`serverId`: kotlin.String, `value`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_remotecore_add_mcp_key(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`serverId`),
+        FfiConverterString.lower(`value`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
@@ -16716,6 +16791,8 @@ public object FfiConverterSequenceTypeWaitingPlace: FfiConverterRustBuffer<List<
         }
     }
 }
+
+
 
 
 

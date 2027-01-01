@@ -104,8 +104,13 @@ impl Tool for Devices {
     }
 
     async fn run(&self, _input: Value) -> Result<ToolOutput, ToolError> {
+        // It looks on the disk for what is installed.
+        let directory = self.directory.clone();
+        let summary = tokio::task::spawn_blocking(move || listing(directory.as_ref()))
+            .await
+            .map_err(|_| ToolError::Failed("The devices couldn't be listed.".into()))?;
         Ok(ToolOutput {
-            summary: listing(self.directory.as_ref()),
+            summary,
             detail: None,
         })
     }
