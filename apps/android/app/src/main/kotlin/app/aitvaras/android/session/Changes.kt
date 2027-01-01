@@ -109,6 +109,11 @@ class Changes(val chat: String, val device: PairedDevice, private val session: S
 
     fun discard() {
         val paths = files.map { it.path }
+        // None would mean all, also those that came since.
+        if (paths.isEmpty()) {
+            step = Step.Idle
+            return
+        }
         act(Step.Waits("Discard waits for your answer…")) {
             device.core.discardChanges(chat, paths)
             "Discarded ${count(paths.size)}."
@@ -124,7 +129,8 @@ class Changes(val chat: String, val device: PairedDevice, private val session: S
     fun prepareRequest() = session.act(quiet = true) { tried { step = Step.Request(device.core.pullRequestPreview(chat)) } }
 
     fun openRequest(draft: PullRequestDraft) = act(Step.Waits("The pull request waits for your answer…")) {
-        opened = device.core.openPullRequest(chat, draft)
+        // Another device's words: only a web address is opened.
+        opened = device.core.openPullRequest(chat, draft).takeIf { it.startsWith("https://", true) || it.startsWith("http://", true) }
         "Opened the pull request."
     }
 
@@ -222,6 +228,8 @@ data class DiffRow(val kind: Kind, val old: Int?, val new: Int?, val text: Strin
                     line.startsWith("+") -> add(DiffRow(Kind.Added, null, new++, line.drop(1)))
                     line.startsWith("-") -> add(DiffRow(Kind.Removed, old++, null, line.drop(1)))
                     line.startsWith(" ") -> add(DiffRow(Kind.Context, old++, new++, line.drop(1)))
+                    // The device cut a long diff here and says so.
+                    line.startsWith("…") -> add(DiffRow(Kind.Hunk, null, null, line))
                     // The next file's header.
                     line.startsWith("diff ") -> inHunk = false
                 }

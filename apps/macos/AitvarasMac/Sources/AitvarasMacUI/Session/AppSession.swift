@@ -665,6 +665,7 @@ public final class AppSession {
         self.selection = selection
         if selection.isChat { lastChat = selection }
         attachmentPreview = nil
+        if let changes, !changes.stays(with: selection) { closeChanges() }
         let previous = openChat
         openChat = nil
         if let previous { Task { await previous.close() } }
@@ -1106,6 +1107,27 @@ public final class AppSession {
     func recreateWorktree(of chat: String, on place: Place) {
         guard let git = git(on: place) else { return }
         perform { _ in try await git.recreateWorktree(chatId: chat) }
+    }
+
+    /// The Changes view of the open chat. It stays while the chat's device is
+    /// away and its copy is open: an action goes on there, and its result and
+    /// the message being written belong to the chat.
+    private(set) var changes: ChangesModel?
+    /// The Changes view instead of the chat.
+    var showsChanges: Bool {
+        get { changes != nil && changesInFront }
+        set {
+            if newValue, changes == nil, let chat = openChat, let git = git(on: chat.place) {
+                changes = ChangesModel(chat: chat.id, place: chat.place, core: git)
+            }
+            changesInFront = newValue
+        }
+    }
+    private var changesInFront = false
+
+    private func closeChanges() {
+        changes = nil
+        changesInFront = false
     }
 
     /// What runs git for the chats on `place`.

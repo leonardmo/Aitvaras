@@ -161,7 +161,11 @@ internal class SilentRemote : RemoteCore(NoHandle) {
         git += "request ${request.title} into ${request.base}"
         return gitDone.await()
     }
-    override suspend fun recreateWorktree(chatId: String) { git += "recreate" }
+    var recreateFails: Exception? = null
+    override suspend fun recreateWorktree(chatId: String) {
+        git += "recreate"
+        recreateFails?.let { throw it }
+    }
     override suspend fun acceptGitState(chatId: String) { git += "accept" }
 
     /** Each card the user said no to. */

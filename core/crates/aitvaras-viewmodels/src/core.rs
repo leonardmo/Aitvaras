@@ -4252,26 +4252,32 @@ async move {
                     .await?
             }
             GitAct::AcceptGitState | GitAct::RecreateWorktree => {
-                let action = Arc::new(WorktreeAction::new(
-                    self.chats.clone(),
-                    chat,
-                    act == GitAct::RecreateWorktree,
-                ));
-                crate::mcp_sign_in::run_for_user_on(self, action, Some(device)).await?;
+                let recreate = act == GitAct::RecreateWorktree;
+                self.worktree_action(chat, recreate, Some(device)).await?;
                 String::new()
             }
         })
     }
 
+    async fn worktree_action(
+        &self,
+        chat: ChatId,
+        recreate: bool,
+        device: Option<&DeviceId>,
+    ) -> Result<(), CoreError> {
+        let action = Arc::new(WorktreeAction::new(self.chats.clone(), chat, recreate));
+        crate::mcp_sign_in::run_for_user_in(self, action, device, Some(chat)).await
+    }
+
     /// The user accepts git's state for the chat's worktree (a branch
     /// switched or rebased by hand).
     pub async fn accept_git_state(&self, chat: &str) -> Result<(), CoreError> {
-        Ok(self.chats.accept_git_state(chat_id(chat)?).await?)
+        self.worktree_action(chat_id(chat)?, false, None).await
     }
 
     /// "Recreate from branch" for a chat whose worktree is gone.
     pub async fn recreate_worktree(&self, chat: &str) -> Result<(), CoreError> {
-        Ok(self.chats.recreate_worktree(chat_id(chat)?).await?)
+        self.worktree_action(chat_id(chat)?, true, None).await
     }
 
     /// Removes the chat's worktree (on archive). Without `confirmed` only a

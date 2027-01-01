@@ -342,7 +342,8 @@ final class ServerPairingTests: XCTestCase {
         let chat = try XCTUnwrap(session.openChat)
         try Data("hello\n".utf8).write(to: folder.appendingPathComponent("notes.txt"))
 
-        let model = ChangesModel(chat: chat.id, core: try XCTUnwrap(session.git(on: place)))
+        session.showsChanges = true
+        let model = try XCTUnwrap(session.changes)
         await model.refresh()
         XCTAssertEqual(model.files.map(\.path), ["notes.txt"], model.notice ?? "")
         XCTAssertEqual(model.diff.filter { $0.kind == .added }.map(\.text), ["hello"])
@@ -362,13 +363,33 @@ final class ServerPairingTests: XCTestCase {
         XCTAssertFalse(model.failed, model.notice ?? "")
         XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("notes.txt"), encoding: .utf8), "hello\n")
 
+        // The server goes away while a card waits. The
+        // view, its step and the message stay for when it is back.
+        try Data("more\n".utf8).write(to: folder.appendingPathComponent("notes.txt"))
+        await model.refresh()
+        model.message = "Half written"
+        let waiting = Task { await model.discard() }
+        try await until("its card") { session.allApprovals.contains { $0.place == place && $0.card.chat == chat.id } }
         self.server?.terminate()
         self.server?.waitUntilExit()
-        try await until("the server away") { !server.isOnline }
-        let late = ChangesModel(chat: chat.id, core: server.remote)
+        try await until("the copy") { session.selection == .mirror(chat.id) }
+        XCTAssertTrue(session.changes === model)
+        XCTAssertEqual(model.step, .waitingForCard("Discard waits for your answer…"))
+        let late = ChangesModel(chat: chat.id, place: place, core: server.remote)
         await late.refresh()
         XCTAssertNotNil(late.unavailable)
         XCTAssertFalse(late.hasBar)
+
+        try startServer()
+        try await until("the chat again", timeout: .seconds(60)) { session.selection == .chat(chat.id, on: place) }
+        XCTAssertTrue(session.changes === model && session.showsChanges)
+        await waiting.value
+        XCTAssertTrue(model.failed, "it restarted before the card was answered")
+        XCTAssertEqual(model.notice?.contains("Aitvaras restarted there"), true, model.notice ?? "")
+        XCTAssertEqual(model.message, "Half written")
+        XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("notes.txt"), encoding: .utf8), "more\n")
+        session.select(.newChat(project: nil))
+        XCTAssertNil(session.changes, "another page closes it")
     }
 
     @discardableResult

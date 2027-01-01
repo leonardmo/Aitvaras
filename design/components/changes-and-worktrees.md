@@ -37,8 +37,9 @@ the device.
   connection breaks. The bar waits and says what came of it once the device is
   back. After a minute it says that it may still be done there.
 - **More files or a longer diff than one message takes** (several thousand
-  files, about 700 KB) are cut. Under the files: "And 1,200 more". Commit takes
-  them too; Discard only the files shown.
+  files, 512 KB) are cut. Under the files: "And 1,200 more", and a cut diff
+  ends with a line that says so. Commit takes them too; Discard only the files
+  shown.
 - A copy of a chat has no Changes.
 
 ### On the phone

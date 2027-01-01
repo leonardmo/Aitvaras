@@ -108,6 +108,7 @@ class ChangesTest {
         assertEquals(listOf(null to null, 3 to 3, 4 to null, null to 4, null to 5, 5 to 6), rows.map { it.old to it.new })
         assertEquals(listOf("", "", "−", "+", "+", ""), rows.map { it.sign })
         assertEquals(emptyList<DiffRow>(), DiffRow.parse("Binary files a/x.png and b/x.png differ"))
+        assertEquals("a cut diff says so", "… (diff cut at 512 KB)", DiffRow.parse("@@ -1 +1 @@\n+a\n… (diff cut at 512 KB)\n").last().text)
         assertEquals("a broken header counts from 1", listOf(null, 1), DiffRow.parse("@@ broken @@\n+x").map { it.new })
     }
 
@@ -207,6 +208,18 @@ class ChangesTest {
     }
 
     @Test
+    fun onlyAWebAddressIsOpened() {
+        server.changes = view(forge = ForgeName.GIT_HUB)
+        open()
+        compose.onNodeWithText("Create Pull Request…").performClick()
+        compose.onNodeWithText("Create…").performClick()
+        server.gitDone.complete("intent://scan/#Intent;end")
+        compose.waitForIdle()
+        shows("Opened the pull request.")
+        compose.onNodeWithText("Open in Browser").assertDoesNotExist()
+    }
+
+    @Test
     fun whatCannotBeDoneIsOffAndSaysWhy() {
         server.changes = view("a.kt", conflict = true)
         val changes = open()
@@ -220,7 +233,11 @@ class ChangesTest {
         shows("Push is off")
         compose.onNodeWithText("Push…").assertIsNotEnabled()
         chats(ChatWorktree("/wt", "fix-login", true))
+        server.recreateFails = CoreException.Invalid("The branch is checked out elsewhere.")
         compose.onNodeWithText("Recreate from Branch").performClick()
+        compose.waitForIdle()
+        shows("The branch is checked out elsewhere.")
+        compose.onNodeWithText("Push…").assertDoesNotExist()
         compose.waitForIdle()
         assertEquals(listOf("recreate"), server.git)
     }

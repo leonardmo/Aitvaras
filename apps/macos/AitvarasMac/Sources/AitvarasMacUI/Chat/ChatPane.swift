@@ -14,9 +14,6 @@ struct ChatPane: View {
     @State private var paneHeight: CGFloat = 0
     @State private var barHeight: CGFloat = 0
     @State private var dropping = false
-    /// The Changes view instead of the chat, and its state.
-    @State private var showingChanges = false
-    @State private var changes: ChangesModel?
 
     /// Files can be dropped while the composer is there.
     private var takesFiles: Bool { openMirror == nil && !projectUnavailable && summary?.takesMessages != false }
@@ -40,7 +37,7 @@ struct ChatPane: View {
                 }
             }
             WithTerminal(commands: terminal?.commands, chat: terminal?.chat) {
-                if displaysChanges, let changes {
+                if displaysChanges, let changes = session.changes {
                     ChangesPane(model: changes, session: session)
                         .task(id: summary?.state) { await changes.refresh() }
                 } else {
@@ -54,11 +51,7 @@ struct ChatPane: View {
             set: { session.attachmentPreview = $0 }
         ))
         .onChange(of: session.find.focusRequest) {
-            if session.find.focusRequest > 0 { showingChanges = false }
-        }
-        .onChange(of: session.selection) { clearChanges() }
-        .onChange(of: hasChanges) { _, available in
-            if !available { clearChanges() }
+            if session.find.focusRequest > 0 { session.showsChanges = false }
         }
     }
 
@@ -71,12 +64,7 @@ struct ChatPane: View {
         return (commands, id)
     }
 
-    private var displaysChanges: Bool { hasChanges && showingChanges }
-
-    private func clearChanges() {
-        showingChanges = false
-        changes = nil
-    }
+    private var displaysChanges: Bool { hasChanges && session.showsChanges }
 
     /// Git projects' chats have a Changes view, on whichever device they run.
     private var hasChanges: Bool {
@@ -275,13 +263,8 @@ struct ChatPane: View {
                 }
                 if hasChanges {
                     let view = Binding(
-                        get: { showingChanges },
-                        set: { (show: Bool) in
-                            if show, changes?.chat != session.openChat?.id, let chat = session.openChat, let git = session.git(on: chat.place) {
-                                changes = ChangesModel(chat: chat.id, core: git)
-                            }
-                            showingChanges = show
-                        })
+                        get: { session.showsChanges },
+                        set: { session.showsChanges = $0 })
                     SegmentedControl(label: "View", options: [(false, "Chat"), (true, "Changes")], selection: view)
                         .fixedSize()
                         .help("⌘⇧C")

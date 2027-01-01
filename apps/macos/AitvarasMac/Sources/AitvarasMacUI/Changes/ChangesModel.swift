@@ -36,6 +36,7 @@ final class ChangesModel {
     }
 
     let chat: String
+    private let place: Place
     private let core: any ChatGit
 
     private(set) var changes: ChangesView?
@@ -49,9 +50,15 @@ final class ChangesModel {
     /// The pull request the last action opened.
     private(set) var opened: URL?
 
-    init(chat: String, core: any ChatGit) {
+    init(chat: String, place: Place, core: any ChatGit) {
         self.chat = chat
+        self.place = place
         self.core = core
+    }
+
+    /// Whether `selection` is still this chat on its device, or its copy.
+    func stays(with selection: SidebarSelection) -> Bool {
+        selection == .chat(chat, on: place) || selection == .mirror(chat)
     }
 
     var files: [ChangedFileRow] { changes?.files ?? [] }
@@ -116,6 +123,8 @@ final class ChangesModel {
 
     func discard() async {
         let paths = files.map(\.path)
+        // None would mean all, also those that came since.
+        guard !paths.isEmpty else { return step = .idle }
         await act(.waitingForCard("Discard waits for your answer…")) {
             try await self.core.discardChanges(chatId: self.chat, paths: paths)
             return "Discarded \(paths.count == 1 ? "1 file" : "\(paths.count) files")."
@@ -141,7 +150,8 @@ final class ChangesModel {
     func openPullRequest(_ draft: PullRequestDraft) async {
         await act(.waitingForCard("The pull request waits for your answer…")) {
             let url = try await self.core.openPullRequest(chatId: self.chat, request: draft)
-            self.opened = URL(string: url)
+            // Another device's words: only a web address is opened.
+            self.opened = URL(string: url).flatMap { ["https", "http"].contains($0.scheme?.lowercased()) ? $0 : nil }
             return "Opened the pull request."
         }
     }

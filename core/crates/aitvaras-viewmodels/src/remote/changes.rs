@@ -19,6 +19,7 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use super::commands::needs_screen;
+use super::devices::DeviceLink;
 use super::wire::{Action, Reply};
 use crate::changes::{ChangesView, PullRequestDraft};
 use crate::core::{Core, RemoteDevice, unexpected};
@@ -30,6 +31,11 @@ const FILES_ROOM: usize = 512 * 1024;
 const DIFF_ROOM: usize = 768 * 1024;
 /// How long the device waits with "not yet"; less than the app's deadline.
 const ANSWER_WITHIN: Duration = Duration::from_secs(5);
+/// How long reading waits there while git is at work, such as for a hook.
+pub(super) const READ_WITHIN: Duration = Duration::from_secs(60);
+/// The app's deadline for that; longer, or a busy repository would count as an
+/// offline device.
+pub(super) const READ_DEADLINE: Duration = Duration::from_secs(70);
 /// How long the app goes on asking a device that doesn't answer.
 const AWAY_WITHIN: Duration = Duration::from_secs(60);
 const ASK_AGAIN: Duration = Duration::from_secs(1);
@@ -185,13 +191,13 @@ pub(super) async fn act(
     needs_screen(core, from).await?;
     Ok(match action {
         ChangesAction::Show { chat } => ChangesReply::Changes {
-            view: fitting(core.chat_changes(&chat).await?),
+            view: fitting(unless_busy(core.chat_changes(&chat)).await?),
         },
         ChangesAction::Diff { chat, path } => ChangesReply::Diff {
-            text: cut(core.chat_diff(&chat, &path).await?),
+            text: cut(unless_busy(core.chat_diff(&chat, &path)).await?),
         },
         ChangesAction::PullRequest { chat } => ChangesReply::PullRequest {
-            draft: core.pull_request_preview(&chat).await?,
+            draft: unless_busy(core.pull_request_preview(&chat)).await?,
         },
         ChangesAction::Start { id, chat, act } => {
             jobs.start(core, from, id, chat, act)?;
@@ -203,6 +209,17 @@ pub(super) async fn act(
             said: jobs.result(from, id).await?,
         },
     })
+}
+
+async fn unless_busy<T>(
+    reading: impl Future<Output = Result<T, CoreError>>,
+) -> Result<T, CoreError> {
+    let busy = |_| CoreError::Invalid {
+        message: "Git is still at work in this folder. Try again in a moment.".into(),
+    };
+    tokio::time::timeout(READ_WITHIN, reading)
+        .await
+        .map_err(busy)?
 }
 
 fn weight(value: &impl Serialize) -> usize {
@@ -324,25 +341,36 @@ impl RemoteDevice {
     /// Does `act` there and returns what it said, once its card is answered
     /// and it ran.
     async fn git_act(&self, chat: &str, act: GitAct) -> Result<String, CoreError> {
-        let (id, chat) = (Uuid::new_v4(), chat.to_owned());
-        let mut reply = self.changes(ChangesAction::Start { id, chat, act }).await;
-        let mut answered = Instant::now();
+        let id = Uuid::new_v4();
+        let start = ChangesAction::Start {
+            id,
+            chat: chat.to_owned(),
+            act,
+        };
+        let online = || self.client.link(&self.device()) == Some(DeviceLink::Online);
+        let was_online = online();
+        let mut reply = self.changes(start.clone()).await;
+        // A device that went away just now may have got it, and only its
+        // answer is lost. The same ID again starts nothing a second time.
+        let maybe = was_online && !online();
         let mut started = false;
+        let mut away: Option<Instant> = None;
         loop {
             match reply {
                 Ok(ChangesReply::Done { said: Some(said) }) => return Ok(said),
                 Ok(ChangesReply::Done { said: None }) => {
                     started = true;
-                    answered = Instant::now();
+                    away = None;
                 }
                 Ok(_) => return Err(unexpected()),
                 // It goes on there, whatever the connection does.
                 Err(CoreError::Unreachable { .. })
-                    if started && answered.elapsed() < AWAY_WITHIN =>
+                    if (started || maybe)
+                        && away.get_or_insert_with(Instant::now).elapsed() < AWAY_WITHIN =>
                 {
                     tokio::time::sleep(ASK_AGAIN).await;
                 }
-                Err(CoreError::Unreachable { message }) if started => {
+                Err(CoreError::Unreachable { message }) if started || maybe => {
                     return Err(CoreError::Unreachable {
                         message: format!(
                             "{message} It may still be done there. Look at the changes once it's back."
@@ -351,7 +379,11 @@ impl RemoteDevice {
                 }
                 Err(error) => return Err(error),
             }
-            reply = self.changes(ChangesAction::Result { id }).await;
+            let next = match started {
+                true => ChangesAction::Result { id },
+                false => start.clone(),
+            };
+            reply = self.changes(next).await;
         }
     }
 }

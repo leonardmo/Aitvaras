@@ -106,7 +106,7 @@ fun ChangesPage(session: Session, changes: Changes, close: () -> Unit) {
                 else -> Files(changes)
             }
         }
-        if (changes.hasBar && gone == null) Bar(session, changes)
+        if (changes.hasBar) Bar(session, changes, gone != null)
     }
 }
 
@@ -207,7 +207,7 @@ private fun DiffLine(row: DiffRow, style: TextStyle) {
 
 /** What can be done now, above the keyboard. */
 @Composable
-private fun Bar(session: Session, changes: Changes) = Column(Modifier.fillMaxWidth().padding(vertical = T.Space.sm), verticalArrangement = Arrangement.spacedBy(T.Space.sm)) {
+private fun Bar(session: Session, changes: Changes, gone: Boolean) = Column(Modifier.fillMaxWidth().padding(vertical = T.Space.sm), verticalArrangement = Arrangement.spacedBy(T.Space.sm)) {
     changes.notice?.let { notice ->
         Text(
             notice, Modifier.cardRoom { 0 }.verticalScroll(rememberScrollState()).semantics { liveRegion = LiveRegionMode.Polite },
@@ -215,9 +215,10 @@ private fun Bar(session: Session, changes: Changes) = Column(Modifier.fillMaxWid
         )
     }
     val links = LocalUriHandler.current
-    changes.opened?.let { address -> LineButton("Open in Browser") { links.openUri(address) } }
+    changes.opened?.let { address -> LineButton("Open in Browser") { runCatching { links.openUri(address) } } }
     when (val step = changes.step) {
-        Changes.Step.Idle -> Idle(changes)
+        // Without its worktree there is only what went wrong to say.
+        Changes.Step.Idle -> if (!gone) Idle(changes)
         Changes.Step.AsksDiscard -> {
             Sentence("Discard ${Changes.count(changes.files.size)}? Their changes are lost. This can't be undone.")
             Buttons {

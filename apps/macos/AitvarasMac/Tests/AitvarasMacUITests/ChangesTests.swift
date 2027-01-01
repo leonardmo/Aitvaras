@@ -34,6 +34,11 @@ final class ChangesTests: XCTestCase {
         XCTAssertEqual(rows.map(\.sign), ["", "", "−", "+", "+", ""], "the sign carries the meaning, not only color")
     }
 
+    func testACutDiffSaysSo() {
+        let rows = DiffRow.parse("@@ -1 +1 @@\n+a\n… (diff cut at 512 KB)\n")
+        XCTAssertEqual(rows.map(\.text), ["@@ -1 +1 @@", "a", "… (diff cut at 512 KB)"])
+    }
+
     func testGarbageIsNoRows() {
         XCTAssertEqual(DiffRow.parse(""), [])
         XCTAssertEqual(DiffRow.parse("Binary files a/x.png and b/x.png differ"), [])
@@ -100,7 +105,7 @@ final class ChangesTests: XCTestCase {
         let chat = try await core.startChatWith(
             projectId: project, agent: .claudeCode, text: "Add notes", mode: nil, worktree: true, attachments: [], model: nil, effort: nil)
 
-        let model = ChangesModel(chat: chat, core: core)
+        let model = ChangesModel(chat: chat, place: .mac, core: core)
         await model.refresh()
         let changes = try XCTUnwrap(model.changes, model.notice ?? "no changes view")
         XCTAssertTrue(changes.inWorktree)

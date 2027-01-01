@@ -250,6 +250,7 @@ struct CommitInput {
 
 #[derive(Deserialize)]
 struct DiscardInput {
+    folder: String,
     #[serde(default)]
     paths: Vec<String>,
 }
@@ -364,6 +365,13 @@ impl Tool for ChangesTool {
             DISCARD_TOOL => {
                 let input: DiscardInput = serde_json::from_value(input)
                     .map_err(|e| ToolError::InvalidInput(e.to_string()))?;
+                // The worktree may have gone while the card waited, and the
+                // project's own folder has files of the same names.
+                if dir.to_string_lossy() != input.folder {
+                    return Err(ToolError::Failed(
+                        "This chat works in another folder now, so nothing was discarded.".into(),
+                    ));
+                }
                 repo.discard(dir, &input.paths).await.map_err(failed)?;
                 Ok(ToolOutput {
                     summary: "Discarded the changes".into(),

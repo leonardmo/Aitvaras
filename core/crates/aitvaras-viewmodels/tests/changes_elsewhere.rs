@@ -11,6 +11,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use aitvaras_model::{ChatId, ProjectId};
+use aitvaras_store::worktrees::{self, WorktreeRecord};
 use aitvaras_store::{activity, approvals, chats};
 use aitvaras_viewmodels::{CoreError, DeviceRole, ProjectStorage};
 use elsewhere::{Devices, devices, peer, raw, send_again};
@@ -88,6 +89,39 @@ async fn site() -> Site {
 }
 
 impl Site {
+    /// Gives the chat a worktree of its own.
+    async fn worktree(&self) -> PathBuf {
+        let tree = self.repo.with_file_name("tree");
+        let branch = "aitvaras/chat-1";
+        sh(
+            &self.repo,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                branch,
+                tree.to_str().unwrap(),
+            ],
+        );
+        let record = WorktreeRecord {
+            chat: self.chat.parse().unwrap(),
+            repo: self.repo.to_string_lossy().into(),
+            path: tree.to_string_lossy().into(),
+            branch: branch.into(),
+            base_branch: Some("feature".into()),
+            base: sh(&self.repo, &["rev-parse", "HEAD"]),
+            created_ms: 0,
+            gone: false,
+        };
+        let store = self.d.server.core.store();
+        store
+            .write(move |ctx| worktrees::insert(ctx, &record))
+            .await
+            .unwrap();
+        tree
+    }
+
     async fn card(&self) -> String {
         for _ in 0..2_000 {
             let store = self.d.server.core.store();
@@ -211,6 +245,7 @@ async fn changes_are_read_committed_and_pushed_from_the_mac() {
     assert!(s.pushed());
 
     std::fs::write(s.repo.join("README.md"), "oops\n").unwrap();
+    std::fs::write(s.repo.join("later.txt"), "stays\n").unwrap();
     let discarding = tokio::spawn({
         let (remote, chat) = (s.d.remote(), s.chat.clone());
         async move {
@@ -221,7 +256,8 @@ async fn changes_are_read_committed_and_pushed_from_the_mac() {
     });
     remote.approve(&s.card().await, false).await.unwrap();
     discarding.await.unwrap().unwrap();
-    assert_eq!(sh(&s.repo, &["status", "--porcelain"]), "");
+    let left = sh(&s.repo, &["status", "--porcelain"]);
+    assert_eq!(left, "?? later.txt", "only what was shown is discarded");
 
     let from = format!("request from device {}", &s.d.mac.id.to_hex()[..12]);
     let log = s.log();
@@ -278,6 +314,129 @@ async fn a_push_survives_a_lost_connection_and_happens_once() {
     };
     assert!(again["reply"]["said"].is_string(), "{again}");
     assert_eq!((s.cards(), s.log().len()), (0, 1));
+}
+
+/// The start itself is lost, and the app can't know whether it arrived: the
+/// same one goes out again, and there is one card and one push.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_push_whose_start_got_no_answer_happens_once() {
+    let s = site().await;
+    s.d.remote().chat_changes(&s.chat).await.unwrap();
+    *s.d.server.wire.drops.lock().unwrap() = Some(r#""type":"start""#);
+    let pushing = tokio::spawn({
+        let (remote, chat) = (s.d.remote(), s.chat.clone());
+        async move { remote.push_chat_branch(&chat).await }
+    });
+    let start = loop {
+        if let Some(start) = s.d.server.wire.with(r#""type":"start""#).pop() {
+            break start;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    };
+    // It did arrive.
+    while send_again(&s.d.mac, &s.d.server, start.clone())
+        .await
+        .is_none()
+    {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(!pushing.is_finished());
+    s.d.net.bring_back(s.d.server.id);
+    let card = s.card().await;
+    s.d.server.core.approve(&card, false).await.unwrap();
+    pushing.await.unwrap().unwrap();
+    assert!(s.pushed());
+    assert_eq!((s.cards(), s.log().len()), (0, 1));
+}
+
+/// Another device that may use this one can't fetch a result with the ID.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_result_is_only_for_the_device_that_asked() {
+    let s = site().await;
+    let other = peer(&s.d.net, 3, DeviceRole::Screen).await;
+    let link = s.d.server.mesh.open_pairing().encode();
+    other.core.pair(&link).await.unwrap();
+    approving::let_in(&s.d.mac.core, &other.core).await;
+    approving::may_use_each_other(&[&s.d.server.core, &other.core]).await;
+    let id = Uuid::new_v4();
+    let commit = json!({ "type": "commit", "message": "Greet", "paths": [] });
+    let answer = raw(&s.d.mac, &s.d.server, s.start(id, &commit)).await;
+    assert!(answer.unwrap()["reply"]["said"].is_string());
+    let ask = action(json!({ "type": "result", "id": id }));
+    let mine = raw(&s.d.mac, &s.d.server, ask.clone()).await.unwrap();
+    assert!(mine["reply"]["said"].is_string(), "{mine}");
+    let theirs = raw(&other, &s.d.server, ask).await.unwrap();
+    assert_eq!(theirs["error"]["kind"], "invalid", "{theirs}");
+}
+
+/// Both pass the policy on the server and are in its log, for this chat and
+/// with who asked, whether another device or the user there did it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_worktrees_state_is_accepted_and_recreated_from_the_mac() {
+    let s = site().await;
+    let tree = s.worktree().await;
+    sh(&tree, &["switch", "-q", "-c", "by-hand"]);
+    let remote = s.d.remote();
+    let view = remote.chat_changes(&s.chat).await.unwrap();
+    assert!(view.disagreement.is_some_and(|d| d.contains("by-hand")));
+    remote.accept_git_state(&s.chat).await.unwrap();
+    let view = remote.chat_changes(&s.chat).await.unwrap();
+    assert_eq!(view.disagreement, None);
+
+    std::fs::remove_dir_all(&tree).unwrap();
+    remote.recreate_worktree(&s.chat).await.unwrap();
+    assert!(tree.join("README.md").exists());
+    s.d.server.core.recreate_worktree(&s.chat).await.unwrap();
+
+    let from = format!("request from device {}", &s.d.mac.id.to_hex()[..12]);
+    let log = s.log();
+    let log: Vec<_> = log
+        .iter()
+        .map(|(t, by)| (t.as_str(), by.as_str()))
+        .collect();
+    let recreated = "git.recreate_worktree";
+    assert_eq!(
+        log,
+        [
+            ("git.accept_state", from.as_str()),
+            (recreated, from.as_str()),
+            (recreated, "")
+        ]
+    );
+    let store = s.d.server.core.store();
+    let entries = store.read(|conn| activity::range(conn, 1, 1_000)).unwrap();
+    let git = entries.iter().filter(|e| e.tool.starts_with("git."));
+    for entry in git {
+        let chat = entry.provenance.chat.map(|chat| chat.to_string());
+        assert_eq!(chat.as_ref(), Some(&s.chat));
+    }
+}
+
+/// The card says which folder. When the chat's worktree goes while it waits,
+/// the files of the same names in the project's folder stay.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_discard_never_moves_to_another_folder() {
+    let s = site().await;
+    let tree = s.worktree().await;
+    std::fs::write(tree.join("README.md"), "in the worktree\n").unwrap();
+    let discarding = tokio::spawn({
+        let (remote, chat) = (s.d.remote(), s.chat.clone());
+        async move {
+            let paths = vec!["README.md".into()];
+            remote.discard_changes(&chat, paths).await
+        }
+    });
+    let card = s.card().await;
+    let chat: ChatId = s.chat.parse().unwrap();
+    let store = s.d.server.core.store();
+    store
+        .write(move |ctx| worktrees::remove(ctx, chat).map(drop))
+        .await
+        .unwrap();
+    s.d.remote().approve(&card, false).await.unwrap();
+    assert!(discarding.await.unwrap().is_err());
+    let kept = std::fs::read_to_string(s.repo.join("README.md")).unwrap();
+    assert_eq!(kept, "hello there\n");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -351,8 +510,7 @@ async fn paths_outside_the_changes_are_refused() {
     assert_eq!(s.head(), "First");
 }
 
-/// Another device's ID for an action gets nothing, and neither does one
-/// from before a restart.
+/// An ID from before a restart gets nothing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_unknown_action_has_no_result() {
     let s = site().await;

@@ -43,6 +43,8 @@ pub struct Wire {
     pub held: AtomicBool,
     /// Requests with one of these are unknown here, as to an older version.
     pub unknown: Mutex<Vec<&'static str>>,
+    /// The next request with this is noted in `seen` and goes nowhere.
+    pub drops: Mutex<Option<&'static str>>,
     /// Every request for a picture gets these bytes instead.
     pub lies: Mutex<Option<Vec<u8>>>,
 }
@@ -109,6 +111,12 @@ pub async fn peer(net: &MemoryNetwork, n: u64, role: DeviceRole) -> Peer {
                 // As every release answers.
                 let message = "the other device answered: malformed app message".to_owned();
                 incoming.reply(Envelope::new(Response::Error { message }).encode());
+                continue;
+            }
+            let asked = String::from_utf8_lossy(&incoming.body).into_owned();
+            let drops = |part: &mut &str| asked.contains(*part);
+            if seen.drops.lock().unwrap().take_if(drops).is_some() {
+                drop(incoming);
                 continue;
             }
             let lies = seen.lies.lock().unwrap().clone();
