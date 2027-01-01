@@ -215,6 +215,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0054_history_backlog",
         include_str!("../migrations/0054_history_backlog.sql"),
     ),
+    (
+        "0055_trigger_limit",
+        include_str!("../migrations/0055_trigger_limit.sql"),
+    ),
 ];
 
 /// The schema version this build creates and understands.

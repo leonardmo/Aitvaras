@@ -106,6 +106,7 @@ pub fn fixtures_dir() -> PathBuf {
 pub fn is_aside(frame: &Value) -> bool {
     let answered = &frame["response"]["request_id"];
     frame["request"]["subtype"] == "get_usage"
+        || frame["method"] == "account/rateLimits/read"
         || answered
             .as_str()
             .is_some_and(|id| id.starts_with("aitvaras-usage-"))

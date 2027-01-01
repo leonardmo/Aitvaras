@@ -894,9 +894,14 @@ that of the project used last.
     nothing switches back when the limit resets. Until
     profiles and models exist in the core, the choices are the other agent
     CLIs.
-  - Auto-continue fires at the reset time the agent reported, plus 30
-    seconds. Without one it waits for the user. It stays with the device
-    where the limit was hit: a Move doesn't take it along.
+  - Auto-continue fires at the limit's reset, plus 30 seconds and never
+    sooner than a minute. When the agent doesn't say which limit it was,
+    Aitvaras asks it for new figures and takes the fullest limit that counts
+    for the model; of several that are used up, the last to reset. Newer
+    figures correct the limit and the time while the chat waits. A reset that
+    has passed is never used, and without a known one the chat waits for the
+    user and says so. It stays with the device where the limit was hit: a
+    Move doesn't take it along.
 - **Turns the agent starts itself** (a wake-up, a finished background task, a
   monitor) get a compact marker instead of a user bubble, and are recorded as
   autonomous with their reason.

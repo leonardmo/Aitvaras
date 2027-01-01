@@ -392,8 +392,6 @@ struct Session {
     /// Held from Send's status check until the turn is marked running, so
     /// two Sends at once start one turn.
     sending: Arc<tokio::sync::Mutex<()>>,
-    /// When the usage window resets (Unix seconds), as the agent last said.
-    last_reset: Mutex<Option<u64>>,
     /// `ScheduleWakeup` calls waiting for their result, by call ID: a
     /// wake-up is stored only once the CLI accepted it.
     wakeup_calls: Mutex<HashMap<String, serde_json::Value>>,
@@ -3681,6 +3679,7 @@ impl ChatService {
         event: AgentEvent,
     ) -> bool {
         let chat = session.chat;
+        let event = self.with_its_limit(session, event).await;
         let mode = session.call_mode(self.store.now_ms());
         if let AgentEvent::InputAccepted { input }
         | AgentEvent::Message {
@@ -3777,16 +3776,15 @@ impl ChatService {
                 return false;
             }
             AgentEvent::RateLimit(limit) => {
-                if let Some(resets_at) = limit.resets_at {
-                    *lock(&session.last_reset) = Some(resets_at);
-                }
                 if !limit.limits.is_empty() {
                     let (agent, limits) = (session.backend.name(), limit.limits.clone());
-                    // The figures are only shown: a failed write costs the
-                    // turn nothing.
+                    // A failed write costs the turn nothing.
                     let _ = self
                         .store
-                        .write(move |ctx| usage::record(ctx, &agent, limits))
+                        .write(move |ctx| {
+                            usage::record(ctx, &agent, limits)?;
+                            flow::replan(ctx, &agent)
+                        })
                         .await;
                 }
                 session.state.lock().await.transcript.apply(&event);
@@ -5102,7 +5100,6 @@ impl ChatService {
             turn: AtomicU64::new(0),
             launching: tokio::sync::Mutex::new(()),
             sending: Arc::new(tokio::sync::Mutex::new(())),
-            last_reset: Mutex::new(None),
             wakeup_calls: Mutex::new(HashMap::new()),
             flag_reviews: Arc::new(tokio::sync::Semaphore::new(FLAG_REVIEWS)),
             naming: tokio::sync::Mutex::new(()),

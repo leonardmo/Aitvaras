@@ -492,12 +492,20 @@ struct StopRow: View {
         .accessibilityLabel(stop.usageLimit == nil ? "Stopped turn" : "Usage limit")
     }
 
-    /// "Weekly limit reached. It resets at 16:00."
-    static func limitTitle(_ limit: UsageLimitOptions, reason: String) -> String {
+    /// "5-hour limit reached. It resets at 20:01.", with the day when that
+    /// isn't today. The cases are in design/turns.json, "limits".
+    static func limitTitle(
+        _ limit: UsageLimitOptions, reason: String, now: Date = .now,
+        calendar: Calendar = .autoupdatingCurrent, locale: Locale = .autoupdatingCurrent
+    ) -> String {
         let reached = reason.isEmpty ? "Usage limit reached" : reason
-        guard let ms = limit.continuesAtMs else { return "\(reached)." }
+        guard let ms = limit.continuesAtMs else { return "\(reached). It isn't known when it resets." }
         let at = Date(timeIntervalSince1970: TimeInterval(ms) / 1000)
-        return "\(reached). It resets at \(at.formatted(date: .omitted, time: .shortened))."
+        var style = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone)
+        let time = at.formatted(style.hour().minute())
+        if calendar.isDate(at, inSameDayAs: now) { return "\(reached). It resets at \(time)." }
+        style = style.weekday(.wide).day().month(.wide)
+        return "\(reached). It resets on \(at.formatted(style)) at \(time)."
     }
 
     private func act(_ action: TurnAction) {

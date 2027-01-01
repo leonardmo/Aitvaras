@@ -60,14 +60,15 @@ pub(super) fn turn_report(
                 .as_ref()
                 .map(|limit| format!(" ({limit})"))
                 .unwrap_or_default();
-            let when = resets_at
-                .map(|at| format!(" (Unix time {at})"))
-                .unwrap_or_default();
+            let then = match resets_at {
+                Some(at) => {
+                    format!("It goes on by itself when the limit resets (Unix time {at}).")
+                }
+                None => "It isn't known when the limit resets.".to_owned(),
+            };
             (
                 Outcome::UsageLimit,
-                format!(
-                    "Reached a usage limit{which}. It goes on by itself when the limit resets{when}."
-                ),
+                format!("Reached a usage limit{which}. {then}"),
             )
         }
         Some(TurnOutcome::Failed(why)) => (

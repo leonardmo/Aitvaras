@@ -47,6 +47,12 @@ Notable changes per release. The format follows
 
 ### Fixed
 
+- **Going on after the right usage limit:** when Codex doesn't say which limit it
+  reached, the chat now waits for the one that is nearly or fully used, not for the
+  weekly one. It corrects itself when newer numbers arrive, and the Mac and the phone
+  say which limit it is and when it resets, with the day when that isn't today.
+- **Steps keep up with the work:** in long tasks the agent is reminded to update its
+  list of steps, without an extra request and without a line in the chat.
 - **A subchat runs on its parent's account.** Until now it took the oldest account of
   its agent, also when the chat ran on another one. Where the parent's account isn't
   available, the card says which one is used instead.

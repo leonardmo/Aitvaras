@@ -675,6 +675,126 @@ async fn auto_continue_fires_exactly_once_when_the_limit_resets() {
     assert_eq!(agent.sent(), ["work", CONTINUE_TEXT]);
 }
 
+fn figures(five_hours: (f64, u64), week: (f64, u64)) -> AgentEvent {
+    use aitvaras_model::{FIVE_HOURS, UsageLimit, WEEK};
+    let limits = [(FIVE_HOURS, five_hours), (WEEK, week)];
+    AgentEvent::RateLimit(aitvaras_agents::RateLimit {
+        window: Some("secondary".into()),
+        rejected: false,
+        resets_at: Some(week.1),
+        limits: limits
+            .into_iter()
+            .filter_map(|(length, (used, resets))| UsageLimit::window(length, used, Some(resets)))
+            .collect(),
+    })
+}
+
+/// What the chat's auto-continue waits for, and until when (Unix seconds).
+fn plan(s: &Setup, chat: ChatId) -> (Option<String>, Option<u64>) {
+    let all = triggers(s, chat);
+    assert_eq!(all.len(), 1);
+    let due = all[0].due_ms.map(|due| (due - 30_000) / 1000);
+    (all[0].limit.clone(), due)
+}
+
+/// Codex said neither which limit it was nor when it resets, and the last
+/// figures were 98% of 5 hours and 15% of the week: the chat waited a week.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_that_names_no_limit_waits_for_the_fullest_one() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let now = s.store.now_ms() / 1000;
+    let (soon, week) = (now + 2 * 3600, now + 7 * 86_400);
+    let five = || Some("5-hour limit".to_owned());
+    let (chat, agent) = running(&s, &fake, "work").await;
+    agent.emit(figures((98.0, soon), (15.0, week)));
+    agent.emit(turn_ended(TurnOutcome::UsageLimit {
+        resets_at: None,
+        limit: None,
+    }));
+    idle(&s, chat, ChatStatus::Stopped).await;
+    s.wait_until("the plan", |s| {
+        (!triggers(s, chat).is_empty()).then_some(())
+    })
+    .await;
+    assert_eq!(plan(&s, chat), (five(), Some(soon)));
+    let Some(Row::Marker(Marker::Stopped(stopped))) = s.rows(chat).pop() else {
+        panic!("no stop");
+    };
+    assert_eq!(
+        stopped,
+        TurnOutcome::UsageLimit {
+            resets_at: Some(soon),
+            limit: five()
+        }
+    );
+
+    // Newer figures move the time, and can name another limit.
+    let becomes = async |event: AgentEvent, limit: &str, at: u64| {
+        agent.emit(event);
+        s.wait_until("the new plan", |s| {
+            (plan(s, chat) == (Some(limit.to_owned()), Some(at))).then_some(())
+        })
+        .await;
+    };
+    let later = soon + 600;
+    becomes(figures((100.0, later), (15.0, week)), "5-hour limit", later).await;
+    becomes(figures((100.0, later), (100.0, week)), "Weekly limit", week).await;
+    becomes(figures((100.0, soon), (20.0, week)), "5-hour limit", soon).await;
+    // An early reset says nothing about the stop.
+    agent.emit(figures((1.0, later), (20.0, week)));
+    s.wait_until("the figures", |s| {
+        let known = s
+            .store
+            .read(|c| aitvaras_store::usage::limits(c, &s.chat(chat).agent));
+        (known.unwrap().limits[0].used_percent == 1).then_some(())
+    })
+    .await;
+    assert_eq!(plan(&s, chat), (five(), Some(soon)));
+
+    // Off and on again keeps the time.
+    s.service.set_auto_continue(chat, false).await.unwrap();
+    s.service.set_auto_continue(chat, true).await.unwrap();
+    assert_eq!(plan(&s, chat), (five(), Some(soon)));
+    s.clock.set_ms(soon * 1000);
+    assert_eq!(s.service.fire_due_triggers().await, 0);
+    s.clock.advance_ms(30_000);
+    assert_eq!(s.service.fire_due_triggers().await, 1);
+    wait_sent(&agent, 2).await;
+}
+
+/// Without a time nothing is guessed, and a reset that has passed is none
+/// (#638): the chat would go on at once, again and again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_passed_or_unknown_reset_plans_no_time() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let now = s.store.now_ms() / 1000;
+    let (chat, agent) = running(&s, &fake, "work").await;
+    agent.emit(figures((98.0, now - 60), (70.0, now - 5)));
+    agent.emit(turn_ended(TurnOutcome::UsageLimit {
+        resets_at: Some(now - 60),
+        limit: None,
+    }));
+    idle(&s, chat, ChatStatus::Stopped).await;
+    s.wait_until("the plan", |s| {
+        (!triggers(s, chat).is_empty()).then_some(())
+    })
+    .await;
+    assert_eq!(plan(&s, chat), (None, None));
+    s.clock.advance_ms(30 * 86_400_000);
+    assert_eq!(s.service.fire_due_triggers().await, 0);
+
+    // The answer to the question for new figures gives it one.
+    let now = s.store.now_ms() / 1000;
+    agent.emit(figures((100.0, now + 5), (70.0, now + 9000)));
+    s.wait_until("the plan's time", |s| triggers(s, chat)[0].due_ms)
+        .await;
+    let due = triggers(&s, chat)[0].due_ms.unwrap();
+    assert!(due >= now * 1000 + 60_000, "the shortest wait");
+    assert_eq!(triggers(&s, chat)[0].limit.as_deref(), Some("5-hour limit"));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn auto_continue_survives_a_restart_and_a_click_spends_it() {
     let fake = Arc::new(FakeLauncher::default());
