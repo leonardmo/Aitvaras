@@ -370,6 +370,9 @@ final class ServerPairingTests: XCTestCase {
         model.message = "Half written"
         let waiting = Task { await model.discard() }
         try await until("its card") { session.allApprovals.contains { $0.place == place && $0.card.chat == chat.id } }
+        // By now the server has said that it started. Before that, the same
+        // start goes out again and asks anew.
+        try await Task.sleep(for: .seconds(7))
         self.server?.terminate()
         self.server?.waitUntilExit()
         try await until("the copy") { session.selection == .mirror(chat.id) }
