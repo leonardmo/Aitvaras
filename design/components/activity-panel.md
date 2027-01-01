@@ -166,7 +166,7 @@ something is open or waits for the user:
   turns green when it is answered.
 
 A screen reader hears "In short, something is open". A stopped or failed turn has
-the neutral fill.
+the neutral fill (`color.surface.cardWell`).
 
 **Older chats** have a "Finished:" paragraph at the start of the answer. It shows
 in the box the same way, and the rest is the answer.
