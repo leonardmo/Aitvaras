@@ -30,7 +30,9 @@ cd "$root"
 package=app.aitvaras.android
 keystore=${AITVARAS_ANDROID_KEYSTORE:-$HOME/.aitvaras-signing/android.p12}
 build_dir=${AITVARAS_INSTALL_ANDROID_DIR:-$HOME/Library/Caches/Aitvaras/install-android}
-adb=${ADB:-${ANDROID_HOME:-$HOME/Library/Android/sdk}/platform-tools/adb}
+# Gradle has no default of its own.
+export ANDROID_HOME=${ANDROID_HOME:-$HOME/Library/Android/sdk}
+adb=${ADB:-$ANDROID_HOME/platform-tools/adb}
 say() { printf '\n== %s\n' "$*"; }
 die() { echo "✗ $*" >&2; exit 1; }
 

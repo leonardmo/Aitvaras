@@ -6,6 +6,7 @@ import app.aitvaras.android.device.MicrophoneProblem
 import java.util.Collections
 import kotlinx.coroutines.CompletableDeferred
 import uniffi.aitvaras_ffi.ActivityClearListener
+import uniffi.aitvaras_ffi.AppUpdateListener
 import uniffi.aitvaras_ffi.AitvarasCore
 import uniffi.aitvaras_ffi.CardDeskInterface
 import uniffi.aitvaras_ffi.MemoryScreenSubscription
@@ -13,6 +14,7 @@ import uniffi.aitvaras_ffi.NoHandle
 import uniffi.aitvaras_ffi.RemoteCore
 import uniffi.aitvaras_ffi.ScreenSubscription
 import uniffi.aitvaras_ffi.WindowScreenSubscription
+import uniffi.aitvaras_viewmodels.PackageInstaller
 import uniffi.aitvaras_viewmodels.ActivityListener
 import uniffi.aitvaras_viewmodels.AgentCopy
 import uniffi.aitvaras_viewmodels.ApprovalsListener
@@ -235,6 +237,26 @@ internal class SilentCore : AitvarasCore(NoHandle) {
         clearingDays = days
         clearer = listener
         return cleared.await()
+    }
+
+    /** The release there is, and the update asked for: its version, whom to ask, and who installs it. */
+    var release: () -> String? = { null }
+    var looks = 0
+    override suspend fun checkAndroidRelease(running: String, key: String, testFeed: String?): String? {
+        looks += 1
+        return release()
+    }
+    var updating: String? = null
+    lateinit var updateCard: AppUpdateListener
+    lateinit var packageInstaller: PackageInstaller
+    var updated = CompletableDeferred<Boolean>()
+    override suspend fun updateAndroidApp(
+        app: String, running: String, offered: String, key: String, testFeed: String?, folder: String, installer: PackageInstaller, listener: AppUpdateListener,
+    ): Boolean {
+        updating = offered
+        packageInstaller = installer
+        updateCard = listener
+        return updated.await()
     }
 
     /** Each card answered here, and how. */

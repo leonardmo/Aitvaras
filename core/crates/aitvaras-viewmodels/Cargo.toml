@@ -30,6 +30,7 @@ aitvaras-sandbox.workspace = true
 aitvaras-store.workspace = true
 aitvaras-sync.workspace = true
 aitvaras-tools.workspace = true
+aitvaras-updates.workspace = true
 async-trait.workspace = true
 ignore.workspace = true
 libc = "0.2"
@@ -54,6 +55,8 @@ vt100 = { version = "0.18.1", default-features = false }
 aitvaras-models = { workspace = true, features = ["testing"] }
 aitvaras-sandbox = { workspace = true, features = ["testing"] }
 aitvaras-testkit.workspace = true
+# Makes the throwaway key updates are signed with in the tests.
+aws-lc-rs = "1"
 insta.workspace = true
 proptest.workspace = true
 tempfile.workspace = true

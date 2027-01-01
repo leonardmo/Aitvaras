@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use aitvarasd::daemon::{self, Control, ControlReply, Options};
 use aitvarasd::state::StateDir;
-use aitvarasd::update::{Feed, UpdateKey};
+use aitvarasd::update::{Feed, UpdateKey, built_in_key};
 use aitvarasd::{probe, qr};
 use clap::{Parser, Subcommand};
 
@@ -224,13 +224,10 @@ fn update_source() -> (Option<UpdateKey>, Feed) {
                 base,
             });
         if key.is_some() || feed.is_some() {
-            return (
-                key.or_else(UpdateKey::built_in),
-                feed.unwrap_or_else(Feed::github),
-            );
+            return (key.or_else(built_in_key), feed.unwrap_or_else(Feed::github));
         }
     }
-    (UpdateKey::built_in(), Feed::github())
+    (built_in_key(), Feed::github())
 }
 
 fn connect(state_dir: &Path) -> Result<UnixStream, String> {

@@ -20,18 +20,18 @@ use aitvaras_model::{Notification, NotificationKind, Notifier};
 use aitvaras_peer::{PeerHost, StatusReport};
 use aitvaras_viewmodels::{
     AccessRow, ActivityListener, ActivitySearch, AgentCopy, AgentPick, AgentSource, AgentsListener,
-    AppDatabase, AppInstaller, ApprovalsListener, AttachmentView, ChangesView, ChatAgent,
-    ChatDraft, ChatMatches, ChatMode, ChatModel, ChatSearch, ChatsListener, CliRow, Core,
-    CoreConfig, CoreError, DemoAction, DeviceKeyStore, DeviceListener, DeviceSecrets,
+    AppDatabase, AppInstaller, AppReleases, ApprovalsListener, AttachmentView, ChangesView,
+    ChatAgent, ChatDraft, ChatMatches, ChatMode, ChatModel, ChatSearch, ChatsListener, CliRow,
+    Core, CoreConfig, CoreError, DemoAction, DeviceKeyStore, DeviceListener, DeviceSecrets,
     DevicesListener, DraftPick, DraftPlace, ExplainTarget, FolderListing, GatewayHelper,
     GroupListener, HandoverChoice, LoginRequest, McpServerInput, McpServersListener,
     McpSignInsListener, MemoryChangeRow, MemoryEditInput, MemoryFilter, MemoryListener,
     MemorySubscription, MetricsSnapshot, MirrorsListener, MoveOptions, MovePreview, MoveStarted,
-    NetworkView, NewChatsRunOn, NewMemoryInput, NewProject, OpenError, OutdatedAgent, PairingOffer,
-    ProjectFiles, ProjectMirrors, ProjectRow, ProjectStorage, ProjectsListener, PullRequestDraft,
-    QuestionAnswer, RemoteDevice, ReturnedMessage, SendTiming, SignInCli, Subscription,
-    TranscriptListener, TurnAction, UpdateTo, UsageListener, WindowRequest, WindowSubscription,
-    WorktreeRemovalResult,
+    NetworkView, NewChatsRunOn, NewMemoryInput, NewProject, OpenError, OutdatedAgent,
+    PackageInstaller, PairingOffer, ProjectFiles, ProjectMirrors, ProjectRow, ProjectStorage,
+    ProjectsListener, PullRequestDraft, QuestionAnswer, RemoteDevice, ReturnedMessage, SendTiming,
+    SignInCli, Subscription, TranscriptListener, TurnAction, UpdateTo, UsageListener,
+    WindowRequest, WindowSubscription, WorktreeRemovalResult,
 };
 use tokio::runtime::Runtime;
 // Held across `close`, so a second close waits for the first.
@@ -1934,6 +1934,50 @@ impl AitvarasCore {
                 move |card, summary| {
                     listener.confirm(card, summary);
                 },
+            )
+            .await
+        })
+        .await
+    }
+
+    /// The newest signed release of the Android app, if it is newer than
+    /// `running`. `key` is the update key built into the app.
+    pub async fn check_android_release(
+        &self,
+        running: String,
+        key: String,
+        test_feed: Option<String>,
+    ) -> Result<Option<String>, CoreError> {
+        self.run(async move { AppReleases::new(&key, test_feed)?.check(&running).await })
+            .await
+    }
+
+    /// The Update button on Android (D32): a card for `running` → `offered`,
+    /// then that version is downloaded into `folder`, checked, and given to
+    /// `installer`. `false` when the user says no.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn update_android_app(
+        &self,
+        app: String,
+        running: String,
+        offered: String,
+        key: String,
+        test_feed: Option<String>,
+        folder: String,
+        installer: Arc<dyn PackageInstaller>,
+        listener: Arc<dyn AppUpdateListener>,
+    ) -> Result<bool, CoreError> {
+        let core = self.core.clone();
+        self.run(async move {
+            let releases = AppReleases::new(&key, test_feed)?;
+            core.update_android_app(
+                app,
+                running,
+                offered,
+                releases,
+                folder.into(),
+                installer,
+                move |card, summary| listener.confirm(card, summary),
             )
             .await
         })

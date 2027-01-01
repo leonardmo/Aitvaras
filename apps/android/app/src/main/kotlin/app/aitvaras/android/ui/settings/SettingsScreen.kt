@@ -48,7 +48,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.LifecycleResumeEffect
-import app.aitvaras.android.BuildConfig
 import app.aitvaras.android.R
 import app.aitvaras.android.device.PhoneNotifier
 import app.aitvaras.android.device.StayConnected
@@ -125,10 +124,9 @@ fun SettingsScreen(session: Session, page: String?) {
         null -> Pages(session) { session.settingsPage = it }
         CHATS -> RegistryPage(session, "Chats", listOf(SettingsPage.CHATS), leave)
         PERMISSIONS -> Permissions(session, leave)
-        PHONE -> RegistryPage(session, "This phone", listOf(SettingsPage.DEVICE, SettingsPage.APPEARANCE), leave) {
+        PHONE -> RegistryPage(session, "This phone", listOf(SettingsPage.DEVICE, SettingsPage.APPEARANCE), leave, { UpdateGroup(session.updates) }) {
             session.dictation.view?.model?.let { model -> item(key = "dictation") { DictationGroup(session.dictation, model) } }
             item(key = "activity") { ActivityRetention(session.activityClearing, session.markedSetting == SettingsSearch.ACTIVITY) }
-            item(key = "version") { Group(title = "Version") { ListRow("Aitvaras") { Text(BuildConfig.VERSION_NAME, color = T.Color.Text.secondary(), style = TypeRole.Body.style()) } } }
         }
         ADD_DEVICE -> AddDevicePage(session, leave)
         SERVERS -> ServersPage(session, leave)
@@ -262,9 +260,9 @@ val DeviceRow.outOfReach: String?
     else if (syncsThrough == null) "Its settings can be changed when it's back." else
         "It's off or asleep, or this phone can't reach it. For a Mac that's awake, put both on the same network or VPN. Then check on the Mac, in Settings on its own page, that this phone may use it and that it's reachable on that network. Phones can't be used from here."
 
-/** What does something on a phone. The updater, the Mac's backdrop and its shortcuts don't. */
+/** What does something on a phone. Updating on its own (Android always asks), the Mac's backdrop and its shortcuts don't. */
 fun SettingRow.isForPhone() = id !in setOf(
-    "device.updates.check", "device.updates.automatic", "device.updates.keepVersion", "device.notifications.sound",
+    "device.updates.automatic", "device.notifications.sound",
     // The backdrop has its own swatches.
     Backdrop.SETTING, "appearance.backdropColors", "appearance.chatTextSize",
 ) && when (control) {
@@ -276,18 +274,22 @@ fun SettingRow.isForPhone() = id !in setOf(
 private fun SettingRow.onPhone() = if (id == MotionScale.SETTING) copy(name = "Always play animations", hint = "Also when Android is set to remove animations") else this
 
 @Composable
-private fun RegistryPage(session: Session, title: String, pages: List<SettingsPage>, back: () -> Unit, more: LazyListScope.() -> Unit = {}) {
+private fun RegistryPage(session: Session, title: String, pages: List<SettingsPage>, back: () -> Unit, second: (@Composable () -> Unit)? = null, more: LazyListScope.() -> Unit = {}) {
     val rows = pages.flatMap { page -> session.settings.rows.filter { it.page == page && it.isForPhone() } }.map { it.onPhone() }
     val list = rememberLazyListState()
     val marked = session.markedSetting
     val group = rows.map { it.group }.distinct().indexOf(rows.firstOrNull { it.id == marked }?.group)
     // Its group first, which may not be on the screen yet; the row itself then moves into view. The title comes before the groups.
     LaunchedEffect(marked, rows.isEmpty()) {
-        if (group >= 0) list.scrollToItem(group + 1) else if (marked != null) list.scrollToItem((list.layoutInfo.totalItemsCount - 1).coerceAtLeast(0))
+        if (group >= 0) list.scrollToItem(group + if (group > 0 && second != null) 2 else 1) else if (marked != null) list.scrollToItem((list.layoutInfo.totalItemsCount - 1).coerceAtLeast(0))
     }
     SubPage(title, back, list = list) {
         if (rows.isEmpty()) item(key = "empty") { EmptyState("Nothing to set here yet") }
-        registry(rows, marked = marked, explainers = session.devices.firstOrNull { it.takesChats }, thisPhone = true) { row, json -> session.set(row, json) }
+        val explainers = session.devices.firstOrNull { it.takesChats }
+        val (first, rest) = if (second == null) emptyList<SettingRow>() to rows else rows.partition { it.group == rows.first().group }
+        registry(first, marked = marked, explainers = explainers, thisPhone = true) { row, json -> session.set(row, json) }
+        second?.let { item(key = "second") { it() } }
+        registry(rest, marked = marked, explainers = explainers, thisPhone = true) { row, json -> session.set(row, json) }
         more()
     }
 }
@@ -428,6 +430,9 @@ private fun DevicePage(session: Session, device: PairedDevice?, back: () -> Unit
         }
         val online = device.isOnline
         item(key = "state") { DeviceState(device) }
+        if (device.row.link == DeviceLink.UPDATE_NEEDED && device.row.newer) item(key = "update") {
+            Box(Modifier.padding(bottom = T.Space.xl)) { GlassButton("Update This Phone…", kind = ButtonKind.Plain) { session.updateThisPhone(PHONE) } }
+        }
         registry(device.settings.rows.filter { it.id == DEVICE_NAME }, online) { row, json -> session.act { device.core.setSetting(row.id, json) } }
         if (device.takesChats) item(key = "agents") { AgentRows(session, device) }
         if (device.takesChats) item(key = "agent versions") { AgentVersions(session, device) }

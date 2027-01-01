@@ -5273,8 +5273,40 @@ async move {
             app,
             running,
             offered,
-            keychain_asks,
-            installer,
+            crate::app_update::Install::App {
+                installer,
+                keychain_asks,
+            },
+            move |card, summary| on_approval(card.to_string(), summary),
+        )
+        .await
+    }
+
+    /// The same for the Android app: once approved, `offered` is downloaded
+    /// from `releases` into `folder` and checked, and only then `installer`
+    /// gets it.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn update_android_app(
+        &self,
+        app: String,
+        running: String,
+        offered: String,
+        releases: crate::AppReleases,
+        folder: PathBuf,
+        installer: Arc<dyn crate::PackageInstaller>,
+        on_approval: impl FnOnce(String, String) + Send + 'static,
+    ) -> Result<bool, CoreError> {
+        crate::app_update::update_app(
+            &self.engine,
+            self.store.ids().as_ref(),
+            app,
+            running,
+            offered,
+            crate::app_update::Install::Android {
+                releases,
+                folder,
+                installer,
+            },
             move |card, summary| on_approval(card.to_string(), summary),
         )
         .await
