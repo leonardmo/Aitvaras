@@ -227,11 +227,11 @@ struct AddAgentSheet: View {
     private var canAdd: Bool { !adding && cli != nil && !missing && (!needsName || !trimmed.isEmpty) }
 
     @ViewBuilder private var install: some View {
-        let tool = place.deviceId.flatMap(session.device)?.details?.tools.first { $0.name == cli?.title }
+        let tools = place.deviceId.flatMap(session.device)?.details?.tools ?? []
         VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) {
             Text("\(agent.title) isn't installed on \(session.name(of: place)). Install it, then come back.")
                 .fixedSize(horizontal: false, vertical: true)
-            if let command = tool?.install {
+            if let command = agent.installCommand(in: tools) {
                 Text(command)
                     .font(.aitvaras(.footnote, mono: true))
                     .textSelection(.enabled)
@@ -248,6 +248,14 @@ struct AddAgentSheet: View {
             adding = false
             if added { dismiss() }
         }
+    }
+}
+
+extension ChatAgent {
+    /// How the device whose report named `tools` installs it. A tool goes by
+    /// its program's name there, not by its title.
+    func installCommand(in tools: [ToolRow]) -> String? {
+        tools.first { $0.name == backend }?.install
     }
 }
 

@@ -238,7 +238,8 @@ The one entry for everything the user wants done.
   returns to the hits.
 - **Notice line** above the first project (a device away, an update, a device
   asking to pair). With an update it says which side needs it: "This phone needs an
-  update to sync with Mac" or "Mac needs an update".
+  update to sync with Mac" or "Mac needs an update". A device that sends something
+  this phone can't read has "Update this phone to see everything from Mac".
 
 ## Chat
 

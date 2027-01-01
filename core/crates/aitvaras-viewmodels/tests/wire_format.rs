@@ -772,6 +772,8 @@ fn remote_messages_as_json() {
             syncs_through: None,
             may_use: Some(true),
             agents_reported: 1,
+            unread: false,
+            unread_chats: Vec::new(),
         }],
     }];
     let device = vec![DevicePatch::Reset {

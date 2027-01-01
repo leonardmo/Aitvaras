@@ -23,6 +23,7 @@ import uniffi.aitvaras_viewmodels.AttachmentView
 import uniffi.aitvaras_viewmodels.ChatAgent
 import uniffi.aitvaras_viewmodels.ChatDraft
 import uniffi.aitvaras_viewmodels.ChatMode
+import uniffi.aitvaras_viewmodels.ChatModel
 import uniffi.aitvaras_viewmodels.ChatsListener
 import uniffi.aitvaras_viewmodels.CommandStart
 import uniffi.aitvaras_viewmodels.CommandStop
@@ -138,6 +139,10 @@ internal class SilentRemote : RemoteCore(NoHandle) {
     override fun subscribeTranscript(chatId: String, window: WindowRequest, listener: TranscriptListener) = SilentWindow().also { transcripts[chatId] = listener }
     var approvals: ApprovalsListener? = null
     override fun subscribeApprovals(listener: ApprovalsListener) = SilentSubscription().also { approvals = listener }
+
+    /** What each agent's CLI there listed. */
+    var models = emptyMap<ChatAgent, List<ChatModel>>()
+    override fun agentModels(agent: ChatAgent) = models[agent].orEmpty()
 
     /** Each update asked for, and how often the page looked for new versions. */
     val updates = mutableListOf<Pair<ChatAgent, UpdateTo>>()
