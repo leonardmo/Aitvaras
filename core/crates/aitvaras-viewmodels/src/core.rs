@@ -5155,6 +5155,18 @@ async move {
         change: Vec<String>,
         always: bool,
     ) -> Result<(), CoreError> {
+        self.approve_servers_on(card, look, change, always, None)
+            .await
+    }
+
+    pub(crate) async fn approve_servers_on(
+        &self,
+        card: &str,
+        look: Vec<String>,
+        change: Vec<String>,
+        always: bool,
+        on: Option<String>,
+    ) -> Result<(), CoreError> {
         let id = card_id(card)?;
         let asked = self
             .read_blocking(move |conn| aitvaras_store::approvals::get(conn, id))
@@ -5170,7 +5182,7 @@ async move {
         .ok_or_else(|| CoreError::Invalid {
             message: "Choose what this chat may do on these servers.".into(),
         })?;
-        Ok(self.engine.approve(id, scope).await?)
+        Ok(self.engine.approve_on(id, scope, on).await?)
     }
 
     /// The user ends the chat's work on one of their servers: its connection

@@ -208,7 +208,10 @@ Once decided, a card collapses into a quiet **resolved line**: a check glyph and
 
 Answered on another device than the one that runs the chat, it adds which:
 "Allowed on Phone: npm test". A card from before the core kept this says
-"Answered". A plan's line has **Show** for its text, then **Hide**.
+"Answered". A plan's line has **Show** for its text, then **Hide**. This is for what
+an agent's own CLI asks. A card of one of Aitvaras's tools, such as one for the user's
+servers, leaves no such line: the tool's own row already stands in the chat, and
+Activity says how and where it was decided (pages.md, "Activity").
 
 **One command in a chat on Pi** (local-models.md, "The list of allowed
 commands"): the first button says "Always allow `npm test`" in place of "Always

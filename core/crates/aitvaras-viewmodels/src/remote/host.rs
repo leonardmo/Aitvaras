@@ -962,7 +962,9 @@ impl ScreenHost {
                 change,
                 always,
             } => {
-                core.approve_servers(&card, look, change, always).await?;
+                let on = Some(core.device_name(&from));
+                core.approve_servers_on(&card, look, change, always, on)
+                    .await?;
                 Reply::Done
             }
             Action::EndServer { chat, server } => {
@@ -975,7 +977,6 @@ impl ScreenHost {
                 Reply::Done
             }
             Action::Deny { card, reason } => {
-                let reason = reason.or_else(|| Some(format!("denied on device {}", short(&from))));
                 let on = Some(core.device_name(&from));
                 core.deny_on(&card, reason, on).await?;
                 Reply::Done
@@ -1218,10 +1219,6 @@ impl Drop for ScreenHost {
 
 fn failed(error: CoreError) -> Reply {
     Reply::Failed { error }
-}
-
-fn short(id: &DeviceId) -> String {
-    id.to_hex().chars().take(12).collect()
 }
 
 pub(crate) async fn send(

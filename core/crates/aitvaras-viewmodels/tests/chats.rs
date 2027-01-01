@@ -2260,7 +2260,7 @@ async fn a_card_for_servers_takes_its_own_answers() {
         change: 1,
         always: true,
     };
-    assert_eq!(state(1), CardState::Approved { scope });
+    assert_eq!(state(1), CardState::Approved { scope, on: None });
 
     // What it leaves in Settings.
     let me = core.store().device_hex();

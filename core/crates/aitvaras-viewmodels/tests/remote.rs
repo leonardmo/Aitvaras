@@ -26,7 +26,7 @@ use aitvaras_viewmodels::{
 };
 use async_trait::async_trait;
 use common::chat::{ChatsMirror, FakeLauncher, TranscriptMirror, message};
-use common::{ApprovalsMirror, ProjectsMirror};
+use common::{ActivityMirror, ApprovalsMirror, ProjectsMirror};
 use tokio::sync::mpsc;
 
 const TAIL: WindowRequest = WindowRequest::Tail { rows: 50 };
@@ -1001,6 +1001,92 @@ async fn approvals_on_the_server_are_answered_from_the_mac() {
         remote.approve(&card, false).await,
         Err(CoreError::AlreadyDecided { .. })
     ));
+}
+
+/// The cards about the user's servers (D42) say in Activity what was answered
+/// for each server, and on which other device.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cards_for_servers_say_how_and_where_they_were_decided() {
+    use aitvaras_model::{InvocationId, Mode, Risk};
+    use aitvaras_policy::ToolCall;
+    let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    let cards = ApprovalsMirror::new();
+    let _sub = remote.subscribe_approvals(cards.clone());
+    let log = ActivityMirror::new();
+    let _log = server.core.subscribe_activity(TAIL, log.clone());
+    let said = || {
+        let rows = log.window().rows.into_iter();
+        let ours = rows.filter(|row| row.tool == "aitvaras_ask_server");
+        ours.map(|row| row.outcome_text).collect::<Vec<_>>()
+    };
+    let name = "mac";
+    let cases: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../design/turns.json")).unwrap();
+    let case = |name: &str| {
+        let cases = cases["servers"].as_array().unwrap();
+        let case = cases
+            .iter()
+            .find(|c| c["name"].as_str().unwrap().starts_with(name));
+        case.unwrap()["input"].clone()
+    };
+    let several = case("Two servers are one card");
+    let (new, changed) = (case("A new server"), case("A changed key"));
+    let names = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+    let tool = aitvaras_testkit::FakeTool::new("aitvaras_ask_server", Risk::Confirmable);
+
+    for (n, (input, answer, says)) in [
+        (
+            several.clone(),
+            "choose",
+            format!("Ran after you chose on {name}: “home” look and change, “backup” not allowed"),
+        ),
+        (
+            several,
+            "once",
+            format!("Ran after you chose on {name}: “home” only look, “backup” only look"),
+        ),
+        (
+            new.clone(),
+            "once",
+            format!("Ran after you confirmed it on {name}"),
+        ),
+        (new, "here", "Ran after you confirmed it".to_owned()),
+        (changed.clone(), "deny", format!("You denied it on {name}")),
+        (changed, "deny here", "You denied it".to_owned()),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let engine = server.core.engine().clone();
+        let id = InvocationId::new(server.core.store().ids().as_ref());
+        let call = ToolCall {
+            tool: "aitvaras_ask_server".into(),
+            project: None,
+            input,
+            chat_mode: false,
+            mode: Mode::Ask,
+            provenance: aitvaras_model::Provenance::default(),
+        };
+        let tool = tool.clone();
+        let asked = tokio::spawn(async move { engine.invoke_tool(id, tool, call).await });
+        cards.deliveries.until(|| cards.cards().len() == 1).await;
+        let card = cards.cards()[0].id.clone();
+        match answer {
+            "choose" => remote
+                .approve_servers(&card, vec![], names(&["home"]), false)
+                .await
+                .unwrap(),
+            "once" => remote.approve(&card, false).await.unwrap(),
+            "deny" => remote.deny(&card, None).await.unwrap(),
+            "here" => server.core.approve(&card, false).await.unwrap(),
+            _ => server.core.deny(&card, None).await.unwrap(),
+        }
+        asked.await.unwrap().unwrap();
+        log.deliveries.until(|| said().len() == n + 1).await;
+        assert_eq!(said()[n], says);
+        cards.deliveries.until(|| cards.cards().is_empty()).await;
+    }
 }
 
 /// The other device says which command it means, never a text to explain

@@ -116,6 +116,36 @@ final class MacGapsTests: XCTestCase {
         XCTAssertGreaterThan(whole.parts.count, 1)
     }
 
+    /// The picture stands on the other device, like the card's own.
+    func testAnOpenedPlanOffersItsPictures() throws {
+        let source = ImageSource.elsewhere(reference: "a.png", width: 800, height: 400, bytes: 10, version: "1", small: false)
+        let picture = MdBlock(quote: 0, depth: 0, marker: nil, kind: .image(alt: "sketch", source: source, link: nil))
+        let plan = TranscriptItem.plan(
+            request: "p", plan: Markdown(text: "", blocks: [picture]), answered: true, actionable: false,
+            settled: SettledView(words: "Approved", mark: .yes))
+        var asked: [UInt64] = []
+        var actions = TranscriptActions()
+        actions.picture = { seq, _ in
+            asked.append(seq)
+            return nil
+        }
+        _ = TranscriptLayouts.layout(plan, actions: actions, seq: 7, expanded: true)
+        XCTAssertEqual(asked, [7])
+    }
+
+    /// What was answered for each of the user's servers can be longer than
+    /// the line: all of it is in the tooltip.
+    func testActivitySaysWhatWasChosenForEachServer() {
+        let words = "Ran after you chose on Phone: “home” look and change, “backup” not allowed"
+        var entry = row(1)
+        entry.outcomeText = words
+        let view = ActivityRowView()
+        view.show(entry, highlighted: false)
+        let line = "r" + words.dropFirst()
+        XCTAssertEqual(ActivityWords.line(nil, "Website", words), "Website, " + line)
+        XCTAssertTrue(view.toolTip?.contains(words) == true, view.toolTip ?? "none")
+    }
+
     func testTheCatchUpCardSaysWhatStopsIt() {
         func content(_ card: HandoverCardView, everything: Bool = true, answer: @escaping (HandoverChoice) -> Void = { _ in }) -> CardContent {
             HandoverCard.content(
