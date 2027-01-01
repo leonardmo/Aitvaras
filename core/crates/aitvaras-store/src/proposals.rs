@@ -969,26 +969,67 @@ fn line_holds_a_secret<'a>(line: impl Iterator<Item = &'a str>) -> bool {
         .iter()
         .flat_map(|part| part.split(|c: char| c.is_whitespace() || "\"'`;,".contains(c)))
         .map(str::to_owned);
-    // JSON in one argument: `{"apiKey":"…"}` reads as `apiKey:…`.
-    let json = line
-        .iter()
-        .filter(|part| part.contains('{') && part.contains(['"', '\'']))
-        .flat_map(|part| {
-            let words = part.replace("${", "$").replace(['"', '\'', '\\'], "");
-            let words = words.replace(" :", ":").replace(": {", ":{");
-            // `{"auth":{"type":"none"}}`: what is inside has names of its own.
-            let words = words.replace(":{", " ");
-            let words = words.replace(['{', '}', '[', ']', ',', ';'], " ");
-            let words: Vec<String> = words.split_whitespace().map(str::to_owned).collect();
-            words
-        });
-    words_hold_a_secret(plain) || words_hold_a_secret(listed) || words_hold_a_secret(json)
+    words_hold_a_secret(plain)
+        || words_hold_a_secret(listed)
+        || line.iter().any(|part| data_holds_a_secret(part))
+}
+
+/// The same for JSON in one argument, such as `--config={"apiKey":"…"}`.
+fn data_holds_a_secret(part: &str) -> bool {
+    let Some(data) = part.find(['{', '[']).map(|at| &part[at..]) else {
+        return false;
+    };
+    let parsed = serde_json::from_str::<Value>(data)
+        .or_else(|_| serde_json::from_str(&data.replace('\'', "\"")));
+    if let Ok(data) = parsed {
+        return json_holds_a_secret(&data, false);
+    }
+    // Something like it: `{apiKey: "…"}` reads as `apiKey:…`.
+    let words = data.replace("${", "$").replace(['"', '\'', '\\'], "");
+    let words = words.replace(" :", ":");
+    let words = words.replace(['{', '}', '[', ']', ',', ';'], " ");
+    words_hold_a_secret(words.split_whitespace().map(str::to_owned))
+}
+
+/// `named`: what `data` is part of has the name of a credential.
+fn json_holds_a_secret(data: &Value, named: bool) -> bool {
+    match data {
+        Value::Object(fields) => {
+            // `{"name":"API_KEY","value":"…"}`
+            let value_named = ["name", "key"]
+                .iter()
+                .filter_map(|field| fields.get(*field)?.as_str())
+                .any(credential_field);
+            fields.iter().any(|(name, data)| {
+                let counts = name.to_ascii_lowercase().ends_with("tokens") && data.is_number();
+                let named = !says_where_or_which(name)
+                    && (named || credential_field(name) || (value_named && name == "value"));
+                !counts && json_holds_a_secret(data, named)
+            })
+        }
+        Value::Array(all) => all.iter().any(|data| json_holds_a_secret(data, named)),
+        Value::String(text) => {
+            (named && text.split_whitespace().any(is_a_value))
+                || line_holds_a_secret(std::iter::once(text.as_str()))
+        }
+        Value::Number(_) => named,
+        Value::Bool(_) | Value::Null => false,
+    }
 }
 
 fn words_hold_a_secret(words: impl Iterator<Item = String>) -> bool {
     let words: Vec<String> = words.filter(|word| !word.is_empty()).collect();
     words.iter().enumerate().any(|(at, word)| {
         let next = words.get(at + 1).map(String::as_str);
+        // `Bearer …`, also in `--env=NAME=Bearer …`. `--auth oauth` only says
+        // which kind, unlike `Authorization: OAuth …`.
+        let scheme = word.rsplit(['=', ':']).next().unwrap_or_default();
+        let header = word.contains(':') || (at > 0 && words[at - 1].ends_with(':'));
+        if (is_scheme(scheme) || (header && scheme.eq_ignore_ascii_case("oauth")))
+            && next.is_some_and(|next| !next.starts_with('-') && is_a_value(next))
+        {
+            return true;
+        }
         if let Some(scheme) = word.find("://") {
             // Also `--url=https://…` and `--env=SERVER_URL=https://…`.
             let start = word[..scheme]
@@ -1001,34 +1042,30 @@ fn words_hold_a_secret(words: impl Iterator<Item = String>) -> bool {
     })
 }
 
-/// Whether `word` names a credential, and it or the word after it has the
-/// value.
-fn names_a_secret(word: &str, next: Option<&str>) -> bool {
-    let one_of = |text: &str, of: &[&str]| of.iter().any(|one| text.eq_ignore_ascii_case(one));
-    // What follows one of these has the value.
-    let is_scheme = |text: &str| one_of(text, &["bearer", "basic"]);
-    // `--auth none` says which kind, or that there is none.
+fn one_of(text: &str, of: &[&str]) -> bool {
+    of.iter().any(|one| text.eq_ignore_ascii_case(one))
+}
+
+/// What follows one of these has the value.
+fn is_scheme(text: &str) -> bool {
+    one_of(text, &["bearer", "basic"])
+}
+
+/// Whether `text` can be a credential itself. `--auth none` says which kind
+/// there is, or that there is none.
+fn is_a_value(text: &str) -> bool {
     let kinds = ["none", "null", "no", "off", "false", "true", "oauth"];
-    let value = |text: &str| {
-        !text.is_empty()
-            && !points_to_a_file(text)
-            && !names_a_variable(text)
-            && !is_scheme(text)
-            && !one_of(text, &kinds)
-    };
-    if is_scheme(word) {
-        return next.is_some_and(value);
-    }
-    let (name, own) = match word.split_once(['=', ':']) {
-        Some((name, rest)) => (name, Some(rest)),
-        None => (word, None),
-    };
-    let plain = name
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.');
-    // `--key-file` and `TOKEN_PATH` say where it is, `--auth-type` which kind.
+    !text.is_empty()
+        && !points_to_a_file(text)
+        && !names_a_variable(text)
+        && !is_scheme(text)
+        && !one_of(text, &kinds)
+}
+
+/// `--key-file` and `TOKEN_PATH` say where it is, `--auth-type` which kind.
+fn says_where_or_which(name: &str) -> bool {
     let last = name.rsplit(['-', '_']).next().unwrap_or_default();
-    let place = one_of(
+    one_of(
         last,
         &[
             "file",
@@ -1041,16 +1078,30 @@ fn names_a_secret(word: &str, next: Option<&str>) -> bool {
             "mode",
             "name",
         ],
-    );
+    )
+}
+
+/// Whether `word` names a credential, and it or the word after it has the
+/// value.
+fn names_a_secret(word: &str, next: Option<&str>) -> bool {
+    let value = is_a_value;
+    let (name, own) = match word.split_once(['=', ':']) {
+        Some((name, rest)) => (name, Some(rest)),
+        None => (word, None),
+    };
+    let plain = name
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.');
     if !plain {
         return false;
     }
-    if place {
+    if says_where_or_which(name) {
         // `--env=NAME=value`.
         return own.is_some_and(|rest| names_a_secret(rest, None));
     }
     // `--max-tokens 4096` counts them, and `--no-auth` takes no value.
     let number = |text: &str| !text.is_empty() && text.chars().all(|c| c.is_ascii_digit());
+    let last = name.rsplit(['-', '_']).next().unwrap_or_default();
     if last.eq_ignore_ascii_case("tokens") && own.or(next).is_some_and(number)
         || (name.starts_with("--no-") && own.is_none())
     {
@@ -1063,8 +1114,6 @@ fn names_a_secret(word: &str, next: Option<&str>) -> bool {
     match own {
         // `Authorization: …` and `TOKEN='…'`, in two words.
         Some("") => next.is_some_and(|next| !next.starts_with('-') && value(next)),
-        // `Authorization:Bearer …`.
-        Some(own) if is_scheme(own) => next.is_some_and(value),
         // An image and its tag: `keycloak:25.0`.
         Some(tag) if word.contains(':') && !word.contains('=') => {
             let version = tag.trim_start_matches('v');

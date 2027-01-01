@@ -445,7 +445,7 @@ impl UsageLimits {
         // Another model's limit, for all anyone knows.
         let unsure = model.is_none() && !limit.is_account_window();
         let known = planned.and_then(|name| self.called(name, now));
-        if limit.used_percent >= 100 && !(unsure && planned.is_some()) {
+        if limit.used_percent >= 100 && !(unsure && (timed || planned.is_some())) {
             return Some(limit);
         }
         if !timed {
@@ -634,7 +634,12 @@ mod tests {
         let mut limits = of(100.0, 15.0).limits;
         limits.extend(UsageLimit::of_model("Opus", 100.0, Some(900), None));
         let all: UsageLimits = limits.into_iter().collect();
-        assert_eq!(to(all, Some(five), true), None);
+        assert_eq!(to(all.clone(), Some(five), true), None);
+        assert_eq!(to(all, None, true), None, "the agent said when");
+        let mut limits = of(5.0, 20.0).limits;
+        limits.extend(UsageLimit::of_model("Opus", 95.0, Some(20), None));
+        let all: UsageLimits = limits.into_iter().collect();
+        assert_eq!(to(all, Some(week), true), None);
     }
 
     #[test]
