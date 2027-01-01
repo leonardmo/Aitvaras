@@ -1,7 +1,8 @@
 {
   "mac": {
     "HandoverView.fromAccount": "Goes to the core as it is, whose switchNotes says what each account gets",
-    "ProposalView.mayRepeat": "The Mac reads it from the proposal's line in the details (ProposalLineView.mayRepeat)"
+    "ProposalView.mayRepeat": "The Mac reads it from the proposal's line in the details (ProposalLineView.mayRepeat)",
+    "SettingsSearchHit.runsAgents": "A Mac runs agents itself, so the group is on its own page; only a phone has to open another device's."
   },
   "android": {
     "AddressRow": "What only a Mac or a server does, such as network addresses, is left out on the phone (android.md, \"Settings\")",
