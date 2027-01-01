@@ -176,16 +176,16 @@ extension AppSession {
         return CardExplanation { try await target.explain(.card(card: id)) }
     }
 
-    /// What explains an entry of this Mac's activity log. Its tool says whose
+    /// What explains an entry of the activity log of `place`. Its tool says whose
     /// command it was, except for Aitvaras's own tools.
-    func explanation(of entry: ActivityRow) -> AskExplanation? {
+    func explanation(of entry: ActivityRow, on place: Place = .mac) -> AskExplanation? {
         guard entry.command else { return nil }
         let agents: [ChatAgent] = [.claudeCode, .codex, .pi]
         let own = agents.first { entry.tool.hasPrefix($0.backend + ".") }
         guard own.map({ explains($0) }) ?? agents.contains(where: { explains($0) }) else { return nil }
-        let core = core
+        guard let target = target(place) else { return nil }
         let seq = entry.seq
-        return { try await core.explain(target: .activity(seq: seq)) }
+        return { try await target.explain(.activity(seq: seq)) }
     }
 }
 

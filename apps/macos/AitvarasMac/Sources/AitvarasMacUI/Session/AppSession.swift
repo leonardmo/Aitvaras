@@ -120,6 +120,8 @@ public final class AppSession {
     public private(set) var pairingOffer: PairingOffer?
 
     @ObservationIgnored private var subscriptions: [ScreenSubscription] = []
+    /// The log of another device, while the Activity page shows it.
+    var deviceLog: DeviceLog?
     @ObservationIgnored private var activitySubscription: WindowScreenSubscription?
     @ObservationIgnored private var devicesSubscription: ScreenSubscription?
     @ObservationIgnored private var groupSubscription: ScreenSubscription?
@@ -339,6 +341,8 @@ public final class AppSession {
         lookout.stop()
         // Ends the agent CLIs; running turns show as stopped next time.
         await core.shutdown()
+        await deviceLog?.close()
+        deviceLog = nil
         for device in devices { await device.close() }
         devices = []
         await devicesSubscription?.close()
@@ -1600,6 +1604,7 @@ public final class AppSession {
         followSelection()
         for device in gone {
             if openChat?.place == .device(device.id) { show(.devices) }
+            if deviceLog?.device === device { showLog(of: nil) }
             notices.forget(device.id)
             notifier.withdrawOthers(prefix: ChatNotices.prefix(device.id), keeping: [])
             Task { await device.close() }
@@ -1903,9 +1908,14 @@ public final class AppSession {
         return removed
     }
 
-    public func search(_ query: String, limit: UInt32 = 50) async -> ActivitySearch? {
+    /// Searches the log of `device`, or without one this Mac's.
+    public func search(_ query: String, on device: PairedDevice? = nil, limit: UInt32 = 50) async -> ActivitySearch? {
         do {
-            return try await core.searchActivity(query: query, limit: limit)
+            return if let device {
+                try await device.remote.searchActivity(query: query, limit: limit)
+            } else {
+                try await core.searchActivity(query: query, limit: limit)
+            }
         } catch {
             lastError = Self.describe(error)
             return nil

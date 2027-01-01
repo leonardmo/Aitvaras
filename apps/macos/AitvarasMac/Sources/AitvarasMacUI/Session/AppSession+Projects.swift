@@ -294,14 +294,6 @@ extension AppSession {
     }
 
     /// Deletes the packages builds in it downloaded on this Mac.
-    func clearCaches(of project: String) async {
-        do {
-            try await core.clearProjectCaches(projectId: project)
-        } catch {
-            lastError = Self.describe(error)
-        }
-    }
-
     /// Lets chats of `project` read the files of `reads`, or no longer.
     func link(_ project: String, reads: String, linked: Bool) {
         perform { try await $0.setProjectLink(projectId: project, reads: reads, linked: linked) }

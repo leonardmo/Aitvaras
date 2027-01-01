@@ -3568,13 +3568,22 @@ async move {
     /// Lets chats on Pi run one exact command in the project's folder on this
     /// device (#543). The error says why a command can't be on the list.
     pub async fn allow_command(&self, project: &str, command: &str) -> Result<(), CoreError> {
+        self.allow_command_for(project, command, None).await
+    }
+
+    pub(crate) async fn allow_command_for(
+        &self,
+        project: &str,
+        command: &str,
+        requested_by: Option<&DeviceId>,
+    ) -> Result<(), CoreError> {
         let project = project_id(project)?;
         let input = serde_json::json!({ "project": project, "command": command });
         self.user_call(
             crate::permissions::ALLOW_COMMAND_TOOL,
             input,
             Some(project),
-            None,
+            requested_by,
         )
         .await
     }
@@ -4269,13 +4278,21 @@ async move {
     /// Deletes them; the next build downloads what it needs again. Refused
     /// while an agent works in the project.
     pub async fn clear_project_caches(&self, project: &str) -> Result<(), CoreError> {
+        self.clear_project_caches_for(project, None).await
+    }
+
+    pub(crate) async fn clear_project_caches_for(
+        &self,
+        project: &str,
+        requested_by: Option<&DeviceId>,
+    ) -> Result<(), CoreError> {
         let project = project_id(project)?;
         self.chats.release_caches(project).await?;
         self.user_call(
             crate::caches::CLEAR_CACHES_TOOL,
             serde_json::json!({ "project": project }),
             Some(project),
-            None,
+            requested_by,
         )
         .await
     }
@@ -5897,7 +5914,7 @@ impl RemoteDevice {
             .map_err(|error| CoreError::from(Caught::from(error)))?
     }
 
-    async fn done(&self, action: Action) -> Result<(), CoreError> {
+    pub(crate) async fn done(&self, action: Action) -> Result<(), CoreError> {
         match self.act(action).await? {
             Reply::Done => Ok(()),
             _ => Err(unexpected()),
