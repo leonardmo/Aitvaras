@@ -2964,18 +2964,12 @@ impl ChatService {
             (Some(facts), Some(instructions)) => Some(format!("{facts}\n{instructions}")),
             (facts, instructions) => facts.or(instructions),
         };
-        if !session.is_current(turn) {
-            return;
-        }
         let pending = if agent.takes_facts(&turn_input) {
             self.message_facts(&session, &mut turn_input).await;
             self.activity_facts(&session, &mut turn_input).await
         } else {
             BTreeSet::new()
         };
-        if !session.is_current(turn) {
-            return;
-        }
         let note = turn_input
             .catch_up
             .clone()
@@ -3763,6 +3757,9 @@ impl ChatService {
                     Some(r) => r.status.is_active() && !self.waits_at_card(session, r).await,
                     None => false,
                 };
+                // The open turn is the agent's from now on, also before its
+                // message went out: a Stop goes to the agent.
+                lock(&session.unsent).take();
                 // Full access was turned off, and the agent outside the
                 // sandbox didn't end with its turn (a Stop it didn't take).
                 if let Some(record) = record.as_ref().filter(|_| !turn_runs) {

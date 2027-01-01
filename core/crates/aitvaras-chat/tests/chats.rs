@@ -1609,44 +1609,49 @@ async fn an_autonomous_turn_is_interrupted_if_its_start_cannot_be_saved() {
     use aitvaras_agents::{TurnOrigin, WakeReason};
     use std::sync::atomic::Ordering;
 
-    let fake = Arc::new(FakeLauncher::default());
-    let s = setup(fake.clone()).await;
-    let chat = s
-        .service
-        .start_chat(ProjectId::GENERAL, CLAUDE, "hello")
-        .await
-        .unwrap();
-    s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
-        .await;
-    let agent = fake.latest();
-    agent.end_turn();
-    s.finish_turn(chat, None).await;
-    s.store
-        .write(|ctx| {
-            ctx.conn().execute_batch(
-                "CREATE TEMP TRIGGER full BEFORE UPDATE OF edit_audit ON chats \
+    for hangs in [false, true] {
+        let fake = Arc::new(FakeLauncher::default());
+        let s = setup(fake.clone()).await;
+        let chat = s
+            .service
+            .start_chat(ProjectId::GENERAL, CLAUDE, "hello")
+            .await
+            .unwrap();
+        s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
+            .await;
+        let agent = fake.latest();
+        agent.end_turn();
+        s.finish_turn(chat, None).await;
+        agent.hangs_interrupt.store(hangs, Ordering::SeqCst);
+        s.store
+            .write(|ctx| {
+                ctx.conn().execute_batch(
+                    "CREATE TEMP TRIGGER full BEFORE UPDATE OF edit_audit ON chats \
              WHEN new.edit_audit IS NOT NULL BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
-            )?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-
-    agent.emit(AgentEvent::TurnStarted {
-        origin: TurnOrigin::Autonomous(WakeReason::Scheduled),
-    });
-    s.wait_until("the failed-start notice", |s| {
-        s.rows(chat)
-            .iter()
-            .any(|row| {
-                matches!(row, Row::Marker(Marker::Notice(message))
-            if message == "Couldn't save the start of this turn.")
+                )?;
+                Ok(())
             })
-            .then_some(())
-    })
-    .await;
-    assert!(agent.interrupted.load(Ordering::SeqCst));
-    assert!(!s.chat(chat).status.is_active());
+            .await
+            .unwrap();
+
+        agent.emit(AgentEvent::TurnStarted {
+            origin: TurnOrigin::Autonomous(WakeReason::Scheduled),
+        });
+        s.wait_until("the failed-start notice", |s| {
+            s.rows(chat)
+                .iter()
+                .any(|row| {
+                    matches!(row, Row::Marker(Marker::Notice(message))
+            if message == "Couldn't save the start of this turn.")
+                })
+                .then_some(())
+        })
+        .await;
+        assert!(agent.interrupted.load(Ordering::SeqCst));
+        assert!(!s.chat(chat).status.is_active());
+        // A CLI that never answers the interrupt ends.
+        assert_eq!(agent.shut_down.load(Ordering::SeqCst), hangs);
+    }
 }
 
 /// "Web access" (D36) applies from the next message, as a new mode does.

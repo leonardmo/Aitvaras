@@ -6,17 +6,16 @@
 mod common;
 
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use aitvaras_agents::transcript::{Marker, Row};
-use aitvaras_agents::{AgentKind, TurnOutcome};
+use aitvaras_agents::{AgentEvent, AgentKind, TurnOrigin, TurnOutcome, WakeReason};
 use aitvaras_chat::{Sibling, TurnContext};
 use aitvaras_model::{ChatId, Mode, ProjectId};
 use aitvaras_store::chats::ChatStatus;
 use common::{FakeAgent, FakeLauncher, Setup, poll, setup, wait_sent};
-use tokio::sync::Semaphore;
 
 async fn start(s: &Setup) -> ChatId {
     s.service
@@ -45,34 +44,42 @@ fn stops(s: &Setup, chat: ChatId) -> usize {
     s.rows(chat).iter().filter(|row| **row == stopped).count()
 }
 
-/// Holds a turn between its agent's start and its message.
-#[derive(Debug)]
+/// Holds every turn between its agent's start and its message, until it is
+/// let go (or for 20 seconds, so a failed test ends).
+#[derive(Debug, Default)]
 struct Held {
-    gate: Semaphore,
+    open: Mutex<bool>,
+    opened: Condvar,
     waits: AtomicBool,
+}
+
+impl Held {
+    fn let_go(&self) {
+        *self.open.lock().unwrap() = true;
+        self.opened.notify_all();
+    }
 }
 
 #[async_trait::async_trait]
 impl TurnContext for Held {
     async fn siblings(&self, _project: ProjectId, _chat: ChatId) -> Vec<Sibling> {
-        self.waits.store(true, SeqCst);
-        drop(self.gate.acquire().await);
         Vec::new()
     }
     fn device(&self) -> Option<String> {
         None
     }
     fn facts(&self, _folder: &Path) -> Option<String> {
+        self.waits.store(true, SeqCst);
+        let open = self.open.lock().unwrap();
+        let most = Duration::from_secs(20);
+        drop(self.opened.wait_timeout_while(open, most, |open| !*open));
         None
     }
 }
 
-/// Holds every turn from here on until the gate closes.
+/// Holds the turns from here on.
 fn hold(s: &Setup) -> Arc<Held> {
-    let held = Arc::new(Held {
-        gate: Semaphore::new(0),
-        waits: AtomicBool::new(false),
-    });
+    let held = Arc::new(Held::default());
     s.service.set_context(held.clone());
     held
 }
@@ -89,7 +96,7 @@ async fn a_stop_before_the_message_went_out_ends_the_turn() {
     let agent = fake.latest();
     s.service.stop(chat).await.unwrap();
     assert_eq!(s.chat(chat).status, ChatStatus::Stopped);
-    held.gate.close();
+    held.let_go();
 
     s.service.send(chat, "second").await.unwrap();
     assert_eq!(wait_sent(&agent, 1).await, ["second"]);
@@ -113,12 +120,70 @@ async fn a_stop_before_the_next_message_went_out_keeps_the_agent() {
     poll("the turn to be held", || held.waits.load(SeqCst)).await;
     s.service.stop(chat).await.unwrap();
     assert_eq!(s.chat(chat).status, ChatStatus::Stopped);
-    held.gate.close();
+    held.let_go();
 
     s.service.send(chat, "third").await.unwrap();
     assert_eq!(wait_sent(&agent, 2).await, ["first", "third"]);
     assert!(!agent.shut_down.load(SeqCst));
     assert_eq!(fake.launched(), 1);
+}
+
+/// The agent starts a turn of its own before the message went out, and that
+/// joins the chat's turn. Stop is for the agent then.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_before_the_message_reaches_an_agent_at_work() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, agent) = running(&s, &fake).await;
+    agent.end_turn();
+    wait_status(&s, chat, ChatStatus::Idle).await;
+    let held = hold(&s);
+    s.service.send(chat, "second").await.unwrap();
+    poll("the turn to be held", || held.waits.load(SeqCst)).await;
+    agent.emit(AgentEvent::TurnStarted {
+        origin: TurnOrigin::Autonomous(WakeReason::BackgroundTask),
+    });
+    // Handled in order, so the start before it was too.
+    agent.emit(AgentEvent::TextDelta {
+        item: None,
+        text: "at work".into(),
+    });
+    poll("its text", || {
+        s.service.live(chat).streaming.contains("at work")
+    })
+    .await;
+    s.service.stop(chat).await.unwrap();
+    assert!(agent.interrupted.load(SeqCst));
+    wait_status(&s, chat, ChatStatus::Stopped).await;
+    held.let_go();
+    s.service.send(chat, "third").await.unwrap();
+    assert_eq!(wait_sent(&agent, 2).await, ["first", "third"]);
+}
+
+/// It goes on talking while its time runs out: nothing of it stays below the
+/// stopped turn.
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_an_ended_agent_says_follows_the_stop() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, agent) = running(&s, &fake).await;
+    agent.refuses_interrupt.store(true, SeqCst);
+    let talker = Arc::clone(&agent);
+    let talks = tokio::spawn(async move {
+        loop {
+            talker.emit(AgentEvent::TextDelta {
+                item: None,
+                text: "x".into(),
+            });
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    });
+    poll("its text", || !s.service.live(chat).streaming.is_empty()).await;
+    s.service.stop(chat).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    talks.abort();
+    assert_eq!(s.chat(chat).status, ChatStatus::Stopped);
+    assert_eq!(s.service.live(chat).streaming, "");
 }
 
 /// The same, with an agent outside the sandbox and Full access switched off
@@ -145,7 +210,7 @@ async fn a_stop_before_the_message_leaves_no_agent_outside_the_sandbox() {
     assert!(!outside.shut_down.load(SeqCst));
     s.service.stop(chat).await.unwrap();
     assert!(outside.shut_down.load(SeqCst));
-    held.gate.close();
+    held.let_go();
     assert_eq!(outside.sent(), ["outside"]);
 }
 

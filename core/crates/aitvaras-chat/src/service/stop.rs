@@ -129,12 +129,7 @@ impl ChatService {
             return Ok(());
         }
         let outside = session.runs_outside();
-        self.end_turn(
-            session,
-            Some(Marker::Stopped(TurnOutcome::Interrupted)),
-            ChatStatus::Stopped,
-        )
-        .await;
+        // First the process, so nothing it still says follows the end.
         if let (Some(agent), Some(_)) = (&stopped.agent, stopped.turn) {
             let runs = || {
                 session
@@ -150,6 +145,12 @@ impl ChatService {
                 }
             }
         }
+        self.end_turn(
+            session,
+            Some(Marker::Stopped(TurnOutcome::Interrupted)),
+            ChatStatus::Stopped,
+        )
+        .await;
         if outside && !session.runs_outside() {
             // The header said where it ran.
             self.store.announce(Change::Chats);
