@@ -18,6 +18,32 @@ final class ContextSizes {
         tokens = stored.mapValues(\.uint64Value)
     }
 
+    /// Chats whose size is still their former model's, and how many turns
+    /// have to end until it is the new one's.
+    @ObservationIgnored private var waits: [String: Int] = [:]
+    /// The chat on screen: whether a turn runs, and what that turn, or the
+    /// last one seen, began on.
+    @ObservationIgnored private var shown: (chat: String, working: Bool, agent: ChatAgent?, model: String)?
+
+    /// Another model or agent was picked for `chat`; a turn that runs still
+    /// ends on the old one.
+    func changed(_ chat: String, working: Bool) { waits[chat] = working ? 2 : 1 }
+
+    /// How the chat on screen is now; nil: none is. The CLI tells how large
+    /// the context is as a turn ends, for the model it began on.
+    func shows(_ now: (chat: String, working: Bool, window: UInt64?, agent: ChatAgent?, model: String)?) {
+        guard let now else { return shown = nil }
+        let before = shown?.chat == now.chat ? shown?.working : nil
+        if before == nil || (now.working && before == false) {
+            shown = (now.chat, now.working, now.agent, now.model)
+        }
+        shown?.working = now.working
+        guard !now.working else { return }
+        if before == true, let left = waits[now.chat] { waits[now.chat] = left > 1 ? left - 1 : nil }
+        guard waits[now.chat] == nil, let window = now.window, let agent = shown?.agent, agent != .pi else { return }
+        note(window, model: shown?.model ?? "", agent: agent)
+    }
+
     func size(of model: String, agent: ChatAgent) -> UInt64? { tokens[Self.name(agent, model)] }
 
     /// A turn reported `window` for `model`. Nothing for the CLI's unnamed

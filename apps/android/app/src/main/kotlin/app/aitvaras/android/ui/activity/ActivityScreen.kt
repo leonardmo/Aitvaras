@@ -190,7 +190,7 @@ private fun Entry(row: ActivityRow, found: Boolean) {
     val context = LocalContext.current
     Column(Modifier.background(if (found) T.Color.Surface.selection() else Color.Transparent).clickable(onClickLabel = if (open) "Hide details" else "Show details") { open = !open }) {
         ListRow(
-            row.summary, ActivityWords.line(row.projectName, row.outcomeText), lead = { OutcomeTile(row.outcome) },
+            row.summary, ActivityWords.line(row.chatTitle, row.projectName, row.outcomeText), lead = { OutcomeTile(row.outcome) },
             below = {
                 Warnings(row.warnings)
                 if (open) SelectionContainer(Modifier.padding(top = T.Space.xs)) {
@@ -225,8 +225,11 @@ object ActivityWords {
     fun place(project: String?, chat: String?, device: String) =
         if (chat == null) listOfNotNull(project, "on $device").joinToString(" ") else listOfNotNull(project, chat, "on $device").joinToString(", ")
 
-    /** "Website, ran automatically". */
-    fun line(project: String?, outcome: String) = if (project == null) outcome else "$project, ${outcome.replaceFirstChar { it.lowercase() }}"
+    /** "Fix flaky sync test, Website, ran automatically". */
+    fun line(chat: String?, project: String?, outcome: String): String {
+        val place = listOfNotNull(chat, project)
+        return if (place.isEmpty()) outcome else (place + outcome.replaceFirstChar { it.lowercase() }).joinToString(", ")
+    }
 
     /** "Today", "Yesterday", "Monday, December 14". */
     fun day(ms: Long, now: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String {

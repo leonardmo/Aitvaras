@@ -59,22 +59,24 @@ final class ListHarness {
         layout()
     }
 
-    var lastRowFullyVisible: Bool {
-        let count = table.numberOfRows
-        guard count > 0 else { return true }
-        let last = table.rect(ofRow: count - 1)
-        return last.minY >= viewport.minY - 0.5 && last.maxY <= viewport.maxY + 0.5
+    var newestRowFullyVisible: Bool {
+        guard let newest = controller.window.rows.last else { return true }
+        guard let index = controller.index(of: newest.seq) else { return false }
+        let row = table.rect(ofRow: index)
+        return row.minY >= viewport.minY - 0.5 && row.maxY <= viewport.maxY + 0.5
     }
 
     /// Where an entry's row sits relative to the viewport's top.
     func position(of seq: UInt64) -> CGFloat? {
-        guard let index = controller.window.index(of: seq) else { return nil }
+        guard let index = controller.index(of: seq) else { return nil }
         return table.rect(ofRow: index).minY - viewport.minY
     }
 
     var firstVisibleSeq: UInt64? {
         let index = table.row(at: NSPoint(x: 0, y: viewport.minY))
-        return index >= 0 ? controller.window.rows[index].seq : nil
+        return controller.items.dropFirst(max(0, index)).lazy.compactMap {
+            if case .entry(let seq) = $0 { seq } else { nil }
+        }.first
     }
 }
 

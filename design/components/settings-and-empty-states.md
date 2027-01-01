@@ -77,7 +77,9 @@ don't answer. On a Mac, Apple's wins; on Android, Google's.
 
 - **Device row:** the device glyph with the regular state dot (`icon.badge`):
   finished (green) = connected, running = busy, stopped (gray) = offline. Name,
-  then a status hint ("Running 2 chats", "Offline since yesterday"), an action
+  then a status hint: "Running 2 chats", else how it is reached ("Online",
+  "Offline", "Syncs through Home server"). Since when it is offline isn't said,
+  because no device keeps that. An action
   on the right when there is one (Remove, plain small).
 - **Service row:** the service's icon in a 28 pt neutral circle (chosen when the
   service was added; see `agent-identity.md`), name, kind ("MCP server, read

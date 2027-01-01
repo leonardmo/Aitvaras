@@ -21,6 +21,22 @@ Notable changes per release. The format follows
 - **Pictures from other devices:** a chat that runs on another device now shows the
   pictures in its answers, on the Mac and on the phone. Those up to 2 MB load by
   themselves; larger ones, and all of them on a metered connection, after a tap.
+- **Decided cards say how, and where:** "Allowed on Phone: npm test" instead of
+  "Answered", on every device. Activity says it too, and for your servers what each
+  one got.
+- **Activity names the chat** an action happened in.
+- **Notifications on the Mac** also come for chats on your other devices, and a click
+  opens the chat.
+- **Search on the Mac** finds chats by their title and shows the text around a match.
+- A project can be renamed from its menu on the Mac.
+
+### Changed
+
+- **Activity on the Mac** starts with the newest, grouped by day, as on the phone. A
+  denied action no longer looks like a failed one.
+- An answered plan is one line; Show opens its text.
+- Devices in the Mac's Settings show their state and how many chats run.
+- The dialog that deletes a memory for good says which one.
 
 ### Fixed
 
@@ -30,6 +46,11 @@ Notable changes per release. The format follows
 - **An MCP server that crashed starts again** with the next call, or half a minute
   after its last start if it crashed right away. Until now it stayed away from every
   chat until Aitvaras was restarted.
+- **Stop always stops.** An agent that ignores Stop ends after 5 seconds, with its
+  process, instead of showing as running for up to a minute or working on unseen. A
+  Stop right after Send no longer leaves the chat running with nothing in it.
+- **A waiting message edited into a command**, such as `/review`, waits for a turn of
+  its own instead of going into the running one.
 - **Pairing and unpairing leave nothing half done.** A pairing that fails no longer
   shows the device as removed, a device you unpair while it lets this one in isn't
   removed for all your devices, and when Stop Waiting can't be stored, the device says

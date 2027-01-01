@@ -100,6 +100,11 @@ public final class SettingsModel {
         rows.rows.filter { $0.page == page }
     }
 
+    /// A switch; one that can't be read counts as on, as in the core.
+    func isOn(_ id: String) -> Bool {
+        row(id).flatMap { SettingJSON.bool($0.valueJson) } ?? true
+    }
+
     public func row(_ id: String) -> SettingRow? {
         rows.rows.first { $0.id == id }
     }

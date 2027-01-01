@@ -4,7 +4,7 @@ import XCTest
 @testable import AitvarasMacUI
 
 /// The scroll rule (docs/features/chat.md, "Following"), pixel-exact:
-/// at the bottom the newest row is always fully visible; scrolled anywhere
+/// at the top the newest row is always fully visible; scrolled anywhere
 /// else, nothing on screen moves by a single pixel.
 @MainActor
 final class ScrollRuleTests: XCTestCase {
@@ -22,44 +22,42 @@ final class ScrollRuleTests: XCTestCase {
         harness.apply(batch)
     }
 
-    func testAtTheBottomTheNewestRowIsAlwaysVisible() {
+    func testAtTheTopTheNewestRowIsAlwaysVisible() {
         let harness = ListHarness()
         var total: UInt64 = 50
         harness.apply([.reset(rows: rows(1...50), total: 50, newer: 0)])
-        XCTAssertTrue(harness.lastRowFullyVisible)
+        XCTAssertTrue(harness.newestRowFullyVisible)
 
         for step in 1...1_000 {
             tail(harness, adding: step % 7 == 0 ? 5 : 1, total: &total)
-            XCTAssertTrue(harness.lastRowFullyVisible, "step \(step)")
+            XCTAssertTrue(harness.newestRowFullyVisible, "step \(step)")
             XCTAssertTrue(harness.controller.state.isFollowing)
             if step % 100 == 0 {
-                // Resizing never loses the bottom.
+                // Resizing never loses the top.
                 harness.resize(height: step % 200 == 0 ? 300 : 650)
-                XCTAssertTrue(harness.lastRowFullyVisible, "after resize at step \(step)")
+                XCTAssertTrue(harness.newestRowFullyVisible, "after resize at step \(step)")
             }
         }
         XCTAssertEqual(harness.controller.window.rows.last?.seq, total)
         XCTAssertEqual(harness.requests, [], "following never re-requests")
     }
 
-    func testScrolledUpOneRowNothingMoves() {
+    func testScrolledDownOneRowNothingMoves() {
         let harness = ListHarness()
         var total: UInt64 = 200
         harness.apply([.reset(rows: rows(1...200), total: 200, newer: 0)])
-        let bottom = harness.viewport.minY
 
-        // Scroll up by one row.
-        harness.userScroll(toTop: bottom - height)
+        // Scroll down by one row.
+        harness.userScroll(toTop: height)
         XCTAssertFalse(harness.controller.state.isFollowing)
         guard case .around = harness.requests.last else {
-            return XCTFail("leaving the bottom should move the core's window: \(harness.requests)")
+            return XCTFail("leaving the top should move the core's window: \(harness.requests)")
         }
         let anchor = harness.firstVisibleSeq!
         let position = harness.position(of: anchor)!
-        let top = harness.viewport.minY
 
         // The core now answers in "around" mode: new rows extend the window
-        // below the viewport until its limit, then only the counts change.
+        // above the viewport until its limit, then only the counts change.
         for step in 1...1_000 {
             let new = rows((total + 1)...(total + 1))
             total += 1
@@ -68,7 +66,6 @@ final class ScrollRuleTests: XCTestCase {
                     ? [.append(rows: new), .counts(total: total, newer: 0)]
                     : [.counts(total: total, newer: UInt64(step - 400))])
             XCTAssertEqual(harness.position(of: anchor), position, "step \(step)")
-            XCTAssertEqual(harness.viewport.minY, top, "step \(step)")
             if step % 250 == 0 {
                 harness.resize(height: step % 500 == 0 ? 320 : 600)
                 XCTAssertEqual(harness.position(of: anchor), position, "resize at \(step)")
@@ -78,7 +75,7 @@ final class ScrollRuleTests: XCTestCase {
         XCTAssertEqual(harness.controller.state.newer, 600)
     }
 
-    func testRowsAddedOrRemovedAboveDoNotMoveTheViewport() {
+    func testRowsAddedOrRemovedAroundItDoNotMoveTheViewport() {
         let harness = ListHarness()
         harness.apply([.reset(rows: rows(1_001...1_400), total: 5_000, newer: 3_600)])
         harness.userScroll(toTop: 150 * height + 13) // mid-row offset
@@ -89,31 +86,30 @@ final class ScrollRuleTests: XCTestCase {
         XCTAssertEqual(harness.position(of: anchor), position)
         harness.apply([.trimFront(count: 600), .trimBack(count: 100)])
         XCTAssertEqual(harness.position(of: anchor), position)
-        // Now 1101...1300; rows arrive below and the window grows down.
+        // Now 1101...1300; newer rows arrive above.
         harness.apply([.append(rows: rows(1_301...1_500))])
         XCTAssertEqual(harness.position(of: anchor), position)
         XCTAssertEqual(harness.controller.window.rows.first?.seq, 1_101)
     }
 
-    func testReturningToTheBottomFollowsAgain() {
+    func testReturningToTheTopFollowsAgain() {
         let harness = ListHarness()
         harness.apply([.reset(rows: rows(1...200), total: 200, newer: 0)])
-        let bottom = harness.viewport.minY
-        harness.userScroll(toTop: bottom - 5 * height)
+        harness.userScroll(toTop: 5 * height)
         XCTAssertFalse(harness.controller.state.isFollowing)
 
-        harness.userScroll(toTop: bottom)
+        harness.userScroll(toTop: 0)
         XCTAssertTrue(harness.controller.state.isFollowing)
         XCTAssertEqual(harness.requests.last, .tail(rows: ActivityListController.tailRows))
     }
 
-    func testAtTheBottomOfAnOldWindowItDoesNotFollow() {
+    func testAtTheTopOfAnOldWindowItDoesNotFollow() {
         let harness = ListHarness()
         harness.apply([.reset(rows: rows(1...200), total: 200, newer: 0)])
-        harness.userScroll(toTop: 0)
+        harness.userScroll(toTop: 100 * height)
         // Scrolled back while the log grew: the window ends before the log.
         harness.apply([.counts(total: 10_000, newer: 9_800)])
-        harness.userScroll(toTop: harness.table.frame.height - harness.viewport.height)
+        harness.userScroll(toTop: 0)
         XCTAssertFalse(harness.controller.state.isFollowing)
         // It asks for the next part of the log instead.
         guard case .around(let seq, _, _) = harness.requests.last else {
@@ -125,7 +121,7 @@ final class ScrollRuleTests: XCTestCase {
     func testJumpToLatest() {
         let harness = ListHarness()
         harness.apply([.reset(rows: rows(1...200), total: 200, newer: 0)])
-        harness.userScroll(toTop: 0)
+        harness.userScroll(toTop: 100 * height)
         harness.apply([.counts(total: 260, newer: 60)])
         XCTAssertEqual(harness.controller.state.newer, 60)
 
@@ -134,7 +130,7 @@ final class ScrollRuleTests: XCTestCase {
         XCTAssertEqual(harness.requests.last, .tail(rows: ActivityListController.tailRows))
         // The core's answer: the tail.
         harness.apply([.reset(rows: rows(61...260), total: 260, newer: 0)])
-        XCTAssertTrue(harness.lastRowFullyVisible)
+        XCTAssertTrue(harness.newestRowFullyVisible)
     }
 
     func testRevealLoadsAndCentersAnEntry() {

@@ -61,7 +61,7 @@ final class SharedSamplesTests: XCTestCase {
                 AnyView(
                     SidebarContent(
                         model: model, actions: SidebarActions(), appearance: GallerySample.appearance,
-                        folded: GallerySample.folded, projectMenu: { _, _ in EmptyView() }, collapsed: [])
+                        folded: GallerySample.folded, projectMenu: { _, _, _ in EmptyView() }, collapsed: [])
                         .frame(width: AitvarasTokens.Layout.sidebarWidth, height: name == "list" ? 640 : 400)
                         .background { SidebarBackdrop(gradient: AitvarasTokens.Backdrop.dusk) }),
                 AitvarasTokens.Layout.sidebarWidth + 2 * AitvarasTokens.Space.lg)

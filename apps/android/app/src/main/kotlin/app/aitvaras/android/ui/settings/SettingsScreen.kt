@@ -182,7 +182,7 @@ private fun LazyListScope.places(session: Session, open: (String) -> Unit) {
     item(key = "devices") {
         Group(title = "Devices") {
             for (device in session.devices) ListRow(
-                device.row.name, listOfNotNull(device.row.status, device.running).joinToString(", "), symbol = device.row.symbol, online = device.isOnline,
+                device.row.name, device.running ?: device.row.status, symbol = device.row.symbol, online = device.isOnline,
                 onClick = { open(device.id) },
             ) { Next() }
             ListRow("This phone", "Notifications, appearance", symbol = R.drawable.sym_mobile, onClick = { open(PHONE) }) { Next() }
@@ -211,9 +211,9 @@ private fun startsWith(session: Session): String {
     return listOf(model, SettingValues.title(value("chats.mode"))).filter { it.isNotEmpty() }.joinToString(", ")
 }
 
-/** "2 chats running". */
+/** "Running 2 chats", as on the Mac (settings-and-empty-states.md, "Device and service rows"). */
 private val PairedDevice.running: String?
-    get() = chats.rows.count { it.state == ChatState.RUNNING && !it.archived }.takeIf { it > 0 && isCurrent }?.let { if (it == 1) "1 chat running" else "$it chats running" }
+    get() = chats.rows.count { it.state == ChatState.RUNNING && !it.archived }.takeIf { it > 0 && isCurrent }?.let { if (it == 1) "Running 1 chat" else "Running $it chats" }
 
 /** This phone's gradient; each device has its own. */
 @Composable
