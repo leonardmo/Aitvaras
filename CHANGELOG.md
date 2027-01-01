@@ -9,6 +9,10 @@ Notable changes per release. The format follows
 
 ### Added
 
+- **The Android app is part of the releases** as a signed APK, and updates itself:
+  Settings, This phone, Version. Android asks once more before it installs. Coming from a
+  debug build, it is a new app that has to be paired again; `docs/INSTALL.md` has the
+  steps.
 - **Choose the account a subchat runs on:** the start card has a row for each of your
   accounts and names the one it will use. Agents see each account by your name for it,
   with its own limits, and can propose one.
@@ -74,6 +78,10 @@ Notable changes per release. The format follows
 - **A chat from a newer version of Aitvaras says so.** An app that can't read what
   another device sends asked for it again without end and showed nothing. It now tells
   you to update this device.
+- **Pairing and unpairing leave nothing half done.** A pairing that fails no longer
+  shows the device as removed, a device you unpair while it lets this one in isn't
+  removed for all your devices, and when Stop Waiting can't be stored, the device says
+  so and goes on waiting.
 
 ### Security
 

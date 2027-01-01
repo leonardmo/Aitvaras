@@ -221,6 +221,47 @@ required fail "a filter in braces" "plain" <<< $'on:\n  pull_request: {paths: [c
 required fail "all of it in braces" "plain" <<< $'on: {pull_request: {types: [opened]}}\n'"$JOBS"
 required fail "no required check found" "" <<< "$ALWAYS"$'\n'"$JOBS"
 
+# Signing secrets only in the release environment (#357).
+secret() { # <environment line or empty> <line in a step>
+    printf 'on:\n  push:\n    tags: ["v*"]\njobs:\n  a:\n    runs-on: ubuntu-latest\n%s    steps:\n      - run: x\n%s\n' "${1:+    $1$'\n'}" "$2"
+}
+KEY='          KEY: ${{ secrets.UPDATE_SIGNING_KEY }}'
+expect pass "a signing secret in the release environment" new.yml <<< "$(secret 'environment: release' "$KEY")"
+expect fail "a signing secret without an environment" new.yml <<< "$(secret '' "$KEY")"
+expect fail "a signing secret in another environment" new.yml <<< "$(secret 'environment: release-test' "$KEY")"
+expect fail "a secret nobody listed" new.yml <<< "$(secret '' '          KEY: ${{ secrets.SOMETHING_NEW }}')"
+expect fail "whether a signing secret is set" new.yml <<< "$(secret '' "          HAS: \${{ secrets.MAC_SIGNING_P12 != '' }}")"
+expect fail "a signing secret in small letters" new.yml <<< "$(secret '' '          KEY: ${{ Secrets.update_signing_key }}')"
+expect fail "a signing secret after one that is allowed" new.yml <<< "$(secret '' '          K: ${{ secrets.PRIVACY_DENYLIST }}${{ secrets.UPDATE_SIGNING_KEY }}')"
+expect pass "a secret that checks on every branch need" new.yml <<< "$(secret '' '          K: ${{ secrets.PRIVACY_DENYLIST }}')"
+expect fail "all secrets as text, with a detour" new.yml <<< "$(secret 'environment: release' "          K: \${{ toJSON(secrets || '') }}")"
+expect fail "a secret behind a #" new.yml <<< "$(secret '' '          K: "k #${{ secrets.UPDATE_SIGNING_KEY }}"')"
+expect fail "a secret on the next line" new.yml <<< "$(secret '' $'          K: ${{ secrets\n            .UPDATE_SIGNING_KEY }}')"
+expect fail "all secrets in a list" new.yml <<< "$(secret 'environment: release' "          K: \${{ format('{0}', secrets, 1) }}")"
+expect fail "all secrets as text" new.yml <<< "$(secret 'environment: release' '          K: ${{ toJSON(secrets) }}')"
+expect fail "a secret by a computed name" new.yml <<< "$(secret 'environment: release' "          K: \${{ secrets['UPDATE_SIGNING_KEY'] }}")"
+expect fail "all secrets for another workflow" new.yml <<< "$(secret 'environment: release' '    secrets: inherit')"
+expect fail "a signing secret for the whole workflow" new.yml <<'EOF'
+on: push
+env:
+  KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+jobs:
+  a:
+    environment: release
+    runs-on: ubuntu-latest
+EOF
+expect fail "the job next to the one in the environment" new.yml <<'EOF'
+on: push
+jobs:
+  a:
+    environment: release
+    runs-on: ubuntu-latest
+  b:
+    runs-on: ubuntu-latest
+    env:
+      KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+EOF
+
 if ! scripts/check-workflows.sh > /dev/null 2>&1; then
     echo "  WRONG this repository's workflows fail the check" >&2
     FAILED=1

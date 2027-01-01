@@ -35,7 +35,13 @@ Decisions: D1, D5, D7, D8, D9, D11.
     aren't told and still list it as waiting until it is turned down there,
     and it can pair again. On a Mac it is the Stop Waiting button under
     "Waiting for your OK"; on the server, `aitvarasd stop-waiting`. Where
-    nothing waits, it is refused and changes nothing.
+    nothing waits, it is refused and changes nothing. When it can't be
+    stored, the device goes on waiting and says so, also when the app is
+    closed meanwhile.
+  - A pairing that fails ends an earlier waiting for the same device too, as
+    its key is dropped: the device isn't shown as removed.
+  - Only the other device can turn this one down. That this one dropped the
+    other's key itself never counts as that.
   - Pairing a device on a second device with a screen is an OK too: the
     user did the same check there. That's how a server with a new key gets
     back in between two devices that reach each other only through it.
@@ -63,7 +69,8 @@ Decisions: D1, D5, D7, D8, D9, D11.
 - **Server.** `aitvarasd` prints the pairing link and its QR code in its log
   on first start, and on request.
 - **Removing a device** (Unpair, or `aitvarasd unpair`) revokes its key on
-  this device and drops its open connections. Every other device does the
+  this device and drops its open connections, within half a second also when
+  the database is busy. Every other device does the
   same once it hears of the removal, at its next sync. Until then it still
   trusts the removed device, so a stolen one should be removed on a device
   that's online with the others, such as the server. Its owned chats stay on it, and their mirrors stay readable.
@@ -82,7 +89,9 @@ Decisions: D1, D5, D7, D8, D9, D11.
     device that waits for the OK, or has none yet, that removes a device
     only forgets it on itself: nothing goes into the log, so nothing counts
     for the others, also after it's let in, and it can pair with that
-    device again later.
+    device again later. What counts is how the device stands when the
+    removal is stored. One that is let in at that moment keeps the other
+    device and says so, and the user can remove it again for all devices.
   - Nothing a removed device signed counts for a key that isn't in yet: a
     key it introduced or approved, before its removal or through a device
     that hasn't heard of it, only waits, and stops showing once its only
@@ -247,7 +256,8 @@ Decisions: D1, D5, D7, D8, D9, D11.
 
 ## Updates
 
-Within D32. M1 has the Mac's; the server's is in `aitvarasd update`.
+Within D32. The server's is in `aitvarasd update`; what follows is the Mac's, and
+"On a phone" says what differs there.
 
 - **This Mac → Version** shows the running version and what the last
   check found: up to date, "Version X is available", or why it can't
@@ -318,6 +328,26 @@ Within D32. M1 has the Mac's; the server's is in `aitvarasd update`.
   - A build signed with another certificate but a valid update signature
     would still install: the update key is the trust root, and it never
     leaves the release workflow and its offline backup.
+- **On a phone** (This phone → Version) the button, the check and its switch, and
+  **Keep this version** are the same. What differs:
+  - After **Update** on the card the app downloads the package, checks it and
+    hands it to Android, which asks once more, closes the app and replaces it.
+    Nothing opens it again, so the card says so. For this reason there is no
+    "Update on its own".
+  - Android wants the user's OK, once, before an app may install apps. Aitvaras
+    asks for it before it downloads anything, because Android may close the app
+    when the answer changes.
+  - It accepts a manifest (`aitvaras-android-update.json` on the latest release)
+    with a valid signature of the update key, for the Android app, with a newer
+    version and a build for this phone; then a package whose SHA-256 is the
+    manifest's, with this app's package name and certificate, the version the
+    user approved and a higher version code. The manifest of the server, which the
+    same key signs, is refused. What fails is deleted, and the page and the
+    activity log say why.
+  - The core checks manifest and package (`aitvaras-updates`, the same code as
+    the server's); the app checks what only Android can read from a package, and
+    Android checks the certificate again.
+  - A debug build has no update key and says "A debug build doesn't update itself."
 - **Another version on another device.** A device on the same major
   version syncs and shows "update available". One on another major
   version syncs nothing; the Devices page says which side needs the
