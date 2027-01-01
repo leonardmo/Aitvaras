@@ -1145,6 +1145,62 @@ async fn a_saved_sign_in_stays_when_a_first_key_comes_after_a_restart() {
     }
 }
 
+/// A page that isn't the server's (maintenance, a tunnel that is offline) says
+/// nothing about it; a refusal without a key does, whatever else the site
+/// answers.
+async fn a_first_key_by_the_servers_own_words() {
+    use aitvaras_testkit::tracker::{Request, Response, Site};
+    let page = |status: &'static str| Response {
+        headers: vec![("Content-Type", "text/html".into())],
+        body: "<h1>Back soon</h1>".into(),
+        ..Response::empty(status)
+    };
+    // What `/mcp` answers, what every other path does, whether the refusal
+    // names where the sign-in is, and what comes of a key.
+    for (status, other, names, expected) in [
+        ("200 OK", "200 OK", false, CANT_TELL),
+        ("404 Not Found", "404 Not Found", false, CANT_TELL),
+        ("401 Unauthorized", "200 OK", true, CANT_TELL),
+        ("401 Unauthorized", "404 Not Found", true, CANT_TELL),
+        ("401 Unauthorized", "200 OK", false, "HTTPS"),
+        ("401 Unauthorized", "404 Not Found", false, "HTTPS"),
+        ("403 Forbidden", "404 Not Found", false, "HTTPS"),
+    ] {
+        let site = Site::start(move |address| {
+            let named = format!("Bearer resource_metadata=\"http://{address}/sign-in\"");
+            Arc::new(move |request: &Request| match request.path.as_str() {
+                "/mcp" if names => page(status).with("WWW-Authenticate", named.clone()),
+                "/mcp" => page(status),
+                _ => page(other),
+            })
+        })
+        .await;
+        let s = setup().await;
+        let address = format!("http://{}/mcp", site.address);
+        let server = s.core.add_mcp_server(web("tracker", &address)).await;
+        let server = server.unwrap();
+        for tried in [false, true] {
+            if tried {
+                s.core.connect_mcp_server(&server).await.unwrap();
+            }
+            let given = s.core.set_mcp_server_key(&server, "example-key".into());
+            let said = given.await.unwrap_err().to_string();
+            let case = format!("{status}, {other}, names it {names}, tried {tried}");
+            assert!(said.contains(expected), "{case}: {said}");
+        }
+    }
+    // Connect found none, but the server names one again.
+    let s = setup().await;
+    s.world.change(|b| b.no_metadata = true);
+    let server = s.core.add_mcp_server(web("tracker", &s.world.url())).await;
+    let server = server.unwrap();
+    s.core.connect_mcp_server(&server).await.unwrap();
+    s.world.change(|b| b.no_metadata = false);
+    let given = s.core.set_mcp_server_key(&server, "example-key".into());
+    let said = given.await.unwrap_err().to_string();
+    assert!(said.contains(HAS_SIGN_IN), "{said}");
+}
+
 /// Only a server that clearly has no sign-in takes a first key. Here the key
 /// then ends at the rule for servers without encryption.
 #[tokio::test(flavor = "multi_thread")]
@@ -1200,6 +1256,7 @@ async fn a_first_key_needs_a_clear_answer() {
         let said = given.unwrap_err().to_string();
         assert!(said.contains(expected), "{name}: {said}");
     }
+    a_first_key_by_the_servers_own_words().await;
     // A sign-in tried in vain says more than the server does, but only about
     // the address it was tried at.
     let s = setup().await;

@@ -309,8 +309,8 @@ pub(crate) struct Account {
     /// The address that refused a call on a running connection. Some servers
     /// let anyone connect and list their tools.
     refused_call: Mutex<Option<String>>,
-    /// The address a sign-in was tried at and found none this app can use.
-    has_none: Mutex<Option<String>>,
+    /// The address whose sign-in service refused this app.
+    refused_app: Mutex<Option<String>>,
 }
 
 impl fmt::Debug for Account {
@@ -618,7 +618,7 @@ impl SignIns {
                     challenge: Mutex::new(None),
                     too_little: Mutex::new(None),
                     refused_call: Mutex::new(None),
-                    has_none: Mutex::new(None),
+                    refused_app: Mutex::new(None),
                 })
             })
             .clone()
@@ -716,14 +716,14 @@ impl SignIns {
             .is_some_and(|account| account.for_url(url).is_some())
     }
 
-    /// Whether a sign-in was tried at this address and found none this app
-    /// can use, which the server's own answer doesn't always say.
-    pub(crate) fn found_none(&self, record: &McpServerRecord) -> bool {
+    /// Whether a sign-in was tried at this address and its service takes no
+    /// app like this one, which only trying says.
+    pub(crate) fn refused_app(&self, record: &McpServerRecord) -> bool {
         let McpTransport::Http { url, .. } = &record.definition.transport else {
             return false;
         };
         self.account(record)
-            .is_some_and(|account| lock(&account.has_none).as_ref() == Some(url))
+            .is_some_and(|account| lock(&account.refused_app).as_ref() == Some(url))
     }
 
     /// Whether the server names a sign-in in the browser. Starts none.
@@ -744,6 +744,14 @@ impl SignIns {
             // Without registration this app can't use it (`prepare`).
             Ok(metadata) if metadata.registration_endpoint.is_none() => SignInOffer::No,
             Ok(_) => SignInOffer::Yes,
+            // The server says that it has one, but nothing usable is there now.
+            Err(SignInError::Unsupported)
+                if challenge.is_some_and(|text| {
+                    text.to_ascii_lowercase().contains("resource_metadata")
+                }) =>
+            {
+                SignInOffer::Unknown
+            }
             Err(SignInError::Unsupported | SignInError::Unsafe(_)) => SignInOffer::No,
             Err(_) => SignInOffer::Unknown,
         }
@@ -777,9 +785,6 @@ impl SignIns {
         let waiting = match prepared {
             Ok(waiting) => waiting,
             Err(error) => {
-                if error == SignInError::Unsupported {
-                    *lock(&account.has_none) = Some(url.clone());
-                }
                 self.end_flow(record.id, id, SignInState::Failed(error.clone()));
                 return Err(error);
             }
@@ -983,6 +988,7 @@ async fn prepare(
                         .iter()
                         .any(|busy| reason.starts_with(busy)) =>
             {
+                *lock(&account.refused_app) = Some(url.to_owned());
                 SignInError::Unsupported
             }
             _ => SignInError::Unreachable,

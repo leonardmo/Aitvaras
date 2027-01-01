@@ -32,8 +32,9 @@ Settings under "All devices", since a server is set up once for all of them.
     follows the same rules: one chosen device gets the key and keeps it, and a device that
     doesn't let this one use it refuses. That device first asks the server. One with a sign-in in the
     browser takes no key, because a server that names a key is signed in to on no device any
-    more. Neither does one that can't be reached or doesn't answer clearly within 20 seconds:
-    the sheet stays open and says to try again. A sign-in this device keeps counts
+    more. Neither does one that doesn't answer clearly within 20 seconds. Clear is a working
+    connection, a refusal for want of a key (401 or 403) or an MCP error, without a
+    sign-in named anywhere; a page in the server's place isn't. Then the sheet stays open and says to try again. A sign-in this device keeps counts
     whatever the server says. Closing the sheet meanwhile doesn't stop the check or take the key
     back. From then on every device's page names it ("Authorization") and has
     Replace…. The row is missing for a server without encryption, for one that only

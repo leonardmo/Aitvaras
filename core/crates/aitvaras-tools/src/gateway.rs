@@ -244,27 +244,26 @@ impl Gateway {
         if let Some(SignInState::SignedIn | SignInState::Waiting(_)) = known {
             return SignInOffer::Yes;
         }
-        if self.inner.sign_ins.found_none(record) {
+        if self.inner.sign_ins.refused_app(record) {
             return SignInOffer::No;
         }
         let asked = async {
-            // Its refusal can name where the sign-in is.
-            let reached = match self.check_server(record, folder).await {
+            // Its refusal can name where the sign-in is. Only the server's own
+            // words count as an answer: a page in its place can be anything.
+            let answered = match self.check_server(record, folder).await {
                 Ok(_) => true,
-                Err(error) => match error.problem() {
-                    ConnectProblem::Status(status) => {
-                        (400..500).contains(&status) && status != 408 && status != 429
-                    }
+                Err(error) => matches!(
+                    error.problem(),
                     ConnectProblem::SignInNeeded
-                    | ConnectProblem::KeyRefused
-                    | ConnectProblem::Protocol
-                    | ConnectProblem::TooManyTools
-                    | ConnectProblem::ToolListTooLong => true,
-                    _ => false,
-                },
+                        | ConnectProblem::KeyMissing
+                        | ConnectProblem::KeyRefused
+                        | ConnectProblem::Error
+                        | ConnectProblem::TooManyTools
+                        | ConnectProblem::ToolListTooLong
+                ),
             };
             match self.inner.sign_ins.offer(record).await {
-                SignInOffer::No if !reached => SignInOffer::Unknown,
+                SignInOffer::No if !answered => SignInOffer::Unknown,
                 offer => offer,
             }
         };
