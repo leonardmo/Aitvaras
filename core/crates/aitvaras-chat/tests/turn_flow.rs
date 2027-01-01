@@ -834,6 +834,42 @@ async fn a_passed_or_unknown_reset_plans_no_time() {
     assert_eq!(triggers(&s, chat)[0].limit.as_deref(), Some("5-hour limit"));
 }
 
+/// Neither a limit with room left nor another one than the agent named is the
+/// one a chat stopped at. Each of these waited for the week.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_limit_with_room_is_never_guessed() {
+    let five = "5-hour limit";
+    for (used, passed, resets, named) in [
+        (100.0, true, true, Some(five)),
+        (98.0, true, false, Some(five)),
+        (20.0, false, false, None),
+    ] {
+        let fake = Arc::new(FakeLauncher::default());
+        let s = setup(fake.clone()).await;
+        let now = s.store.now_ms() / 1000;
+        let (soon, week) = (now + 3600, now + 5 * 86_400);
+        let first = if passed { now - 1 } else { soon };
+        let (chat, agent) = running(&s, &fake, "work").await;
+        agent.emit(figures((used, first), (60.0, week)));
+        agent.emit(turn_ended(TurnOutcome::UsageLimit {
+            resets_at: resets.then_some(first),
+            limit: named.map(str::to_owned),
+        }));
+        idle(&s, chat, ChatStatus::Stopped).await;
+        s.wait_until("the plan", |s| {
+            (!triggers(s, chat).is_empty()).then_some(())
+        })
+        .await;
+        assert_eq!(plan(&s, chat), (named.map(str::to_owned), None));
+        // New figures that say which one it is give it a time.
+        agent.emit(figures((96.0, soon), (60.0, week)));
+        s.wait_until("the time", |s| {
+            (plan(s, chat) == (Some(five.to_owned()), Some(soon))).then_some(())
+        })
+        .await;
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn auto_continue_survives_a_restart_and_a_click_spends_it() {
     let fake = Arc::new(FakeLauncher::default());

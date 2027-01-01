@@ -789,11 +789,8 @@ impl ChatService {
                     .read(move |store| store.read(|conn| usage::limits(conn, &agent)))
                     .await
                     .unwrap_or_default();
-                let found = match limit.as_deref() {
-                    Some(name) => known.called(name, now),
-                    None => known.fullest(running_model(&record), now),
-                };
-                if let Some(found) = found {
+                let model = running_model(&record);
+                if let Some(found) = known.stopped_at(limit.as_deref(), model, now) {
                     *resets_at = found.resets_at;
                     *limit = Some(found.stop_name());
                 }

@@ -411,11 +411,28 @@ impl UsageLimits {
         }))
     }
 
+    /// The limit a turn stopped at without saying when it resets: the one
+    /// it named, or else the fullest, if that is as good as used up. A wrong
+    /// guess could mean days.
+    pub fn stopped_at(
+        &self,
+        named: Option<&str>,
+        model: Option<&str>,
+        now: u64,
+    ) -> Option<&UsageLimit> {
+        match named {
+            Some(name) => self.called(name, now),
+            None => self
+                .fullest(model, now)
+                .filter(|limit| limit.used_percent >= NEARLY_FULL),
+        }
+    }
+
     /// The limit a chat that waits for the one called `planned` waits for by
-    /// these newer figures, if they say anything about it. A later one
-    /// counts only when it is used up, or a right plan would turn into days:
-    /// after a reset the figures start from nothing and say nothing about
-    /// the stop.
+    /// these newer figures, if they say anything about it. Another or a
+    /// later one counts only when it is used up, or a right plan would turn
+    /// into days: after a reset the figures start from nothing and say
+    /// nothing about the stop.
     pub fn replanned(
         &self,
         planned: Option<&str>,
@@ -423,21 +440,24 @@ impl UsageLimits {
         model: Option<&str>,
         now: u64,
     ) -> Option<&UsageLimit> {
-        let limit = self.fullest(model, now)?;
-        if !timed {
+        let nearly_full = |limit: &&UsageLimit| limit.used_percent >= NEARLY_FULL;
+        let limit = self.fullest(model, now).filter(nearly_full)?;
+        // Another model's limit, for all anyone knows.
+        let unsure = model.is_none() && !limit.is_account_window();
+        let known = planned.and_then(|name| self.called(name, now));
+        if limit.used_percent >= 100 && !(unsure && planned.is_some()) {
             return Some(limit);
         }
-        // Another model's limit, for all anyone knows.
-        if model.is_none() && !limit.is_account_window() {
-            return None;
+        if !timed {
+            return match planned {
+                Some(_) => known.filter(nearly_full),
+                None => Some(limit),
+            };
         }
-        let planned = planned.and_then(|name| self.called(name, now));
-        let guessed_wrong = planned.is_some_and(|planned| {
-            planned.used_percent < NEARLY_FULL
-                && limit.used_percent >= NEARLY_FULL
-                && limit.resets_at < planned.resets_at
-        });
-        (limit.used_percent >= 100 || guessed_wrong).then_some(limit)
+        known
+            .is_some_and(|planned| !nearly_full(&planned) && limit.resets_at < planned.resets_at)
+            .then_some(limit)
+            .filter(|_| !unsure)
     }
 }
 
@@ -601,7 +621,11 @@ mod tests {
         assert_eq!(to(of(99.0, 80.0), Some(week), true).unwrap(), five);
         assert_eq!(to(of(100.0, 15.0), Some("Opus limit"), true).unwrap(), five);
         assert_eq!(to(of(100.0, 100.0), Some(five), true).unwrap(), week);
-        assert_eq!(to(of(60.0, 15.0), None, false).unwrap(), five);
+        assert_eq!(to(of(98.0, 15.0), None, false).unwrap(), five);
+        assert_eq!(to(of(20.0, 60.0), None, false), None, "no guess");
+        assert_eq!(to(of(2.0, 95.0), Some(five), false), None, "not that one");
+        assert_eq!(to(of(95.0, 97.0), Some(five), false).unwrap(), five);
+        assert_eq!(to(of(2.0, 100.0), Some(five), false).unwrap(), week);
         assert_eq!(to(of(2.0, 15.0), Some(five), true), None, "reset early");
         assert_eq!(to(of(95.0, 15.0), Some("Opus limit"), true), None);
         assert_eq!(to(of(2.0, 92.0), Some(five), true), None, "reset, week on");
