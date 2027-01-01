@@ -149,11 +149,24 @@ class Updates(private val session: Session, val running: String, private val par
                 throw error
             } catch (error: Exception) {
                 found = State.Failed(error.words(), version)
+                offerNewer(version, source)
             } finally {
                 asking = false
                 card = null
             }
         }
+    }
+
+    /** Another release may have come since the check. Then the old one can't be had any more, and trying again wouldn't help. */
+    private suspend fun offerNewer(version: String, source: UpdateSource) {
+        val newest = try {
+            session.core.checkAndroidRelease(running, source.key, source.testFeed)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            null
+        }
+        if (newest != null && newest != version) found = State.Available(newest)
     }
 
     fun answer(update: Boolean) {

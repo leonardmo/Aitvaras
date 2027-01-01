@@ -134,6 +134,19 @@ class UpdatesTest {
     private fun says(status: Int, session: Int = 7) = Intent()
         .putExtra(PackageInstaller.EXTRA_STATUS, status).putExtra(PackageInstaller.EXTRA_SESSION_ID, session).putExtra(Intent.EXTRA_INTENT, Intent("question"))
 
+    @Test
+    fun aReleaseThatCameMeanwhileIsOfferedInstead() {
+        val updates = session().updates
+        set()
+        core.release = { "1.1.0" }
+        updates.check()
+        core.updated.completeExceptionally(IllegalStateException("1.1.0 is no longer the newest version"))
+        core.release = { "1.2.0" }
+        updates.request()
+        assertEquals(Updates.State.Available("1.2.0"), updates.state)
+        assertEquals(false, updates.asking)
+    }
+
     /** Home, and back with the icon: Android closes its question and says nothing. */
     @Test
     fun aQuestionThatWasOnlyLeftBringsTheButtonBack() {

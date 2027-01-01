@@ -9,8 +9,7 @@
 # The password is never an argument, which other programs could read.
 #
 # The signature covers every byte of the package, so nothing may change it
-# afterwards. Schemes v2 and v3: every Android the app runs on checks v3,
-# which also lets a later release move to another key.
+# afterwards. Schemes v2 and v3: every Android the app runs on checks v3.
 set -euo pipefail
 [ $# -eq 3 ] || { echo "usage: $0 <unsigned.apk> <signed.apk> <keystore.p12>" >&2; exit 64; }
 unsigned=$1 signed=$2 keystore=$3

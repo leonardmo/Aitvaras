@@ -91,7 +91,8 @@ for file in "$DIR"/*.yml "$DIR"/*.yaml; do
         sed 's/^/    /' <<< "$hits" >&2
     fi
 
-    # 4. Secrets outside the release environment.
+    # 4. Secrets outside the release environment. GitHub fills in an expression
+    #    behind a # too, so those lines are read whole.
     while IFS= read -r problem; do
         [[ -n "$problem" ]] && fail "$name: $problem"
     done < <(awk -v open="$OPEN_SECRETS" '
@@ -104,6 +105,10 @@ for file in "$DIR"/*.yml "$DIR"/*.yaml; do
         /^    environment:[[:space:]]*release[[:space:]]*$/ { released = 1 }
         {
             low = tolower($0)
+            for (l = $0; match(l, /[$][{][{]/); l = substr(l, RSTART + 2)) {
+                l = substr(l, RSTART + 3)
+                if (!match(l, /}}/)) { print "line " NR ": an expression over several lines hides what it uses; write it on one"; break }
+            }
             if (low ~ /secrets:[[:space:]]*["\047]?inherit/ || low ~ /(^|[^a-z0-9_.-])secrets[[:space:]]*([[),]|[|][|]|&&|[=!]=|}})/ || low ~ /(^|[^a-z0-9_.-])secrets[[:space:]]*[.][[:space:]]*[*]/)
                 print "line " NR ": passes all secrets on; name the one that is needed"
             rest = $0
@@ -114,7 +119,7 @@ for file in "$DIR"/*.yml "$DIR"/*.yaml; do
             }
         }
         END { out() }
-    ' <<< "$body")
+    ' < <(sed -E '/\$\{\{/!s/(^|[[:space:]])#.*$//' "$file"))
 
     privileged=0
     grep -qE '(^|[^a-z_])(pull_request_target|workflow_run)([^a-z_]|$)' <<< "$body" && privileged=1

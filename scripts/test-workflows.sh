@@ -235,6 +235,8 @@ expect fail "a signing secret in small letters" new.yml <<< "$(secret '' '      
 expect fail "a signing secret after one that is allowed" new.yml <<< "$(secret '' '          K: ${{ secrets.PRIVACY_DENYLIST }}${{ secrets.UPDATE_SIGNING_KEY }}')"
 expect pass "a secret that checks on every branch need" new.yml <<< "$(secret '' '          K: ${{ secrets.PRIVACY_DENYLIST }}')"
 expect fail "all secrets as text, with a detour" new.yml <<< "$(secret 'environment: release' "          K: \${{ toJSON(secrets || '') }}")"
+expect fail "a secret behind a #" new.yml <<< "$(secret '' '          K: "k #${{ secrets.UPDATE_SIGNING_KEY }}"')"
+expect fail "a secret on the next line" new.yml <<< "$(secret '' $'          K: ${{ secrets\n            .UPDATE_SIGNING_KEY }}')"
 expect fail "all secrets in a list" new.yml <<< "$(secret 'environment: release' "          K: \${{ format('{0}', secrets, 1) }}")"
 expect fail "all secrets as text" new.yml <<< "$(secret 'environment: release' '          K: ${{ toJSON(secrets) }}')"
 expect fail "a secret by a computed name" new.yml <<< "$(secret 'environment: release' "          K: \${{ secrets['UPDATE_SIGNING_KEY'] }}")"

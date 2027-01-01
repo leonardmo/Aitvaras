@@ -433,7 +433,7 @@ private fun DevicePage(session: Session, device: PairedDevice?, back: () -> Unit
         }
         val online = device.isOnline
         item(key = "state") { DeviceState(device) }
-        if (device.row.link == DeviceLink.UPDATE_NEEDED && device.row.newer) item(key = "update") {
+        if (device.row.link == DeviceLink.UPDATE_NEEDED && device.row.newer || device.row.unreadNotice != null) item(key = "update") {
             Box(Modifier.padding(bottom = T.Space.xl)) { GlassButton("Update This Phone…", kind = ButtonKind.Plain) { session.updateThisPhone(PHONE) } }
         }
         registry(device.settings.rows.filter { it.id == DEVICE_NAME }, online) { row, json -> session.act { device.core.setSetting(row.id, json) } }

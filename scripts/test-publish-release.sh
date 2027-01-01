@@ -291,6 +291,8 @@ for file in "$root"/.github/workflows/{mac,server,android}-release.yml; do
         [[ "$condition" == *"github.event_name == 'push' && github.ref_type == 'tag'"* || "$name" == mac-release.yml ]] \
             && ok "$name: $job runs only for a pushed tag" || wrong "$name: $job can publish from a manual run ($condition)"
         [ "$job" != publish ] || is "$name: $job shares the draft's queue" "$group" 'publish-release-${{ github.ref_name }}'
+        # Three platforms share it: without this GitHub cancels all but one that wait.
+        [ "$job" != publish ] || is "$name: $job waits for more than one" "$(awk '/^  publish:/ { on = 1 } on && /^      queue: / { print $2; exit }' "$file")" max
     done < <(awk '
         function out() { if (job) print job "|" writes "|" cond "|" group }
         /^jobs:/ { on = 1; next }
