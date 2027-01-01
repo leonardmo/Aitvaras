@@ -169,7 +169,7 @@ impl Statement {
     }
 
     /// Its place in the op log: the newest word of a device about a thing.
-    fn entity(&self) -> Uuid {
+    pub fn entity(&self) -> Uuid {
         let (kind, about) = match &self.says {
             Says::Key { .. } => ("key", ""),
             Says::Confirm { device, .. } => ("confirm", device.as_str()),
@@ -288,6 +288,16 @@ pub fn choice(conn: &Connection, id: &str) -> Result<Option<Choice>, StoreError>
         .optional()?)
 }
 
+/// Whether agents use their own key on any server.
+pub fn any_in_use(conn: &Connection) -> Result<bool, StoreError> {
+    Ok(conn
+        .prepare_cached(
+            "SELECT 1 FROM agent_server_choices JOIN agent_servers ON id = server
+             WHERE agents_key = 1 AND gone = 0",
+        )?
+        .exists([])?)
+}
+
 /// An approval for one chat and server that this device holds.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Held {
@@ -356,6 +366,16 @@ pub fn held(
         }
     }
     Ok(found)
+}
+
+/// Whether an approval that is in use still counts. One for a single command
+/// is used up by then.
+pub fn stands(conn: &Connection, held: &Held, now: u64) -> Result<bool, StoreError> {
+    let there = held.command.is_some()
+        || conn
+            .prepare_cached("SELECT 1 FROM agent_certificates WHERE number = ?1")?
+            .exists([&held.number])?;
+    Ok(there && held.ends > now && counts(conn, &held.approver, &held.approver_key)?)
 }
 
 fn seconds(time: u64) -> i64 {
@@ -434,28 +454,98 @@ pub(crate) fn forget_devices(ctx: &mut WriteCtx<'_>) -> Result<(), StoreError> {
         "agent_servers",
         "agent_server_choices",
         "agent_certificates",
+        "agent_key_words",
     ] {
         ctx.conn().execute(&format!("DELETE FROM {table}"), [])?;
     }
     Ok(())
 }
 
+/// When the newest word about the same thing was, as far as this device took
+/// it. A confirmation has none.
+fn taken_at(conn: &Connection, says: &Says, signer: &str) -> Result<Option<u64>, StoreError> {
+    let (sql, id) = match says {
+        Says::Key { .. } => ("SELECT at_ms FROM approval_keys WHERE device = ?1", signer),
+        Says::Server { server, .. } => (
+            "SELECT at_ms FROM agent_servers WHERE id = ?1",
+            server.id.as_str(),
+        ),
+        Says::Choice { server, .. } => (
+            "SELECT at_ms FROM agent_server_choices WHERE server = ?1",
+            server.as_str(),
+        ),
+        Says::Confirm { .. } => return Ok(None),
+    };
+    let at: Option<i64> = conn
+        .prepare_cached(sql)?
+        .query_row([id], |row| row.get(0))
+        .optional()?;
+    Ok(at.and_then(|at| u64::try_from(at).ok()))
+}
+
+/// The time for a new word of `signer`, so that it counts after the last.
+pub fn next_at(
+    conn: &Connection,
+    says: &Says,
+    signer: &str,
+    now_ms: u64,
+) -> Result<u64, StoreError> {
+    let last = taken_at(conn, says, signer)?;
+    Ok(last.map_or(now_ms, |last| now_ms.max(last.saturating_add(1))))
+}
+
 impl WriteCtx<'_> {
     /// Passes what this device says on to the others. It counts here like
     /// everywhere, with [`Self::settle_agent_keys`].
     pub fn say_about_agent_keys(&mut self, statement: &Statement) -> Result<(), StoreError> {
+        let entity = statement.entity();
+        self.conn().execute(
+            "INSERT INTO agent_key_words (entity, statement) VALUES (?1, ?2)
+             ON CONFLICT (entity) DO UPDATE SET statement = excluded.statement",
+            params![
+                entity.as_bytes().as_slice(),
+                serde_json::to_string(statement)?
+            ],
+        )?;
         self.local_op(
             EntityKind::ToolMark,
-            statement.entity(),
+            entity,
             field::AGENT_KEYS,
             serde_json::to_value(statement)?,
         )?;
         Ok(())
     }
 
+    /// Says again what this device said and another one wrote over. Nobody
+    /// gets their own word in that way, but a server could keep the others from
+    /// hearing that a key was turned off. One that does it again and again is
+    /// only stopped by removing it.
+    fn repeat_own_words(&mut self) -> Result<(), StoreError> {
+        let lost: Vec<(Vec<u8>, String)> = {
+            let mut statement = self.conn().prepare_cached(
+                "SELECT entity, statement FROM agent_key_words AS own
+                 WHERE NOT EXISTS (
+                     SELECT 1 FROM registers
+                     WHERE kind = 'toolMark' AND field = ?1 AND entity = own.entity
+                       AND json_extract(value, '$.sig') = json_extract(own.statement, '$.sig'))",
+            )?;
+            let rows =
+                statement.query_map([field::AGENT_KEYS], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            rows.collect::<Result<_, _>>()?
+        };
+        for (entity, statement) in lost {
+            let entity = Uuid::from_slice(&entity)
+                .map_err(|_| StoreError::Corrupt("a statement's place".into()))?;
+            let statement = serde_json::from_str(&statement)?;
+            self.local_op(EntityKind::ToolMark, entity, field::AGENT_KEYS, statement)?;
+        }
+        Ok(())
+    }
+
     /// Takes what the user's devices said since the last time. After every
     /// sync, and after a device was accepted.
     pub fn settle_agent_keys(&mut self, checks: &dyn Checks) -> Result<(), StoreError> {
+        self.repeat_own_words()?;
         let latest = self.now_ms().saturating_add(AHEAD_MS);
         let mut said: Vec<Statement> = Vec::new();
         for text in self.said_about_agent_keys()? {
@@ -501,27 +591,11 @@ impl WriteCtx<'_> {
     /// is checked.
     fn is_news(&self, statement: &Statement) -> Result<bool, StoreError> {
         let conn = self.conn();
-        let newest = |sql: &str, id: &str| -> Result<bool, StoreError> {
-            let at: Option<i64> = conn
-                .prepare_cached(sql)?
-                .query_row([id], |row| row.get(0))
-                .optional()?;
-            Ok(at.is_none_or(|at| seconds(statement.at_ms) > at))
-        };
-        match &statement.says {
-            Says::Key { .. } => newest(
-                "SELECT at_ms FROM approval_keys WHERE device = ?1",
-                &statement.signer,
-            ),
-            Says::Server { server, .. } => {
-                newest("SELECT at_ms FROM agent_servers WHERE id = ?1", &server.id)
-            }
-            Says::Choice { server, .. } => newest(
-                "SELECT at_ms FROM agent_server_choices WHERE server = ?1",
-                server,
-            ),
-            Says::Confirm { device, key, .. } => Ok(!counts(conn, device, key)?),
+        if let Says::Confirm { device, key, .. } = &statement.says {
+            return Ok(!counts(conn, device, key)?);
         }
+        let last = taken_at(conn, &statement.says, &statement.signer)?;
+        Ok(last.is_none_or(|last| statement.at_ms > last))
     }
 
     fn take_key(&mut self, by: &Statement, key: Option<&str>) -> Result<bool, StoreError> {

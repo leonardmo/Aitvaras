@@ -181,6 +181,8 @@ pub fn end(
     chat: ChatId,
     server: &str,
 ) -> Result<bool, StoreError> {
+    // Full access has approvals without a yes of the chat's own.
+    agent_keys::drop_certificates(ctx, chat, Some(server))?;
     let Some(area) = get(ctx.conn(), me, chat, server)? else {
         return Ok(false);
     };
@@ -190,7 +192,6 @@ pub fn end(
          ON CONFLICT (chat, server) DO UPDATE SET changes = 0, basis = 'ended'",
         params![chat.as_bytes().as_slice(), server, area.place],
     )?;
-    agent_keys::drop_certificates(ctx, chat, Some(server))?;
     changed(ctx, chat);
     Ok(true)
 }

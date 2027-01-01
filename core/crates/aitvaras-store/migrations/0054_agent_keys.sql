@@ -37,6 +37,13 @@ CREATE TABLE agent_server_choices (
     at_ms      INTEGER NOT NULL
 ) WITHOUT ROWID, STRICT;
 
+-- What this device itself said, to say it again when another one wrote over it
+-- in the log. Never synced.
+CREATE TABLE agent_key_words (
+    entity    BLOB PRIMARY KEY NOT NULL,
+    statement TEXT NOT NULL
+) WITHOUT ROWID, STRICT;
+
 -- The approvals this device holds for its chats. Never synced.
 CREATE TABLE agent_certificates (
     number       TEXT PRIMARY KEY NOT NULL,

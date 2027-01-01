@@ -13,6 +13,7 @@ use aitvaras_store::agent_keys::{
     hold, servers, use_up,
 };
 use aitvaras_store::chats::{self, NewChat};
+use aitvaras_store::ops::EntityKind;
 use aitvaras_store::servers as areas;
 use common::{Peer, open_migrated};
 
@@ -83,8 +84,14 @@ fn arrive(peer: &Peer, said: &[Statement]) {
     let said = said.to_vec();
     peer.store
         .write_blocking(move |ctx| {
+            // As a device that syncs writes them, each at a place of its own.
             for statement in &said {
-                ctx.say_about_agent_keys(statement)?;
+                ctx.local_op(
+                    EntityKind::ToolMark,
+                    uuid::Uuid::new_v4(),
+                    "agentKeys",
+                    serde_json::to_value(statement).unwrap(),
+                )?;
             }
             ctx.settle_agent_keys(&Fake)
         })

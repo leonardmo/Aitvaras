@@ -300,7 +300,11 @@ By hand in this version, in Settings → Agent keys:
 
 Then the server has a switch, **Agents use their own key**. Turning it on or off ends
 every yes for that server, because whose key signs in is part of it. **When the server doesn't accept
-the agents' key, Aitvaras says so and never falls back to the user's own.**
+the agents' key, Aitvaras says so and never falls back to the user's own.** The same holds
+when the server shows another host key than the one it was set up with: it has to be set up again.
+
+Only Macs and phones say who approves and which servers there are, each signed by the device. An entry
+is changed only by the device that made it, and two servers never have the same name.
 
 ### When a device is lost
 
