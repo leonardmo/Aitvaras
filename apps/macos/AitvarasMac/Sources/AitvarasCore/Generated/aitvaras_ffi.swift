@@ -1671,6 +1671,13 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func subscribeWebSearch(listener: WebSearchListener)  -> ScreenSubscription
     
     /**
+     * Whether this device is needed now: a chat or command runs here, or
+     * another device has one of its chats open. For an app whose system
+     * slows it down in the background (macOS).
+     */
+    func subscribeWork(listener: WorkListener)  -> ScreenSubscription
+    
+    /**
      * The composer's default for "Work in a worktree".
      */
     func suggestsWorktree(projectId: String) async throws  -> Bool
@@ -4924,6 +4931,21 @@ open func subscribeWebSearch(listener: WebSearchListener) -> ScreenSubscription 
     uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_web_search(
             self.uniffiCloneHandle(),
         FfiConverterTypeWebSearchListener_lower(listener),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Whether this device is needed now: a chat or command runs here, or
+     * another device has one of its chats open. For an app whose system
+     * slows it down in the background (macOS).
+     */
+open func subscribeWork(listener: WorkListener) -> ScreenSubscription  {
+    return try!  FfiConverterTypeScreenSubscription_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_work(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeWorkListener_lower(listener),uniffiCallStatus
     )
 })
 }
@@ -10368,6 +10390,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_web_search() != 41370) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_work() != 18764) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_suggests_worktree() != 52355) {

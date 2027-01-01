@@ -437,7 +437,6 @@ impl Core {
             .link
             .get()
             .and_then(|l| l.name.get())
-            .map(|n| n.0.clone())
             .unwrap_or_else(|| "This device".into());
         let mut choices = Vec::new();
         if !matches!(&storage,StorageMode::OneDevice{device:owner} if owner!=&device)

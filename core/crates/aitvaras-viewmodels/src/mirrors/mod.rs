@@ -187,7 +187,6 @@ impl Mirrorer {
     fn my_name(&self) -> String {
         self.name
             .get()
-            .map(|(name, _)| name.clone())
             .filter(|n| !n.trim().is_empty())
             .unwrap_or_else(|| "this device".to_owned())
     }

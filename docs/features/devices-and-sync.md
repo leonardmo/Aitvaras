@@ -348,6 +348,33 @@ Within D32. M1 has the Mac's; the server's is in `aitvarasd update`.
   consolidator. It decides and notifies (D20). Users never see a sync conflict
   screen.
 
+## Staying reachable
+
+- **After a sleep or a change of network** a device looks for the others once,
+  also when several such events come together, and ends connections that died
+  meanwhile. The Mac listens for its wake-up and for a new network path, the
+  phone for a new network and every 15 minutes while it stays connected. A
+  server doesn't sleep; it notices a dead connection within a minute.
+- **The Mac app isn't napped while it is needed** (#585): a chat or a command
+  runs there, a chat waits for an answer, someone signs an agent in, or another
+  device has one of its chats open. macOS slows down apps in the background,
+  and the core with them. The app holds off only the nap, never the Mac's
+  sleep, and only until the last of these ends. A device that vanished with a
+  chat open counts for a minute. Lists that other devices keep up to date don't
+  count, so an idle app naps as before.
+  - Android has no such nap, but freezes or ends apps in the background. Its
+    service ("Stay connected") prevents that while a device is paired; no chat
+    runs on a phone.
+  - The server is a system service, which Linux doesn't slow down.
+- **A screen this version can't read** (from a newer version on the other
+  device) is asked for three times, then only every ten minutes, when the app
+  looks for its devices, when the other device runs another version, or when
+  the user scrolls to another part. What notifies the user (the chats, the
+  cards, the device's page), and a chat that shows but for some updates, is
+  asked for every ten seconds instead, and every five minutes while the app
+  rests. The user is told to update this device
+  (`transcript-and-cards.md`, "While a chat loads").
+
 ## Chats across devices
 
 - **The owner runs the chat.** Every other device subscribes to its view

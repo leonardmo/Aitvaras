@@ -15,7 +15,9 @@ expression: devices
         "newer": false,
         "syncsThrough": null,
         "mayUse": true,
-        "agentsReported": 1
+        "agentsReported": 1,
+        "unread": false,
+        "unreadChats": []
       }
     ]
   }
