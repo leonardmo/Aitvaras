@@ -5558,6 +5558,211 @@ public func FfiConverterTypeWebSearchListener_lift(_ handle: UInt64) throws -> W
 
 
 
+
+
+public protocol WorkListener: AnyObject, Sendable {
+    
+    /**
+     * Called with the first answer and then with every change.
+     */
+    func onWork(needed: Bool) 
+    
+}
+open class WorkListenerImpl: WorkListener, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_aitvaras_viewmodels_fn_clone_worklistener(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_aitvaras_viewmodels_fn_free_worklistener(handle, $0) }
+    }
+
+    
+
+    
+    /**
+     * Called with the first answer and then with every change.
+     */
+open func onWork(needed: Bool)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_viewmodels_fn_method_worklistener_on_work(
+            self.uniffiCloneHandle(),
+        FfiConverterBool.lower(needed),uniffiCallStatus
+    )
+}
+}
+    
+
+    
+}
+
+
+
+// Put the implementation in a struct so we don't pollute the top-level namespace
+fileprivate struct UniffiCallbackInterfaceWorkListener {
+
+    // Create the VTable using a series of closures.
+    // Swift automatically converts these into C callback functions.
+    //
+    // Store the vtable directly.
+    static let vtable: UniffiVTableCallbackInterfaceWorkListener = UniffiVTableCallbackInterfaceWorkListener(
+        uniffiFree: { (uniffiHandle: UInt64) -> () in
+            do {
+                try FfiConverterTypeWorkListener.handleMap.remove(handle: uniffiHandle)
+            } catch {
+                print("Uniffi callback interface WorkListener: handle missing in uniffiFree")
+            }
+        },
+        uniffiClone: { (uniffiHandle: UInt64) -> UInt64 in
+            do {
+                return try FfiConverterTypeWorkListener.handleMap.clone(handle: uniffiHandle)
+            } catch {
+                fatalError("Uniffi callback interface WorkListener: handle missing in uniffiClone")
+            }
+        },
+        onWork: { (
+            uniffiHandle: UInt64,
+            needed: Int8,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+
+            let makeCall: @Sendable () throws -> () = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterTypeWorkListener.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.onWork(
+                     needed: try FfiConverterBool.lift(needed)
+                )
+            }
+
+            
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        }
+    )
+
+    // Rust stores this pointer for future callback invocations, so it must live
+    // for the process lifetime (not just for the init function call).
+    //
+    // `nonisolated(unsafe)` is needed under Swift 6 strict concurrency.
+    // This is safe because the pointee is initialized once during static init
+    // and never mutated by either side of the FFI.  Its fields are C function pointers.
+    nonisolated(unsafe) static let vtablePtr: UnsafePointer<UniffiVTableCallbackInterfaceWorkListener> = {
+        let ptr = UnsafeMutablePointer<UniffiVTableCallbackInterfaceWorkListener>.allocate(capacity: 1)
+        ptr.initialize(to: vtable)
+        return UnsafePointer(ptr)
+    }()
+}
+
+private func uniffiCallbackInitWorkListener() {
+    uniffi_aitvaras_viewmodels_fn_init_callback_vtable_worklistener(UniffiCallbackInterfaceWorkListener.vtablePtr)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeWorkListener: FfiConverter {
+    fileprivate static let handleMap = UniffiHandleMap<WorkListener>()
+
+    typealias FfiType = UInt64
+    typealias SwiftType = WorkListener
+
+    public static func lift(_ handle: UInt64) throws -> WorkListener {
+        if ((handle & 1) == 0) {
+            // Rust-generated handle, construct a new class that uses the handle to implement the
+            // interface
+            return WorkListenerImpl(unsafeFromHandle: handle)
+        } else {
+            // Swift-generated handle, get the object from the handle map
+            return try handleMap.remove(handle: handle)
+        }
+    }
+
+    public static func lower(_ value: WorkListener) -> UInt64 {
+         if let rustImpl = value as? WorkListenerImpl {
+             // Rust-implemented object.  Clone the handle and return it
+            return rustImpl.uniffiCloneHandle()
+         } else {
+            // Swift object, generate a new vtable handle and return that.
+            return handleMap.insert(obj: value)
+         }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> WorkListener {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: WorkListener, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeWorkListener_lift(_ handle: UInt64) throws -> WorkListener {
+    return try FfiConverterTypeWorkListener.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeWorkListener_lower(_ value: WorkListener) -> UInt64 {
+    return FfiConverterTypeWorkListener.lower(value)
+}
+
+
+
+
 /**
  * The card of a device that asks.
  */
@@ -9219,6 +9424,15 @@ public struct DeviceRow: Equatable, Hashable {
      * [`crate::Core::outdated_agent`] depends on. Means nothing by itself.
      */
     public var agentsReported: UInt32
+    /**
+     * It sends something this version of the app can't read, again and
+     * again (#744): this device needs an update to show all of it.
+     */
+    public var unread: Bool
+    /**
+     * Its chats with something this version can't read.
+     */
+    public var unreadChats: [String]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -9248,7 +9462,14 @@ public struct DeviceRow: Equatable, Hashable {
         /**
          * Goes up when it reported other versions or models of its CLIs, which
          * [`crate::Core::outdated_agent`] depends on. Means nothing by itself.
-         */agentsReported: UInt32 = UInt32(0)) {
+         */agentsReported: UInt32 = UInt32(0), 
+        /**
+         * It sends something this version of the app can't read, again and
+         * again (#744): this device needs an update to show all of it.
+         */unread: Bool = false, 
+        /**
+         * Its chats with something this version can't read.
+         */unreadChats: [String] = []) {
         self.id = id
         self.name = name
         self.hasScreen = hasScreen
@@ -9258,6 +9479,8 @@ public struct DeviceRow: Equatable, Hashable {
         self.syncsThrough = syncsThrough
         self.mayUse = mayUse
         self.agentsReported = agentsReported
+        self.unread = unread
+        self.unreadChats = unreadChats
     }
 
     
@@ -9284,7 +9507,9 @@ public struct FfiConverterTypeDeviceRow: FfiConverterRustBuffer {
                 newer: FfiConverterBool.read(from: &buf), 
                 syncsThrough: FfiConverterOptionString.read(from: &buf), 
                 mayUse: FfiConverterOptionBool.read(from: &buf), 
-                agentsReported: FfiConverterUInt32.read(from: &buf)
+                agentsReported: FfiConverterUInt32.read(from: &buf), 
+                unread: FfiConverterBool.read(from: &buf), 
+                unreadChats: FfiConverterSequenceString.read(from: &buf)
         )
     }
 
@@ -9298,6 +9523,8 @@ public struct FfiConverterTypeDeviceRow: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.syncsThrough, into: &buf)
         FfiConverterOptionBool.write(value.mayUse, into: &buf)
         FfiConverterUInt32.write(value.agentsReported, into: &buf)
+        FfiConverterBool.write(value.unread, into: &buf)
+        FfiConverterSequenceString.write(value.unreadChats, into: &buf)
     }
 }
 
@@ -32045,6 +32272,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_viewmodels_checksum_method_dictationlistener_on_dictation() != 4467) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_viewmodels_checksum_method_worklistener_on_work() != 11302) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_viewmodels_checksum_method_mcpserverslistener_on_patches() != 31473) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -32118,6 +32348,7 @@ private let initializationResult: InitializationResult = {
     uniffiCallbackInitTranscriptListener()
     uniffiCallbackInitUsageListener()
     uniffiCallbackInitWebSearchListener()
+    uniffiCallbackInitWorkListener()
     return InitializationResult.ok
 }()
 

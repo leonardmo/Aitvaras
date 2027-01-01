@@ -66,6 +66,11 @@ const SYNC_RESTING: Duration = Duration::from_secs(15 * 60);
 const LOOK_WITHIN: Duration = Duration::from_secs(8);
 /// Batches waiting for the app before the subscription starts over.
 const ROUTE_QUEUE: usize = 64;
+/// Updates in a row that this version can't read before a subscription says
+/// so and stops asking at once (#744).
+const UNREAD_TRIES: u32 = 3;
+/// How often it still asks then, while nothing else says it could differ.
+const UNREAD_AGAIN: Duration = Duration::from_secs(10 * 60);
 /// How long an equal start counts as the same one after its answer stayed
 /// out. Later, the same words are more likely a new wish.
 const SAME_START_MS: u64 = 60 * 60 * 1000;
@@ -137,6 +142,9 @@ pub struct RemoteClient {
     nudge: watch::Sender<u64>,
     /// Commands of other devices (D43).
     pub(super) away: Mutex<super::commands::Away>,
+    /// The subscriptions whose updates this version can't read, with the
+    /// chat of a transcript.
+    unread: Mutex<HashMap<u64, (DeviceId, Option<String>)>>,
     /// The pictures that may come from each device at once.
     pictures: Mutex<HashMap<DeviceId, Arc<tokio::sync::Semaphore>>>,
 }
@@ -184,6 +192,8 @@ impl RemoteClient {
                 syncs_through: None,
                 may_use: None,
                 agents_reported: 0,
+                unread: false,
+                unread_chats: Vec::new(),
             })
             .collect();
         Arc::new(RemoteClient {
@@ -207,6 +217,7 @@ impl RemoteClient {
             nudge: watch::channel(0).0,
             told_asks: Mutex::default(),
             away: Mutex::default(),
+            unread: Mutex::default(),
             pictures: Mutex::default(),
         })
     }
@@ -454,6 +465,8 @@ impl RemoteClient {
                     syncs_through: None,
                     may_use: None,
                     agents_reported: 0,
+                    unread: false,
+                    unread_chats: Vec::new(),
                 });
             }
         });
@@ -529,6 +542,56 @@ impl RemoteClient {
                 }
                 _ => false,
             });
+    }
+
+    /// Says on the device's row which of its screens can't be read here.
+    fn set_unread(&self, key: u64, screen: Option<(DeviceId, Option<String>)>) {
+        // Held until the rows say it, so they end with the last word.
+        let mut unread = lock(&self.unread);
+        let device = match screen {
+            Some(screen) => {
+                let device = screen.0;
+                unread.insert(key, screen);
+                device
+            }
+            None => match unread.remove(&key) {
+                Some((device, _)) => device,
+                None => return,
+            },
+        };
+        let mut chats: Vec<String> = unread
+            .values()
+            .filter(|(of, _)| *of == device)
+            .filter_map(|(_, chat)| chat.clone())
+            .collect();
+        chats.sort();
+        chats.dedup();
+        let any = unread.values().any(|(of, _)| *of == device);
+        let hex = device.to_hex();
+        self.devices
+            .send_if_modified(|rows| match rows.iter_mut().find(|r| r.id == hex) {
+                Some(row) if row.unread != any || row.unread_chats != chats => {
+                    row.unread = any;
+                    row.unread_chats.clone_from(&chats);
+                    true
+                }
+                _ => false,
+            });
+    }
+
+    /// Returns once `device` runs another version than now.
+    async fn other_version(&self, device: DeviceId) {
+        let hex = device.to_hex();
+        let of = |rows: &Vec<DeviceRow>| {
+            let row = rows.iter().find(|row| row.id == hex);
+            row.and_then(|row| row.app_version.clone())
+        };
+        let mut devices = self.devices.subscribe();
+        let now = of(&devices.borrow_and_update());
+        let other = devices.wait_for(|rows| of(rows).is_some_and(|new| now.as_ref() != Some(&new)));
+        if other.await.is_err() {
+            std::future::pending().await
+        }
     }
 
     fn set_link(&self, device: &DeviceId, link: DeviceLink) {
@@ -1143,6 +1206,43 @@ impl Drop for Unsubscribe {
     }
 }
 
+/// Counts the updates of one subscription that this version can't read, and
+/// says so on the device's row while they don't stop.
+struct Unread {
+    client: Arc<RemoteClient>,
+    device: DeviceId,
+    chat: Option<String>,
+    key: u64,
+    in_a_row: u32,
+}
+
+impl Unread {
+    fn missed(&mut self) {
+        self.in_a_row = self.in_a_row.saturating_add(1);
+        if self.in_a_row == UNREAD_TRIES {
+            let screen = (self.device, self.chat.clone());
+            self.client.set_unread(self.key, Some(screen));
+        }
+    }
+
+    /// Everything could be read for a while.
+    fn reads(&mut self) {
+        if std::mem::take(&mut self.in_a_row) >= UNREAD_TRIES {
+            self.client.set_unread(self.key, None);
+        }
+    }
+
+    fn gave_up(&self) -> bool {
+        self.in_a_row >= UNREAD_TRIES
+    }
+}
+
+impl Drop for Unread {
+    fn drop(&mut self) {
+        self.client.set_unread(self.key, None);
+    }
+}
+
 pub(crate) async fn run_subscription<P, F>(
     client: Arc<RemoteClient>,
     device: DeviceId,
@@ -1166,6 +1266,16 @@ pub(crate) async fn run_subscription<P, F>(
     let mut rests = client.rests.subscribe();
     let mut nudge = client.nudge.subscribe();
     let mut retry = RETRY_FIRST;
+    let mut unread = Unread {
+        client: client.clone(),
+        device,
+        chat: match &spec {
+            ScreenSpec::Transcript { chat, .. } => Some(chat.clone()),
+            _ => None,
+        },
+        key: client.next_sub.fetch_add(1, Ordering::Relaxed),
+        in_a_row: 0,
+    };
     loop {
         if !always && rests.wait_for(|rests| !rests).await.is_err() {
             return;
@@ -1188,6 +1298,7 @@ pub(crate) async fn run_subscription<P, F>(
         let subscribed = client
             .call(device, &AppMessage::Subscribe { sub, screen })
             .await;
+        let mut missed = false;
         if matches!(subscribed, Ok(Reply::Done)) {
             retry = RETRY_FIRST;
             let mut expected = 1u64;
@@ -1199,7 +1310,10 @@ pub(crate) async fn run_subscription<P, F>(
                             expected += 1;
                             match serde_json::from_value::<Vec<P>>(patches) {
                                 Ok(patches) => deliver(patches),
-                                Err(_) => break,
+                                Err(_) => {
+                                    missed = true;
+                                    break;
+                                }
                             }
                         }
                         _ => break,
@@ -1227,7 +1341,7 @@ pub(crate) async fn run_subscription<P, F>(
                     _ = nudge.changed() => keep_at = Instant::now(),
                     () = tokio::time::sleep_until(keep_at) => {
                         match client.call(device, &AppMessage::Keep { subs: vec![sub] }).await {
-                            Ok(Reply::Kept { unknown }) if unknown.is_empty() => {}
+                            Ok(Reply::Kept { unknown }) if unknown.is_empty() => unread.reads(),
                             _ => break,
                         }
                         keep_at = Instant::now() + if client.rests() { KEEP_RESTING } else { KEEP_EVERY };
@@ -1236,6 +1350,27 @@ pub(crate) async fn run_subscription<P, F>(
             }
         }
         drop(guard);
+        if missed {
+            unread.missed();
+            // The same would only come again: each try asks a little later,
+            // and then only when something may be different.
+            retry = RETRY_FIRST * 2u32.pow(unread.in_a_row.min(UNREAD_TRIES));
+        }
+        if missed && unread.gave_up() {
+            tokio::select! {
+                () = tokio::time::sleep(UNREAD_AGAIN) => {}
+                () = client.other_version(device) => {}
+                _ = nudge.changed() => {}
+                // Other rows, maybe without the one that can't be read.
+                changed = async {
+                    match &mut window { Some(w) => w.changed().await, None => std::future::pending().await }
+                } => if changed.is_err() {
+                    window = None;
+                },
+            }
+            retry = RETRY_FIRST;
+            continue;
+        }
         let slowest = if client.rests() {
             RETRY_RESTING
         } else {

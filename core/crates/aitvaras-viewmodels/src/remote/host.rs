@@ -45,6 +45,9 @@ const QUEUE: usize = 128;
 const SEND_DEADLINE: Duration = Duration::from_secs(10);
 /// The same for a device that rests, which has to wake up first.
 const SEND_RESTING: Duration = Duration::from_secs(60);
+/// How long an open chat counts after its device last asked for it. That one
+/// asks every 15 s (`KEEP_EVERY` in `client.rs`).
+const WATCHED_WITHIN: Duration = Duration::from_secs(60);
 /// Changes held back for a device that rests, at most.
 const HELD: usize = 512;
 /// How often the Device screen re-checks the CLIs while someone watches.
@@ -75,6 +78,44 @@ struct Hosted {
     generation: u64,
     handle: Handle,
     forward: JoinHandle<()>,
+    watched: Option<Watched>,
+}
+
+/// A chat of this device that another one has open. Its app may be napping,
+/// so it is told when one opens and when it is gone
+/// ([`Core::subscribe_work`]).
+struct Watched {
+    told: tokio::sync::watch::Sender<()>,
+    /// When the other device last said that it still shows it: one that went
+    /// away without a word doesn't count for long.
+    seen: tokio::time::Instant,
+}
+
+impl Watched {
+    fn new(core: &Core, screen: &ScreenSpec) -> Option<Self> {
+        matches!(screen, ScreenSpec::Transcript { .. }).then(|| Watched {
+            told: core.served().clone(),
+            seen: tokio::time::Instant::now(),
+        })
+    }
+
+    fn counts(&self) -> bool {
+        self.seen.elapsed() < WATCHED_WITHIN
+    }
+
+    fn still(&mut self) {
+        let counted = self.counts();
+        self.seen = tokio::time::Instant::now();
+        if !counted {
+            self.told.send_replace(());
+        }
+    }
+}
+
+impl Drop for Watched {
+    fn drop(&mut self) {
+        self.told.send_replace(());
+    }
 }
 
 impl Drop for Hosted {
@@ -425,6 +466,14 @@ impl ScreenHost {
         self.lock().keys().filter(|(d, _)| d == device).count()
     }
 
+    /// Whether another device has a chat of this one open.
+    pub(crate) fn is_watched(&self) -> bool {
+        self.lock()
+            .values()
+            .filter_map(|held| held.watched.as_ref())
+            .any(Watched::counts)
+    }
+
     /// Drops every subscription of `device` (unpaired, or gone).
     pub fn forget(&self, device: &DeviceId) {
         self.lock().retain(|(d, _), _| d != device);
@@ -491,10 +540,18 @@ impl ScreenHost {
                 Ok(Reply::Done)
             }
             AppMessage::Keep { subs } => {
-                let held = self.lock();
+                let mut held = self.lock();
                 let unknown = subs
                     .into_iter()
-                    .filter(|s| !held.contains_key(&(from, *s)))
+                    .filter(|s| match held.get_mut(&(from, *s)) {
+                        Some(hosted) => {
+                            if let Some(watched) = &mut hosted.watched {
+                                watched.still();
+                            }
+                            false
+                        }
+                        None => true,
+                    })
                     .collect();
                 Ok(Reply::Kept { unknown })
             }
@@ -542,6 +599,7 @@ impl ScreenHost {
                 }
             }
         }
+        let watched = Watched::new(&core, &screen);
         // These pace themselves by the messages that arrived.
         match &screen {
             ScreenSpec::Commands => {
@@ -651,8 +709,10 @@ impl ScreenHost {
                 generation,
                 handle,
                 forward: task,
+                watched,
             },
         );
+        core.served().send_replace(());
         drop(opening);
         Reply::Done
     }
@@ -680,6 +740,7 @@ impl ScreenHost {
                 generation,
                 handle: Handle::None,
                 forward,
+                watched: None,
             },
         );
     }
@@ -1640,6 +1701,31 @@ mod conversation_tests {
 
     /// A page from before a permission was withdrawn is never sent after it:
     /// the newest one replaces what was held back.
+    /// #585: a device that went away without closing its chat doesn't hold
+    /// this one for long, and counts again once it is back.
+    #[tokio::test(start_paused = true)]
+    async fn an_open_chat_counts_only_while_its_device_asks() {
+        let told = tokio::sync::watch::Sender::new(());
+        let mut news = told.subscribe();
+        let mut open = Watched {
+            told: told.clone(),
+            seen: tokio::time::Instant::now(),
+        };
+        for _ in 0..10 {
+            tokio::time::advance(Duration::from_secs(15)).await;
+            assert!(open.counts());
+            open.still();
+        }
+        assert!(!news.has_changed().unwrap());
+        tokio::time::advance(WATCHED_WITHIN).await;
+        assert!(!open.counts());
+        open.still();
+        assert!(open.counts() && news.has_changed().unwrap());
+        news.mark_unchanged();
+        drop(open);
+        assert!(news.has_changed().unwrap());
+    }
+
     #[tokio::test]
     async fn a_resting_device_gets_only_the_newest_page() {
         let to = DeviceId::from_hex(&"ab".repeat(32)).unwrap();

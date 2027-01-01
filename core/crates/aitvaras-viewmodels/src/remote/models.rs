@@ -66,6 +66,11 @@ impl PeerHost for ReportingHost {
                 .map(|cli| probed(*cli, self.logins.installed(*cli)))
                 .collect();
         }
+        // One whose accounts were all removed here can't run a chat (#565). A
+        // missing one stays, with how to install it.
+        report
+            .tools
+            .retain(|tool| !tool.found || !is_agent(&tool.name) || self.is_set_up(&tool.name));
         for tool in report.tools.iter_mut().filter(|tool| tool.found) {
             let name = tool.name.clone();
             let stored = self
@@ -81,6 +86,27 @@ impl PeerHost for ReportingHost {
             }
         }
         report
+    }
+}
+
+impl ReportingHost {
+    /// Whether an account of `agent` is in use here, or none was ever set
+    /// up: then it runs on its CLI's own login. An answer that can't be read
+    /// offers it; the start is checked again.
+    fn is_set_up(&self, agent: &str) -> bool {
+        self.store
+            .read(|conn| aitvaras_store::accounts::main(conn, agent))
+            .map_or(true, |account| account.is_some())
+    }
+
+    /// The agents that can run here now. Reads the disk.
+    pub(crate) fn agents(&self) -> Vec<String> {
+        self.status()
+            .tools
+            .into_iter()
+            .filter(|tool| tool.found && is_agent(&tool.name))
+            .map(|tool| tool.name)
+            .collect()
     }
 }
 
@@ -358,6 +384,92 @@ mod tests {
             named(vec![tool("claude", true, vec![])], logins),
             ["claude"]
         );
+    }
+
+    /// A device whose Claude Code can be installed while it runs.
+    #[derive(Debug, Default)]
+    struct Machine(std::sync::atomic::AtomicBool);
+
+    #[async_trait::async_trait]
+    impl crate::logins::LoginRunner for Machine {
+        fn installed(&self, cli: LoginCli) -> bool {
+            cli != LoginCli::ClaudeCode || self.0.load(std::sync::atomic::Ordering::SeqCst)
+        }
+        fn command(
+            &self,
+            _: LoginCli,
+            _: Option<&str>,
+            _: std::path::PathBuf,
+        ) -> Result<aitvaras_agents::login::LoginCommand, String> {
+            Err("not here".into())
+        }
+        async fn check(&self, _: LoginCli, _: Option<&str>) -> crate::Checked {
+            crate::SignInState::Unknown.into()
+        }
+        async fn sign_out(&self, _: LoginCli, _: Option<&str>) -> crate::logins::SignOut {
+            crate::logins::SignOut::Done
+        }
+    }
+
+    /// #565: another device is only offered what can run here now, on a Mac
+    /// and on a server alike.
+    #[tokio::test]
+    async fn only_agents_that_can_run_are_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(aitvaras_store::StoreConfig {
+            path: dir.path().join("core.sqlite"),
+            clock: aitvaras_testkit::ManualClock::new(),
+            ids: aitvaras_testkit::SequentialIds::new(),
+            readers: 1,
+        })
+        .unwrap();
+        let machine = Arc::new(Machine::default());
+        let logins = Logins::new(
+            store.clone(),
+            machine.clone(),
+            dir.path().join("scratch"),
+            std::time::Duration::from_secs(1),
+        );
+        let host = |tools: Vec<ToolProbe>| ReportingHost {
+            inner: Arc::new(Host(tools)),
+            store: store.clone(),
+            logins: logins.clone(),
+        };
+        let mac = host(vec![]);
+        // Installed since the start: it counts without a restart.
+        assert_eq!(mac.agents(), ["codex"]);
+        machine.0.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(mac.agents(), ["claude", "codex"]);
+
+        let work = store
+            .write(|ctx| {
+                aitvaras_store::accounts::add(ctx, "codex", "", "own")?;
+                aitvaras_store::accounts::add(ctx, "codex", "Work", "work")
+            })
+            .await
+            .unwrap();
+        let server = host(vec![
+            tool("claude", true, vec![]),
+            tool("codex", true, vec![wire("big", &[], None, true)]),
+            tool("gh", true, vec![]),
+        ]);
+        store
+            .write(|ctx| aitvaras_store::accounts::remove(ctx, "codex"))
+            .await
+            .unwrap();
+        assert_eq!(server.agents(), ["claude", "codex"], "one account is left");
+        store
+            .write(move |ctx| aitvaras_store::accounts::remove(ctx, &work.id))
+            .await
+            .unwrap();
+        assert_eq!(server.agents(), ["claude"]);
+        assert_eq!(mac.agents(), ["claude"]);
+        let names = |host: &ReportingHost| -> Vec<String> {
+            host.status().tools.into_iter().map(|t| t.name).collect()
+        };
+        assert_eq!(names(&server), ["claude", "gh"]);
+        // Removed and gone from the disk: how to install it stays.
+        assert_eq!(names(&host(vec![tool("codex", false, vec![])])), ["codex"]);
     }
 
     #[test]

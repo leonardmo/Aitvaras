@@ -508,6 +508,16 @@ impl AitvarasCore {
         ScreenSubscription::start(&self.runtime, || self.core.subscribe_approvals(listener))
     }
 
+    /// Whether this device is needed now: a chat or command runs here, or
+    /// another device has one of its chats open. For an app whose system
+    /// slows it down in the background (macOS).
+    pub fn subscribe_work(
+        &self,
+        listener: Arc<dyn aitvaras_viewmodels::WorkListener>,
+    ) -> Arc<ScreenSubscription> {
+        ScreenSubscription::start(&self.runtime, || self.core.subscribe_work(listener))
+    }
+
     /// This device's usage limits.
     pub fn subscribe_usage(&self, listener: Arc<dyn UsageListener>) -> Arc<ScreenSubscription> {
         ScreenSubscription::start(&self.runtime, || self.core.subscribe_usage(listener))

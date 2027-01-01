@@ -156,6 +156,7 @@ import uniffi.aitvaras_viewmodels.FfiConverterTypeWaitingView
 import uniffi.aitvaras_viewmodels.FfiConverterTypeWebSearchInput
 import uniffi.aitvaras_viewmodels.FfiConverterTypeWebSearchListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeWindowRequest
+import uniffi.aitvaras_viewmodels.FfiConverterTypeWorkListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeWorkerEdit
 import uniffi.aitvaras_viewmodels.FfiConverterTypeWorktreeRemovalResult
 import uniffi.aitvaras_viewmodels.FolderListing
@@ -216,6 +217,7 @@ import uniffi.aitvaras_viewmodels.WaitingView
 import uniffi.aitvaras_viewmodels.WebSearchInput
 import uniffi.aitvaras_viewmodels.WebSearchListener
 import uniffi.aitvaras_viewmodels.WindowRequest
+import uniffi.aitvaras_viewmodels.WorkListener
 import uniffi.aitvaras_viewmodels.WorkerEdit
 import uniffi.aitvaras_viewmodels.WorktreeRemovalResult
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferAccessRow
@@ -306,6 +308,7 @@ import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferWaitingView
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferWebSearchInput
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferWebSearchListener
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferWindowRequest
+import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferWorkListener
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferWorkerEdit
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferWorktreeRemovalResult
 
@@ -1486,6 +1489,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_web_search(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_work(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_suggests_worktree(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_time_to_notify(
@@ -2126,6 +2131,8 @@ internal object UniffiLib {
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_waiting(`ptr`: Long,`listener`: Long,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_web_search(`ptr`: Long,`listener`: Long,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_work(`ptr`: Long,`listener`: Long,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_suggests_worktree(`ptr`: Long,`projectId`: RustBuffer.ByValue,
     ): Long
@@ -3091,6 +3098,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_web_search() and 0xFFFF) != 41370) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_work() and 0xFFFF) != 18764) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_suggests_worktree() and 0xFFFF) != 52355) {
@@ -5113,6 +5123,13 @@ public interface AitvarasCoreInterface {
      * The search service chats on local models use on this device.
      */
     fun `subscribeWebSearch`(`listener`: WebSearchListener): ScreenSubscription
+    
+    /**
+     * Whether this device is needed now: a chat or command runs here, or
+     * another device has one of its chats open. For an app whose system
+     * slows it down in the background (macOS).
+     */
+    fun `subscribeWork`(`listener`: WorkListener): ScreenSubscription
     
     /**
      * The composer's default for "Work in a worktree".
@@ -9607,6 +9624,25 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
         it,
         
         FfiConverterTypeWebSearchListener.lower(`listener`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Whether this device is needed now: a chat or command runs here, or
+     * another device has one of its chats open. For an app whose system
+     * slows it down in the background (macOS).
+     */override fun `subscribeWork`(`listener`: WorkListener): ScreenSubscription {
+            return FfiConverterTypeScreenSubscription.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_work(
+        it,
+        
+        FfiConverterTypeWorkListener.lower(`listener`),_status)
 }
     }
     )
@@ -16566,6 +16602,8 @@ public object FfiConverterSequenceTypeWaitingPlace: FfiConverterRustBuffer<List<
         }
     }
 }
+
+
 
 
 
