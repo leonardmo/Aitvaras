@@ -1,5 +1,6 @@
 //! The core as an app sees it: subscriptions to screens, and actions.
 
+pub(crate) mod agent_keys;
 pub(crate) mod attention;
 pub mod commands;
 pub mod conversation;
@@ -5124,6 +5125,20 @@ async move {
         change: Vec<String>,
         always: bool,
     ) -> Result<(), CoreError> {
+        self.approve_servers_with_keys(card, look, change, always, Vec::new())
+            .await
+    }
+
+    /// [`Self::approve_servers`], with the user's approvals where agents have
+    /// their own key (D48), one for each such server it allows.
+    pub async fn approve_servers_with_keys(
+        &self,
+        card: &str,
+        look: Vec<String>,
+        change: Vec<String>,
+        always: bool,
+        approvals: Vec<String>,
+    ) -> Result<(), CoreError> {
         let id = card_id(card)?;
         let asked = self
             .read_blocking(move |conn| aitvaras_store::approvals::get(conn, id))
@@ -5139,7 +5154,7 @@ async move {
         .ok_or_else(|| CoreError::Invalid {
             message: "Choose what this chat may do on these servers.".into(),
         })?;
-        Ok(self.engine.approve(id, scope).await?)
+        self.answer_card(card, scope, &approvals).await
     }
 
     /// The user ends the chat's work on one of their servers: its connection
@@ -5163,7 +5178,7 @@ async move {
         } else {
             ApprovalScope::Once
         };
-        Ok(self.engine.approve(card_id(card)?, scope).await?)
+        self.answer_card(card, scope, &[]).await
     }
 
     pub async fn deny(&self, card: &str, reason: Option<String>) -> Result<(), CoreError> {
@@ -6384,6 +6399,32 @@ impl RemoteDevice {
             look,
             change,
             always,
+        })
+        .await
+    }
+
+    pub async fn approve_servers_with_keys(
+        &self,
+        card: &str,
+        look: Vec<String>,
+        change: Vec<String>,
+        always: bool,
+        approvals: Vec<String>,
+    ) -> Result<(), CoreError> {
+        self.done(Action::ApproveServersWithKeys {
+            card: card.to_owned(),
+            look,
+            change,
+            always,
+            approvals,
+        })
+        .await
+    }
+
+    pub async fn approve_with_key(&self, card: &str, approval: String) -> Result<(), CoreError> {
+        self.done(Action::ApproveWithKey {
+            card: card.to_owned(),
+            approval,
         })
         .await
     }

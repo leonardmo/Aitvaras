@@ -27,6 +27,7 @@ aitvaras-models.workspace = true
 aitvaras-peer.workspace = true
 aitvaras-policy.workspace = true
 aitvaras-sandbox.workspace = true
+aitvaras-ssh-keys.workspace = true
 aitvaras-store.workspace = true
 aitvaras-sync.workspace = true
 aitvaras-tools.workspace = true
@@ -51,6 +52,7 @@ imagesize = "0.15"
 vt100 = { version = "0.18.1", default-features = false }
 
 [dev-dependencies]
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
 aitvaras-models = { workspace = true, features = ["testing"] }
 aitvaras-sandbox = { workspace = true, features = ["testing"] }
 aitvaras-testkit.workspace = true

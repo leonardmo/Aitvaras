@@ -615,6 +615,21 @@ fn remote_messages_as_json() {
             },
         },
         AppMessage::Action {
+            action: Action::ApproveServersWithKeys {
+                card: "a".into(),
+                look: vec![],
+                change: vec!["home".into()],
+                always: false,
+                approvals: vec!["certificate".into()],
+            },
+        },
+        AppMessage::Action {
+            action: Action::ApproveWithKey {
+                card: "a".into(),
+                approval: "certificate".into(),
+            },
+        },
+        AppMessage::Action {
             action: Action::EndServer {
                 chat: "c".into(),
                 server: "home".into(),

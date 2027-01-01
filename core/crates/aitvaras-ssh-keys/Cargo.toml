@@ -1,0 +1,28 @@
+[package]
+name = "aitvaras-ssh-keys"
+description = "The agents' own SSH keys: certificates a device with a screen approves, and the login key for the system's ssh (D48)."
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+getrandom = "0.4"
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+signature = "3"
+ssh-encoding = "0.4"
+ssh-key = { version = "0.7.1", default-features = false, features = ["alloc", "ed25519", "p256", "std"] }
+thiserror.workspace = true
+tokio = { workspace = true, features = ["net"] }
+zeroize = "1"
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread"] }

@@ -19,6 +19,7 @@ aitvaras-models.workspace = true
 aitvaras-policy.workspace = true
 aitvaras-review.workspace = true
 aitvaras-sandbox.workspace = true
+aitvaras-ssh-keys.workspace = true
 aitvaras-store.workspace = true
 aitvaras-tools.workspace = true
 rusqlite.workspace = true
@@ -52,6 +53,7 @@ path = "src/bin/aitvaras-chat-sandbox-helper.rs"
 required-features = ["testing"]
 
 [dev-dependencies]
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
 # Turns on `testing` for this crate's own tests, whichever crates are tested.
 aitvaras-chat = { path = ".", features = ["testing"] }
 aitvaras-testkit.workspace = true

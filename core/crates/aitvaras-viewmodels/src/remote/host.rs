@@ -960,6 +960,21 @@ impl ScreenHost {
                 core.approve_servers(&card, look, change, always).await?;
                 Reply::Done
             }
+            Action::ApproveServersWithKeys {
+                card,
+                look,
+                change,
+                always,
+                approvals,
+            } => {
+                core.approve_servers_with_keys(&card, look, change, always, approvals)
+                    .await?;
+                Reply::Done
+            }
+            Action::ApproveWithKey { card, approval } => {
+                core.approve_with_key(&card, approval).await?;
+                Reply::Done
+            }
             Action::EndServer { chat, server } => {
                 core.end_server(&chat, &server).await?;
                 Reply::Done

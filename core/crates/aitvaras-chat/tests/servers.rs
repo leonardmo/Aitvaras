@@ -4,6 +4,8 @@
 
 #![allow(clippy::unwrap_used)]
 
+#[path = "servers/agents.rs"]
+mod agents;
 #[path = "servers/identity.rs"]
 mod identity;
 #[path = "servers/real.rs"]
@@ -112,6 +114,7 @@ struct World {
     mode: watch::Sender<CallState>,
     engine: Arc<Engine>,
     tools: ServerTools,
+    clock: Arc<aitvaras_testkit::ManualClock>,
     // Last, so what still runs sees its folder go.
     _dir: tempfile::TempDir,
 }
@@ -132,9 +135,10 @@ async fn world() -> World {
     std::fs::write(&ssh, SSH).unwrap();
     std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
     std::fs::write(root.join("config"), "Host home\n").unwrap();
+    let clock = aitvaras_testkit::ManualClock::new();
     let store = Store::open(StoreConfig {
         path: root.join("aitvaras.sqlite"),
-        clock: aitvaras_testkit::ManualClock::new(),
+        clock: clock.clone(),
         ids: aitvaras_testkit::SequentialIds::new(),
         readers: 1,
     })
@@ -178,6 +182,7 @@ async fn world() -> World {
         mode,
         engine,
         tools,
+        clock,
         _dir: dir,
     };
     w.settings("alex", ADDRESS, 22, "");

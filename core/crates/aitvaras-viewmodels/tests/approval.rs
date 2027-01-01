@@ -2866,3 +2866,91 @@ async fn a_device_named_like_another_one_is_marked() {
     .await;
     assert_eq!(on_user.row(&new).unwrap().name, "mA c");
 }
+
+/// The agents' SSH keys (D48) with the devices' real keys: who approves is the
+/// same on every device, a server never does, and a removed phone's approval
+/// key ends on the others.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn approval_keys_travel_signed_and_only_from_screens() {
+    use aitvaras_store::agent_keys::{Says, Statement, approval_keys, confirmation};
+    use p256::ecdsa::{Signature, SigningKey, signature::Signer};
+
+    let net = MemoryNetwork::new();
+    let (server, mac, phone) = three(&net).await;
+    let all = [&server, &mac, &phone];
+    let secret = |seed: u8| SigningKey::from_slice(&[seed; 32]).unwrap();
+    let point = |seed: u8| {
+        let point = secret(seed).verifying_key().to_sec1_point(false);
+        Some(point.as_bytes().to_vec())
+    };
+    let counting = |on: &Peer| -> Vec<String> {
+        let keys = on.core.store().read(approval_keys).unwrap();
+        let keys = keys.into_iter().filter(|key| key.counts);
+        let mut devices: Vec<_> = keys.map(|key| key.device).collect();
+        devices.sort();
+        devices
+    };
+    let everywhere = async |expected: &[&Peer]| {
+        let mut expected: Vec<_> = expected.iter().map(|peer| peer.id()).collect();
+        expected.sort();
+        eventually(async || {
+            for device in all {
+                device.catch_up().await;
+            }
+            all.iter().all(|on| counting(on) == expected)
+        })
+        .await;
+    };
+
+    mac.core.set_approval_key(point(1)).await.unwrap();
+    everywhere(&[&mac]).await;
+    // The server wants to approve, in its own name and in the phone's.
+    server.core.set_approval_key(point(3)).await.unwrap();
+    let key = aitvaras_ssh_keys::Approver::from_point(&point(3).unwrap());
+    let key = Some(key.unwrap().text());
+    let forged = Statement::new(Says::Key { key }, &phone.id(), 99);
+    let signed = server.mesh.sign(&forged.message().unwrap()).unwrap();
+    let forged = forged.sign_with(&signed.certificate, &signed.signature);
+    // The phone's waits until the Mac's approval key confirmed it. The server
+    // writes over what it said, which the phone then says again.
+    phone.core.set_approval_key(point(2)).await.unwrap();
+    server.catch_up().await;
+    server
+        .core
+        .store()
+        .write(move |ctx| {
+            let value = serde_json::to_value(&forged)?;
+            ctx.local_op(EntityKind::ToolMark, forged.entity(), "agentKeys", value)
+        })
+        .await
+        .unwrap();
+    let waiting = || {
+        let keys = mac.core.store().read(approval_keys).unwrap();
+        keys.into_iter().find(|key| key.device == phone.id())
+    };
+    eventually(async || {
+        mac.catch_up().await;
+        waiting().is_some()
+    })
+    .await;
+    let found = waiting().unwrap();
+    assert!(!found.counts);
+    everywhere(&[&mac]).await;
+    for (seed, expected) in [(3, &[&mac][..]), (1, &[&mac, &phone])] {
+        let proof: Signature = secret(seed).sign(&confirmation(&found.device, &found.key));
+        mac.core
+            .confirm_approval_key(&found.device, &found.key, proof.to_der().as_bytes())
+            .await
+            .unwrap();
+        everywhere(expected).await;
+    }
+
+    mac.core.unpair(&phone.id()).await.unwrap();
+    eventually(async || {
+        for device in [&server, &mac] {
+            device.catch_up().await;
+        }
+        [&server, &mac].iter().all(|on| counting(on) == [mac.id()])
+    })
+    .await;
+}

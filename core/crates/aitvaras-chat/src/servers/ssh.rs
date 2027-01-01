@@ -11,6 +11,7 @@ use std::process::{ExitStatus, Output, Stdio};
 use std::time::Duration;
 
 use aitvaras_sandbox::disclaim::{Environment, disclaim};
+use aitvaras_ssh_keys::ServerId;
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use tokio::process::{Child, Command};
@@ -84,21 +85,38 @@ pub struct Place {
     pub sign_in: SignIn,
 }
 
-/// Whose key signs in on a server. Keys that belong to the agents alone would
-/// be another value; a yes to one of them is no yes to the other.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// Whose key signs in on a server. A yes to one of them is no yes to the
+/// other.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SignIn {
     /// Whatever the user's own `ssh` uses: their key files and key agent.
     #[default]
     Own,
+    /// The agents' own key, with an approval for this server (D48).
+    Agents { server: ServerId },
 }
 
 impl SignIn {
     /// Without a question nobody would see.
-    fn options(self) -> &'static [&'static str] {
+    fn options(&self) -> &'static [&'static str] {
         match self {
             SignIn::Own => &["BatchMode=yes"],
+            // Nothing of the user's, whatever the server answers.
+            SignIn::Agents { .. } => &[
+                "BatchMode=yes",
+                "IdentityFile=none",
+                "CertificateFile=none",
+                "IdentitiesOnly=no",
+                "PKCS11Provider=none",
+                "PreferredAuthentications=publickey",
+                "PubkeyAuthentication=yes",
+                "PasswordAuthentication=no",
+                "KbdInteractiveAuthentication=no",
+                "GSSAPIAuthentication=no",
+                "HostbasedAuthentication=no",
+                "HostKeyAlgorithms=ssh-ed25519,ecdsa-sha2-nistp256",
+            ],
         }
     }
 }
@@ -121,7 +139,8 @@ impl Place {
     /// The place as it is known `now`, if it is still this one: a key that
     /// came later isn't part of the user's yes.
     pub fn still(&self, now: &Place) -> Option<Place> {
-        let same = self.same_machine(now) && (&self.user, self.sign_in) == (&now.user, now.sign_in);
+        let same =
+            self.same_machine(now) && (&self.user, &self.sign_in) == (&now.user, &now.sign_in);
         let keys: BTreeSet<_> = self.keys.intersection(&now.keys).cloned().collect();
         (same && !keys.is_empty()).then(|| Place {
             keys,
@@ -440,6 +459,9 @@ impl Ssh {
     /// only the keys in `known`, a file with those of the place for `alias`.
     /// What the user's settings say about anything that reaches back to this
     /// device is turned off: options here come before theirs.
+    ///
+    /// With `agent`, the agents' key agent, none of the user's settings count:
+    /// their keys would be tried, too.
     pub(super) fn connect(
         &self,
         name: &str,
@@ -447,8 +469,27 @@ impl Ssh {
         alias: &str,
         known: &Path,
         socket: &Path,
+        agent: Option<&Path>,
     ) -> Program {
-        let mut command = self.careful(found, alias, known);
+        let mut command = match agent {
+            Some(agent) => {
+                let mut command = self.command();
+                command
+                    .env_remove("SSH_AUTH_SOCK")
+                    .args(["-F", "/dev/null"]);
+                command.arg("-o").arg(path_option("IdentityAgent", agent));
+                let place = &found.place;
+                for option in [
+                    format!("HostName={}", place.address),
+                    format!("Port={}", place.port),
+                    format!("User={}", place.user),
+                ] {
+                    command.args(["-o", &option]);
+                }
+                self.carefully(command, found, alias, known)
+            }
+            None => self.careful(found, alias, known),
+        };
         command.arg("-o").arg(path_option("ControlPath", socket));
         for option in ["ControlMaster=yes", "StrictHostKeyChecking=yes"] {
             command.args(["-o", option]);
@@ -496,7 +537,10 @@ impl Ssh {
 
     /// The user's settings without anything that reaches back here.
     fn careful(&self, found: &Found, alias: &str, known: &Path) -> Command {
-        let mut command = self.with_settings();
+        self.carefully(self.with_settings(), found, alias, known)
+    }
+
+    fn carefully(&self, mut command: Command, found: &Found, alias: &str, known: &Path) -> Command {
         command
             .arg("-o")
             .arg(path_option("UserKnownHostsFile", known));
@@ -552,7 +596,7 @@ impl Ssh {
     pub(super) fn run(&self, socket: &Path, command: &str) -> Program {
         let mut ssh = self.through(socket);
         ssh.arg("server")
-            .arg(format!("exec /bin/sh -c {}", quoted(command)));
+            .arg(aitvaras_ssh_keys::for_server(command));
         Program(ssh)
     }
 
@@ -576,28 +620,6 @@ fn on_this_device(name: &str) -> String {
         "{name} is this device itself, or something that runs on it. Aitvaras connects only to \
          other machines."
     )
-}
-
-/// `command` as one word for whatever shell the user has there: quotes and
-/// backslashes stand outside of the quotes, which every shell reads alike.
-fn quoted(command: &str) -> String {
-    let mut out = String::with_capacity(command.len() + 16);
-    let mut open = false;
-    for c in command.chars() {
-        let bare = matches!(c, '\'' | '\\');
-        if bare == open {
-            out.push('\'');
-            open = !open;
-        }
-        if bare {
-            out.push('\\');
-        }
-        out.push(c);
-    }
-    if open {
-        out.push('\'');
-    }
-    if out.is_empty() { "''".into() } else { out }
 }
 
 /// What `command` prints, if it succeeds in time.
@@ -731,31 +753,6 @@ mod tests {
             };
             assert!(status.unwrap().success());
             assert!(!look.join().unwrap(), "{way}");
-        }
-    }
-
-    /// Whatever the login shell there is, `sh` gets exactly the command.
-    #[test]
-    fn a_command_arrives_as_it_is_in_every_shell() {
-        let commands = [
-            "",
-            "echo hi",
-            r"printf '%s\n' 'a b' \\ \' \$x",
-            "a'\\''b\\",
-            "$(touch x) `y` !! {a,b} ~ * # \" ;& |\n\tnext",
-            "''\\\\''",
-        ];
-        for shell in ["/bin/sh", "/bin/bash", "/bin/zsh", "/bin/dash"] {
-            if !Path::new(shell).exists() {
-                continue;
-            }
-            for command in commands {
-                let out = std::process::Command::new(shell)
-                    .args(["-c", &format!("printf %s {}", quoted(command))])
-                    .output()
-                    .unwrap();
-                assert_eq!(String::from_utf8_lossy(&out.stdout), command, "{shell}");
-            }
         }
     }
 

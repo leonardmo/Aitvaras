@@ -389,6 +389,29 @@ expression: messages
   {
     "type": "action",
     "action": {
+      "type": "approveServersWithKeys",
+      "card": "a",
+      "look": [],
+      "change": [
+        "home"
+      ],
+      "always": false,
+      "approvals": [
+        "certificate"
+      ]
+    }
+  },
+  {
+    "type": "action",
+    "action": {
+      "type": "approveWithKey",
+      "card": "a",
+      "approval": "certificate"
+    }
+  },
+  {
+    "type": "action",
+    "action": {
       "type": "endServer",
       "chat": "c",
       "server": "home"

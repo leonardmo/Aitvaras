@@ -7,7 +7,7 @@ use std::process::{Child, Command, Stdio};
 
 use super::*;
 
-struct Server(Child);
+pub(super) struct Server(Child);
 
 impl Drop for Server {
     fn drop(&mut self) {
@@ -16,7 +16,7 @@ impl Drop for Server {
     }
 }
 
-fn new_key(path: &Path) -> String {
+pub(super) fn new_key(path: &Path) -> String {
     let made = Command::new("ssh-keygen")
         .args(["-q", "-t", "ed25519", "-N", "", "-C", "test", "-f"])
         .arg(path)
@@ -29,7 +29,7 @@ fn new_key(path: &Path) -> String {
 }
 
 /// `None` where no `sshd` is installed.
-fn server(root: &Path, port: u16, host_key: &Path) -> Option<Server> {
+pub(super) fn server(root: &Path, port: u16, host_key: &Path) -> Option<Server> {
     let program = Path::new("/usr/sbin/sshd");
     if !program.exists() {
         return None;
@@ -64,7 +64,7 @@ fn server(root: &Path, port: u16, host_key: &Path) -> Option<Server> {
     panic!("sshd didn't start: {log}");
 }
 
-fn free_port() -> u16 {
+pub(super) fn free_port() -> u16 {
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     listener.local_addr().unwrap().port()
 }

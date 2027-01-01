@@ -35,6 +35,10 @@ never depends on a higher one.
   `not_reads` case for every program or option you allow. It has its own
   strict splitter (`split.rs`), not the warnings' grammar, and
   `tests/shells.rs` runs what it accepts in the real bash and zsh.
+- **ssh-keys:** the agents' own SSH keys (D48): certificates and the agent that
+  holds the login key. `check` builds a certificate again and compares every
+  byte, so a new field goes into `Draft` and nowhere else. The attacks are in
+  `docs/features/areas.md`; each gets a test.
 - **chat:** runs agent CLIs for chats. Every approval an agent asks for is
   a policy invocation (a card, a grant or a denial), never answered by the
   chat layer itself; the transcript is stored row by row and is the only
