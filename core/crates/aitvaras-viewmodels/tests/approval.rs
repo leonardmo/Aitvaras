@@ -1229,13 +1229,15 @@ async fn a_forgotten_key_paired_again_is_trusted_again() {
     let laptop = peer(&net, "Laptop").await;
     laptop.core.pair(&server.link()).await.unwrap();
     eventually(async || !server.waiting().await.is_empty()).await;
-    // Away, or its next ask makes it the lone server's first screen, and
-    // the unpair would remove it for good.
-    net.set_online(laptop.mesh.local_id(), false);
     server.core.unpair(&mac.id()).await.unwrap();
-    server.core.unpair(&laptop.id()).await.unwrap();
-    net.set_online(laptop.mesh.local_id(), true);
-    // The server is alone now, so the laptop is the first screen again.
+    // The server is alone now, so an ask of the laptop's just then lets it
+    // in as the first screen. The server says so, and the user removes it
+    // again.
+    if let Err(e) = server.core.unpair(&laptop.id()).await {
+        assert!(e.to_string().contains("was let in just now"), "{e}");
+        server.core.unpair(&laptop.id()).await.unwrap();
+    }
+    // The laptop is the first screen again.
     laptop.core.pair(&server.link()).await.unwrap();
     let id = laptop.mesh.local_id();
     eventually(async || server.accepts(&laptop) && server.mesh.trust().is_pinned(&id)).await;
