@@ -87,8 +87,14 @@ fn at_end(text: &str, streaming: bool) -> Option<Lead<'_>> {
     (is_up_to(said, MAX_SAID) && (streaming || !said.is_empty())).then(|| Lead {
         said,
         rest: text[..at].trim_end(),
-        open,
+        open: open || goes_on_open(said),
     })
+}
+
+/// Models also write "In short: … Still open: …" as one paragraph.
+fn goes_on_open(said: &str) -> bool {
+    said.match_indices("Still open:")
+        .any(|(at, _)| said[..at].ends_with(|c: char| c.is_whitespace() || matches!(c, '*' | '_')))
 }
 
 /// The text's paragraphs and where they start. A code block is part of the
@@ -370,6 +376,19 @@ mod tests {
                 "A.",
                 "b.\n\nStill open: c.",
                 true,
+            ),
+            // Both in one.
+            (
+                "A.\n\nIn short: b. Still open: c.",
+                "A.",
+                "b. Still open: c.",
+                true,
+            ),
+            (
+                "A.\n\nIn short: says `Still open:` now.",
+                "A.",
+                "says `Still open:` now.",
+                false,
             ),
             // Older chats.
             ("Finished: a.\n\nb", "b", "a.", false),

@@ -159,7 +159,7 @@ are.
 It is **amber** (`color.state.needsYouCard`, with the needs-you dot) when
 something is open or waits for the user:
 
-- the agent says so, with "Still open:";
+- the agent says so, with "Still open:", in a paragraph of its own or inside "In short:";
 - a step of the plan isn't done, or the last run of a check failed;
 - something in the box needs a look (the risk color);
 - a proposal or a subchat to start waits below the chat's last turn. The box
