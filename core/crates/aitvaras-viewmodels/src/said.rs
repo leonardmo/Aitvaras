@@ -78,8 +78,12 @@ fn at_end(text: &str, streaming: bool) -> Option<Lead<'_>> {
     {
         return None;
     }
+    // The words before it may end with lists of their own.
+    let before = paragraphs[..index]
+        .iter()
+        .rposition(|(_, paragraph)| !is_list(paragraph));
     if open
-        && let Some((before, start, false)) = index.checked_sub(1).and_then(marked)
+        && let Some((before, start, false)) = before.and_then(marked)
         && !text[start..at].trim().is_empty()
     {
         (at, from) = (before, start);
@@ -176,19 +180,35 @@ pub(crate) fn is_up_to(text: &str, most: usize) -> bool {
 /// without pictures, tables or code blocks of their own, and with every
 /// link's host beside it. Files are links only where `places` finds them.
 pub(crate) fn blocks(text: &str, places: &Places) -> Vec<MdBlock> {
-    aitvaras_contain::caught_now(|| short(text, places)).unwrap_or_else(|_| {
-        vec![MdBlock {
-            quote: 0,
-            depth: 0,
-            marker: None,
-            kind: MdBlockKind::Paragraph {
-                spans: vec![MdSpan {
-                    text: text.to_owned(),
-                    ..MdSpan::default()
-                }],
-            },
-        }]
-    })
+    aitvaras_contain::caught_now(|| short(text, places)).unwrap_or_else(|_| as_written(text))
+}
+
+/// A progress note's words. Without Markdown's marks they stay as they are, so
+/// a name like `__init__` keeps its own.
+pub(crate) fn note(text: &str) -> Vec<MdBlock> {
+    if has_marks(text) || text.contains("://") {
+        blocks(text, &Places::default())
+    } else {
+        as_written(text)
+    }
+}
+
+fn has_marks(text: &str) -> bool {
+    ["`", "**", "]("].iter().any(|mark| text.contains(mark))
+}
+
+fn as_written(text: &str) -> Vec<MdBlock> {
+    vec![MdBlock {
+        quote: 0,
+        depth: 0,
+        marker: None,
+        kind: MdBlockKind::Paragraph {
+            spans: vec![MdSpan {
+                text: text.to_owned(),
+                ..MdSpan::default()
+            }],
+        },
+    }]
 }
 
 fn short(text: &str, places: &Places) -> Vec<MdBlock> {
@@ -343,7 +363,7 @@ pub(crate) fn plain(blocks: &[MdBlock]) -> String {
 /// One line without Markdown's marks. Text that has none stays as it is, so
 /// a name like `__init__` keeps its own.
 pub(crate) fn unmarked(text: &str) -> String {
-    if ["`", "**", "]("].iter().any(|mark| text.contains(mark)) {
+    if has_marks(text) {
         plain(&blocks(text, &Places::default()))
     } else {
         text.to_owned()
@@ -357,6 +377,19 @@ mod tests {
 
     fn parts(text: &str) -> Option<(&str, &str, bool)> {
         lead(text).map(|lead| (lead.rest, lead.said, lead.open))
+    }
+
+    #[test]
+    fn what_is_open_joins_the_list_before_it() {
+        assert_eq!(
+            parts("Long.\n\nIn short: two things:\n\n- a\n- b\n\nStill open: c."),
+            Some(("Long.", "two things:\n\n- a\n- b\n\nStill open: c.", true))
+        );
+        // A list of the answer is no part of it.
+        assert_eq!(
+            parts("Long:\n\n- a\n\nStill open: c."),
+            Some(("Long:\n\n- a", "Still open: c.", true))
+        );
     }
 
     #[test]

@@ -169,6 +169,10 @@ something is open or waits for the user:
 A screen reader hears "In short, something is open". A stopped or failed turn has
 the neutral fill (`color.surface.cardWell`).
 
+**Two replies with such words**, when only a memory was saved or the steps were
+updated in between: the box has the newest one that says something is open,
+otherwise the newest. The other one stays in the chat in full.
+
 **Older chats** have a "Finished:" paragraph at the start of the answer. It shows
 in the box the same way, and the rest is the answer.
 
@@ -177,7 +181,9 @@ in the box the same way, and the rest is the answer.
 The agent's sentences in the box and in the panel, and the model's thinking, show
 Markdown as far as it fits: bold, italic, code, links, and lists. A heading is a
 bold line, a code block is code in the line, a table is lines of text. The pill,
-notifications, steps and the sidebar show the words without any marks.
+notifications, steps and the sidebar show the words without any marks. A progress
+note without code, bold or a link stays as it was written, so a name like
+`__init__` keeps its own.
 
 - **Nothing loads.** A picture is its name, and one on the web a link.
 - **A link says where it goes.** Its host stands after it in parentheses ("the

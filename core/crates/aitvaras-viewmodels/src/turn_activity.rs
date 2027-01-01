@@ -786,6 +786,19 @@ impl Turn<'_> {
         let answer = answer.flatten();
         let note = |seq: u64| last_call.is_some_and(|call| seq < call) && Some(seq) != answer;
         let held = |seq: u64| open && last_row == Some(seq);
+        // The reply whose words the box has. Nothing was done after any of
+        // these, so what one says is open still is. The others stay in the
+        // chat in full.
+        let boxed = {
+            let said = || {
+                answers().filter_map(|(seq, lead, _)| {
+                    let (_, open) = lead.as_ref().filter(|_| calls > 0 && !note(seq))?;
+                    Some((seq, *open))
+                })
+            };
+            let newest = said().find(|(_, open)| *open).or_else(|| said().next());
+            newest.map(|(seq, _)| seq)
+        };
         let notes = self
             .rows
             .iter()
@@ -841,7 +854,10 @@ impl Turn<'_> {
                     sentence,
                     only_lead,
                     ..
-                } => note(*seq) || held(*seq) && (sentence.is_some() || *only_lead),
+                } => {
+                    note(*seq)
+                        || held(*seq) && (sentence.is_some() || *only_lead && boxed == Some(*seq))
+                }
                 Brief::Note => note(*seq),
                 // Nobody can answer a card once its turn is over.
                 Brief::Card { answered } => {
@@ -974,7 +990,7 @@ impl Turn<'_> {
                     lead: Some(lead),
                     only_lead,
                     ..
-                } if calls > 0 && !note(*seq) => {
+                } if boxed == Some(*seq) => {
                     lead_row = Some(*seq);
                     if *only_lead {
                         // Nothing is left of the row.
@@ -1018,6 +1034,7 @@ impl Turn<'_> {
             (None, Some(false)) => TurnPhase::Stopped,
             (None, Some(true)) => TurnPhase::Failed,
         };
+        let mut from_lead = finished.is_some();
         // A finished turn doesn't end with what the agent was about to do.
         let (lead, says_open) = finished.unzip();
         let is_over = now.is_none();
@@ -1039,12 +1056,20 @@ impl Turn<'_> {
                 && let Some(text) = streaming_parts(now.streaming).0
             {
                 narration = Some(said::sentence(text));
+                from_lead = streaming_lead(now.streaming).is_some();
             }
             thinking = Some(now.thinking.trim()).filter(|text| !text.is_empty());
         }
         let nowhere = Places::default();
         let shown = |text: &str| said::blocks(text, &nowhere);
-        let said = narration.as_deref().map(shown).unwrap_or_default();
+        let said = narration.as_deref().map(|text| {
+            if from_lead {
+                shown(text)
+            } else {
+                said::note(text)
+            }
+        });
+        let said = said.unwrap_or_default();
         // A summary's lines stay lines: Markdown would join them.
         let thought = thinking
             .map(|text| shown(&text.replace('\n', "  \n")))
@@ -2532,6 +2557,9 @@ mod tests {
             ends("Still open: the docs.")
         ]));
         assert!(open(&[user(), check("failed"), ends("In short: done.")]));
+        let mut flagged = tool("Bash", "succeeded", "scp a b:");
+        flagged["flagged"] = json!("It copies the database.");
+        assert!(open(&[user(), flagged, ends("In short: done.")]));
         let plan = |status| {
             json!({"row": "tool", "call": "p", "name": PLAN_TOOL, "state": "succeeded", "output": "",
                 "input": {"steps": [{"text": "Fix `it`", "status": status}]}})
@@ -2572,6 +2600,73 @@ mod tests {
         let placed = turns.place(Some((1, 6)), &asked);
         let open = |seq| placed[&seq].activity.as_ref().unwrap().open;
         assert_eq!((open(1), open(4)), (false, true));
+    }
+
+    /// Two replies with words for the box: what is open wins, and the other
+    /// stays in the chat.
+    #[test]
+    fn a_later_reply_doesnt_hide_what_is_open() {
+        let save = || tool("mcp__aitvaras__aitvaras_memory_save", "succeeded", "x");
+        let rows = |first: &str, second: &str| {
+            [
+                user(),
+                tool("Bash", "succeeded", "ls"),
+                said(first, false),
+                save(),
+                said(second, false),
+            ]
+        };
+        let asks = "Still open: I need your password.";
+        let saved = "In short: saved a note too.";
+        for (first, second, boxed, other) in [
+            (asks, saved, 3, 5),
+            (saved, asks, 5, 3),
+            ("Finished: one.", "Finished: two.", 5, 3),
+        ] {
+            let placed = place(&rows(first, second), false);
+            let panel = placed[&1].activity.as_ref().unwrap();
+            assert_eq!(panel.open, first == asks || second == asks);
+            assert_eq!(panel.narration.as_deref() == Some(asks), panel.open);
+            assert!(placed[&boxed].lead_in_panel && placed[&boxed].grouped);
+            // Its row is an ordinary one.
+            assert!(!placed.contains_key(&other), "{first} {second}");
+        }
+        let long = format!("It is long.\n\n{asks}");
+        let placed = place(&rows(&long, saved), false);
+        assert!(placed[&1].activity.as_ref().unwrap().open);
+        // Work in between may have settled it.
+        let mut settled = rows(asks, saved);
+        settled[3] = tool("Bash", "succeeded", "ls");
+        let placed = place(&settled, false);
+        assert!(!placed[&1].activity.as_ref().unwrap().open);
+        assert!(placed[&3].details);
+    }
+
+    /// A progress note isn't written as Markdown unless it has its marks.
+    #[test]
+    fn a_progress_note_keeps_its_names() {
+        let rows = stored(&[
+            user(),
+            tool("Bash", "succeeded", "ls"),
+            said("Reading __init__.py now.", true),
+            tool("Bash", "succeeded", "ls"),
+        ]);
+        let mut turns = Turns::default();
+        load(&mut turns, &rows, (1, 4), 1);
+        for (streaming, shows) in [
+            ("", "Reading __init__.py now."),
+            ("Editing __init__.py now.", "Editing __init__.py now."),
+            ("Editing `__init__.py` **now**.", "Editing __init__.py now."),
+            ("In short: it is __done__.", "It is done."),
+        ] {
+            let now = Now {
+                streaming,
+                ..now(true, 4)
+            };
+            let placed = turns.place(Some((1, 4)), &now);
+            let panel = placed[&1].activity.as_ref().unwrap();
+            assert_eq!(panel.narration.as_deref(), Some(shows));
+        }
     }
 
     /// Notes that come after a turn don't push its box down.
