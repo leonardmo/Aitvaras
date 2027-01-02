@@ -91,7 +91,7 @@ switch it on: only the cards do.
   - **Codex's own search can't be stopped while Codex runs,** so it stays on until Codex starts again for another reason. The card says so. Its searches go to the company that gets
     the emails anyway, but Codex may also open pages, so a hidden instruction could still pass something on that way.
   - A chat that runs without the sandbox can reach the web with a command. Its card says so.
-  - A fork and a chat that gets text from this one have web access off too.
+  - A fork and a chat that gets text from this one have web access off too. A chat that only gets a memory from it doesn't.
   - Commands still reach what they reached before: GitHub, the package registries and the hosts allowed in the project. Another host is a card.
 - **It ends by itself** when the chat is archived or moved to another device. So does opening selected emails again.
 - **Ending it** stops further reading at once. It can't take back what the company got, and the card and the list say so.
@@ -158,6 +158,7 @@ module and at the same checks, never a second system.
 - **Full access without the sandbox:** a command can send anything anywhere, and an agent can read files of other agents. Choosing it in such a chat says so,
   and so does choosing it in any chat of a device where a chat has read mail for other receivers. Mail's own files stay closed by macOS.
 - **Other chats of the same agent and account** can read its session files, as today. They go to the same company, but such a chat has no mark.
+- **Memories.** A hidden instruction in an email could get a detail saved as a memory, and a later chat with web access knows it. Its receivers still hold.
 - **The company itself** keeps what it got by its own rules.
 
 ### What is kept
@@ -165,7 +166,7 @@ module and at the same checks, never a second system.
 | Where | What |
 |---|---|
 | The chat's history, its copies on other devices, a handover's file | "Read 12 emails" and why; never a subject, a sender or text. What the agent itself writes, thinks or prints with a command stays, under the mark |
-| Attachments the agent opens | kept like files the user attaches to a chat: closed to other chats (D31) |
+| Attachments the agent opens | in a temp folder closed to other chats. Deleted when the agent ends, and when the yes for that email ends: End, a day without use, archive, Move, mail turned off. Never copied to another device, moved along or named in a handover's file |
 | The list behind that line | asked from the device with the mail each time it is opened, never stored elsewhere |
 | The stored card, the chat's rows and Activity | the number, accounts and period, the agent's reason and its search words. In free search those can repeat something from an email |
 | The copy of Mail's index, made for a search | only in memory, never as a file (how, without disturbing Mail, is the first thing to test when building): in Full access without the sandbox an agent could read one |
@@ -180,6 +181,7 @@ notifications and copies. Also tested: reading mail starts no agent again and st
 limit: a day later, after a restart, with the clock set back, and with an agent that searches by itself meanwhile. A chat with mail and a sensitive memory: after a yes to another
 company's model it still runs only on a local one. A new way for text to leave a chat needs its row and its test. The rows that say "not held back" have none.
 Also tested: a server that approves its own request is refused, no file holds a subject while a search runs, and the two answers about the web in both orders.
+The secret word also stands in an attachment: after End, a day, archive, Move and turning mail off it is nowhere, and another chat can't read it before.
 
 ### Mail is outside text
 
@@ -213,7 +215,9 @@ every device. No provider, sender or folder name is written into the code.
 - **The phone and the server ask the device with the mail** over the mesh (D7). It searches, shows the
   card and decides; the card appears on every device that may answer for it (D35).
   **Only a device with a screen may answer** a mail card, never a server: nobody clicks there, so a hacked one could allow itself (as in D43). Only those devices get the list
-  of senders and subjects, too. The same holds for the cards about web access and a new receiver, and a message that came from a server can neither use nor renew free search. Text crosses
+  of senders and subjects, too. The same holds for every card about mail or about who gets its text.
+  In a chat on the device with the mail, a message from a server can neither use nor renew free search. In a chat that runs on a server, the Mac can't check who wrote, so there
+  free search ends a day after the yes, used or not. Text crosses
   the mesh only after the yes.
 - **It needs "May use this device"** on the device with the mail (D35), and the mail card on top. D7's "always" doesn't exist for mail.
 - **The asking device says** which chat, which agent and which company runs its model. The card names that device.

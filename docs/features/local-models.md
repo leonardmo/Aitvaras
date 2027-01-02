@@ -686,7 +686,7 @@ whichever way it would get there:
   old part stays restricted, and the user can still read it.
 
 **Proposed with mail** (D50, not built): the mark names the receivers that may see a chat's text instead of only "local
-models", and a chat that read mail gets it too ([accounts.md](accounts.md), "Who may see it: receivers"). The mark keeps why it is there: with a sensitive memory the chat stays
+models", and a chat that read mail gets it too ([accounts.md](accounts.md), "Who may see it: receivers"). Its cards are answered only on a device with a screen. The mark keeps why it is there: with a sensitive memory the chat stays
 local as described here, whatever the user allowed for mail.
 
 **How it's kept.** One module decides (`aitvaras-store`, `restricted.rs`), and
