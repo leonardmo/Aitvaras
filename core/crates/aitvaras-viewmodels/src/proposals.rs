@@ -282,8 +282,10 @@ impl Tool for ConfigurationCall {
                     let mut entries = Vec::new();
                     for def in REGISTRY {
                         let target = (def.kind == SettingKind::Project).then_some(project);
-                        let value = def
-                            .has_value()
+                        // The user's word lists hold people's names and help
+                        // no agent: they stay out of its reach.
+                        let words = matches!(def.value, ValueType::Words { .. });
+                        let value = (def.has_value() && !words)
                             .then(|| settings::value(conn, def.id, target))
                             .transpose()?;
                         entries.push(json!({
@@ -294,6 +296,7 @@ impl Tool for ConfigurationCall {
                             ValueType::Text { .. } => json!("text"),
                             ValueType::Command { .. } => json!("shell command"),
                             ValueType::Addresses => json!("addresses"),
+                            ValueType::Words { .. } => json!("list of words"),
                             ValueType::Port => json!("port"),
                             ValueType::ColorPair => json!("color pair"),
                             ValueType::Action => json!("action"),
@@ -1575,6 +1578,29 @@ mod tests {
             response["error"].is_object() || response["result"]["isError"] == true,
             "{response}"
         );
+        // What the user taught dictation isn't an agent's to read.
+        store
+            .write(move |ctx| {
+                ctx.set_setting("dictation.words", None, json!(["Kowalski"]))?;
+                ctx.set_setting(
+                    "project.dictation.words",
+                    Some(project),
+                    json!(["Vanhanen"]),
+                )
+            })
+            .await
+            .unwrap();
+        send(
+            &mut client,
+            json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call",
+            "params": {"name": "aitvaras_read_settings", "arguments": {}}}),
+        )
+        .await;
+        let read = receive(&mut client).await.to_string();
+        assert!(read.contains("project.dictation.words"), "{read}");
+        for word in ["Kowalski", "Vanhanen"] {
+            assert!(!read.contains(word), "{read}");
+        }
         let setting = || {
             store
                 .read(|conn| settings::value(conn, "appearance.mode", None))

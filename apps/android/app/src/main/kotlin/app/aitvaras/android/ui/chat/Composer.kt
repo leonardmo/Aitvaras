@@ -45,6 +45,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.intl.Locale as TextLocale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
@@ -268,7 +269,8 @@ private fun Field(text: String, hint: String, change: (String) -> Unit, draft: D
             if (it.text != text) change(it.text)
         },
         Modifier.heightIn(min = T.Control.touch, max = most).onFocusChanged { focus(it.isFocused) }
-            .then(if (hidden) Modifier.alpha(0f).clearAndSetSemantics {} else Modifier.semantics { contentDescription = hint }),
+            .then(if (hidden) Modifier.alpha(0f).clearAndSetSemantics {} else Modifier.semantics { contentDescription = hint }.undoesCorrected(draft)),
+        visualTransformation = draft?.corrected?.takeIf { it.isNotEmpty() }?.let(::CorrectedLook) ?: VisualTransformation.None,
         // Not disabled: it keeps the cursor and the keyboard's place for when it is back.
         readOnly = hidden,
         textStyle = style, cursorBrush = SolidColor(T.Color.Line.focus()), keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),

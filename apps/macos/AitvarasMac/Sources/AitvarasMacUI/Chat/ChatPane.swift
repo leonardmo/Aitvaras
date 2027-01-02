@@ -1125,6 +1125,7 @@ struct Composer: View {
                 return true
             },
             selected: { [draft] in draft.selected = $0 }, takeCaret: { [draft] in draft.takeCaret() },
+            corrected: draft.corrected,
             fontSize: Appearance.shared.chatSize)
             // A field per chat, so Undo never brings another chat's text.
             .id(draft.place)

@@ -362,7 +362,7 @@ final class SessionTests: XCTestCase {
             show(.transcribing(send: false))
             try await until("the field is gone") { field() == nil }
             window.makeFirstResponder(typesElsewhere ? terminal : nil)
-            show(.text(text: "said", send: false))
+            show(.text(text: "said", changes: [], send: false))
             try await until("the field is back") { field() != nil }
             if typesElsewhere {
                 try await Task.sleep(for: .milliseconds(300))

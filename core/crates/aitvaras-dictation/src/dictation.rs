@@ -17,11 +17,14 @@ use uuid::Uuid;
 use crate::BYTES_PER_SECOND;
 use crate::engine::{Engine, EngineError, Loaded};
 use crate::recordings::{Folder, Note};
+use crate::terms::{self, Change, Terms, Text};
 
 /// The longest recording. What was said until then becomes text.
 pub const MAX_SECONDS: u64 = 30 * 60;
 /// Less than this has no word in it; a click on the mic by mistake.
 const SHORTEST: u64 = BYTES_PER_SECOND / 4;
+/// Then the text comes as it was heard. A folder on a network can hang.
+const TERMS_WITHIN: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum DictationError {
@@ -71,6 +74,8 @@ pub enum Stage {
     /// Empty when nothing was said.
     Text {
         text: String,
+        /// The words in it that were replaced by terms.
+        changes: Vec<Change>,
         send: bool,
     },
 }
@@ -115,6 +120,7 @@ pub struct Setup {
     pub engine: Engine,
     pub downloader: Downloader,
     pub system: Arc<dyn System>,
+    pub terms: Arc<dyn Terms>,
 }
 
 #[derive(Debug)]
@@ -145,6 +151,7 @@ pub struct Dictation {
     model: ModelFile,
     engine: Engine,
     library: Arc<Library>,
+    terms: Arc<dyn Terms>,
     /// By ID, which grow with time.
     recordings: Mutex<BTreeMap<Uuid, Entry>>,
     /// One engine at a time: each holds the whole model in memory.
@@ -175,6 +182,7 @@ impl Dictation {
             library: Library::new(setup.folder.join("model"), setup.downloader, setup.system),
             model: setup.model,
             engine: setup.engine,
+            terms: setup.terms,
             recordings: Mutex::new(recordings),
             turn: Arc::new(Semaphore::new(1)),
             changed: watch::Sender::new(()),
@@ -271,13 +279,14 @@ impl Dictation {
             },
         )?;
         let (finished, whole) = oneshot::channel();
+        let message = place.clone();
         let entry = Entry {
             place,
             bytes: 0,
             stage: Stage::Recording,
             file: Some(file),
             finished: Some(finished),
-            job: Some(self.start(id, whole)),
+            job: Some(self.start(id, message, whole)),
         };
         recordings.insert(id, entry);
         drop(recordings);
@@ -311,6 +320,7 @@ impl Dictation {
             entry.job = None;
             entry.stage = Stage::Text {
                 text: String::new(),
+                changes: Vec::new(),
                 send,
             };
         } else {
@@ -356,7 +366,7 @@ impl Dictation {
         let (finished, whole) = oneshot::channel();
         let _ = finished.send(());
         entry.stage = Stage::Transcribing { send: false };
-        entry.job = Some(self.start(id, whole));
+        entry.job = Some(self.start(id, entry.place.clone(), whole));
         drop(recordings);
         self.tell();
         Ok(())
@@ -373,7 +383,7 @@ impl Dictation {
         Ok(())
     }
 
-    fn start(self: &Arc<Self>, id: Uuid, whole: oneshot::Receiver<()>) -> Job {
+    fn start(self: &Arc<Self>, id: Uuid, place: String, whole: oneshot::Receiver<()>) -> Job {
         // Not kept alive by its jobs, so a closed core is really gone.
         let dictation = Arc::downgrade(self);
         let work = Work {
@@ -383,6 +393,8 @@ impl Dictation {
             sound: self.folder.sound(id),
             turn: self.turn.clone(),
             library: self.library.clone(),
+            terms: self.terms.clone(),
+            place,
         };
         Job(tokio::spawn(async move {
             let result = work.run(whole).await;
@@ -392,7 +404,7 @@ impl Dictation {
         }))
     }
 
-    fn done(&self, id: Uuid, result: Result<String, Problem>) {
+    fn done(&self, id: Uuid, result: Result<Text, Problem>) {
         let mut recordings = self.lock();
         let Some(entry) = recordings.get_mut(&id) else {
             return;
@@ -401,7 +413,11 @@ impl Dictation {
             return;
         };
         entry.stage = match result {
-            Ok(text) => Stage::Text { text, send },
+            Ok(Text { text, changes }) => Stage::Text {
+                text,
+                changes,
+                send,
+            },
             Err(problem) => Stage::Failed(problem),
         };
         drop(recordings);
@@ -427,10 +443,12 @@ struct Work {
     sound: PathBuf,
     turn: Arc<Semaphore>,
     library: Arc<Library>,
+    terms: Arc<dyn Terms>,
+    place: String,
 }
 
 impl Work {
-    async fn run(self, whole: oneshot::Receiver<()>) -> Result<String, Problem> {
+    async fn run(self, whole: oneshot::Receiver<()>) -> Result<Text, Problem> {
         let _turn = self.turn.acquire().await.map_err(|_| Problem::Failed)?;
         let loaded = self.load().await;
         // A failed start is told only now: the user is still speaking, and
@@ -443,7 +461,16 @@ impl Work {
             .map_or(0, |meta| meta.len());
         // Far more than any device that can hold the model needs.
         let limit = Duration::from_secs(60 + 2 * bytes / BYTES_PER_SECOND);
-        Ok(loaded?.transcribe(&self.sound, limit).await?)
+        let heard = loaded?.transcribe(&self.sound, limit).await?;
+        let (terms, place) = (self.terms.clone(), self.place.clone());
+        let terms = tokio::task::spawn_blocking(move || terms.terms(&place));
+        let text = heard.text.clone();
+        let Ok(Ok(terms)) = tokio::time::timeout(TERMS_WITHIN, terms).await else {
+            return Ok(text.into());
+        };
+        // The terms only help: whatever goes wrong, what was said is there.
+        let written = tokio::task::spawn_blocking(move || terms::write(&heard, &terms));
+        Ok(written.await.unwrap_or_else(|_| text.into()))
     }
 
     /// The file is checked each time it is loaded, not only once it was

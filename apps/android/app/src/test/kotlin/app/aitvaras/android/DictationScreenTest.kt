@@ -7,6 +7,7 @@ import android.view.View
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -37,8 +38,10 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextInputSelection
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.text.TextRange
 import app.aitvaras.android.device.MicrophoneProblem
@@ -60,6 +63,7 @@ import app.aitvaras.android.ui.chat.WaitingOver
 import app.aitvaras.android.ui.chats.Reach
 import app.aitvaras.android.ui.rememberBlurSource
 import app.aitvaras.android.ui.settings.DictationGroup
+import app.aitvaras.android.ui.settings.WordsGroup
 import java.io.File
 import java.time.Duration
 import kotlinx.coroutines.CompletableDeferred
@@ -89,6 +93,7 @@ import uniffi.aitvaras_viewmodels.CommandState
 import uniffi.aitvaras_viewmodels.DeviceLink
 import uniffi.aitvaras_viewmodels.DeviceRow
 import uniffi.aitvaras_viewmodels.DevicesPatch
+import uniffi.aitvaras_viewmodels.DictatedTerm
 import uniffi.aitvaras_viewmodels.DictationProblem
 import uniffi.aitvaras_viewmodels.DictationRecording
 import uniffi.aitvaras_viewmodels.DictationStage
@@ -97,6 +102,11 @@ import uniffi.aitvaras_viewmodels.DraftPlace
 import uniffi.aitvaras_viewmodels.ProjectRow
 import uniffi.aitvaras_viewmodels.ProjectsPatch
 import uniffi.aitvaras_viewmodels.QuestionView
+import uniffi.aitvaras_viewmodels.SettingControl
+import uniffi.aitvaras_viewmodels.SettingRow
+import uniffi.aitvaras_viewmodels.SettingScope
+import uniffi.aitvaras_viewmodels.SettingSensitivity
+import uniffi.aitvaras_viewmodels.SettingsPage
 import uniffi.aitvaras_viewmodels.SpeechModel
 import uniffi.aitvaras_viewmodels.SpeechModelState
 import uniffi.aitvaras_viewmodels.TranscriptItem
@@ -201,11 +211,48 @@ class DictationScreenTest {
         assertFalse(staysOn())
         button("Send").assertIsNotEnabled()
         button("Dictate").assertIsNotEnabled()
-        stage(DictationStage.Text("flaky test", false))
+        stage(DictationStage.Text("flaky test", emptyList(), false))
         line("Fix the flaky test, please").assertExists()
         // The cursor stands after it.
         compose.onNode(hasSetTextAction()).performTextInput(" now")
         line("Fix the flaky test now, please").assertExists()
+    }
+
+    /** composer.md, "Corrected terms". */
+    @Test
+    fun aCorrectedTermSaysWhatWasHeardAndGoesBack() {
+        val session = session()
+        session.opened("a")
+        show(session)
+        button("Dictate").performClick()
+        compose.waitUntil { microphone.listens }
+        button("Stop and insert text").performClick()
+        compose.waitUntil { "finish r1 false" in phone.dictated }
+        stage(DictationStage.Text("the UniFFI part", listOf(DictatedTerm(4u, 6u, "Uni FFI")), false))
+        line("Heard: Uni FFI").assertDoesNotExist()
+        compose.onNode(hasSetTextAction()).performTextInputSelection(TextRange(6))
+        line("Heard: Uni FFI").assertExists()
+        line("Undo").performClick()
+        line("the Uni FFI part").assertExists()
+        line("Heard: Uni FFI").assertDoesNotExist()
+    }
+
+    @Test
+    fun wordsAreAddedAndRemoved() {
+        val changes = mutableListOf<String>()
+        fun row(json: String) = SettingRow(
+            "dictation.words", "Your words", "Names and terms.", SettingsPage.DICTATION, "Words", SettingScope.ALL_DEVICES, SettingSensitivity.USER_ONLY, SettingControl.Words(200u, 60u), json, false,
+        )
+        compose.setContent { AitvarasTheme(dark = false) { Column { WordsGroup(row("[\"Redis\"]")) { changes += it } } } }
+        val field = compose.onNode(hasSetTextAction())
+        field.performTextInput("Redis")
+        field.performImeAction()
+        line("This word is there already.").assertExists()
+        field.performTextReplacement(" UniFFI ")
+        line("This word is there already.").assertDoesNotExist()
+        field.performImeAction()
+        button("Remove Redis").performClick()
+        assertEquals(listOf("[\"Redis\",\"UniFFI\"]", "[]"), changes)
     }
 
     /** #721: a message to a chat whose turn runs waits there for its end, dictated or not. */
@@ -225,7 +272,7 @@ class DictationScreenTest {
         session.opened("b")
         stage(DictationStage.Transcribing(true))
         assertEquals(emptyList<Pair<String, String>>(), mac.messages)
-        stage(DictationStage.Text("Run the tests", true))
+        stage(DictationStage.Text("Run the tests", emptyList(), true))
         assertEquals(listOf("a" to "Run the tests"), mac.messages)
         assertEquals("", session.drafts[DraftPlace.Chat("a")].text)
         assertEquals("the user isn't pulled back", "b", session.chat?.id)
@@ -242,7 +289,7 @@ class DictationScreenTest {
         compose.waitUntil { microphone.listens }
         button("Send").performClick()
         compose.waitUntil { "finish r1 true" in phone.dictated }
-        stage(DictationStage.Text("Run the tests", true))
+        stage(DictationStage.Text("Run the tests", emptyList(), true))
         assertEquals("Run the tests", session.drafts[DraftPlace.Chat("a")].text)
     }
 
@@ -258,7 +305,7 @@ class DictationScreenTest {
         button("Send").assertIsEnabled().performClick()
         compose.waitUntil { "finish r1 true" in phone.dictated }
         assertEquals(0, mac.started.size)
-        stage(DictationStage.Text("Plan the week", true), new.written.place)
+        stage(DictationStage.Text("Plan the week", emptyList(), true), new.written.place)
         assertEquals(1, mac.started.size)
         assertEquals("the message is with the chat that starts", "Plan the week", new.draft)
     }
@@ -329,7 +376,7 @@ class DictationScreenTest {
         compose.mainClock.advanceTimeBy(1_500)
         compose.waitUntil { "finish r1 false" in phone.dictated }
         assertFalse(microphone.listens)
-        phone.dictation.onDictation(DictationView(SpeechModel("Parakeet v3", 668_757_119uL, SpeechModelState.Ready), listOf(DictationRecording("r1", DraftPlace.Chat("a"), 42uL, DictationStage.Text("there", false)))))
+        phone.dictation.onDictation(DictationView(SpeechModel("Parakeet v3", 668_757_119uL, SpeechModelState.Ready), listOf(DictationRecording("r1", DraftPlace.Chat("a"), 42uL, DictationStage.Text("there", emptyList(), false)))))
         compose.mainClock.advanceTimeBy(1_500)
         assertEquals("Hi there", session.drafts[DraftPlace.Chat("a")].text)
         field.assertIsNotFocused()

@@ -13897,6 +13897,58 @@ public object FfiConverterTypeDeviceRow: FfiConverterRustBuffer<DeviceRow> {
 
 
 
+/**
+ * A term in a dictated text, in place of what the engine heard.
+ */
+data class DictatedTerm (
+    /**
+     * Where it is in the text, in UTF-16 units.
+     */
+    var `start`: kotlin.UInt
+    , 
+    var `length`: kotlin.UInt
+    , 
+    /**
+     * What undoing it puts back.
+     */
+    var `heard`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeDictatedTerm: FfiConverterRustBuffer<DictatedTerm> {
+    override fun read(buf: ByteBuffer): DictatedTerm {
+        return DictatedTerm(
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: DictatedTerm) = (
+            FfiConverterUInt.allocationSize(value.`start`) +
+            FfiConverterUInt.allocationSize(value.`length`) +
+            FfiConverterString.allocationSize(value.`heard`)
+    )
+
+    override fun write(value: DictatedTerm, buf: ByteBuffer) {
+            FfiConverterUInt.write(value.`start`, buf)
+            FfiConverterUInt.write(value.`length`, buf)
+            FfiConverterString.write(value.`heard`, buf)
+    }
+}
+
+
+
 data class DictationRecording (
     var `id`: kotlin.String
     , 
@@ -22853,6 +22905,10 @@ sealed class DictationStage {
      */
     data class Text(
         val `text`: kotlin.String, 
+        /**
+         * What was written as a term of the chat, in the order of the text.
+         */
+        val `changes`: List<uniffi.aitvaras_viewmodels.DictatedTerm>, 
         val `send`: kotlin.Boolean) : DictationStage()
         
     {
@@ -22886,6 +22942,7 @@ public object FfiConverterTypeDictationStage : FfiConverterRustBuffer<DictationS
                 )
             4 -> DictationStage.Text(
                 FfiConverterString.read(buf),
+                FfiConverterSequenceTypeDictatedTerm.read(buf),
                 FfiConverterBoolean.read(buf),
                 )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
@@ -22918,6 +22975,7 @@ public object FfiConverterTypeDictationStage : FfiConverterRustBuffer<DictationS
             (
                 4UL
                 + FfiConverterString.allocationSize(value.`text`)
+                + FfiConverterSequenceTypeDictatedTerm.allocationSize(value.`changes`)
                 + FfiConverterBoolean.allocationSize(value.`send`)
             )
         }
@@ -22942,6 +23000,7 @@ public object FfiConverterTypeDictationStage : FfiConverterRustBuffer<DictationS
             is DictationStage.Text -> {
                 buf.putInt(4)
                 FfiConverterString.write(value.`text`, buf)
+                FfiConverterSequenceTypeDictatedTerm.write(value.`changes`, buf)
                 FfiConverterBoolean.write(value.`send`, buf)
                 Unit
             }
@@ -27052,6 +27111,19 @@ sealed class SettingControl {
     object Addresses : SettingControl()
     
     
+    /**
+     * A list the user adds words to and removes them from.
+     */
+    data class Words(
+        val `most`: kotlin.UInt, 
+        val `maxLength`: kotlin.UInt) : SettingControl()
+        
+    {
+        
+
+        companion object
+    }
+    
     object Port : SettingControl()
     
     
@@ -27083,8 +27155,12 @@ public object FfiConverterTypeSettingControl : FfiConverterRustBuffer<SettingCon
                 )
             4 -> SettingControl.ColorPair
             5 -> SettingControl.Addresses
-            6 -> SettingControl.Port
-            7 -> SettingControl.Action
+            6 -> SettingControl.Words(
+                FfiConverterUInt.read(buf),
+                FfiConverterUInt.read(buf),
+                )
+            7 -> SettingControl.Port
+            8 -> SettingControl.Action
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
     }
@@ -27120,6 +27196,14 @@ public object FfiConverterTypeSettingControl : FfiConverterRustBuffer<SettingCon
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
                 4UL
+            )
+        }
+        is SettingControl.Words -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterUInt.allocationSize(value.`most`)
+                + FfiConverterUInt.allocationSize(value.`maxLength`)
             )
         }
         is SettingControl.Port -> {
@@ -27160,12 +27244,18 @@ public object FfiConverterTypeSettingControl : FfiConverterRustBuffer<SettingCon
                 buf.putInt(5)
                 Unit
             }
-            is SettingControl.Port -> {
+            is SettingControl.Words -> {
                 buf.putInt(6)
+                FfiConverterUInt.write(value.`most`, buf)
+                FfiConverterUInt.write(value.`maxLength`, buf)
+                Unit
+            }
+            is SettingControl.Port -> {
+                buf.putInt(7)
                 Unit
             }
             is SettingControl.Action -> {
-                buf.putInt(7)
+                buf.putInt(8)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
@@ -27294,6 +27384,7 @@ public object FfiConverterTypeSettingsGroup: FfiConverterRustBuffer<SettingsGrou
 enum class SettingsPage {
     
     CHATS,
+    DICTATION,
     MCP_SERVERS,
     PERMISSIONS,
     DEVICE,
@@ -33120,6 +33211,34 @@ public object FfiConverterSequenceTypeDeviceRow: FfiConverterRustBuffer<List<Dev
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeDeviceRow.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeDictatedTerm: FfiConverterRustBuffer<List<DictatedTerm>> {
+    override fun read(buf: ByteBuffer): List<DictatedTerm> {
+        val len = buf.getInt()
+        return List<DictatedTerm>(len) {
+            FfiConverterTypeDictatedTerm.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<DictatedTerm>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeDictatedTerm.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<DictatedTerm>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeDictatedTerm.write(it, buf)
         }
     }
 }

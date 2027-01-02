@@ -399,8 +399,20 @@ speech engine has none.
 - **Mic again** stops. The text goes into the message at the cursor, or over
   what was selected, with a space where two words would touch. The cursor stands
   after it.
+- **Corrected terms:** a word that was written as a term of this chat
+  (`docs/features/voice-and-meetings.md`, "Terms") has a dotted underline in
+  `text.secondary`. A click on it opens a small popover: "Heard: Uni FFI" and
+  **Undo**, which puts that back. On the phone the underline is plain and in the
+  text's color, because Android's text field draws no other; while the cursor
+  stands in the word, "Heard: Uni FFI" and Undo are a line above the field, where a
+  popover would cover the text and fight with the keyboard and the cursor's handle.
+  The underline goes when the word is edited or its change undone, and with the
+  message when it is sent. It isn't kept when Aitvaras closes. A screen reader
+  offers "Undo UniFFI, heard Uni FFI" as an action of the field.
 - **Send** stops, turns it into text and sends the whole message, to the chat,
   agent and device chosen when Send was pressed. Return does the same on the Mac.
+  Terms are corrected there too, but the message is gone at once, so nothing is
+  underlined. Whoever wants to check presses the mic again instead.
 - **Transcribing:** the editor's place says "Transcribing…" with the ✕ before
   it, from the moment the recording ends, so nothing is sent without what was
   said. The user can go to another chat and isn't pulled out of it; the text still goes to the message where

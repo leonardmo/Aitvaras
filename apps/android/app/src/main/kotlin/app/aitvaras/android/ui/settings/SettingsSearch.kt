@@ -63,7 +63,7 @@ internal object SettingsSearch {
         }
         return when {
             id == SETUP -> builds(session) != null
-            hit.page == SettingsPage.PROJECT || id == ACTIVITY || id == Backdrop.SETTING -> true
+            hit.page == SettingsPage.PROJECT || hit.page == SettingsPage.DICTATION || id == ACTIVITY || id == Backdrop.SETTING -> true
             // They only show once the backdrop is made of them, as on the Mac.
             id == COLORS -> Backdrop.of(session.settings.rows) == null
             else -> session.settings.rows.firstOrNull { it.id == id }?.isForPhone() == true
@@ -77,6 +77,7 @@ internal object SettingsSearch {
             SettingsPage.PROJECT -> (if (hit.settingId == SETUP) builds(session) else session.projects.rows.firstOrNull { it.isGeneral })?.let { session.projectActions.open(it.id) }
             SettingsPage.MEMORY -> session.show(Place.Memory)
             SettingsPage.CHATS -> session.openSettings(CHATS, hit.settingId)
+            SettingsPage.DICTATION -> session.openSettings(DICTATION, hit.settingId)
             SettingsPage.MCP_SERVERS -> session.openSettings(SERVERS)
             SettingsPage.PERMISSIONS -> session.openSettings(PERMISSIONS)
             SettingsPage.ADD_DEVICE -> session.openSettings(ADD_DEVICE)

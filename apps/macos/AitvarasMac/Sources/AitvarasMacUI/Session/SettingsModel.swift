@@ -5,7 +5,7 @@ import Observation
 
 /// A page of the Settings sidebar (settings-and-empty-states.md).
 public enum SettingsLocation: Hashable, Sendable {
-    case chats, mcpServers, permissions
+    case chats, dictation, mcpServers, permissions
     case thisMac, appearance
     /// A paired device's page.
     case device(String)
@@ -357,6 +357,7 @@ public final class SettingsModel {
     public func open(_ hit: SettingsSearchHit) -> SettingsLocation? {
         let location: SettingsLocation? = switch hit.page {
         case .chats: .chats
+        case .dictation: .dictation
         case .mcpServers: .mcpServers
         case .permissions: .permissions
         case .device: .thisMac
@@ -454,6 +455,7 @@ enum SettingIds {
     /// Followed by the agent's name.
     static let explain = "chats.explain."
     static let projectSetup = "project.setup.command"
+    static let projectWords = "project.dictation.words"
     static let activityClear = "device.activity.clear"
     static let updatesCheck = "device.updates.check"
     static let updatesAutomatic = "device.updates.automatic"

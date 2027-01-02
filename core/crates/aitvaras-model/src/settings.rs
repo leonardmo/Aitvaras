@@ -63,6 +63,12 @@ pub enum ValueType {
     Addresses,
     /// A UDP port from 1024 up, or 0 for the one picked at the first start.
     Port,
+    /// Words the user lists, such as names: at most `most`, each of at most
+    /// `max` characters, without any that hide or reorder text.
+    Words {
+        most: usize,
+        max: usize,
+    },
     /// Not a value but something to do there (clear old activity). It has
     /// a place so search finds it; nothing is stored.
     Action,
@@ -99,6 +105,7 @@ pub enum PageGroup {
 #[serde(rename_all = "camelCase")]
 pub enum Page {
     Chats,
+    Dictation,
     McpServers,
     Permissions,
     /// A device's own page ("This Mac", or another device by name).
@@ -112,8 +119,9 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Page; 8] = [
+    pub const ALL: [Page; 9] = [
         Page::Chats,
+        Page::Dictation,
         Page::McpServers,
         Page::Permissions,
         Page::Device,
@@ -126,6 +134,7 @@ impl Page {
     pub fn as_str(self) -> &'static str {
         match self {
             Page::Chats => "chats",
+            Page::Dictation => "dictation",
             Page::McpServers => "mcpServers",
             Page::Permissions => "permissions",
             Page::Device => "device",
@@ -139,6 +148,7 @@ impl Page {
     pub fn title(self) -> &'static str {
         match self {
             Page::Chats => "Chats",
+            Page::Dictation => "Dictation",
             Page::McpServers => "MCP servers",
             Page::Permissions => "Permissions",
             Page::Device => "This device",
@@ -151,7 +161,9 @@ impl Page {
 
     pub fn group(self) -> PageGroup {
         match self {
-            Page::Chats | Page::McpServers | Page::Permissions => PageGroup::AllDevices,
+            Page::Chats | Page::Dictation | Page::McpServers | Page::Permissions => {
+                PageGroup::AllDevices
+            }
             Page::Device | Page::Appearance | Page::AddDevice => PageGroup::Devices,
             Page::Project | Page::Memory => PageGroup::Elsewhere,
         }
@@ -162,6 +174,7 @@ impl Page {
     pub fn search_words(self) -> &'static [&'static str] {
         match self {
             Page::Chats => &["new chat", "defaults"],
+            Page::Dictation => &["speech", "microphone", "voice"],
             Page::McpServers => &["tools", "integrations", "connectors", "servers"],
             Page::Permissions => &["always allow", "grants", "allowed", "remove", "approvals"],
             Page::Device => &["mac", "this mac", "device", "activity", "log", "updates"],
@@ -222,6 +235,9 @@ pub mod id {
     pub const PROJECT_EFFORT: &str = "project.chats.effort";
     pub const PROJECT_MODE: &str = "project.chats.mode";
     pub const PROJECT_SETUP: &str = "project.setup.command";
+    pub const DICTATION_WORDS: &str = "dictation.words";
+    /// On top of [`DICTATION_WORDS`], not in place of them.
+    pub const PROJECT_WORDS: &str = "project.dictation.words";
     pub const ACTIVITY_CLEAR: &str = "device.activity.clear";
     pub const NAME: &str = "device.name";
     pub const UPDATES_CHECK: &str = "device.updates.check";
@@ -408,6 +424,30 @@ pub const STAY_CONNECTED: SettingDef = SettingDef {
     ..BASE
 };
 
+/// Names and words that dictation writes as they are here (D40).
+const WORDS: SettingDef = SettingDef {
+    id: id::DICTATION_WORDS,
+    name: "Your words",
+    hint: "Names and terms. What sounds like one is always written like this.",
+    search: &[
+        "vocabulary",
+        "dictionary",
+        "names",
+        "terms",
+        "spelling",
+        "dictation",
+    ],
+    value: ValueType::Words { most: 200, max: 60 },
+    default: DefaultValue::Empty,
+    place: Place {
+        page: Page::Dictation,
+        group: "Words",
+    },
+    // They change what the user says, so no agent has a say in them.
+    class: SettingClass::UserOnly,
+    ..BASE
+};
+
 /// Every setting. Order is the order on each page.
 pub const REGISTRY: &[SettingDef] = &[
     AGENT,
@@ -473,6 +513,7 @@ pub const REGISTRY: &[SettingDef] = &[
         default: DefaultValue::Text(HELPER_OFF),
         ..EXPLAIN
     },
+    WORDS,
     project(AGENT, id::PROJECT_AGENT, id::CHATS_AGENT),
     project(MODEL, id::PROJECT_MODEL, id::CHATS_MODEL),
     project(EFFORT, id::PROJECT_EFFORT, id::CHATS_EFFORT),
@@ -491,6 +532,17 @@ pub const REGISTRY: &[SettingDef] = &[
             "It runs by itself in every new worktree of this project, inside the sandbox.",
         ),
         ..BASE
+    },
+    SettingDef {
+        id: id::PROJECT_WORDS,
+        name: "Words for dictation",
+        hint: "For this project, on top of your words for all projects.",
+        place: Place {
+            page: Page::Project,
+            group: "Dictation",
+        },
+        kind: SettingKind::Project,
+        ..WORDS
     },
     SettingDef {
         id: id::NAME,
@@ -717,6 +769,17 @@ impl SettingDef {
                         a.as_str()
                             .and_then(|a| a.parse::<std::net::IpAddr>().ok())
                             .is_some_and(|ip| !ip.is_unspecified() && !ip.is_multicast())
+                    })
+            }
+            (ValueType::Words { most, max }, Value::Array(all)) => {
+                all.len() <= most
+                    && all.iter().all(|word| {
+                        word.as_str().is_some_and(|word| {
+                            (2..=max).contains(&word.chars().count())
+                                && word.trim() == word
+                                && word.chars().any(char::is_alphanumeric)
+                                && !word.chars().any(|c| c.is_control() || crate::hides(c))
+                        })
                     })
             }
             (ValueType::Port, Value::Number(port)) => port

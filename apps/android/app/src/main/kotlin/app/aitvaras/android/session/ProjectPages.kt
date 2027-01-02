@@ -78,6 +78,9 @@ object ProjectStart {
     /** The command that sets up each new worktree. */
     const val SETUP = "project.setup.command"
 
+    /** Its words for dictation, on top of those for all projects. */
+    const val WORDS = "project.dictation.words"
+
     fun agent(choice: AgentChoice?): List<Pair<String, String?>> = listOf(
         AGENT to choice?.let { SettingValues.quoted(it.agent.id) },
         MODEL to choice?.let { SettingValues.quoted(it.model) },
@@ -109,6 +112,7 @@ class ProjectSettings(core: AitvarasCore, project: String, private val main: Cor
     val agent get() = ProjectStart.agent(rows.rows)
     val mode get() = ProjectStart.mode(rows.rows)
     val setup get() = ProjectStart.setup(rows.rows)
+    val words get() = rows.rows.firstOrNull { it.id == ProjectStart.WORDS }
 
     private val subscription = core.subscribeSettings(project, object : SettingsListener {
         override fun onPatches(patches: List<SettingsPatch>) {

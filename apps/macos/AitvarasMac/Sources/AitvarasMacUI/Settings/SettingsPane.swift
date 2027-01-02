@@ -42,6 +42,8 @@ struct SettingsPane: View {
         switch model.location {
         case .chats:
             SettingsPageView(title: "Chats", model: model, rows: model.rows(on: .chats))
+        case .dictation:
+            WordsPage(model: model)
         case .mcpServers:
             McpServersPage(model: model, projects: session.projects.rows, devices: session.devices)
         case .permissions:
@@ -138,6 +140,7 @@ struct SettingsSidebar: View {
     @ViewBuilder private var pages: some View {
         GroupTitle("All devices")
         entry(.chats, "Chats", "bubble.left.and.bubble.right")
+        entry(.dictation, "Dictation", "mic")
         entry(.mcpServers, "MCP servers", "sparkles")
         entry(.permissions, "Permissions", "checkmark.shield")
         GroupTitle("Devices")
@@ -406,7 +409,7 @@ extension SettingControl {
     /// addresses and the port are the Network group (`NetworkGroup`).
     var hasRow: Bool {
         switch self {
-        case .action, .addresses, .port: false
+        case .action, .addresses, .port, .words: false
         case .toggle, .choice, .text, .colorPair: true
         }
     }
@@ -438,7 +441,7 @@ struct SettingControlRow: View {
                 Text((SettingJSON.strings(row.valueJson) ?? []).map { "#\($0)" }.joined(separator: " → "))
                     .font(.system(size: AitvarasTokens.Text.footnote).monospaced())
                     .foregroundStyle(AitvarasTokens.Color.Text.secondary)
-            case .addresses, .port, .action:
+            case .addresses, .port, .words, .action:
                 EmptyView()
             }
         }

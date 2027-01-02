@@ -36,15 +36,24 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.aitvaras.android.R
 import app.aitvaras.android.device.askWhileShown
+import app.aitvaras.android.session.CorrectedTerm
 import app.aitvaras.android.session.Dictation
 import app.aitvaras.android.session.DictationWords
 import app.aitvaras.android.session.Draft
@@ -176,16 +185,19 @@ internal fun shownLevels(levels: List<Float>, bars: Int, still: Boolean): List<F
 @Composable
 internal fun DictationLines(dictation: Dictation, place: DraftPlace) {
     val model = dictation.view?.model ?: return
+    val message = dictation.message(place)
+    val pointed = message.pointed
     val download = DictationWords.download(model)
     val note = dictation.note?.takeIf { it.place == place }
     val failed = dictation.failed(place)
-    if (download == null && note == null && failed == null) return
+    if (download == null && note == null && failed == null && pointed == null) return
     val context = LocalContext.current
     Column(Modifier.fillMaxWidth().padding(start = T.Space.lg, end = T.Space.sm, top = T.Space.s)) {
         if (download != null) DictationLine(download) {
             if (model.state is SpeechModelState.Downloading) LineButton("Pause", onClick = dictation::pauseDownload) else LineButton("Resume", onClick = dictation::download)
         }
         if (note != null) DictationLine(note.text) { if (note.opensSettings) LineButton("Open Settings") { openAppSettings(context) } }
+        if (pointed != null) DictationLine("Heard: ${pointed.heard}") { LineButton("Undo") { message.undo(pointed) } }
         if (failed != null) DictationLine(DictationWords.failure(failed.problem, failed.seconds)) {
             if (failed.problem != DictationProblem.NO_MODEL || model.state == SpeechModelState.Ready) LineButton("Try Again") { dictation.retry(failed.id) }
             else if (model.state == SpeechModelState.Missing) LineButton("Download", onClick = dictation::download)
@@ -201,6 +213,30 @@ internal fun DictationLine(text: String, buttons: @Composable () -> Unit) = Flow
         style = TypeRole.Footnote.style().steady(),
     )
     buttons()
+}
+
+/** Underlines the words that were written as terms of the chat. Only the look changes, so every place in the text stays. */
+internal class CorrectedLook(private val terms: List<CorrectedTerm>) : VisualTransformation {
+    override fun filter(text: AnnotatedString) = TransformedText(
+        AnnotatedString.Builder(text).apply {
+            // The field shows the text a moment before or after the message has it.
+            for (term in terms) if (term.end <= text.length) addStyle(SpanStyle(textDecoration = TextDecoration.Underline), term.start, term.end)
+        }.toAnnotatedString(),
+        OffsetMapping.Identity,
+    )
+
+    override fun equals(other: Any?) = other is CorrectedLook && other.terms == terms
+    override fun hashCode() = terms.hashCode()
+}
+
+/** A screen reader undoes them without the cursor. */
+internal fun Modifier.undoesCorrected(draft: Draft?) = if (draft == null || draft.corrected.isEmpty()) this else semantics {
+    customActions = draft.corrected.map { term ->
+        CustomAccessibilityAction("Undo ${draft.text.substring(term.start, term.end)}, heard ${term.heard}") {
+            draft.undo(term)
+            true
+        }
+    }
 }
 
 /** Aitvaras in Android's settings, where the microphone can be allowed. */

@@ -9,6 +9,10 @@ Notable changes per release. The format follows
 
 ### Added
 
+- **Dictation writes rare terms right:** names such as UniFFI or `upstream.rs`, taken from
+  the chat, its project and your own words (Settings, Dictation, and on each project's
+  page). A changed word is underlined, says what was heard and can be undone. It all
+  happens on your device.
 - **Agents work with GitLab as with GitHub:** they read issues, merge requests, pipelines
   and job logs of the project's own repository, fetch from it, and comment, review and
   push the chat's own branch with your login (`glab`), by the same rules. The sign-in is
@@ -100,6 +104,7 @@ Notable changes per release. The format follows
 
 ### Fixed
 
+- After ⌘Z in the message field on the Mac, Send no longer takes the undone text.
 - The Mac app no longer quits when the box at the end of a turn gets fewer lines while it
   is on the screen.
 - **A memory saved after an answer** no longer makes the chat say that the turn ended

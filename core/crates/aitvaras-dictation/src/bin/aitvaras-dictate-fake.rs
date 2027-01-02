@@ -29,7 +29,10 @@ fn hear(what: &str) -> bool {
     std::io::stdin().take(size).read_to_end(&mut sound).unwrap();
     assert_eq!(sound.len() as u64, size);
     let answer = |text: String| {
-        let answer = aitvaras_dictation::engine::Answer { text };
+        let answer = aitvaras_dictation::engine::Answer {
+            text,
+            parts: Vec::new(),
+        };
         println!("{}", serde_json::to_string(&answer).unwrap());
         std::io::stdout().flush().unwrap();
     };

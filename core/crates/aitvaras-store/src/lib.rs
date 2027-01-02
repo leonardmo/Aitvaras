@@ -21,6 +21,7 @@
 //!   (owned).
 //! - [`model_servers`]: model servers the user runs (this device's own).
 //! - [`web_search`]: the search service set up (this device's own).
+//! - [`dictation`]: what a chat is about, for the words in dictated text.
 //! - [`drafts`]: messages not sent yet (this device's own).
 //! - [`subchats`]: which chat stands under which, and what they are still
 //!   to be told (this device's own).
@@ -43,6 +44,7 @@ pub mod chats;
 pub mod conversation;
 pub mod device_files;
 pub mod devices;
+pub mod dictation;
 pub mod drafts;
 mod error;
 pub mod find;

@@ -7,6 +7,7 @@
 //!   model file and the sound with native code, so a crash there ends that
 //!   process and never the app.
 //! - [`model`]: the one model file that may be loaded.
+//! - [`terms`]: how the rare words of a chat are written.
 //!
 //! The sound never leaves this device. Neither sound nor text is ever written
 //! to a log: errors here name what failed, never what was said.
@@ -16,6 +17,7 @@ pub mod engine;
 pub mod model;
 mod pieces;
 mod recordings;
+pub mod terms;
 
 pub use dictation::{
     Dictation, DictationError, MAX_SECONDS, ModelState, Problem, Recording, Setup, Stage, State,

@@ -8,6 +8,7 @@ import app.aitvaras.android.session.Dictation
 import app.aitvaras.android.session.DictationWords
 import app.aitvaras.android.session.Draft
 import app.aitvaras.android.session.Drafts
+import app.aitvaras.android.session.WordList
 import app.aitvaras.android.ui.chat.shownLevels
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
@@ -29,6 +30,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import uniffi.aitvaras_viewmodels.CoreException
+import uniffi.aitvaras_viewmodels.DictatedTerm
 import uniffi.aitvaras_viewmodels.DictationProblem
 import uniffi.aitvaras_viewmodels.DictationRecording
 import uniffi.aitvaras_viewmodels.DictationStage
@@ -124,12 +126,12 @@ class DictationTest {
         assertFalse(microphone.listens)
         shows(DictationStage.Transcribing(false))
         assertEquals(Dictation.Field.Transcribing("r1"), dictation.field(chat))
-        shows(DictationStage.Text("flaky test", false))
+        shows(DictationStage.Text("flaky test", emptyList(), false))
         assertEquals("Fix the flaky test, please", draft.text)
         assertEquals(18, draft.takeCaret())
         assertEquals("discard r1", core.dictated.last())
         // The same view again adds nothing.
-        shows(DictationStage.Text("flaky test", false))
+        shows(DictationStage.Text("flaky test", emptyList(), false))
         assertEquals("Fix the flaky test, please", draft.text)
         assertEquals(emptyList<Exception>(), errors)
     }
@@ -143,7 +145,7 @@ class DictationTest {
         dictation.shows(other)
         shows(DictationStage.Transcribing(true))
         assertEquals("nothing goes without what was said", emptyList<String>(), sent)
-        shows(DictationStage.Text("run the tests", true))
+        shows(DictationStage.Text("run the tests", emptyList(), true))
         assertEquals(listOf("Please: run the tests"), sent)
         assertEquals("", draft.text)
         assertEquals("", drafts[other].text)
@@ -154,7 +156,7 @@ class DictationTest {
         drafts[chat].text = "Typed"
         press()
         stop { send(it) }
-        shows(DictationStage.Text("", true))
+        shows(DictationStage.Text("", emptyList(), true))
         assertEquals(emptyList<String>(), sent)
         assertEquals("Typed", drafts[chat].text)
         assertEquals("Nothing was said.", dictation.note?.text)
@@ -185,7 +187,7 @@ class DictationTest {
         shows(DictationStage.Transcribing(false), place)
         assertEquals(Dictation.Field.Transcribing("r1"), dictation.field(chat))
         assertEquals(Dictation.Field.Text, dictation.field(place))
-        shows(DictationStage.Text("Hello", false), place)
+        shows(DictationStage.Text("Hello", emptyList(), false), place)
         assertEquals("Hello", drafts[chat].text)
     }
 
@@ -202,7 +204,7 @@ class DictationTest {
         assertTrue(records(to))
         assertTrue(microphone.listens)
         press(drafts[to])
-        shows(DictationStage.Text("Water", false), from)
+        shows(DictationStage.Text("Water", emptyList(), false), from)
         assertEquals("Water", drafts[to].text)
     }
 
@@ -214,7 +216,7 @@ class DictationTest {
         stop()
         val wait = CompletableDeferred<Unit>()
         core.draftsWait = wait
-        shows(DictationStage.Text("said", false))
+        shows(DictationStage.Text("said", emptyList(), false))
         assertEquals("said", drafts[chat].text)
         assertFalse("discard r1" in core.dictated)
         // The user goes on writing meanwhile.
@@ -231,7 +233,7 @@ class DictationTest {
     @Test
     fun theSoundStaysWhenItsTextCannotBeSaved() {
         core.draftsProblem = CoreException.Storage("The disk is full.")
-        shows(DictationStage.Text("said", false))
+        shows(DictationStage.Text("said", emptyList(), false))
         assertEquals("said", drafts[chat].text)
         close()
         assertFalse("discard r1" in core.dictated)
@@ -243,7 +245,7 @@ class DictationTest {
         val place = DraftPlace.NewChat(null)
         val wait = CompletableDeferred<Unit>()
         core.draftsWait = wait
-        shows(DictationStage.Text("said", false), place)
+        shows(DictationStage.Text("said", emptyList(), false), place)
         drafts.move(drafts[place], drafts[chat])
         core.draftsProblem = CoreException.Storage("The disk is full.")
         wait.complete(Unit)
@@ -257,7 +259,7 @@ class DictationTest {
         val place = DraftPlace.NewChat(null)
         val wait = CompletableDeferred<Unit>()
         core.draftsWait = wait
-        shows(DictationStage.Text("said", false), place)
+        shows(DictationStage.Text("said", emptyList(), false), place)
         drafts.move(drafts[place], drafts[chat])
         wait.complete(Unit)
         run()
@@ -309,7 +311,7 @@ class DictationTest {
         press()
         stop()
         close()
-        shows(DictationStage.Text("said", false))
+        shows(DictationStage.Text("said", emptyList(), false))
         assertEquals("", drafts[chat].text)
         assertFalse("discard r1" in core.dictated)
         press()
@@ -369,7 +371,7 @@ class DictationTest {
         run()
         assertEquals(listOf("begin"), core.dictated)
         press(drafts[other])
-        shows(DictationStage.Text("hello", false), other)
+        shows(DictationStage.Text("hello", emptyList(), false), other)
         assertEquals("hello", drafts[other].text)
         assertEquals("", drafts[chat].text)
         assertEquals(emptyList<Exception>(), errors)
@@ -517,7 +519,7 @@ class DictationTest {
         press()
         stop { send(it) }
         shows(DictationStage.Failed(DictationProblem.FAILED))
-        shows(DictationStage.Text("said", false))
+        shows(DictationStage.Text("said", emptyList(), false))
         assertEquals("said", drafts[chat].text)
         assertEquals(emptyList<String>(), sent)
     }
@@ -603,6 +605,58 @@ class DictationTest {
         assertEquals("👍 ok", draft.text)
         assertEquals(5, draft.takeCaret())
         assertNull(draft.takeCaret())
+    }
+
+    private val uniffi = DictatedTerm(4u, 6u, "Uni FFI")
+
+    private fun Draft.marked() = corrected.map { text.substring(it.start, it.end) }
+
+    @Test
+    fun aMarkMovesWithItsWordAndGoesWithAnEdit() {
+        val draft = drafts[other]
+        draft.text = "👍 Well"
+        draft.insert("the UniFFI part", listOf(uniffi))
+        assertEquals("👍 Well the UniFFI part", draft.text)
+        assertEquals(listOf("UniFFI"), draft.marked())
+        draft.text = "So 👍 Well the UniFFI part"
+        draft.text += ", then"
+        assertEquals(listOf("UniFFI"), draft.marked())
+        draft.selected = TextRange(0, 2)
+        draft.insert("the UniFFI one", listOf(uniffi))
+        assertEquals("the UniFFI one 👍 Well the UniFFI part, then", draft.text)
+        assertEquals(setOf(4, 27), draft.corrected.map { it.start }.toSet())
+        draft.text = "the UnFFI one 👍 Well the UniFFI part, then"
+        assertEquals(listOf(26), draft.corrected.map { it.start })
+        draft.text = "the UnFFI one 👍 Well the UniFFIs part, then"
+        assertEquals(emptyList<String>(), draft.marked())
+    }
+
+    @Test
+    fun undoPutsBackWhatWasHeard() {
+        val draft = drafts[other]
+        draft.insert("the UniFFI part", listOf(uniffi))
+        assertNull("the cursor stands after it all", draft.pointed)
+        draft.selected = TextRange(6)
+        val term = draft.pointed!!
+        draft.undo(term)
+        assertEquals("the Uni FFI part", draft.text)
+        assertEquals(11, draft.takeCaret())
+        assertEquals(emptyList<String>(), draft.marked())
+        // A second press of the same button.
+        draft.undo(term)
+        assertEquals("the Uni FFI part", draft.text)
+    }
+
+    @Test
+    fun whatMayBeAddedToAList() {
+        fun problem(typed: String, most: Int = 3) = WordList.problem(typed, listOf("Redis"), most, 10)
+        assertNull(problem("  Uni   FFI "))
+        assertEquals("Uni FFI", WordList.trimmed("  Uni   FFI "))
+        assertEquals("This word is there already.", problem(" Redis "))
+        assertEquals("At most 1 words.", problem("Kafka", most = 1))
+        assertEquals("At least 2 characters.", problem("a"))
+        assertEquals("At most 10 characters.", problem("abcdefghijk"))
+        assertEquals("A word needs a letter or a number.", problem("--"))
     }
 
     @Test

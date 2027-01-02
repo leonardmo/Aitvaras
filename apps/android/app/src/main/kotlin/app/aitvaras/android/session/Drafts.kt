@@ -18,6 +18,7 @@ import kotlinx.coroutines.sync.withLock
 import uniffi.aitvaras_ffi.AitvarasCore
 import uniffi.aitvaras_viewmodels.ChatAgent
 import uniffi.aitvaras_viewmodels.ChatMode
+import uniffi.aitvaras_viewmodels.DictatedTerm
 import uniffi.aitvaras_viewmodels.DraftChoice
 import uniffi.aitvaras_viewmodels.DraftDevice
 import uniffi.aitvaras_viewmodels.DraftPick
@@ -27,12 +28,19 @@ import uniffi.aitvaras_viewmodels.ProjectRow
 /** The message being written in one chat, or for a new chat of one project (chat.md, "Drafts"). */
 class Draft(val place: DraftPlace, val attachments: Attachments) {
     private var written by mutableStateOf("")
-    var text
+    var text: String
         get() = written
-        set(to) {
-            written = to
+        set(value) {
+            if (value != written) {
+                corrected = corrected.following(written, value)
+                written = value
+            }
             chat?.holdLocal()
         }
+
+    /** The dictated words in it that were written as terms of the chat. */
+    var corrected by mutableStateOf(emptyList<CorrectedTerm>())
+        private set
 
     init {
         attachments.changed = { chat?.holdLocal() }
@@ -56,13 +64,28 @@ class Draft(val place: DraftPlace, val attachments: Attachments) {
     val waits get() = text.isNotBlank() || attachments.ready.isNotEmpty()
 
     /** What is selected in the field; null before it was used. */
-    var selected: TextRange? = null
+    var selected by mutableStateOf<TextRange?>(null)
+
+    /** The corrected word the cursor stands in. */
+    val pointed get() = selected?.takeIf { it.collapsed }?.let { at -> corrected.firstOrNull { at.start in it.start until it.end } }
+
+    /** Puts back what was heard. */
+    fun undo(term: CorrectedTerm) {
+        if (term !in corrected) return
+        val end = term.start + term.heard.length
+        caret = end
+        selected = TextRange(end)
+        val now = text.replaceRange(term.start, term.end, term.heard)
+        val left = corrected.replacing(term.start, term.end, term.heard.length, now)
+        text = now
+        corrected = left
+    }
 
     /** Where the cursor goes once the field shows what was put in. */
     private var caret: Int? = null
 
     /** Puts dictated text at the cursor, or over what is selected, with a space where two words would touch. */
-    fun insert(dictated: String) {
+    fun insert(dictated: String, changes: List<DictatedTerm> = emptyList()) {
         val place = selected?.takeIf { it.max <= text.length } ?: TextRange(text.length)
         val left = text.substring(0, place.min)
         val right = text.substring(place.max)
@@ -71,7 +94,16 @@ class Draft(val place: DraftPlace, val attachments: Attachments) {
         val end = left.length + before.length + dictated.length + after.length
         caret = end
         selected = TextRange(end)
-        text = left + before + dictated + after + right
+        val whole = left + before + dictated + after + right
+        val kept = corrected.replacing(place.min, place.max, end - left.length, whole)
+        text = whole
+        val start = left.length + before.length
+        corrected = kept + changes.map { CorrectedTerm(start + it.start.toInt(), start + (it.start + it.length).toInt(), it.heard) }
+    }
+
+    /** Takes over what now stands in front of this text, from the message it was in. */
+    internal fun takeCorrected(from: Draft) {
+        corrected = from.corrected + corrected
     }
 
     /** Where the field puts the cursor when its text was changed from outside; null is the end. */
@@ -133,6 +165,7 @@ class Drafts(private val core: AitvarasCore, private val files: SharedFiles, pri
     fun move(from: Draft, to: Draft) {
         if (from === to) return
         to.prepend(from.text)
+        to.takeCorrected(from)
         to.attachments.takeFrom(from.attachments)
         from.text = ""
         moved(from, to)
