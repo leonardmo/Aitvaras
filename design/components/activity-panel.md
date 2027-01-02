@@ -171,7 +171,8 @@ the neutral fill (`color.surface.cardWell`).
 
 **Two replies with such words**, when only a memory was saved or the steps were
 updated in between: the box has the newest one that says something is open,
-otherwise the newest. The other one stays in the chat in full.
+unless the user answered a card after it, otherwise the newest. The other one
+stays in the chat in full.
 
 **Older chats** have a "Finished:" paragraph at the start of the answer. It shows
 in the box the same way, and the rest is the answer.

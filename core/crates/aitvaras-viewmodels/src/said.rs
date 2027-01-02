@@ -36,9 +36,26 @@ pub(crate) fn lead(text: &str) -> Option<Lead<'_>> {
 }
 
 /// The same while the text streams in: also once only the marker is there.
-/// Its first letters are held back, so they don't appear and go again.
+/// Its first letters are held back, so they don't appear and go again, and so
+/// is the start of a list or a "Still open:" that may join the words.
 pub(crate) fn streaming_lead(text: &str) -> Option<Lead<'_>> {
-    lead(text).or_else(|| at_end(text, true))
+    lead(text).or_else(|| at_end(text, true)).or_else(|| {
+        let (at, last) = *paragraphs(text).last()?;
+        let bare = last.trim();
+        let number = bare.trim_end_matches(['.', ')']);
+        let joins = begins(last, &[OPEN])
+            || undecorated(last).is_empty()
+            || matches!(bare, "-" | "+")
+            || !number.is_empty() && number.chars().all(|c| c.is_ascii_digit());
+        at_end(&text[..at], false).filter(|_| joins)
+    })
+}
+
+/// Whether the paragraph is about to become one with a marker: "In sh".
+fn begins(paragraph: &str, markers: &[&str]) -> bool {
+    let so_far = undecorated(paragraph).to_lowercase();
+    let so_far = so_far.trim_end_matches(['*', '_']);
+    !so_far.is_empty() && markers.iter().any(|marker| marker.starts_with(so_far))
 }
 
 fn at_start(text: &str) -> Option<Lead<'_>> {
@@ -62,11 +79,8 @@ fn at_end(text: &str, streaming: bool) -> Option<Lead<'_>> {
         .rev()
         .find_map(|index| marked(index).map(|mark| (index, mark)));
     let Some((index, (mut at, mut from, open))) = found else {
-        // "In sh" is about to become one.
         let (at, last) = *paragraphs.last().filter(|_| streaming)?;
-        let last = undecorated(last).to_lowercase();
-        let begins = !last.is_empty() && (SHORT.starts_with(&last) || OPEN.starts_with(&last));
-        return begins.then(|| Lead {
+        return begins(last, &[SHORT, OPEN]).then(|| Lead {
             said: "",
             rest: text[..at].trim_end(),
             open: false,
@@ -85,6 +99,8 @@ fn at_end(text: &str, streaming: bool) -> Option<Lead<'_>> {
     if open
         && let Some((before, start, false)) = before.and_then(marked)
         && !text[start..at].trim().is_empty()
+        // Too long together, what is open is what counts.
+        && is_up_to(text[start..].trim(), MAX_SAID)
     {
         (at, from) = (before, start);
     }
@@ -385,6 +401,11 @@ mod tests {
             parts("Long.\n\nIn short: two things:\n\n- a\n- b\n\nStill open: c."),
             Some(("Long.", "two things:\n\n- a\n- b\n\nStill open: c.", true))
         );
+        // Too long together: what is open is what counts.
+        let items = "- a line of a list that goes on and on and on, up to its end\n".repeat(15);
+        let long = format!("In short: these:\n\n{items}\nStill open: I need your password.");
+        let (_, said, open) = parts(&long).unwrap();
+        assert_eq!((said, open), ("Still open: I need your password.", true));
         // A list of the answer is no part of it.
         assert_eq!(
             parts("Long:\n\n- a\n\nStill open: c."),
@@ -480,6 +501,17 @@ mod tests {
                 "{so_far:?}: {now:?}"
             );
             shown = now.trim_end_matches(['*', '\n']);
+        }
+        // Nor does it come back while what is open joins it.
+        for text in [
+            "Long.\n\nIn short: two things:\n\n- a\n- b\n\n**Still open:** c.",
+            "Long.\n\nIn short: these:\n\n1. a\n2. b\n\nStill open: c.",
+            "Long.\n\nIn short: it works.\n\nStill open: c.",
+        ] {
+            for (at, _) in text.char_indices().skip("Long.\n\nI".len()) {
+                let now = streaming_lead(&text[..at]).map(|lead| lead.rest);
+                assert_eq!(now, Some("Long."), "{:?}", &text[..at]);
+            }
         }
         // It was part of the answer after all.
         assert_eq!(streaming_lead("In short: yes.\n\nThe test"), None);

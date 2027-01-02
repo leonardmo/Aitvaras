@@ -787,16 +787,20 @@ impl Turn<'_> {
         let note = |seq: u64| last_call.is_some_and(|call| seq < call) && Some(seq) != answer;
         let held = |seq: u64| open && last_row == Some(seq);
         // The reply whose words the box has. Nothing was done after any of
-        // these, so what one says is open still is. The others stay in the
-        // chat in full.
+        // these, so what one says is open still is, unless the user answered
+        // a card since. The others stay in the chat in full.
         let boxed = {
+            let answer = (self.rows.iter().rev()).find(|(_, row)| answered(row));
+            let since = answer.map_or(0, |(seq, _)| *seq);
             let said = || {
                 answers().filter_map(|(seq, lead, _)| {
                     let (_, open) = lead.as_ref().filter(|_| calls > 0 && !note(seq))?;
                     Some((seq, *open))
                 })
             };
-            let newest = said().find(|(_, open)| *open).or_else(|| said().next());
+            let newest = said()
+                .find(|(seq, open)| *open && *seq > since)
+                .or_else(|| said().next());
             newest.map(|(seq, _)| seq)
         };
         let notes = self
@@ -982,7 +986,7 @@ impl Turn<'_> {
                 Brief::Answer {
                     sentence: Some(text),
                     ..
-                } if held(*seq) => {
+                } if held(*seq) && boxed != Some(*seq) => {
                     grouped.insert(*seq);
                     narration = Some(text.clone());
                 }
@@ -2634,12 +2638,26 @@ mod tests {
         let long = format!("It is long.\n\n{asks}");
         let placed = place(&rows(&long, saved), false);
         assert!(placed[&1].activity.as_ref().unwrap().open);
-        // Work in between may have settled it.
-        let mut settled = rows(asks, saved);
-        settled[3] = tool("Bash", "succeeded", "ls");
-        let placed = place(&settled, false);
-        assert!(!placed[&1].activity.as_ref().unwrap().open);
-        assert!(placed[&3].details);
+        // Work or an answered card in between may have settled it.
+        for settles in [tool("Bash", "succeeded", "ls"), card(true)] {
+            for first in [asks, &long] {
+                let mut settled = rows(first, saved);
+                settled[3] = settles.clone();
+                let placed = place(&settled, false);
+                let panel = placed[&1].activity.as_ref().unwrap();
+                assert!(!panel.open, "{first}");
+                assert_eq!(panel.narration.as_deref(), Some("Saved a note too."));
+            }
+        }
+        // A card before it settles nothing, and one nobody answered neither.
+        for (at, answered) in [(2, true), (4, false)] {
+            let mut waits = rows(asks, saved).to_vec();
+            waits.insert(at, card(answered));
+            assert!(place(&waits, false)[&1].activity.as_ref().unwrap().open);
+        }
+        // While it runs, the one that isn't in the box is a row of the chat.
+        let placed = place(&rows(asks, "In short: these:\n\n- a\n- b"), true);
+        assert!(placed[&3].grouped && !placed.contains_key(&5));
     }
 
     /// A progress note isn't written as Markdown unless it has its marks.
@@ -2666,6 +2684,16 @@ mod tests {
             let placed = turns.place(Some((1, 4)), &now);
             let panel = placed[&1].activity.as_ref().unwrap();
             assert_eq!(panel.narration.as_deref(), Some(shows));
+        }
+        // Words for the box look the same once they are stored.
+        let rows = [
+            user(),
+            tool("Bash", "succeeded", "ls"),
+            said("In short: it is __done__.", false),
+        ];
+        for active in [true, false] {
+            let panel = place(&rows, active)[&1].activity.clone().unwrap();
+            assert_eq!(panel.narration.as_deref(), Some("It is done."));
         }
     }
 
