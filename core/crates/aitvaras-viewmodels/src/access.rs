@@ -87,7 +87,7 @@ pub enum AccessAsk {
 pub(crate) fn allows(message: &AppMessage) -> bool {
     match message {
         // Its own page here, where the switch is.
-        AppMessage::Subscribe { screen, .. } => matches!(screen, ScreenSpec::Device),
+        AppMessage::Subscribe { screen, .. } => matches!(screen, ScreenSpec::Device { .. }),
         AppMessage::Unsubscribe { .. } | AppMessage::Keep { .. } => true,
         AppMessage::Action { action } => {
             matches!(action, Action::SetAccess { .. } | Action::AskAccess)

@@ -508,6 +508,10 @@ Built in the core (#509).
   ends the wait for a model that still loads, so the next message, another
   agent or Delete doesn't wait for it. A
   launch can have four more requests waiting.
+- **While a request is open,** its server is asked every 20 seconds for its list
+  of models, which every server can answer. Any answer within 10 seconds, from
+  the same place as before, is a sign of life for the chat ([chat.md](chat.md),
+  "Is it really working?").
 - **The other ports stay closed.** The sandbox opens only the launch's own port
   now. When D31's localhost is built, the ports of the listed servers have to be
   left out; a test of the launch's sandbox holds that.
@@ -684,6 +688,10 @@ whichever way it would get there:
 - **The Aitvaras chat can start over.** There is only one, so "a new chat" is no
   way out. **Proposal:** the user can start it again with an empty context. The
   old part stays restricted, and the user can still read it.
+
+**Decided with mail** (D50, not built): the mark names the receivers that may see a chat's text instead of only "local
+models", and a chat that read mail gets it too ([accounts.md](accounts.md), "Who may see it: receivers"). Its cards are answered only on a device with a screen. The mark keeps why it is there: with a sensitive memory the chat stays
+local as described here, whatever the user allowed for mail.
 
 **How it's kept.** One module decides (`aitvaras-store`, `restricted.rs`), and
 every way out goes through it:

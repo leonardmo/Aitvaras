@@ -415,6 +415,8 @@ pub struct FakeLauncher {
     pub no_ack: std::sync::atomic::AtomicBool,
     /// Pi's models count as local.
     pub counts_local: std::sync::atomic::AtomicBool,
+    /// The context a launch has; 0: it doesn't know.
+    pub window: std::sync::atomic::AtomicU64,
     /// The program a launch runs now ([`Launcher::runs`]).
     pub program: Mutex<Option<std::path::PathBuf>>,
     /// An agent starts before its model counts as local.
@@ -533,6 +535,7 @@ impl Launcher for FakeLauncher {
             missing_tools: None,
             told_tools: true,
             local: kind == AgentKind::Pi && !self.early.load(Ordering::SeqCst),
+            window: Some(self.window.load(Ordering::SeqCst)).filter(|w| *w > 0),
         })
     }
 
@@ -750,6 +753,7 @@ impl Launcher for GatedLauncher {
             missing_tools: None,
             told_tools: true,
             local: kind == AgentKind::Pi && !self.inner.early.load(Ordering::SeqCst),
+            window: None,
         })
     }
 

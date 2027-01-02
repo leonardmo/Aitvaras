@@ -81,6 +81,10 @@ interfaces such as `CalendarProvider`, `TaskProvider`, `MailReader`,
   local, it's called directly. If it lives on another peer, the call is sent
   over the mesh and that peer's policy decides.
 
+- **A source of mail is different only in where it runs:** Apple Mail is a
+  `MailReader` in the Mac app, Microsoft, Google and IMAP will be ones in the
+  core. Cards and limits are above it, once ([accounts.md](features/accounts.md)).
+
 **Policy is enforced where the effect happens.** Every tool call passes
 `aitvaras-policy` on the peer that executes it. A peer never accepts another
 peer's approval for its own data. It shows its own card, on whichever device

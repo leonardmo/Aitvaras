@@ -73,9 +73,9 @@ private fun UsageReading.fill(): Brush = when (level) {
     null -> SolidColor(T.Color.Fill.secondary())
 }
 
-/** The limits above, the context below, in one small capsule that opens the numbers. */
+/** The limits above, the context below, in one small capsule that opens the numbers. [local]: on a local model, whose speed counts instead of limits. */
 @Composable
-fun UsagePill(usage: Usage?, context: ContextGauge?, compact: (() -> Unit)? = null) {
+fun UsagePill(usage: Usage?, context: ContextGauge?, local: Boolean = false, compact: (() -> Unit)? = null) {
     var open by remember { mutableStateOf(false) }
     var now by remember { mutableStateOf(Instant.now()) }
     LaunchedEffect(Unit) {
@@ -87,7 +87,7 @@ fun UsagePill(usage: Usage?, context: ContextGauge?, compact: (() -> Unit)? = nu
     val readings = remember(usage, now) { UsageReading.of(usage?.capsule.orEmpty(), now) }
     if (readings.isEmpty() && context == null) return
     val spoken = readings.map { "${it.name}: ${it.percent?.let { used -> "$used% used" } ?: "not known"}" } +
-        listOfNotNull(context?.let { "Context: ${it.share?.let(::percent)?.plus(" used") ?: "not reported"}" }, context?.tokensPerSecond?.let(::speed))
+        listOfNotNull(context?.let { "Context: ${it.share?.let(::percent)?.plus(" used") ?: "not reported"}" }, speed(context?.tokensPerSecond).takeIf { local && context != null })
     Box(
         // The capsule is small; the finger gets the full target.
         Modifier.height(T.Control.touch).clip(CircleShape).clickable(role = Role.Button) { open = true }
@@ -101,7 +101,7 @@ fun UsagePill(usage: Usage?, context: ContextGauge?, compact: (() -> Unit)? = nu
             if (context != null) Box(Modifier.weight(1f).fillMaxWidth()) { Bar(context.share ?: 0.0, T.Gradient.dusk().horizontal(), Modifier.fillMaxHeight()) }
         }
     }
-    if (open) Sheet("Usage", { open = false }, title = usage?.let { if (it.agent == ChatAgent.CODEX) "Codex usage" else "Claude usage" } ?: "Usage") { UsageBody(UsageReading.of(usage?.limits.orEmpty(), now), context, now, compact) }
+    if (open) Sheet("Usage", { open = false }, title = usage?.let { if (it.agent == ChatAgent.CODEX) "Codex usage" else "Claude usage" } ?: "Usage") { UsageBody(UsageReading.of(usage?.limits.orEmpty(), now), context, now, local, compact) }
 }
 
 @Composable
@@ -121,7 +121,7 @@ internal fun LimitsCapsule(readings: List<UsageReading>, spoken: Boolean = false
 }
 
 @Composable
-internal fun UsageBody(readings: List<UsageReading>, context: ContextGauge?, now: Instant, compact: (() -> Unit)? = null) {
+internal fun UsageBody(readings: List<UsageReading>, context: ContextGauge?, now: Instant, local: Boolean = false, compact: (() -> Unit)? = null) {
     val zone = ZoneId.systemDefault()
     val locale = Locale.current.platformLocale
     for (reading in readings) Meter(
@@ -137,8 +137,9 @@ internal fun UsageBody(readings: List<UsageReading>, context: ContextGauge?, now
             "Aitvaras added ${Formatter.formatShortFileSize(LocalContext.current, context.addedBytes.toLong())} since the last reset",
         )
         // A local model has no limits; how fast it is stands in their place.
-        context.tokensPerSecond?.let {
-            Text("Last answer: ${speed(it)}", Modifier.padding(start = SHEET_TEXT, end = SHEET_TEXT, bottom = T.Space.xl), color = T.Color.Text.secondary(), style = TypeRole.Body.style())
+        if (local) {
+            val speed = context.tokensPerSecond
+            Text(if (speed == null) speed(null) else "Last answer: ${speed(speed)}", Modifier.padding(start = SHEET_TEXT, end = SHEET_TEXT, bottom = T.Space.xl), color = T.Color.Text.secondary(), style = TypeRole.Body.style())
         }
         if (compact != null && (context.canCompact || context.compactQueued)) AitvarasButton(
             if (context.compactQueued) "Compact Queued" else "Compact Now", Modifier.fillMaxWidth(), enabled = !context.compactQueued, onClick = compact,
@@ -146,7 +147,11 @@ internal fun UsageBody(readings: List<UsageReading>, context: ContextGauge?, now
     }
 }
 
-private fun speed(tokens: UInt) = if (tokens == 1u) "1 token per second" else "$tokens tokens per second"
+private fun speed(tokens: UInt?) = when (tokens) {
+    null -> "Speed: not measured yet"
+    1u -> "1 token per second"
+    else -> "$tokens tokens per second"
+}
 
 private fun percent(share: Double) = "%.0f%%".format(share * 100)
 

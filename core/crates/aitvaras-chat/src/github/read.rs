@@ -1,4 +1,5 @@
-//! What an agent can read of a repository on GitHub, as text (#686).
+//! What an agent can read of a repository on GitHub, as text (#686). On GitLab
+//! the same questions go to `lab.rs`.
 
 use std::fmt::Write as _;
 use std::path::Path;
@@ -6,13 +7,14 @@ use std::path::Path;
 use serde_json::Value;
 
 use super::gh::{Gh, Refused, Repository};
+use crate::git::ForgeKind;
 
 const JSON: &str = "application/vnd.github+json";
 const DIFF: &str = "application/vnd.github.diff";
 /// Entries of a list on one page.
-const PER_PAGE: &str = "30";
+pub(super) const PER_PAGE: &str = "30";
 /// Pages of 100 comments, reviews, jobs or checks read at most.
-const MAX_PAGES: usize = 5;
+pub(super) const MAX_PAGES: usize = 5;
 const MAX_SEARCH: usize = 200;
 
 /// One request, checked: numbers are numbers, and words come from here.
@@ -81,19 +83,25 @@ impl Ask {
     }
 
     /// For the activity log, without the agent's own words.
-    pub fn describe(&self) -> String {
-        match self {
-            Ask::PullRequests { .. } => "Read the pull requests on GitHub".into(),
-            Ask::PullRequest(n) => format!("Read pull request {n} on GitHub"),
-            Ask::Diff(n) => format!("Read the changes of pull request {n} on GitHub"),
-            Ask::Checks(n) => format!("Read the checks of pull request {n} on GitHub"),
-            Ask::Issues { .. } => "Read the issues on GitHub".into(),
-            Ask::Issue(n) => format!("Read issue {n} on GitHub"),
-            Ask::Search { .. } => "Search the issues and pull requests on GitHub".into(),
-            Ask::Runs { .. } => "Read the Actions runs on GitHub".into(),
-            Ask::Run(n) => format!("Read Actions run {n} on GitHub"),
-            Ask::Log(n) => format!("Read the log of Actions job {n} on GitHub"),
-        }
+    pub fn describe(&self, forge: ForgeKind) -> String {
+        let request = forge.request();
+        let (runs, run, job) = match forge {
+            ForgeKind::GitHub => ("Actions runs", "Actions run", "Actions job"),
+            ForgeKind::GitLab => ("pipelines", "pipeline", "CI job"),
+        };
+        let what = match self {
+            Ask::PullRequests { .. } => format!("Read the {request}s"),
+            Ask::PullRequest(n) => format!("Read {request} {n}"),
+            Ask::Diff(n) => format!("Read the changes of {request} {n}"),
+            Ask::Checks(n) => format!("Read the checks of {request} {n}"),
+            Ask::Issues { .. } => "Read the issues".into(),
+            Ask::Issue(n) => format!("Read issue {n}"),
+            Ask::Search { .. } => format!("Search the issues and {request}s"),
+            Ask::Runs { .. } => format!("Read the {runs}"),
+            Ask::Run(n) => format!("Read {run} {n}"),
+            Ask::Log(n) => format!("Read the log of {job} {n}"),
+        };
+        format!("{what} on {}", forge.title())
     }
 
     /// What matters in a log is at its end.
@@ -118,12 +126,12 @@ fn search_words(text: &str) -> Result<String, String> {
     Ok(words.join(" "))
 }
 
-fn unreadable() -> Refused {
-    Refused::Other("GitHub's answer can't be read.".into())
+pub(super) fn unreadable() -> Refused {
+    Refused::Other("The answer can't be read.".into())
 }
 
 /// A branch's name as one part of a path.
-fn path_part(name: &str) -> String {
+pub(super) fn path_part(name: &str) -> String {
     name.bytes()
         .map(|b| match b {
             b if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_') => char::from(b).to_string(),
@@ -139,16 +147,43 @@ pub struct Reader<'a> {
     pub repository: &'a Repository,
 }
 
+/// A post to look for.
+#[derive(Clone, Copy, Debug)]
+pub struct Sought<'a> {
+    pub number: u64,
+    /// It is on a pull request, not on an issue.
+    pub on_request: bool,
+    /// The commit a review is of; `None` for a comment.
+    pub commit: Option<&'a str>,
+    pub text: &'a str,
+    /// A review's line comments: path and text.
+    pub lines: &'a [(&'a str, &'a str)],
+    /// It isn't older than this.
+    pub not_before: &'a str,
+}
+
 impl Reader<'_> {
-    async fn json(&self, path: &str, query: &[(&str, &str)]) -> Result<Value, Refused> {
+    fn on_gitlab(&self) -> bool {
+        self.repository.forge() == ForgeKind::GitLab
+    }
+
+    fn accept(&self) -> &'static str {
+        if self.on_gitlab() {
+            "application/json"
+        } else {
+            JSON
+        }
+    }
+
+    pub(super) async fn json(&self, path: &str, query: &[(&str, &str)]) -> Result<Value, Refused> {
         let bytes = self
             .gh
-            .get(self.folder, self.repository, path, query, JSON)
+            .get(self.folder, self.repository, path, query, self.accept())
             .await?;
         serde_json::from_slice(&bytes).map_err(|_| unreadable())
     }
 
-    async fn text(&self, path: &str, accept: &str) -> Result<String, Refused> {
+    pub(super) async fn text(&self, path: &str, accept: &str) -> Result<String, Refused> {
         let bytes = self
             .gh
             .get(self.folder, self.repository, path, &[], accept)
@@ -158,7 +193,7 @@ impl Reader<'_> {
 
     /// All entries, up to [`MAX_PAGES`] pages; `key` names the list in an
     /// answer that isn't one itself. True when there are more.
-    async fn all(&self, path: &str, key: &str) -> Result<(Vec<Value>, bool), Refused> {
+    pub(super) async fn all(&self, path: &str, key: &str) -> Result<(Vec<Value>, bool), Refused> {
         let mut entries = Vec::new();
         for page in 1..=MAX_PAGES {
             let page = page.to_string();
@@ -180,11 +215,16 @@ impl Reader<'_> {
         Ok((entries, true))
     }
 
-    /// The name GitHub has for it now. An old name leads to the repository
+    /// The name it has there now. An old name leads to the repository
     /// that was renamed or handed on, which nobody allowed.
     pub async fn name_now(&self) -> Result<String, Refused> {
         let answer = self.json(&self.repository.path(""), &[]).await?;
-        Ok(str_of(&answer["full_name"]).to_owned())
+        let key = if self.on_gitlab() {
+            "path_with_namespace"
+        } else {
+            "full_name"
+        };
+        Ok(str_of(&answer[key]).to_owned())
     }
 
     /// Whether an answer is about this repository, by the address in it. An
@@ -202,12 +242,29 @@ impl Reader<'_> {
     }
 
     /// The commit of pull request `n`, or `None` if it is an issue.
-    pub async fn commit_of(&self, n: u64) -> Result<Option<String>, Refused> {
+    /// `on_request` is which of the two the agent says it is.
+    pub async fn commit_of(
+        &self,
+        n: u64,
+        on_request: Option<bool>,
+    ) -> Result<Option<String>, Refused> {
+        if self.on_gitlab() {
+            return self.lab_commit_of(n, on_request).await;
+        }
         let issue = self
             .json(&self.repository.path(&format!("issues/{n}")), &[])
             .await?;
         self.is_in_it(&issue["repository_url"])?;
-        if issue["pull_request"].is_null() {
+        let is_issue = issue["pull_request"].is_null();
+        if on_request == Some(is_issue) {
+            let is = if is_issue {
+                "an issue"
+            } else {
+                "a pull request"
+            };
+            return Err(Refused::Other(format!("{n} is {is}.")));
+        }
+        if is_issue {
             return Ok(None);
         }
         let pull = self
@@ -220,18 +277,20 @@ impl Reader<'_> {
         }
     }
 
-    /// The page of the user's own post with this text on `n`: a review of
-    /// `commit` with these line comments (path and text), or a comment, not
-    /// older than `not_before`. An
-    /// error when it can't be told.
-    pub async fn find_post(
-        &self,
-        n: u64,
-        commit: Option<&str>,
-        text: &str,
-        lines: &[(&str, &str)],
-        not_before: &str,
-    ) -> Result<Option<String>, Refused> {
+    /// The page of the user's own post like this one. An error when it can't
+    /// be told.
+    pub async fn find_post(&self, sought: &Sought<'_>) -> Result<Option<String>, Refused> {
+        if self.on_gitlab() {
+            return self.lab_find_post(sought).await;
+        }
+        let Sought {
+            number: n,
+            commit,
+            text,
+            lines,
+            not_before,
+            ..
+        } = *sought;
         let user = self.json("user", &[]).await?;
         let user = str_of(&user["login"]);
         if user.is_empty() {
@@ -303,11 +362,14 @@ impl Reader<'_> {
         }
     }
 
-    /// Whether GitHub keeps `branch` from being changed directly, by branch
+    /// Whether the server keeps `branch` from being changed directly, by branch
     /// protection or a rule. One that isn't there yet can have rules, too;
     /// without any it is `None`. The caller made sure that the login sees the
     /// repository: otherwise GitHub says of everything that it isn't there.
     pub async fn is_protected(&self, branch: &str) -> Result<Option<bool>, Refused> {
+        if self.on_gitlab() {
+            return self.lab_is_protected(branch).await;
+        }
         let name = path_part(branch);
         let there = match self
             .json(&self.repository.path(&format!("branches/{name}")), &[])
@@ -363,25 +425,34 @@ impl Reader<'_> {
         }))
     }
 
-    /// Sends `body` to `rest` in the repository. With a refusal comes whether
-    /// it is certain that nothing happened.
+    /// Sends `body` to `path`. With a refusal comes whether it is certain that
+    /// nothing happened.
     pub async fn send(
         &self,
         method: &'static str,
-        rest: &str,
+        path: &str,
         body: &Value,
     ) -> Result<Value, (Refused, bool)> {
-        let path = self.repository.path(rest);
         let body = body.to_string();
         let answer = self
             .gh
-            .send(self.folder, self.repository, method, &path, JSON, &body)
+            .send(
+                self.folder,
+                self.repository,
+                method,
+                path,
+                self.accept(),
+                &body,
+            )
             .await?;
         // It happened, whatever the answer looks like.
         Ok(serde_json::from_slice(&answer).unwrap_or_default())
     }
 
     pub async fn read(&self, ask: &Ask) -> Result<String, Refused> {
+        if self.on_gitlab() {
+            return self.lab_read(ask).await;
+        }
         let repo = |rest: String| self.repository.path(&rest);
         match ask {
             Ask::PullRequests { state, page } => {
@@ -555,7 +626,7 @@ impl Reader<'_> {
         self.is_in_it(&pull["base"]["repo"]["url"])?;
         let sha = str_of(&pull["head"]["sha"]);
         if sha.len() < 40 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err(Refused::Other("GitHub's answer can't be read.".into()));
+            return Err(unreadable());
         }
         let commit = self.repository.path(&format!("commits/{sha}"));
         let (checks, more) = self
@@ -587,12 +658,12 @@ impl Reader<'_> {
     }
 }
 
-fn str_of(value: &Value) -> &str {
+pub(super) fn str_of(value: &Value) -> &str {
     value.as_str().unwrap_or_default()
 }
 
 /// A text as one line; "-" when there is none.
-fn line(value: &Value) -> String {
+pub(super) fn line(value: &Value) -> String {
     let text = str_of(value)
         .split_whitespace()
         .collect::<Vec<_>>()
@@ -674,7 +745,7 @@ fn run_line(out: &mut String, run: &Value) {
     );
 }
 
-fn listed(list: &Value, each: fn(&mut String, &Value)) -> String {
+pub(super) fn listed(list: &Value, each: fn(&mut String, &Value)) -> String {
     let entries = list.as_array().map(Vec::as_slice).unwrap_or_default();
     if entries.is_empty() {
         return "Nothing on this page.".into();
@@ -688,7 +759,7 @@ fn listed(list: &Value, each: fn(&mut String, &Value)) -> String {
     out
 }
 
-fn cut(out: &mut String, more: bool) {
+pub(super) fn cut(out: &mut String, more: bool) {
     if more {
         out.push_str("\n\n[There are more, which Aitvaras doesn't read.]");
     }

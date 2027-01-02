@@ -24,6 +24,7 @@ use aitvaras_chat::{ChatService, Live, parse_agent, plain};
 use aitvaras_contain::caught_now;
 use aitvaras_model::{ChatId, handed};
 use aitvaras_store::chats::{self, ChatStatus, StoredRow};
+use aitvaras_store::meters::{self, Meter};
 use aitvaras_store::mirrors;
 use aitvaras_store::{Change, Store, StoreError, approvals};
 use rusqlite::Connection;
@@ -470,19 +471,16 @@ pub struct ContextGauge {
 }
 
 impl ContextGauge {
-    fn from_live(live: &Live) -> Option<Self> {
-        (live.context.is_some() || live.added_context_bytes > 0 || live.compact_queued).then(|| {
-            Self {
-                used_tokens: live.context.map(|(used, _)| used),
-                window_tokens: live.context.map(|(_, window)| window),
-                added_bytes: live.added_context_bytes,
-                can_compact: live
-                    .context
-                    .is_some_and(|(used, window)| u128::from(used) * 10 >= u128::from(window) * 7),
-                compact_queued: live.compact_queued,
-                tokens_per_second: live.speed,
-            }
-        })
+    fn new(meter: Meter, live: &Live) -> Self {
+        Self {
+            used_tokens: meter.used,
+            window_tokens: meter.window,
+            added_bytes: live.added_context_bytes,
+            can_compact: (meter.used.zip(meter.window))
+                .is_some_and(|(used, window)| u128::from(used) * 10 >= u128::from(window) * 7),
+            compact_queued: live.compact_queued,
+            tokens_per_second: meter.speed,
+        }
     }
 }
 
@@ -1753,7 +1751,11 @@ impl Screen for TranscriptScreen {
             } = turn_flow::load(conn, record.as_ref(), Some(&self.service))?;
             let next_live = TranscriptLive {
                 state: ChatState::new(status, unseen),
-                context: ContextGauge::from_live(&live),
+                // A chat that runs elsewhere has its own there.
+                context: match record.as_ref().filter(|_| !self.mirror) {
+                    Some(record) => Some(ContextGauge::new(meters::get(conn, record)?, &live)),
+                    None => None,
+                },
                 queue,
                 workers,
                 proposals: if self.mirror {
