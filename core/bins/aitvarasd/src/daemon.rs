@@ -493,6 +493,11 @@ pub enum Control {
     Allow {
         device: String,
     },
+    /// The files the user's devices sent here, and those that wait here (D51).
+    Files,
+    DeleteFile {
+        id: String,
+    },
     /// Stop waiting for the user's OK, on this device only.
     StopWaiting,
     /// The agents set up here and their accounts.
@@ -529,6 +534,10 @@ pub enum ControlReply {
     },
     Unpaired,
     Allowed,
+    Files {
+        files: Vec<aitvaras_viewmodels::device_files::FileHere>,
+    },
+    FileDeleted,
     StoppedWaiting,
     Accounts {
         accounts: Vec<crate::accounts::AccountHere>,
@@ -677,6 +686,18 @@ async fn control(command: Control, mesh: &QuicMesh, host: &Host, core: &Core) ->
         },
         Control::Allow { device } => match core.set_device_access(&device, true, None).await {
             Ok(()) => ControlReply::Allowed,
+            Err(error) => ControlReply::Error {
+                message: error.to_string(),
+            },
+        },
+        Control::Files => match core.list_files().await {
+            Ok(files) => ControlReply::Files { files },
+            Err(error) => ControlReply::Error {
+                message: error.to_string(),
+            },
+        },
+        Control::DeleteFile { id } => match core.delete_file_here(&id).await {
+            Ok(()) => ControlReply::FileDeleted,
             Err(error) => ControlReply::Error {
                 message: error.to_string(),
             },

@@ -152,6 +152,10 @@ pub struct RemoteClient {
     unread: Mutex<HashMap<u64, (DeviceId, Option<String>)>>,
     /// The pictures that may come from each device at once.
     pictures: Mutex<HashMap<DeviceId, Arc<tokio::sync::Semaphore>>>,
+    /// Files go to each device one after the other.
+    pub(super) file_turns: Mutex<HashMap<DeviceId, Arc<tokio::sync::Mutex<()>>>>,
+    /// Files somebody waits for, and whether they arrived.
+    pub(crate) awaited_files: Mutex<HashMap<uuid::Uuid, bool>>,
 }
 
 impl std::fmt::Debug for RemoteClient {
@@ -224,6 +228,8 @@ impl RemoteClient {
             away: Mutex::default(),
             unread: Mutex::default(),
             pictures: Mutex::default(),
+            file_turns: Mutex::default(),
+            awaited_files: Mutex::default(),
         })
     }
 
@@ -887,6 +893,10 @@ impl RemoteClient {
                     && self.link(&device) != Some(DeviceLink::Offline)
                     && self.mesh.resting().borrow().contains(&device)
                 {
+                    // A file is news for the user there (D51).
+                    if self.has_files_for(device).await {
+                        self.send_waiting_files(device);
+                    }
                     continue;
                 }
                 match (self.check(device).await, now) {
@@ -895,6 +905,7 @@ impl RemoteClient {
                 };
                 if self.link(&device) == Some(DeviceLink::Online) {
                     self.deliver_kept(device).await;
+                    self.send_waiting_files(device);
                 }
             }
             let tick = tokio::time::sleep(if self.rests() {

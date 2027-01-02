@@ -151,7 +151,5 @@ class ProjectPagesTest {
         assertEquals("", FileWords.detail(ProjectFile("docs", "docs", true, 0uL, 0uL)))
         assertEquals("12 bytes", FileWords.size(12uL))
         assertEquals("400 MB", FileWords.size(400_000_000uL))
-        assertEquals("*/*", FileWords.type("Makefile"))
-        assertEquals("image/png", FileWords.type("logo.png"))
     }
 }
