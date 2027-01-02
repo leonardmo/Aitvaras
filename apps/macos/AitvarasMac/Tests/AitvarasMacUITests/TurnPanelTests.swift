@@ -318,8 +318,8 @@ final class TurnPanelTests: XCTestCase {
 
     /// The agent's sentences are never cut: more of them take more room.
     func testTheSummaryShowsTheWholeSentence() {
-        let long = "Finished: " + String(repeating: "This sentence is part of a long one. ", count: 12)
-        let short = model(GallerySample.activity(.finished, steps: 4, entries: [], narration: "Finished: Done."))
+        let long = String(repeating: "This sentence is part of a long one. ", count: 12)
+        let short = model(GallerySample.activity(.finished, steps: 4, entries: [], narration: "Done."))
         let tall = model(GallerySample.activity(.finished, steps: 4, entries: [], narration: long))
         XCTAssertEqual(short.narration, "Done.")
         XCTAssertGreaterThan(tall.height(width: 500), short.height(width: 500) + 40)
@@ -374,7 +374,7 @@ final class TurnPanelTests: XCTestCase {
         after(1, model)
         model.update(working([call(1, .succeeded), call(2, .running)]))
         XCTAssertEqual(resized, 1)
-        model.update(GallerySample.activity(.finished, entries: [], narration: "Finished: done."))
+        model.update(GallerySample.activity(.finished, entries: [], narration: "Done."))
         XCTAssertEqual(resized, 2, "the summary has its own")
     }
 
@@ -586,7 +586,7 @@ final class TurnPanelTests: XCTestCase {
         XCTAssertFalse(next === view, "it would play what it missed")
     }
 
-    func testTheAnswerFollowsTheSummary() {
+    func testARowBelowThePanelShows() {
         let h = TranscriptHarness(height: 900)
         h.apply([reset(work(1...6, below: 5, .finished), state: .finished)])
         XCTAssertEqual(h.controller.row(ofPanel: 1), 4)
@@ -614,6 +614,28 @@ final class TurnPanelTests: XCTestCase {
         h.controller.panels[31]?.toggleDetails()
         h.layout()
         XCTAssertEqual(h.table.rect(ofRow: 35).height, 0, accuracy: 0.01)
+    }
+
+    /// activity-panel.md, "Details": the box is below a long answer, the
+    /// details are above it.
+    func testDetailsThatOpenOutOfSightAreScrolledTo() throws {
+        let h = TranscriptHarness()
+        var turn = work(1...6, below: 8, .finished)
+        turn.append(message(7, lines: 120))
+        // A memory saved after the answer is right above the box.
+        var memory = tool(8, outputLines: 1)
+        memory.details = true
+        turn.append(memory)
+        h.apply([reset(turn, state: .finished)])
+        XCTAssertTrue(h.controller.state.isFollowing)
+        h.controller.toggleDetails(1)
+        h.layout()
+        XCTAssertEqual(h.table.rect(ofRow: 1).minY, h.viewport.minY, accuracy: 1, "the first one is at the top")
+        XCTAssertFalse(h.controller.state.isFollowing)
+        // Closing them moves nothing but them.
+        h.controller.toggleDetails(1)
+        h.layout()
+        XCTAssertEqual(h.table.rect(ofRow: 1).height, 0, accuracy: 0.01)
     }
 
     func testDetailsOfOneTurnLeaveTheOthersClosed() {

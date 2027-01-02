@@ -965,6 +965,9 @@ struct Turn {
     id: Option<String>,
     accepted: Vec<InputId>,
     after_tool: bool,
+    /// It gave an answer since the last tool result, apart from changes to a
+    /// memory. Codex marks what is only a progress note.
+    said: bool,
     failure: Option<FailureKind>,
     usage_limit: Option<Option<u64>>,
     interrupted: bool,
@@ -1288,6 +1291,7 @@ impl CodexProtocol {
                     && !text.trim().is_empty()
                 {
                     turn.after_tool = false;
+                    turn.said = !commentary;
                     if !commentary {
                         turn.last_text = Some(text.clone());
                     }
@@ -1304,6 +1308,7 @@ impl CodexProtocol {
                 let text = item["text"].as_str().unwrap_or_default().to_owned();
                 if let Some(turn) = &mut self.turn {
                     turn.after_tool = false;
+                    turn.said = true;
                     turn.last_text = Some(text.clone());
                 }
                 out.events.push(AgentEvent::Message {
@@ -1407,7 +1412,9 @@ impl CodexProtocol {
                     _ => ToolStatus::Succeeded,
                 };
                 if let Some(turn) = &mut self.turn {
-                    turn.after_tool = true;
+                    let (name, input) = tool_view(item);
+                    turn.said &= steps::keeps_answer(&name, &input);
+                    turn.after_tool = !turn.said;
                 }
                 let output = item
                     .pointer("/result/content")
@@ -2078,6 +2085,30 @@ mod tests {
             }),
             "either could be it"
         );
+    }
+
+    /// #683, with Codex's own word for a progress note.
+    #[test]
+    fn an_answer_before_a_saved_memory_is_the_answer() {
+        for (phase, tool, without) in [
+            (json!("final_answer"), "aitvaras_memory_save", false),
+            (Value::Null, "aitvaras_memory_update", false),
+            (json!("commentary"), "aitvaras_memory_save", true),
+            (Value::Null, "aitvaras_memory_find", true),
+        ] {
+            let mut protocol = CodexProtocol {
+                turn: Some(Turn::default()),
+                ..CodexProtocol::default()
+            };
+            let mut out = Out::default();
+            let says =
+                json!({ "id": "a", "type": "agentMessage", "text": "Done.", "phase": phase });
+            protocol.item_completed(&says, &mut out);
+            let call = json!({ "id": "b", "type": "mcpToolCall", "server": "aitvaras",
+                "tool": tool, "arguments": {}, "status": "completed" });
+            protocol.item_completed(&call, &mut out);
+            assert_eq!(protocol.turn.unwrap().after_tool, without, "{tool} {phase}");
+        }
     }
 
     #[test]

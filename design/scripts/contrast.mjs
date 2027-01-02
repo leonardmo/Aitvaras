@@ -97,6 +97,11 @@ function pairs(get, mode) {
   }
   // The finished activity panel: glass with the finished tint, over blurred text.
   for (const fg of ['primary', 'secondary']) list.push([`text.${fg} on finished activity panel`, get(`color.text.${fg}`), [content, withAlpha(get('color.text.primary'), BLURRED_TEXT_COVER), get('color.surface.glass'), get('color.state.finishedTint')], TEXT]);
+  // The box below an answer: a card with its tint, the agent's words with links, and the risk color.
+  for (const [name, tint] of [['green', 'state.finishedTint'], ['amber', 'state.needsYouCard'], ['neutral', 'surface.cardWell']]) {
+    const layers = [content, get('color.surface.card'), get(`color.${tint}`)];
+    for (const fg of ['text.primary', 'text.secondary', 'text.link', 'risk.text']) list.push([`${fg} on the ${name} box`, get(`color.${fg}`), layers, TEXT]);
+  }
   // The finished pill: the finished gradient at workingWash.
   for (const [i, stop] of get('gradient.finished').entries()) {
     for (const fg of ['primary', 'secondary']) list.push([`text.${fg} on finished pill, stop ${i}`, get(`color.text.${fg}`), [content, withAlpha(stop.color, get('color.workingWash'))], TEXT]);
