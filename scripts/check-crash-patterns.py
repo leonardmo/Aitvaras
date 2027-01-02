@@ -37,33 +37,37 @@ POSITION = "a list drawn by position ends the app when it gets shorter: draw the
 THREAD = "a system notification may come on another thread, and the app ends there"
 
 
-def blanked(text):
+def blanked(text, kotlin):
     """The code with comments and the text in strings as spaces, same length.
-    Code inside a string stays, as in "${rows[0]}"."""
+    Code inside a string stays: "${rows[0]}" in Kotlin, "\\(rows[0])" in Swift."""
     out = []
     at = 0
     # Inside a string: its closing quotes. Inside code in a string: open brackets.
     inside = []
     code = re.compile(r"""//[^\n]*|/\*.*?(?:\*/|\Z)|'(?:\\.|[^'\\\n])'|\"\"\"|"|[(){}]""", re.S)
-    word = re.compile(r"""\\\(|\$\{|\\.|\"\"\"|"|\n""", re.S)
+    into = "${" if kotlin else "\\("
+    word = re.compile(re.escape(into) + r"""|\\.|\"\"\"|"|\n""", re.S)
+    # Kotlin's long strings have no escapes: a \ there is a letter.
+    raw = re.compile(r"""\$\{|\"\"\""*""")
 
     def blank(part):
         out.append(re.sub(r"[^\n]", " ", part))
 
     while at < len(text):
         in_string = bool(inside) and isinstance(inside[-1], str)
-        found = (word if in_string else code).search(text, at)
+        text_in = raw if kotlin and in_string and inside[-1] == '"""' else word
+        found = (text_in if in_string else code).search(text, at)
         end = found.start() if found else len(text)
         (blank if in_string else out.append)(text[at:end])
         if not found:
             break
         token, at = found[0], found.end()
         if in_string:
-            if token in ("\\(", "${"):
+            if token == into:
                 out.append(" " + token[1])
                 inside.append(1)
                 continue
-            if token == inside[-1] or (token == "\n" and inside[-1] == '"'):
+            if token.startswith(inside[-1]) or (token == "\n" and inside[-1] == '"'):
                 inside.pop()
             blank(token)
         elif token in ('"', '"""'):
@@ -121,9 +125,19 @@ def swift_lists(code):
         arguments, closure = call(code, found.end() - 1)
         # A part of a list, rows[..<3], is a list of items.
         source = re.sub(r"(?<=[\w)])\[[^\[\]]*\]", "", first_argument(arguments))
-        names = re.match(r"\{\s*(?:\[[^\]]*\]\s*)?\(?\s*(\w+)\s*(,?)[^{}\n]*?\bin\b", closure)
+        names = re.match(r"\{\s*(?:\[[^\]]*\]\s*)?\(?\s*(\w+)\s*(?:,\s*(\w+))?[^{}\n]*?\bin\b", closure)
         name = names[1] if names else "$0"
-        if re.search(r"\.enumerated\(\)|\bzip\(", source):
+        zipped = re.search(r"\bzip\(", source)
+        if zipped:
+            # The half that holds the numbers, if one does.
+            halves = call(source, zipped.end() - 1)[0]
+            first = first_argument(halves)
+            bad = False
+            for half, place in [(first, 0), (halves[len(first) :], 1)]:
+                if re.search(r"\.indices\b|\.\.[.<]", half):
+                    one = names[place + 1] if names and names[2] else f"{name}.{place}"
+                    bad = bad or looks_up(closure, one)
+        elif ".enumerated()" in source:
             pair = looks_up(closure, name + ".offset") or looks_up(closure, name + ".0")
             bad = pair or (names and names[2] and looks_up(closure, name))
         elif re.search(r"\.\.[.<]", source):
@@ -137,16 +151,20 @@ def swift_lists(code):
 def kotlin_lists(code):
     for found in re.finditer(r"(?<![\w.])(items|itemsIndexed)\s*\(", code):
         arguments, closure = call(code, found.end() - 1)
-        # rows.take(rows.size - 1) is a list of items.
-        source = re.sub(r"\.\w+\([^()]+\)", "", first_argument(arguments))
+        whole = first_argument(arguments)
+        # rows.take(rows.size - 1) is a list of items, and
+        # shown.coerceAtMost(rows.size) a count: the look-up tells them apart.
+        source = re.sub(r"\.\w+\([^()]+\)", "", whole)
+        size = r"\.(?:size|indices|lastIndex|count\(\))(?!\w)"
         names = re.match(r"\{\s*\(?(\w+)[^{}\n]*?->", closure)
         name = names[1] if names else "it"
         if found[1] == "itemsIndexed":
             bad = names and looks_up(closure, name)
-        elif re.search(r"\.(?:size|indices|lastIndex|count\(\))(?!\w)", source):
+        elif re.search(size, source):
             bad = True
         else:
-            bad = re.match(r"\s*(?:count\s*=|\d)", source) and looks_up(closure, name)
+            counts = re.match(r"\s*(?:count\s*=|\d)", source) or re.search(size, whole)
+            bad = counts and looks_up(closure, name)
         if bad:
             yield found.start()
 
@@ -189,7 +207,7 @@ def check():
         for file in files:
             if "Generated" in file.parts:
                 continue
-            code = blanked(file.read_text(encoding="utf-8"))
+            code = blanked(file.read_text(encoding="utf-8"), ending == ".kt")
             for rule, why in rules:
                 for at in rule(code):
                     line = code.count("\n", 0, at) + 1
