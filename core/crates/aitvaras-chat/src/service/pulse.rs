@@ -326,6 +326,7 @@ impl ChatService {
 
     fn say_stuck(self: &Arc<Self>, session: &Session, kind: StuckKind) {
         let (store, engine, chat) = (self.store.clone(), Arc::clone(&self.engine), session.chat);
+        let service = Arc::clone(self);
         let minutes = self.quiet_after().as_secs() / 60;
         let body = kind
             .note(session.kind)
@@ -340,7 +341,7 @@ impl ChatService {
             let Ok(Ok(Some(record))) = tokio::task::spawn_blocking(read).await else {
                 return;
             };
-            if record.status != ChatStatus::Running {
+            if record.status != ChatStatus::Running || service.live(chat).stuck.is_none() {
                 return;
             }
             engine.notify(Notification {

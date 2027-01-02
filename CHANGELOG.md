@@ -62,6 +62,8 @@ Notable changes per release. The format follows
 
 ### Fixed
 
+- **Aitvaras on the Mac no longer quits at midnight.** On the phone, "Today" in an open
+  Activity page now becomes "Yesterday" at midnight, too.
 - **Going on after the right usage limit:** when Codex doesn't say which limit it
   reached, the chat now waits for the one that is nearly or fully used, not for the
   weekly one. It corrects itself when newer numbers arrive, and the Mac and the phone
@@ -104,6 +106,12 @@ Notable changes per release. The format follows
   shows the device as removed, a device you unpair while it lets this one in isn't
   removed for all your devices, and when Stop Waiting can't be stored, the device says
   so and goes on waiting.
+- **"No sign of life" leaves the Notification Center** once the chat goes on or you
+  stop it.
+- **Quitting while an agent starts** ends that agent too.
+- **With a local model picked for the next message,** a chat in Full access says that
+  the next turn runs in the sandbox, and leaves Full access when the turn ends.
+- **Local models that can't call tools** are no longer told to use Aitvaras's tools.
 
 ### Security
 

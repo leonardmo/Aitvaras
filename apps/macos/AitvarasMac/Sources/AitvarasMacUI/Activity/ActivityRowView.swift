@@ -34,6 +34,7 @@ enum ActivityWords {
 final class ActivityDayView: NSTableCellView {
     static let identifier = NSUserInterfaceItemIdentifier("ActivityDay")
     private let title = NSTextField(labelWithString: "")
+    var words: String { title.stringValue }
 
     init() {
         super.init(frame: .zero)

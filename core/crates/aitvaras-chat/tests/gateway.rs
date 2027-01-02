@@ -56,6 +56,8 @@ struct ToolLauncher {
     reviews: common::FakeLauncher,
     /// Launches get the tools that run commands (D31).
     commands: std::sync::atomic::AtomicBool,
+    /// Launches run on a model that can't call tools.
+    without_tools: std::sync::atomic::AtomicBool,
 }
 
 impl ToolLauncher {
@@ -117,6 +119,7 @@ impl Launcher for ToolLauncher {
             agent,
             connection,
             missing_tools,
+            told_tools: !self.without_tools.load(Ordering::SeqCst),
             local: false,
             window: None,
         })
@@ -976,6 +979,20 @@ async fn a_turn_sent_while_the_agent_starts_gets_its_own_calls() {
     let reads = t.s.store.read(|c| mcp::reads(c, chat)).unwrap();
     assert_eq!(reads.len(), 1);
     assert_eq!(reads[0].turn, common::input(2).0.to_string());
+}
+
+/// A model that can't call tools isn't asked to name the chat with one (#684).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_model_without_tools_hears_of_no_title_tool() {
+    let t = tools().await;
+    t.launcher.without_tools.store(true, Ordering::SeqCst);
+    t.chat(Mode::Ask).await;
+    t.ready(0).await;
+    let agent = t.launcher.agent(0);
+    common::wait_sent(&agent, 1).await;
+    for facts in agent.catch_ups().iter().flatten() {
+        assert!(!facts.contains(launch::SET_CHAT_TITLE_TOOL), "{facts}");
+    }
 }
 
 /// A chat still without a name after its first turn isn't asked again: the
