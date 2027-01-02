@@ -461,6 +461,49 @@ async fn a_server_that_answers_is_a_sign_of_life_while_a_request_is_open() {
     assert!(settled(&route).await, "no request is open any more");
 }
 
+/// Attack: use the question whether the server is there to reach a device that
+/// took its address, or after the launch. Neither is asked anything, and the
+/// server itself hears nothing but the plain question.
+#[tokio::test]
+async fn only_the_launchs_server_is_asked_and_only_while_the_launch_runs() {
+    let device = Device::new().await;
+    device.servers.set_look_every(Duration::from_millis(20));
+    device.server.chats(Chats::Hang);
+    device.server.plain(&[SMALL]);
+    let route = device.route(SMALL).await.unwrap();
+    let launch = Launch::new(route.clone(), None);
+    let body = hello(SMALL);
+    let mut answer = launch.post(&body).send().await.unwrap();
+    answer.chunk().await.unwrap();
+    let before = device.server.asked().len();
+    let asked = async |more: usize| {
+        while device.server.asked().len() < before + more {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    soon(asked(3)).await;
+    let asked = device.server.asked();
+    assert!(
+        asked[before..].iter().all(|a| a == "GET /v1/models"),
+        "{asked:?}"
+    );
+
+    let silent = async || {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let before = device.server.asked().len();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        device.server.asked().len() == before
+    };
+    *device.home.card.lock().unwrap() = "card b".into();
+    assert!(silent().await, "another device has its address");
+    *device.home.card.lock().unwrap() = "card a".into();
+    assert!(!silent().await, "its own server is back");
+    // The CLI still holds its connection.
+    drop(launch);
+    assert!(silent().await, "the launch has ended");
+    drop(answer);
+}
+
 /// Attack: fill the memory with requests that wait.
 #[tokio::test]
 async fn a_launch_has_only_a_few_requests_waiting() {
