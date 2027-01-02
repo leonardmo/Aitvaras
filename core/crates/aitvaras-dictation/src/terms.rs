@@ -293,15 +293,13 @@ pub fn write(heard: &Answer, terms: &[Term]) -> Text {
     let (mut out, mut changes) = (String::with_capacity(text.len()), Vec::new());
     let mut at = 0;
     for Match {
-        words: of, term, ..
+        words: of,
+        term,
+        end,
+        ..
     } in found
     {
-        let (start, mut end) = (words[of.start].start, words[of.end - 1].end);
-        // A term that ends like this itself (`McDonald's`).
-        let genitive = genitive(&text[end..]);
-        if !genitive.is_empty() && term.text.ends_with(genitive) {
-            end += genitive.len();
-        }
+        let start = words[of.start].start;
         if text[start..end] == term.text {
             continue;
         }
@@ -385,22 +383,29 @@ struct Match<'a> {
     apart: f32,
     /// It is written like this already.
     written: bool,
+    /// The engine guessed one of the words.
+    guessed: bool,
+    /// Where they end in the text.
+    end: usize,
     words: Range<usize>,
     term: &'a Term,
 }
 
-/// Whether `one` doesn't count because of `other`: the same term without a
-/// word beside it ("the Howalski"), or the user's own word where the chat only
-/// spells it another way.
+/// Whether `one` doesn't count because of `other`: the same term that a word
+/// beside it makes no closer ("the Howalski", "UniFFI I"), or the user's own
+/// word where the chat only spells it another way.
 fn gives_way(one: &Match<'_>, other: &Match<'_>) -> bool {
     let (words, fewer) = (&one.words, &other.words);
-    let beside = one.apart > SAME
+    let beside = other.apart <= one.apart + SAME
         && std::ptr::eq(one.term, other.term)
         && fewer.len() < words.len()
         && words.start <= fewer.start
         && fewer.end <= words.end;
-    let own =
-        one.written && words == fewer && one.term.kind != Kind::Own && other.term.kind == Kind::Own;
+    let own = one.written
+        && words == fewer
+        && one.term.kind != Kind::Own
+        && other.term.kind == Kind::Own
+        && (other.apart <= SAME || other.guessed);
     beside || own
 }
 
@@ -423,21 +428,29 @@ fn meant<'a>(
             }
         }
         sure = sure.min(words[end - 1].sure);
-        let heard = &text[words[first].start..words[end - 1].end];
-        let heard_sound = sound(heard);
+        let from = |till: usize| &text[words[first].start..till];
+        let without = words[end - 1].end;
+        let with = without + genitive(&text[without..]).len();
+        let heard_as = [without, with].map(|till| (till, sound(from(till))));
         for (term, term_sound) in terms {
+            // A term that ends like this itself: `McDonald's`.
+            let whole = term.text.ends_with("'s") || term.text.ends_with("’s");
+            let (till, heard_sound) = &heard_as[usize::from(whole)];
+            let (till, heard) = (*till, from(*till));
             let longer = heard_sound.len().max(term_sound.len());
             // Nothing that far apart in length is close.
             if heard_sound.len().abs_diff(term_sound.len()) * 2 > longer {
                 continue;
             }
             #[allow(clippy::cast_precision_loss)]
-            let apart = distance(&heard_sound, term_sound) / longer.max(1) as f32;
+            let apart = distance(heard_sound, term_sound) / longer.max(1) as f32;
             let written = heard == term.text;
-            if written || is_meant(heard, &heard_sound, term, term_sound, apart, sure) {
+            if written || is_meant(heard, heard_sound, term, term_sound, apart, sure) {
                 found.push(Match {
                     apart,
                     written,
+                    guessed: sure < VERY_UNSURE,
+                    end: till,
                     words: first..end,
                     term,
                 });
@@ -455,9 +468,10 @@ fn is_meant(
     apart: f32,
     sure: f32,
 ) -> bool {
-    // Too short to go by its sound: one of their own gets its capitals.
+    // Too short to go by its sound: one of their own gets its capitals, but
+    // "it" isn't always `IT`.
     if term_sound.len() < SHORTEST {
-        return heard.to_lowercase() == term.text.to_lowercase();
+        return sure < UNSURE_FOR_OWN && heard.to_lowercase() == term.text.to_lowercase();
     }
     // Only a capital more or less: the wind, or the `Mistral` of this chat.
     // Said well enough to leave it.
@@ -782,6 +796,60 @@ mod tests {
         let said = [("frag", 1.0), ("the", 1.0), ("Howalski", 0.4)];
         let text = written(&said, &[("Kowalski", Kind::Name)]);
         assert_eq!(text, "frag the Kowalski");
+        // Also one that sounds like the term's end.
+        let terms = [
+            ("UniFFI", Kind::Specific),
+            ("main.py", Kind::Specific),
+            ("upstream.rs", Kind::Specific),
+            ("Ollama", Kind::Own),
+            ("Home Assistant", Kind::Own),
+        ];
+        for (said, text) in [
+            ("With UniFFI I can", "With UniFFI I can"),
+            ("With Uni FFI I can", "With UniFFI I can"),
+            ("in main.py I added", "in main.py I added"),
+            ("give Ollama a try", "give Ollama a try"),
+            ("in upstream are es", "in upstream.rs"),
+        ] {
+            let said: Vec<(&str, f32)> = said.split(' ').map(|word| (word, 0.75)).collect();
+            assert_eq!(written(&said, &terms), text);
+        }
+        let said = [("the", 1.0), ("Rome", 1.0), ("assistant", 0.45)];
+        assert_eq!(written(&said, &terms), "the Home Assistant");
+    }
+
+    #[test]
+    fn no_small_word_beside_a_term_gets_lost() {
+        let small = [
+            "I", "a", "the", "is", "it", "he", "you", "we", "in", "on", "so", "and", "es", "ist",
+            "ein", "die", "am", "zu", "sie", "ob", "so", "ja", "auch", "s", "e",
+        ];
+        for term in [
+            "UniFFI",
+            "main.py",
+            "useEffect",
+            "Kowalski",
+            "nextest",
+            "Zephyr-7B",
+        ] {
+            for kind in [Kind::Own, Kind::Specific, Kind::Name] {
+                for word in small {
+                    for sure in [1.0, 0.75, 0.4] {
+                        for said in [[term, word, "x"], [word, term, "x"], ["x", word, term]] {
+                            let text = written(&said.map(|word| (word, sure)), &[(term, kind)]);
+                            assert_eq!(text, said.join(" "), "{kind:?}, {sure}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_name_of_the_chat_heard_well_isnt_the_users_own_one() {
+        let terms = [("Martina", Kind::Own), ("Martin", Kind::Name)];
+        let said = [("ask", 1.0), ("Martin", 0.75), ("now", 1.0)];
+        assert_eq!(written(&said, &terms), "ask Martin now");
     }
 
     #[test]
@@ -803,10 +871,19 @@ mod tests {
             ("Kowalski's", "Kowalski's"),
             ("Howalski’s", "Kowalski’s"),
             ("Wendi's", "Wendy's"),
+            ("wendy’s", "Wendy's"),
         ] {
             let text = format!("the {text} team");
             let said = [("the", 1.0), (said, 0.4), ("team", 1.0)];
             assert_eq!(written(&said, &terms), text);
+        }
+        for own in ["McDonald's", "McDonald’s"] {
+            for said in [
+                vec![("Mcdonald's", 1.0)],
+                vec![("Mc", 1.0), ("Donald's", 1.0)],
+            ] {
+                assert_eq!(written(&said, &[(own, Kind::Own)]), own);
+            }
         }
         let said = [("on", 1.0), ("What's", 1.0), ("app", 1.0)];
         assert_eq!(written(&said, &terms), "on WhatsApp");
@@ -814,9 +891,11 @@ mod tests {
 
     #[test]
     fn a_short_word_of_the_users_own_only_gets_its_capitals() {
-        let terms = [("Kai", Kind::Own), ("KI", Kind::Own)];
-        let said = [("kai", 1.0), ("mag", 1.0), ("ki", 1.0), ("key", 0.1)];
+        let terms = [("Kai", Kind::Own), ("KI", Kind::Own), ("IT", Kind::Own)];
+        let said = [("kai", 0.7), ("mag", 1.0), ("ki", 0.7), ("key", 0.1)];
         assert_eq!(written(&said, &terms), "Kai mag KI key");
+        let said = [("does", 1.0), ("it", 1.0), ("work", 1.0)];
+        assert_eq!(written(&said, &terms), "does it work");
     }
 
     #[test]

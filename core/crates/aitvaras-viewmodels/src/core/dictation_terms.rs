@@ -12,9 +12,9 @@ use aitvaras_store::{Store, StoreError, chats, dictation, ops, settings};
 
 use crate::DraftPlace;
 
-/// Names that Aitvaras itself brings into every chat. Not `Claude` or
-/// `Ollama`: so short a name is too much like an ordinary word.
-const BUILT_IN: &[&str] = &["Aitvaras", "Anthropic", "GitHub", "OpenAI"];
+/// Names that Aitvaras itself brings into every chat. Not `Claude`, `GitHub`
+/// or `Ollama`: so short a name is too much like an ordinary word ("get up").
+const BUILT_IN: &[&str] = &["Aitvaras", "Anthropic", "OpenAI"];
 
 /// The last messages say what the chat is about now.
 const MESSAGES: u32 = 400;
@@ -97,7 +97,7 @@ impl Known {
         self.own
             .into_iter()
             .map(|text| Term::new(text, Kind::Own))
-            .chain(BUILT_IN.iter().map(|&text| Term::named(text)))
+            .chain(BUILT_IN.iter().map(|&text| Term::new(text, Kind::Name)))
             .chain(self.project.map(Term::named))
             .chain(said)
             .chain(files)

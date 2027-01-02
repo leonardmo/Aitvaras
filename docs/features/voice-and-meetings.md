@@ -97,9 +97,10 @@ of the message's chat (`core/crates/aitvaras-dictation/src/terms.rs`).
   ones. Two kinds need no doubt if they sound the same: a term with such a shape,
   and the user's own words, because the user said how they are written. Otherwise
   the text stays as it was heard. A word of the user's own that is too short to go by
-  its sound ("KI", "Kai") only gets its capitals.
-- **Of terms that sound the same** the longest counts, then the user's own word, also
-  against one the chat spells another way.
+  its sound ("KI", "Kai") only gets its capitals, and only where the engine was unsure.
+- **Of terms that sound the same** the longest counts, then the user's own word. Where
+  the engine guessed, the user's own also wins over a name the chat spells another way.
+- **A word beside a term stays,** unless it brings what was heard closer to the term.
 - **Terms are data (D19).** They change how a dictated word is written and nothing
   else. Words with letters that only look like ours aren't terms.
 - **A chat's terms stay in that chat,** those of a restricted one (D20) too. Nothing
