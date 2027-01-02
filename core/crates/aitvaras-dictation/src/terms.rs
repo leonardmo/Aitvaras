@@ -382,7 +382,8 @@ fn heard_words(text: &str, parts: &[Part]) -> Vec<Word> {
 /// A term that some words may be.
 struct Match<'a> {
     apart: f32,
-    letters: usize,
+    /// The same, word by word.
+    by_words: f32,
     /// It is written like this already.
     written: bool,
     /// The engine guessed one of the words.
@@ -411,34 +412,74 @@ fn gives_way(one: &Match<'_>, other: &Match<'_>) -> bool {
 }
 
 /// "UniFFI I" sounds just like `UniFFI`, and "Analysis" nearly like `Analysis
-/// I`. So where the sound hardly tells, the letters do.
+/// I`. So where that hardly tells, it is compared word by word.
 fn fits_better(one: &Match<'_>, other: &Match<'_>) -> bool {
     if (one.apart - other.apart).abs() > SAME {
         return one.apart < other.apart;
     }
-    (one.letters, one.words.len()) < (other.letters, other.words.len())
+    one.by_words
+        .total_cmp(&other.by_words)
+        .then(one.words.len().cmp(&other.words.len()))
+        .is_lt()
 }
 
-/// How many letters have to change to write one like the other.
-fn letters_apart(a: &str, b: &str) -> usize {
-    let letters = |text: &str| -> Vec<char> {
-        text.chars()
-            .filter(|c| c.is_alphanumeric())
-            .flat_map(char::to_lowercase)
+/// The words in a term or in what was heard: `UniFFI` has two, and so has
+/// `main.py`.
+fn parts(text: &str) -> impl Iterator<Item = &str> {
+    let mut before = ' ';
+    let mut cuts: Vec<usize> = text
+        .char_indices()
+        .filter(|&(_, c)| {
+            let cut = before.is_lowercase() && c.is_uppercase();
+            before = c;
+            cut
+        })
+        .map(|(at, _)| at)
+        .collect();
+    cuts.push(text.len());
+    let mut from = 0;
+    cuts.into_iter()
+        .map(move |to| &text[std::mem::replace(&mut from, to)..to])
+        .flat_map(|part| part.split(|c: char| !c.is_alphanumeric()))
+        .filter(|part| !part.is_empty())
+}
+
+/// How it sounds when each word is said for itself.
+fn sound_by_words(text: &str) -> Vec<char> {
+    parts(text).flat_map(sound).collect()
+}
+
+/// `Analysis II` isn't "Analysis I": a word too short to go by its sound has
+/// to be the one that was heard.
+fn another_short_word(heard: &str, term: &str) -> bool {
+    let words = |text: &str| -> Vec<String> {
+        text.split_whitespace()
+            .map(|word| {
+                word.trim_matches(|c: char| !c.is_alphanumeric())
+                    .to_lowercase()
+            })
             .collect()
     };
-    let (a, b) = (letters(a), letters(b));
-    let mut row: Vec<usize> = (0..=b.len()).collect();
-    for (i, x) in a.iter().enumerate() {
-        let mut before = row[0];
-        row[0] = i + 1;
-        for (j, y) in b.iter().enumerate() {
-            let replaced = before + usize::from(x != y);
-            before = row[j + 1];
-            row[j + 1] = replaced.min(before + 1).min(row[j] + 1);
-        }
-    }
-    row[b.len()]
+    let (heard, term) = (words(heard), words(term));
+    term.len() > 1
+        && (term.iter()).any(|word| sound(word).len() < SHORTEST && !heard.contains(word))
+}
+
+/// What stands between the words of a term, besides spaces: `Dr. Kowalski`.
+fn marks(term: &str) -> String {
+    let end = term
+        .trim_end()
+        .rfind(char::is_whitespace)
+        .unwrap_or_default();
+    let within = term[..end].split_whitespace();
+    within
+        .flat_map(|word| {
+            word.chars()
+                .rev()
+                .take_while(|c| !c.is_alphanumeric())
+                .collect::<Vec<_>>()
+        })
+        .collect()
 }
 
 /// The terms that the words from `first` on may be.
@@ -450,16 +491,25 @@ fn meant<'a>(
 ) -> Vec<Match<'a>> {
     let mut found = Vec::new();
     let mut sure = 1.0_f32;
-    let most = |term: &Term| term.text.split_whitespace().count().max(MOST_WORDS);
+    let most = |term: &Term| parts(&term.text).count().max(MOST_WORDS);
     let longest = terms.iter().map(|(term, _)| most(term)).max().unwrap_or(0);
+    let mut between = String::new();
     for end in first + 1..=(first + longest).min(words.len()) {
-        // Not over a comma or a sentence's end.
         if end - first > 1 {
-            let between = &text[words[end - 2].end..words[end - 1].start];
-            let between = &between[genitive(between).len()..];
-            if between.chars().any(|c| !c.is_whitespace()) {
-                break;
-            }
+            let space = &text[words[end - 2].end..words[end - 1].start];
+            let space = &space[genitive(space).len()..];
+            between.extend(space.chars().filter(|c| !c.is_whitespace()));
+        }
+        // Not over a comma or a sentence's end, unless the term has it too.
+        let may_be = |term: &Term| {
+            end - first <= most(term)
+                && (between.is_empty() || {
+                    let marks = marks(&term.text);
+                    between.chars().all(|c| marks.contains(c))
+                })
+        };
+        if !between.is_empty() && !terms.iter().any(|(term, _)| may_be(term)) {
+            break;
         }
         sure = sure.min(words[end - 1].sure);
         let from = |till: usize| &text[words[first].start..till];
@@ -467,7 +517,7 @@ fn meant<'a>(
         let with = without + genitive(&text[without..]).len();
         let heard_as = [without, with].map(|till| (till, sound(from(till))));
         for (term, term_sound) in terms {
-            if end - first > most(term) {
+            if !may_be(term) {
                 continue;
             }
             // A term that ends like this itself: `McDonald's`.
@@ -485,7 +535,7 @@ fn meant<'a>(
             if written || is_meant(heard, heard_sound, term, term_sound, apart, sure) {
                 found.push(Match {
                     apart,
-                    letters: letters_apart(heard, &term.text),
+                    by_words: distance(&sound_by_words(heard), &sound_by_words(&term.text)),
                     written,
                     guessed: sure < VERY_UNSURE,
                     end: till,
@@ -510,6 +560,9 @@ fn is_meant(
     // "it" isn't always `IT`.
     if term_sound.len() < SHORTEST {
         return sure < UNSURE_FOR_OWN && heard.to_lowercase() == term.text.to_lowercase();
+    }
+    if another_short_word(heard, &term.text) {
+        return false;
     }
     // Only a capital more or less: the wind, or the `Mistral` of this chat.
     // Said well enough to leave it.
@@ -909,6 +962,14 @@ mod tests {
             ("iCloudDriveSync", "i cloud drive sync"),
             ("GitHub Actions", "git hub actions"),
             ("Vitamin E", "vitamin e"),
+            ("Dr. Anna Kowalski", "Dr. Anna Kowalski"),
+            ("St. Petersburg", "St. Petersburg"),
+            ("Analysis I, II", "Analysis I, II"),
+            ("is_user_logged_in_now", "is user logged in now"),
+            (
+                "eCommercePlatformServiceWorker",
+                "e commerce platform service worker",
+            ),
         ] {
             for kind in [Kind::Own, Kind::Specific] {
                 for sure in [1.0, 0.75, 0.4] {
@@ -929,6 +990,46 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_small_word_beside_a_misheard_term_stays() {
+        for (term, heard) in [
+            ("UniFFI", "Unify"),
+            ("UniFFI", "Uni FFI"),
+            ("nextest", "next test"),
+            ("Kowalski", "Howalski"),
+            ("useEffect", "use effect"),
+            ("Kubernetes", "Cubernetes"),
+            ("main.py", "main pie"),
+            ("loadSession", "lode session"),
+            ("Ollama", "Olama"),
+            ("Perplexity AI", "Perplexety AI"),
+        ] {
+            for small in [
+                "I", "a", "the", "is", "he", "in", "so", "es", "die", "zu", "ob",
+            ] {
+                for said in [
+                    format!("x {heard} {small} x"),
+                    format!("x {small} {heard} x"),
+                ] {
+                    let words: Vec<_> = said.split(' ').map(|word| (word, 0.4)).collect();
+                    let text = written(&words, &[(term, Kind::Own)]);
+                    assert_eq!(text, said.replace(heard, term));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_term_with_another_number_is_another_one() {
+        let terms = [("Analysis II", Kind::Own)];
+        for sure in [1.0, 0.75, 0.4] {
+            let said = [("in", 1.0), ("Analysis", 1.0), ("I", sure)];
+            assert_eq!(written(&said, &terms), "in Analysis I");
+        }
+        let said = [("in", 1.0), ("Analysis", 0.4), ("morgen", 1.0)];
+        assert_eq!(written(&said, &terms), "in Analysis morgen");
     }
 
     #[test]

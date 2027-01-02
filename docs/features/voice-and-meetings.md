@@ -101,7 +101,8 @@ of the message's chat (`core/crates/aitvaras-dictation/src/terms.rs`).
 - **Of terms that sound the same** the longest counts, then the user's own word. Where
   the engine guessed, the user's own also wins over a name the chat spells another way.
 - **A word beside a term stays,** unless it brings what was heard closer to the term.
-  Where the sound hardly tells ("UniFFI I", "Analysis I"), the letters decide.
+  Where that hardly tells ("UniFFI I"), they are compared word by word. A very short
+  word within a term has to be heard itself: "Analysis I" isn't `Analysis II`.
 - **Terms are data (D19).** They change how a dictated word is written and nothing
   else. Words with letters that only look like ours aren't terms.
 - **A chat's terms stay in that chat,** those of a restricted one (D20) too. Nothing
