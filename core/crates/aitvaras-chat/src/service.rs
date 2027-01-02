@@ -608,6 +608,8 @@ struct SessionState {
     thinking: HashMap<usize, String>,
     /// Summaries may quote a redacted call or its result for the rest of the turn.
     private_thinking: bool,
+    /// The row that got the newest summary.
+    thought: Option<usize>,
     /// First row, input and permission mode for the active turn.
     edit_turn: Option<EditAudit>,
     /// Finished rollups are retried with any pending transcript writes.
@@ -626,9 +628,19 @@ impl SessionState {
             ..
         } = event
         {
-            self.private_thinking |= aitvaras_model::is_memory_call(tool, input)
+            let private = aitvaras_model::is_memory_call(tool, input)
                 || aitvaras_model::history_call(tool, input).is_some()
                 || aitvaras_model::is_configuration_proposal_call(tool, input);
+            // Calls sent in one message share its thinking, which went to the
+            // first one's row (#682).
+            if private
+                && summary.is_empty()
+                && let Some(index) = self.thought.take()
+                && self.thinking.remove(&index).is_some()
+            {
+                self.unsaved.insert(index);
+            }
+            self.private_thinking |= private;
         }
         let before = self.transcript.rows().len();
         self.transcript.apply(event);
@@ -647,6 +659,7 @@ impl SessionState {
             }
             think(previous, &summary);
             self.unsaved.insert(index);
+            self.thought = Some(index);
         } else if rows.len() > before
             && matches!(
                 rows.last(),
@@ -654,6 +667,7 @@ impl SessionState {
             )
         {
             self.thinking.insert(rows.len() - 1, summary);
+            self.thought = Some(rows.len() - 1);
         }
     }
 }
@@ -2955,7 +2969,7 @@ impl ChatService {
                 return;
             }
             let web = self.web_access().await;
-            let wanted = LaunchMode::of(&record, web);
+            let wanted = LaunchMode::of(&record, web, self.suggests().await);
             // Its web tools are off until the user said yes.
             if web && record.mark.restricted && record.mark.web.is_none() {
                 self.ask_about_sensitive(session.chat);
@@ -3222,7 +3236,7 @@ impl ChatService {
     /// Whether the next turn needs the agent started again: something it was
     /// launched with has changed since.
     async fn launch_changed(&self, session: &Session, record: &ChatRecord) -> bool {
-        let wanted = LaunchMode::of(record, self.web_access().await);
+        let wanted = LaunchMode::of(record, self.web_access().await, self.suggests().await);
         let instructions = self.project_instructions(session.project).await;
         let hosts = self.project_hosts(session.project).await;
         let search = self.has_search(&session.backend).await;
@@ -3265,7 +3279,11 @@ impl ChatService {
         // The mode as it is now: the user may have changed it since the turn
         // began.
         let current = self.record(session.chat).await.ok();
-        let mut mode = LaunchMode::of(current.as_ref().unwrap_or(record), self.web_access().await);
+        let mut mode = LaunchMode::of(
+            current.as_ref().unwrap_or(record),
+            self.web_access().await,
+            self.suggests().await,
+        );
         // A turn sent in a sandboxed mode runs inside, whatever was picked
         // since.
         mode.leaves_sandbox &= !record.sandboxed();
@@ -3434,6 +3452,14 @@ impl ChatService {
         self.read(move |store| store.read(|conn| aitvaras_store::settings::value(conn, id, None)))
             .await
             .map(|on| on == true)
+    }
+
+    /// The user's "Suggest next messages" setting.
+    async fn suggests(&self) -> bool {
+        let id = aitvaras_model::settings::id::SUGGEST_MESSAGES;
+        self.read(move |store| store.read(|conn| aitvaras_store::settings::value(conn, id, None)))
+            .await
+            .is_ok_and(|on| on == true)
     }
 
     /// What the user tells agents in this project. Unreadable counts as
@@ -4930,6 +4956,7 @@ impl ChatService {
         self.network_wanted.notify_one();
         lock(&session.overlaps).seen.clear();
         state.private_thinking = false;
+        state.thought = None;
         state.edit_turn = Some(audit);
         Ok(())
     }
@@ -5100,6 +5127,7 @@ impl ChatService {
                 started: HashMap::new(),
                 thinking: HashMap::new(),
                 private_thinking: false,
+                thought: None,
                 edit_turn: None,
                 unsaved_activity: None,
                 pending_context: None,

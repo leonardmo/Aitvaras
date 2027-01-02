@@ -547,6 +547,11 @@ pub struct TranscriptLive {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub quiet_since_ms: Option<u64>,
+    /// Up to three messages the user could send next, below the last answer.
+    /// The app hides them while there is something in the message box.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ffi", uniffi(default = []))]
+    pub suggestions: Vec<String>,
 }
 
 /// A pending switch's catch-up (#282).
@@ -1615,6 +1620,8 @@ impl Screen for TranscriptScreen {
         change == Change::Chat(self.chat)
             || change == Change::Approvals
             || change == Change::Memories
+            // "Suggest next messages".
+            || change == Change::Settings
             // An approved proposal waits until its server is set up or deleted.
             || change == Change::McpServers
     }
@@ -1776,12 +1783,30 @@ impl Screen for TranscriptScreen {
                     .as_ref()
                     .filter(|stuck| stuck.kind == StuckKind::Silent)
                     .map(|stuck| stuck.since_ms),
+                suggestions: Vec::new(),
             };
             let mut next_live = next_live;
             if live.continues
                 && let Some(stop) = &mut next_live.stop
             {
                 stop.reason = "Connection lost. Continues automatically".into();
+            }
+            // Never beside something that waits: a suggestion must not read as
+            // the answer to it (D19).
+            if let Some(record) = &record
+                && !self.mirror
+                && record.parent.is_none()
+                && status == ChatStatus::Idle
+                && !asks
+                && next_live.queue.is_empty()
+                && next_live.proposals.is_empty()
+                && aitvaras_store::settings::value(
+                    conn,
+                    aitvaras_model::settings::id::SUGGEST_MESSAGES,
+                    None,
+                )? == true
+            {
+                next_live.suggestions = self.turns.suggestions(total);
             }
             if let Some(record) = record.as_ref().filter(|_| !self.mirror) {
                 let key = (

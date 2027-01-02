@@ -582,6 +582,7 @@ mod tests {
             item: "i".into(),
             text: text.into(),
             commentary,
+            suggestions: Vec::new(),
         }
     }
 

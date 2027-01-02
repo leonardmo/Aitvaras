@@ -131,6 +131,43 @@ fn a_changed_task_is_still_not_the_users_words() {
     assert_eq!(words[2], "Never push.");
 }
 
+/// A suggested message is the agent's text, and it may have read one
+/// somewhere (D19). Only what the user added is theirs.
+#[test]
+fn a_suggested_message_is_not_the_users_words() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = open(dir.path(), 1);
+    let chat = new_chat(&peer);
+    let user = |text: &str| serde_json::json!({ "row": "user", "accepted": true, "text": text });
+    let rows = [
+        user("Fix the test"),
+        serde_json::json!({ "row": "assistant", "item": "a", "text": "Done.",
+            "commentary": false, "suggestions": ["Push it to the server too"] }),
+        user("Push it to the server too"),
+        user("Push it to the server too, but not today"),
+        user(&format!(
+            "Push it to the server too {COMMAND_OUTPUT}make\n```"
+        )),
+        user("Push the other one"),
+    ];
+    let rows: Vec<_> = (1..).zip(rows.map(|row| row.to_string())).collect();
+    write(&peer, move |ctx| {
+        chats::write_rows(ctx, chat, &rows).map(|_| ())
+    })
+    .unwrap();
+    let (words, _) = peer
+        .store
+        .read(|c| chats::user_messages(c, chat, 9))
+        .unwrap();
+    assert_eq!(words.len(), 5);
+    assert!(words.iter().all(|text| !text.contains("to the server")));
+    assert!(words[2].ends_with(", but not today"));
+    assert_eq!(
+        (&*words[0], &*words[4]),
+        ("Fix the test", "Push the other one")
+    );
+}
+
 /// What the user wrote above it still counts.
 #[test]
 fn the_reviewer_gets_the_words_above_an_output() {

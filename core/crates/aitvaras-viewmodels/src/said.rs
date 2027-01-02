@@ -502,6 +502,12 @@ mod tests {
             );
             shown = now.trim_end_matches(['*', '\n']);
         }
+        // The bold may end before the colon.
+        let text = "Long.\n\n**In short**: done.";
+        for (at, _) in text.char_indices().skip("Long.\n\n**I".len()) {
+            let now = streaming_lead(&text[..at]).map(|lead| lead.rest);
+            assert_eq!(now, Some("Long."), "{:?}", &text[..at]);
+        }
         // Nor does it come back while what is open joins it.
         for text in [
             "Long.\n\nIn short: two things:\n\n- a\n- b\n\n**Still open:** c.",

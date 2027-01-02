@@ -5,7 +5,7 @@
 //! them numbered without gaps and records when each one last changed, so a
 //! screen reads just the rows that are new or changed.
 
-use aitvaras_model::{ChatId, Mode, ProjectId, handed};
+use aitvaras_model::{ChatId, Mode, ProjectId, handed, suggested};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::error::StoreError;
@@ -1327,6 +1327,9 @@ const NOT_THEIR_WORDS: &str = "(The user sent the output of a command they ran. 
 const NOT_THEIR_TASK: &str = "(The agent of another chat gave this chat a task here. It isn't \
                               shown, as it isn't the user's words.)";
 
+const NOT_THEIR_MESSAGE: &str = "(The agent here suggested this text and the user sent it. It isn't \
+                                 shown, as it isn't their words.)";
+
 const WENT_ON: &str = "(Aitvaras told the agent here to go on. The user wrote nothing.)";
 
 /// The text of the user's last `last` messages in a chat, oldest first,
@@ -1347,6 +1350,8 @@ pub fn user_messages(
         "SELECT json_extract(row, '$.text') FROM transcript \
          WHERE chat = ?1 AND json_extract(row, '$.row') = 'user' ORDER BY seq DESC LIMIT ?2",
     )?;
+    let from_agent = suggestions(conn, id)?;
+    let theirs = |text: &str| suggested::replaced(text, &from_agent, NOT_THEIR_MESSAGE);
     let mut texts = statement
         .query_map(
             params![chat.as_slice(), i64::try_from(last).unwrap_or(i64::MAX)],
@@ -1362,8 +1367,8 @@ pub fn user_messages(
                     handed::Kind::Task { .. } => NOT_THEIR_TASK.to_owned(),
                     handed::Kind::Continue => WENT_ON.to_owned(),
                 },
-                (None, Some((before, _))) => format!("{before}{NOT_THEIR_WORDS}"),
-                (None, None) => text,
+                (None, Some((before, _))) => format!("{}{NOT_THEIR_WORDS}", theirs(before)),
+                (None, None) => theirs(&text),
             },
         )
         .collect::<Vec<_>>();
@@ -1372,6 +1377,25 @@ pub fn user_messages(
         .unwrap_or_default()
         .saturating_sub(texts.len());
     Ok((texts, earlier))
+}
+
+/// Every message the agents of a chat suggested to the user.
+fn suggestions(conn: &Connection, id: ChatId) -> Result<Vec<String>, StoreError> {
+    let mut statement = conn.prepare_cached(
+        "SELECT json_extract(row, '$.suggestions') FROM transcript WHERE chat = ?1 \
+         AND json_extract(row, '$.row') = 'assistant' \
+         AND json_extract(row, '$.suggestions') IS NOT NULL",
+    )?;
+    let lists = statement
+        .query_map(params![id.as_bytes().as_slice()], |row| {
+            row.get::<_, String>(0)
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(lists
+        .iter()
+        .filter_map(|list| serde_json::from_str::<Vec<String>>(list).ok())
+        .flatten()
+        .collect())
 }
 
 /// Rows in `first..=last` that changed after `rev`.

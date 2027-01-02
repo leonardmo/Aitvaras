@@ -17,6 +17,7 @@
 //! - [`model_server`]: addresses of the model servers the user runs.
 //! - [`search`]: the web search services a user can set up.
 //! - [`settings`]: the settings registry, one list of every setting (D16).
+//! - [`suggested`]: the next messages an agent suggests to the user.
 
 pub mod allowed;
 pub mod attachment;
@@ -34,6 +35,7 @@ pub mod risk;
 pub mod search;
 pub mod server_grants;
 pub mod settings;
+pub mod suggested;
 mod text;
 pub mod tool;
 pub mod usage;

@@ -129,3 +129,63 @@ async fn a_turns_work_shows_in_one_panel() {
     let answer = serde_json::to_string(&shown[1].item).unwrap();
     assert!(!answer.contains("In short") && answer.contains("It works now."));
 }
+
+/// From the reply to the screen: cut out of the answer, gone with the next
+/// turn, and off in Settings.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn suggested_messages_show_below_the_last_answer_only() {
+    let c = open_chats().await;
+    let core = &c.h.core;
+    let chat = core
+        .start_chat(&ProjectId::GENERAL.to_string(), ChatAgent::Codex, "Fix it")
+        .await
+        .unwrap();
+    let agent = c.launcher.latest().await;
+    let mirror = TranscriptMirror::new();
+    let _sub = core
+        .subscribe_transcript(&chat, WindowRequest::Tail { rows: 20 }, mirror.clone())
+        .unwrap();
+    let shown = || {
+        let live = mirror.window().live;
+        live.map_or_else(Vec::new, |live| live.suggestions)
+    };
+    let answers = || {
+        agent.emit(AgentEvent::TurnStarted {
+            origin: TurnOrigin::User,
+        });
+        agent.emit(says(
+            "Done.\n\nSuggested next messages:\n- Run it on the phone too",
+            false,
+        ));
+    };
+    answers();
+    let ends = || {
+        agent.emit(AgentEvent::TurnEnded {
+            inputs: Vec::new(),
+            outcome: TurnOutcome::Completed,
+            without_answer: false,
+            fork_point: None,
+        });
+    };
+    mirror
+        .deliveries
+        .until(|| mirror.window().rows.len() == 2)
+        .await;
+    assert!(shown().is_empty(), "the turn still runs");
+    ends();
+    mirror.deliveries.until(|| !shown().is_empty()).await;
+    assert_eq!(shown(), ["Run it on the phone too"]);
+    let row = format!("{:?}", mirror.window().rows[1].item);
+    assert!(row.contains("Done.") && !row.contains("uggested"), "{row}");
+
+    let setting = aitvaras_model::settings::id::SUGGEST_MESSAGES;
+    for on in [false, true] {
+        core.store()
+            .write(move |ctx| ctx.set_setting(setting, None, serde_json::json!(on)))
+            .await
+            .unwrap();
+        mirror.deliveries.until(|| shown().is_empty() != on).await;
+    }
+    core.send_message(&chat, "Something else").await.unwrap();
+    mirror.deliveries.until(|| shown().is_empty()).await;
+}

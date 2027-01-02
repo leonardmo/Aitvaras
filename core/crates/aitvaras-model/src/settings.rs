@@ -207,6 +207,7 @@ pub struct SettingDef {
 pub mod id {
     pub const GENERAL_HISTORY: &str = "chats.generalHistory";
     pub const WEB_ACCESS: &str = "chats.webAccess";
+    pub const SUGGEST_MESSAGES: &str = "chats.suggestMessages";
     pub const CHATS_AGENT: &str = "chats.agent";
     pub const CHATS_MODEL: &str = "chats.model";
     pub const CHATS_EFFORT: &str = "chats.effort";
@@ -449,6 +450,18 @@ pub const REGISTRY: &[SettingDef] = &[
         },
         // An agent must not be able to keep itself in Full access longer.
         class: SettingClass::UserOnly,
+        ..BASE
+    },
+    SettingDef {
+        id: id::SUGGEST_MESSAGES,
+        name: "Suggest next messages",
+        hint: "Up to three below an answer, from the agent itself. A tap only puts one into the message box.",
+        search: &["suggestions", "replies", "quick reply", "next message"],
+        default: DefaultValue::Bool(true),
+        place: Place {
+            page: Page::Chats,
+            group: "While a chat runs",
+        },
         ..BASE
     },
     SettingDef {

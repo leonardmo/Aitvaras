@@ -120,6 +120,20 @@ expression: rows
     "isDefault": true
   },
   {
+    "id": "chats.suggestMessages",
+    "name": "Suggest next messages",
+    "hint": "Up to three below an answer, from the agent itself. A tap only puts one into the message box.",
+    "page": "chats",
+    "group": "While a chat runs",
+    "scope": "allDevices",
+    "sensitivity": "normal",
+    "control": {
+      "type": "toggle"
+    },
+    "valueJson": "true",
+    "isDefault": true
+  },
+  {
     "id": "chats.explain.claude",
     "name": "Claude Code",
     "hint": "Says in one line what a command does. It sees only the command and its folder.",

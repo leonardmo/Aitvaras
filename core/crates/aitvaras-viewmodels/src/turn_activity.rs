@@ -383,11 +383,15 @@ enum Brief {
         only_lead: bool,
         /// All of it, when it is one sentence.
         sentence: Option<String>,
+        /// Next messages it suggests. None for an answer that asks something.
+        suggestions: Vec<String>,
     },
     Call(Box<Call>),
     Plan(Vec<ActivityStep>),
     Card {
         answered: bool,
+        /// It asks to change a memory, which settles nothing else.
+        remembers: bool,
     },
     Stopped {
         failed: bool,
@@ -601,6 +605,21 @@ impl Turns {
             .filter(|turn| turn.rows.last().is_some_and(|(seq, _)| *seq == total))
     }
 
+    /// The next messages the last answer suggests, if the chat ends with it.
+    pub(crate) fn suggestions(&self, total: u64) -> Vec<String> {
+        let Some(turn) = self.newest(total) else {
+            return Vec::new();
+        };
+        for (_, row) in turn.rows.iter().rev() {
+            match &row.brief {
+                Brief::Answer { suggestions, .. } => return suggestions.clone(),
+                Brief::Stopped { .. } => break,
+                _ => {}
+            }
+        }
+        Vec::new()
+    }
+
     /// What the turn at the chat's end does.
     pub(crate) fn current(&self, now: &Now<'_>) -> Option<TurnActivity> {
         let turn = self.newest(now.total)?;
@@ -740,7 +759,7 @@ impl Turn<'_> {
             })
             .unwrap_or_default();
         let calls = self.calls().count();
-        let answered = |row: &Digest| matches!(row.brief, Brief::Card { answered: true });
+        let answered = |row: &Digest| matches!(row.brief, Brief::Card { answered: true, .. });
         if calls == 0
             && steps.is_empty()
             && now.is_none()
@@ -790,7 +809,17 @@ impl Turn<'_> {
         // these, so what one says is open still is, unless the user answered
         // a card since. The others stay in the chat in full.
         let boxed = {
-            let answer = (self.rows.iter().rev()).find(|(_, row)| answered(row));
+            let settles = |row: &Digest| {
+                let card = &row.brief;
+                matches!(
+                    card,
+                    Brief::Card {
+                        answered: true,
+                        remembers: false
+                    }
+                )
+            };
+            let answer = (self.rows.iter().rev()).find(|(_, row)| settles(row));
             let since = answer.map_or(0, |(seq, _)| *seq);
             let said = || {
                 answers().filter_map(|(seq, lead, _)| {
@@ -864,7 +893,7 @@ impl Turn<'_> {
                 }
                 Brief::Note => note(*seq),
                 // Nobody can answer a card once its turn is over.
-                Brief::Card { answered } => {
+                Brief::Card { answered, .. } => {
                     let asks = !answered && now.is_some_and(|now| !now.reviewing.contains(seq));
                     card_waits |= asks;
                     !asks
@@ -1002,7 +1031,7 @@ impl Turn<'_> {
                     }
                     finished = Some(lead.clone());
                 }
-                Brief::Card { answered } => {
+                Brief::Card { answered, .. } => {
                     if let Some(times) = row.times {
                         if *answered {
                             waited += times.changed_ms.saturating_sub(times.started_ms);
@@ -1174,6 +1203,15 @@ fn count<'a>(files: &mut Vec<FileChange>, names: &mut BTreeMap<&'a str, usize>, 
     }
 }
 
+/// The reply ends with a question, before the box's words or in them.
+fn asks(text: &str) -> bool {
+    let ends = |part: &str| {
+        part.trim_end_matches(|c: char| c.is_whitespace() || matches!(c, '*' | '_' | ')' | '"'))
+            .ends_with(['?', '？', '؟'])
+    };
+    ends(text) || lead(text).is_some_and(|lead| ends(lead.rest))
+}
+
 fn digest(json: &str) -> Digest {
     Digest {
         brief: serde_json::from_str::<Row>(json).map_or(Brief::Other, brief),
@@ -1190,8 +1228,15 @@ fn brief(row: Row) -> Brief {
             item,
             text,
             commentary: true,
+            ..
         } if !item.is_empty() && is_sentence(&text) => Brief::Narration(text.trim().to_owned()),
-        Row::Assistant { item, text, .. } => Brief::Answer {
+        Row::Assistant {
+            item,
+            text,
+            suggestions,
+            ..
+        } => Brief::Answer {
+            suggestions: if asks(&text) { Vec::new() } else { suggestions },
             lead: lead(&text).map(|lead| (said::sentence(lead.said), lead.open)),
             only_lead: lead(&text).is_some_and(|lead| lead.rest.is_empty()),
             sentence: (!item.is_empty() && is_sentence(&text)).then(|| text.trim().to_owned()),
@@ -1306,7 +1351,13 @@ fn brief(row: Row) -> Brief {
                 name,
             }))
         }
-        Row::Card { answered, .. } => Brief::Card { answered },
+        Row::Card { answered, kind, .. } => Brief::Card {
+            answered,
+            remembers: matches!(
+                &kind,
+                aitvaras_agents::RequestKind::Approval { tool, input } if is_memory_write(tool, input)
+            ),
+        },
         Row::Marker(Marker::Reconnected) => Brief::Reconnected,
         Row::Marker(Marker::Stopped(outcome)) => Brief::Stopped {
             failed: matches!(outcome, TurnOutcome::Failed(_)),
@@ -2655,9 +2706,51 @@ mod tests {
             waits.insert(at, card(answered));
             assert!(place(&waits, false)[&1].activity.as_ref().unwrap().open);
         }
+        // The user's yes to saving the memory settles nothing else.
+        let mut saves = rows(asks, saved).to_vec();
+        saves.insert(
+            3,
+            json!({"row": "card", "request": "r", "answered": true,
+            "kind": {"approval": {"tool": "mcp__aitvaras__aitvaras_memory_save", "input": {}}}}),
+        );
+        assert!(place(&saves, false)[&1].activity.as_ref().unwrap().open);
         // While it runs, the one that isn't in the box is a row of the chat.
         let placed = place(&rows(asks, "In short: these:\n\n- a\n- b"), true);
         assert!(placed[&3].grouped && !placed.contains_key(&5));
+    }
+
+    #[test]
+    fn the_last_answer_suggests_the_next_message() {
+        let all = |rows: &[Value]| {
+            let mut turns = Turns::default();
+            let end = rows.len() as u64;
+            load(&mut turns, &stored(rows), (1, end), 1);
+            turns.suggestions(end)
+        };
+        let answer = |text: &str| {
+            let mut row = said(text, false);
+            row["suggestions"] = json!(["Run it on the phone too"]);
+            row
+        };
+        let shows = ["Run it on the phone too"];
+        assert_eq!(all(&[user(), answer("Done.")]), shows);
+        let save = tool("mcp__aitvaras__aitvaras_memory_save", "succeeded", "x");
+        assert_eq!(all(&[user(), answer("Done."), save]), shows);
+        let stopped = marker(Marker::Stopped(TurnOutcome::Interrupted));
+        for rows in [
+            [user(), answer("Shall I push it?")],
+            [user(), answer("Shall I push it?\n\nIn short: it works.")],
+            [
+                user(),
+                answer("It works.\n\n**Still open:** may I push it?**"),
+            ],
+            // Answered already, or a later answer without any.
+            [answer("Done."), user()],
+            [answer("Done."), said("Saved a note.", false)],
+            [answer("Done."), stopped],
+        ] {
+            assert!(all(&rows).is_empty(), "{rows:?}");
+        }
     }
 
     /// A progress note isn't written as Markdown unless it has its marks.

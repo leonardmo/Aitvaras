@@ -157,6 +157,7 @@ fn agent(text: &str) -> Row {
         item: "m".into(),
         text: text.into(),
         commentary: false,
+        suggestions: Vec::new(),
     }
 }
 

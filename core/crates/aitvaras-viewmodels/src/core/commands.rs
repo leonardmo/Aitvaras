@@ -315,6 +315,7 @@ mod tests {
             item: "a".into(),
             text: format!("Run this:\n\n```bash\n{command}\n```\n"),
             commentary: false,
+            suggestions: Vec::new(),
         })
         .unwrap()
     }
