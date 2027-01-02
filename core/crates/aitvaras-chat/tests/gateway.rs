@@ -1196,7 +1196,7 @@ async fn a_gateway_review_runs_on_the_chats_model() {
     // The run that names the chat asks for a model too, a moment after the
     // turn: before the next one, or it counts as a review below.
     common::poll("the naming run", || {
-        !reviews.review_models.lock().unwrap().is_empty()
+        !reviews.name_prompts.lock().unwrap().is_empty()
     })
     .await;
     t.s.service.set_model(chat, "small-1", "").await.unwrap();
