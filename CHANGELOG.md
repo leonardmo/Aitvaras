@@ -13,6 +13,12 @@ Notable changes per release. The format follows
   and job logs of the project's own repository, fetch from it, and comment, review and
   push the chat's own branch with your login (`glab`), by the same rules. The sign-in is
   in Settings beside GitHub's, and `aitvarasd login glab` on a server.
+- **Files between your devices:** an agent or you can send any file to another of your
+  devices: a PDF, a picture, an app build. It arrives with a notification that opens it,
+  also later when the device was away. Nothing opens or installs by itself: an app
+  package on the phone goes to Android's own installer after you confirmed it. Each
+  device has a switch, **Receive files**, and a server lists its files with
+  `aitvarasd files`.
 - **The Android app is part of the releases** as a signed APK, and updates itself:
   Settings, This phone, Version. Android asks once more before it installs. Coming from a
   debug build, it is a new app that has to be paired again; `docs/INSTALL.md` has the

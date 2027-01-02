@@ -15,6 +15,7 @@ pub(crate) mod changes;
 pub mod client;
 pub(crate) mod commands;
 pub mod devices;
+pub mod files;
 pub mod group;
 pub mod host;
 pub mod join;
@@ -358,6 +359,20 @@ impl AppHandler for AppRouter {
             AppMessage::UserThere => {
                 let core = self.client.core.upgrade().ok_or("closing")?;
                 core.serve_user_there(from)
+            }
+            AppMessage::OfferFile { offer } => {
+                let core = self.client.core.upgrade().ok_or("closing")?;
+                match core.receive_file(from, offer).await {
+                    Ok(reply) => reply,
+                    Err(error) => Reply::Failed { error },
+                }
+            }
+            AppMessage::FileChunk { id, offset } => {
+                let core = self.client.core.upgrade().ok_or("closing")?;
+                match core.sent_file_chunk(from, id, offset).await {
+                    Ok(reply) => reply,
+                    Err(error) => Reply::Failed { error },
+                }
             }
             m @ (AppMessage::Batch { .. } | AppMessage::Ended { .. } | AppMessage::OpsChanged) => {
                 self.client.receive(from, m)?

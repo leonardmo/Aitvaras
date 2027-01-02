@@ -8,6 +8,11 @@ import app.aitvaras.android.ui.chat.WaitingFrom
 import app.aitvaras.android.ui.chat.WaitingBar
 import app.aitvaras.android.ui.settings.AccessAskCardView
 import app.aitvaras.android.ui.settings.AccessGroup
+import app.aitvaras.android.session.PlacedFile
+import app.aitvaras.android.ui.Group
+import app.aitvaras.android.ui.settings.FileLine
+import uniffi.aitvaras_viewmodels.FileRow
+import uniffi.aitvaras_viewmodels.FileState
 import uniffi.aitvaras_viewmodels.AccessLine
 import uniffi.aitvaras_viewmodels.AccessAskLine
 import uniffi.aitvaras_viewmodels.AccessAskCard
@@ -200,7 +205,7 @@ class SharedSamplesTest {
         }
     }
 
-    private fun samples(): Map<String, @Composable () -> Unit> = activity() + cards() + subchats() + access() + mapOf(
+    private fun samples(): Map<String, @Composable () -> Unit> = activity() + cards() + subchats() + access() + files() + mapOf(
         "chats-list" to { ChatList() },
         "composer-row" to { ComposerRow() },
         "composer-accounts" to {
@@ -217,6 +222,24 @@ class SharedSamplesTest {
             Column(Modifier.background(T.Color.Surface.card()).padding(vertical = T.Space.lg)) { UsageBody(UsageReading.of(usage.limits, Instant.now()), null, Instant.now()) }
         },
     )
+
+    /** "Files between devices" (devices-and-sign-in.md), in the core's words. */
+    private fun files(): Map<String, @Composable () -> Unit> {
+        fun rows(vararg rows: FileRow): @Composable () -> Unit = {
+            Group(title = "Files") { for (row in rows) FileLine(PlacedFile(row, here = true), {}, {}, {}) }
+        }
+        fun file(name: String, line: String, state: FileState, note: String? = null) = FileRow(name, "a", name, line, note, 1_798_700_000_000uL, state)
+        return mapOf(
+            "files-arrived" to rows(
+                file("Report.pdf", "From Home server, chat “Garden” · 2.1 MB", FileState.NEW, "The version with the new chart"),
+                file("plan.png", "From Phone · 840 KB", FileState.OPENED),
+            ),
+            "files-waiting" to rows(
+                file("garden.apk", "Waits for Phone · 12 MB", FileState.WAITING),
+                file("data.csv", "Home server doesn't have enough space", FileState.STUCK),
+            ),
+        )
+    }
 
     /** "May use this device" (devices-and-sign-in.md), in the core's words. */
     private fun access(): Map<String, @Composable () -> Unit> {
