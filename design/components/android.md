@@ -329,6 +329,9 @@ The one entry for everything the user wants done.
   (`transcript-and-cards.md`, "While a chat loads").
 - **While it moves** the line "Moving to another device…" takes the composer's
   place (`moving-and-folders.md`), without a button.
+- **Mail cards** (designed, not built) are the Mac's, with the same words. The list opens inside the card, rows are at least 48 dp high with the
+  checkbox at the start and the date at the end. Setting up Apple Mail is only on the Mac, on purpose: the mail and the
+  permission are there. The phone's settings say where mail comes from and can turn it off.
 
 ## Terminal
 
