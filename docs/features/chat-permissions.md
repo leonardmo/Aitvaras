@@ -96,6 +96,8 @@ apps included, and accepts that risk. With Aitvaras on that phone, an agent coul
 - **Undo** is on the command's row and on the turn. It brings files back and never touches what changed since without asking.
 - It covers the project, Git's own data and what Git ignores, such as `.env` or a local database. **Left out** is an ignored file or folder over 1,000 files or 200 MB, such as installed packages:
   **what a command breaks there can't be undone, and nobody is asked.** The row names it when one of them is gone, and Undo says what it can't bring back.
+- **Never in the snapshot:** anything the chat's sandbox may not read or change, so no keys, sign-ins, agents' homes or Aitvaras's own state, also when the project is the home folder (D13, D31). The command can't break those either.
+- The first one is taken before the chat's first message is sent, so that the agent's own edits count as changes too.
 - It can't bring back a database's state while the database is running and writing: it is a copy of the files at that moment.
 - It also works in a project without Git. In a project too large for it, or on a full disk, a command goes to the reviewer instead.
 
