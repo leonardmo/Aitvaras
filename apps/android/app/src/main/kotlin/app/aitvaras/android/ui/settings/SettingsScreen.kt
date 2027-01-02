@@ -462,7 +462,7 @@ private fun DevicePage(session: Session, device: PairedDevice?, back: () -> Unit
         }
         registry(rows.filter { it.id != DEVICE_NAME }, online) { row, json -> session.act { device.core.setSetting(row.id, json) } }
         if (device.logCanBeCleared) item(key = "activity") {
-            ActivityRetention(remember(device) { ActivityClearing(session, device) }, name = device.row.name, enabled = online)
+            ActivityRetention(device.activityClearing(session), name = device.row.name, enabled = online)
         }
         item(key = "unpair") { GlassButton("Unpair…") { unpairing = true } }
     }

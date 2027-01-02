@@ -1,6 +1,9 @@
 package app.aitvaras.android
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
@@ -134,14 +137,20 @@ class UpkeepTest {
     @Test
     fun theLogOfAnotherDeviceIsClearedOnItsPage() {
         paired(row("server", "Home server"))
-        show { CompositionLocalProvider(LocalDock provides DockState()) { SettingsScreen(session, "server") } }
+        var open by mutableStateOf(true)
+        show { if (open) CompositionLocalProvider(LocalDock provides DockState()) { SettingsScreen(session, "server") } }
         compose.onNodeWithText("Clear…").assertDoesNotExist()
         says(server)
         compose.onNodeWithText("Clear…").performScrollTo().performClick()
         compose.waitForIdle()
         assertEquals(30u, server.clearingDays)
         assertNull(phone.clearingDays)
+        // The question comes while the page is closed, and waits for it.
+        open = false
+        compose.waitForIdle()
         server.clearer.confirm("card", "Remove entries on Home server")
+        open = true
+        exists("Remove entries on Home server")
         // A yes that doesn't arrive leaves the question.
         server.approveFails = CoreException.Unreachable("Home server is offline.")
         compose.onNodeWithText("Clear Entries").performClick()

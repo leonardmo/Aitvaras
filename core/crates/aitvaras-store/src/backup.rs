@@ -66,9 +66,9 @@ pub enum MigrateError {
         error: StoreError,
         restore: std::io::Error,
         backup: PathBuf,
-        /// The backup of an earlier try at the same update that wasn't
-        /// restored either. What `backup` copied may already have lacked
-        /// changes that this one has.
+        /// The kept backup of an earlier try that couldn't be restored
+        /// either. What `backup` copied may have lacked changes that this
+        /// one has; it is older if the user went on meanwhile.
         earlier: Option<PathBuf>,
     },
 }
@@ -289,11 +289,12 @@ fn is_marked(backup: &Path) -> bool {
     sidecar(backup, KEEP_MARK).exists()
 }
 
-/// The oldest marked backup of `version`.
+/// The oldest marked backup, if its update didn't get past `version`. An
+/// update can stop after some of its steps, so it may be of an older one.
 fn marked_before(db: &Path, backups: &Path, version: u32) -> Option<PathBuf> {
     let all = list_backups(db, backups).unwrap_or_default();
     all.into_iter()
-        .find(|backup| is_marked(backup) && version_of(db, backup) == Some(version))
+        .find(|backup| is_marked(backup) && version_of(db, backup) <= Some(version))
 }
 
 /// The schema version in a backup's name.
@@ -502,6 +503,27 @@ mod tests {
             panic!("{error}");
         };
         assert!(backup != good && earlier == Some(good));
+    }
+
+    /// The first step worked, the second didn't: the database is a version
+    /// further than the good backup.
+    #[test]
+    fn an_update_that_stopped_half_way_still_names_the_first_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        let (db, backups) = with_a_note(dir.path());
+        let broken = [V1, V2, ("0003", BROKEN.1)];
+        let blocked = sidecar(&db, ".restoring");
+        fs::create_dir(&blocked).unwrap();
+        let first = migrate_list_with_backup(&db, &backups, &broken).unwrap_err();
+        fs::remove_dir(&blocked).unwrap();
+        assert_eq!(read_version(&db).unwrap(), Some(2));
+        let second = migrate_list_with_backup(&db, &backups, &broken).unwrap_err();
+        let (MigrateError::NotRestored { backup, .. }, MigrateError::Restored { earlier, .. }) =
+            (first, second)
+        else {
+            panic!("other errors");
+        };
+        assert_eq!(earlier, Some(backup));
     }
 
     /// A crash while it is being put back leaves the mark, too.

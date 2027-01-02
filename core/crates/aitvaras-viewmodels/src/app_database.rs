@@ -111,8 +111,8 @@ fn brief(error: &StoreError) -> String {
 fn older(backup: &Path) -> String {
     let name = backup.file_name().unwrap_or_default().to_string_lossy();
     format!(
-        "An earlier try couldn't restore it, so the latest changes may be missing. \
-         They are in the older backup {name}; keep a copy of it."
+        "An earlier try couldn't restore it. If changes are missing, they may be in the \
+         older backup {name}; keep a copy of both."
     )
 }
 

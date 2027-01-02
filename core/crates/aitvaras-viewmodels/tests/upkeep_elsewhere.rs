@@ -353,6 +353,24 @@ async fn clearing_survives_a_lost_connection_and_asks_once() {
     assert_eq!(clear.await.unwrap().unwrap(), Some(1));
 }
 
+/// One device can't fill the other's screen with cards.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn only_so_many_questions_wait_at_once() {
+    let d = devices(&[]).await;
+    for _ in 0..8 {
+        let request = action(clearing(Uuid::new_v4()));
+        let answer = raw(&d.mac, &d.server, request).await.unwrap();
+        assert!(answer.to_string().contains("asks"), "{answer}");
+    }
+    let request = action(clearing(Uuid::new_v4()));
+    let answer = raw(&d.mac, &d.server, request).await.unwrap();
+    assert!(
+        answer.to_string().contains("Answer the cards that wait"),
+        "{answer}"
+    );
+    assert_eq!(waiting(&d.server).len(), 8);
+}
+
 /// A device can't fetch what another one's request came to.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_result_goes_only_to_the_device_that_asked() {
@@ -363,6 +381,15 @@ async fn a_result_goes_only_to_the_device_that_asked() {
     let result = action(json!({ "type": "clearLog", "action": { "type": "result", "id": id } }));
     let stranger = peer(&d.net, 3, DeviceRole::Screen).await;
     assert_eq!(raw(&stranger, &d.server, result.clone()).await, None);
+    // Nor one that may use the server as well.
+    let phone = peer(&d.net, 4, DeviceRole::Screen).await;
+    let link = d.server.mesh.open_pairing().encode();
+    phone.core.pair(&link).await.unwrap();
+    approving::let_in(&d.mac.core, &phone.core).await;
+    d.allow(&phone, true).await;
+    let answer = raw(&phone, &d.server, result.clone()).await.unwrap();
+    assert_eq!(answer["type"], "failed", "{answer}");
+    assert!(answer["error"]["kind"] != "notAllowed", "{answer}");
     d.allow(&d.mac, false).await;
     for request in [result, action(clearing(id))] {
         let answer = raw(&d.mac, &d.server, request).await.unwrap();

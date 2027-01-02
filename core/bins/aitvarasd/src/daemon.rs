@@ -169,8 +169,8 @@ pub async fn run(options: Options, root: &std::path::Path) -> Result<Exit, Daemo
             {
                 tracing::error!(
                     backup = %earlier.display(),
-                    "an earlier try couldn't restore the database, so the newest backup may lack \
-                     changes; this older one is from before that"
+                    "an earlier try couldn't restore the database; if changes are missing, they may \
+                     be in this older backup, which is kept as well"
                 );
             }
             // Each try copies the whole database, and the same version hardly
