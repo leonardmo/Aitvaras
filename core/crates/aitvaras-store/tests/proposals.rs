@@ -326,7 +326,7 @@ fn a_servers_line_and_address_hold_no_credential() {
             headers: vec![],
         })
     };
-    let lines: [&[&str]; 45] = [
+    let lines: [&[&str]; 47] = [
         &["--api-key", "made-up"],
         &["--api-key=made-up"],
         &["-token", "made-up"],
@@ -377,6 +377,8 @@ fn a_servers_line_and_address_hold_no_credential() {
         &["--env=MCP_HEADERS=Authorization:Bearer made-up"],
         &["--env=API_TOKEN=Bearer made-up"],
         &["--api-key-env", "MADEUP0KEY1"],
+        &["--api-key", "MADE_UP_KEY1"],
+        &["--password", "MADEUP"],
         &["--api-key", "made_up"],
         &["--password", "$ecret-made-up"],
         &["--token", "12345678"],
