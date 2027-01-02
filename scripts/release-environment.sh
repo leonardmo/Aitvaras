@@ -31,6 +31,13 @@ limited() {
 }
 in_repository() { gh secret list --json name --jq '.[].name'; }
 in_environment() { gh secret list --env "$environment" --json name --jq '.[].name'; }
+# Hides what is typed from before the password is announced until this ends:
+# keytool, apksigner, openssl and gh hide it only from their own prompt on, and
+# somebody may paste it a moment earlier.
+hide() { [ ! -t 0 ] || stty -echo; }
+# A password pasted twice must not reach the shell: what nobody read is dropped.
+show() { [ ! -t 0 ] || { perl -MPOSIX -e 'tcflush(0, TCIFLUSH)'; stty echo; }; }
+trap show EXIT
 signing_only() { grep -E "$signing" || true; }
 agreed() {
     printf '%s [y/N] ' "$1"
@@ -64,11 +71,13 @@ update_key() { # <pem>
 }
 
 mac() { # <p12>
+    [ ! -t 0 ] || [ -t 1 ] || die "Run this without a pipe or a file behind it: the password could be shown while you type."
     [ -s "$1" ] || die "no such file: $1"
     limited
     local openssl certificate pinned found
     openssl=$("$scripts/update-key.sh" openssl)
     pinned=$(gh variable get MAC_SIGNING_CERT_SHA1 | tr -d ': ' | tr 'a-f' 'A-F')
+    hide
     echo "The .p12's password, to check which certificate it holds:"
     certificate=$("$openssl" pkcs12 -legacy -in "$1" -clcerts -nokeys) || die "The password doesn't open $1. Nothing was changed."
     found=$("$openssl" x509 -noout -fingerprint -sha1 <<< "$certificate" | sed 's/.*=//; s/://g')
