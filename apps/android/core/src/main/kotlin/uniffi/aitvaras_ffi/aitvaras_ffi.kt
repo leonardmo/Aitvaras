@@ -1599,6 +1599,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_chat_diff(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_remotecore_clear_activity(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_clear_project_caches(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_commit_changes(
@@ -2327,6 +2329,8 @@ internal object UniffiLib {
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_chat_changes(`ptr`: Long,`chatId`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_chat_diff(`ptr`: Long,`chatId`: RustBuffer.ByValue,`path`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_remotecore_clear_activity(`ptr`: Long,`days`: Int,`listener`: Long,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_clear_project_caches(`ptr`: Long,`projectId`: RustBuffer.ByValue,
     ): Long
@@ -3353,6 +3357,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_chat_diff() and 0xFFFF) != 29840) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_clear_activity() and 0xFFFF) != 18752) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_clear_project_caches() and 0xFFFF) != 35537) {
@@ -12870,6 +12877,12 @@ public interface RemoteCoreInterface {
     suspend fun `chatDiff`(`chatId`: kotlin.String, `path`: kotlin.String): kotlin.String
     
     /**
+     * Clears old entries of that device's activity log, as on this one; its
+     * card is answered with `approve` or `deny` there.
+     */
+    suspend fun `clearActivity`(`days`: kotlin.UInt, `listener`: ActivityClearListener): kotlin.ULong?
+    
+    /**
      * Deletes them. Refused while an agent works in the project there.
      */
     suspend fun `clearProjectCaches`(`projectId`: kotlin.String)
@@ -13866,6 +13879,33 @@ open class RemoteCore: Disposable, AutoCloseable, RemoteCoreInterface
         { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_rust_buffer(future) },
         // lift function
         { FfiConverterString.lift(it) },
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Clears old entries of that device's activity log, as on this one; its
+     * card is answered with `approve` or `deny` there.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `clearActivity`(`days`: kotlin.UInt, `listener`: ActivityClearListener) : kotlin.ULong? {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_remotecore_clear_activity(
+                uniffiHandle,
+                
+        FfiConverterUInt.lower(`days`),
+        FfiConverterTypeActivityClearListener.lower(`listener`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterOptionalULong.lift(it) },
         // Error FFI converter
         CoreExceptionExternalErrorHandler,
     )

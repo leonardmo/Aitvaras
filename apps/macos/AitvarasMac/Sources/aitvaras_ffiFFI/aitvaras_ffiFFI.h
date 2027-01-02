@@ -1597,6 +1597,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_chat_changes(uint64_t ptr, Rus
 uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_chat_diff(uint64_t ptr, RustBuffer chat_id, RustBuffer path
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_CLEAR_ACTIVITY
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_CLEAR_ACTIVITY
+uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_clear_activity(uint64_t ptr, uint32_t days, uint64_t listener
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_CLEAR_PROJECT_CACHES
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_CLEAR_PROJECT_CACHES
 uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_clear_project_caches(uint64_t ptr, RustBuffer project_id
@@ -3777,6 +3782,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_chat_changes(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_CHAT_DIFF
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_CHAT_DIFF
 uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_chat_diff(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_CLEAR_ACTIVITY
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_CLEAR_ACTIVITY
+uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_clear_activity(void
     
 );
 #endif

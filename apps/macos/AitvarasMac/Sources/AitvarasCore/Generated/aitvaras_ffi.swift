@@ -6849,6 +6849,12 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
     func chatDiff(chatId: String, path: String) async throws  -> String
     
     /**
+     * Clears old entries of that device's activity log, as on this one; its
+     * card is answered with `approve` or `deny` there.
+     */
+    func clearActivity(days: UInt32, listener: ActivityClearListener) async throws  -> UInt64?
+    
+    /**
      * Deletes them. Refused while an agent works in the project there.
      */
     func clearProjectCaches(projectId: String) async throws 
@@ -7632,6 +7638,26 @@ open func chatDiff(chatId: String, path: String)async throws  -> String  {
             completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
             freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
             liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Clears old entries of that device's activity log, as on this one; its
+     * card is answered with `approve` or `deny` there.
+     */
+open func clearActivity(days: UInt32, listener: ActivityClearListener)async throws  -> UInt64?  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_clear_activity(
+                        self.uniffiCloneHandle(),FfiConverterUInt32.lower(days),FfiConverterTypeActivityClearListener_lower(listener)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterOptionUInt64.lift,
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -11089,6 +11115,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_chat_diff() != 29840) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_clear_activity() != 18752) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_clear_project_caches() != 35537) {
