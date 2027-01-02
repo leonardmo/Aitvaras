@@ -92,3 +92,7 @@ extension PatchFeed: TerminalListener where Patch == TerminalPatch {
 extension PatchFeed: CommandsListener where Patch == CommandRow {
     public func onCommands(commands: [CommandRow]) { forward(commands) }
 }
+
+extension PatchFeed: FilesListener where Patch == FilesPatch {
+    public func onPatches(patches: [FilesPatch]) { forward(patches) }
+}

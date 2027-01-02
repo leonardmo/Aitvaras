@@ -142,8 +142,14 @@ struct ThisMacPage: View {
             WebSearchGroup(session: session, place: .mac)
             DictationGroup(dictation: session.dictation)
             AccessGroup(session: session, place: .mac, rows: access) { Task { await reload() } }
+            DeviceFilesGroup(
+                session: session, place: .mac, receive: rows.first { $0.id == SettingIds.receiveFiles },
+                highlighted: session.settings.highlighted == SettingIds.receiveFiles
+            ) { session.settings.set($0, $1) }
             RegistryGroups(
-                model: session.settings, rows: rows.filter { $0.id != SettingIds.name }, notifications: notifications)
+                model: session.settings,
+                rows: rows.filter { $0.id != SettingIds.name && $0.id != SettingIds.receiveFiles },
+                notifications: notifications)
             if let network {
                 NetworkGroup(network: network, rows: rows, highlighted: session.settings.highlighted) { id, json in
                     session.settings.set(id, json)
@@ -387,8 +393,15 @@ struct DevicePage: View {
                 }
                 AccessGroup(session: session, place: .device(device.id), rows: details.access)
             }
+            DeviceFilesGroup(
+                session: session, place: .device(device.id),
+                receive: device.settings.rows.first { $0.id == SettingIds.receiveFiles },
+                disabled: !device.isOnline, change: change)
             // Appearance belongs to the screen in front of you (G1).
-            let rows = device.settings.rows.filter { $0.control != .action && $0.page != .appearance && $0.id != SettingIds.name }
+            let rows = device.settings.rows.filter {
+                $0.control != .action && $0.page != .appearance && $0.id != SettingIds.name
+                    && $0.id != SettingIds.receiveFiles
+            }
             if !rows.isEmpty {
                 if !device.isOnline {
                     Label(device.row.outOfReach, systemImage: "wifi.slash")

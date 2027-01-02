@@ -152,6 +152,7 @@ module and at the same checks, never a second system.
 | A folder, address or program the user allowed the chat or the project (D49) | not held back, see below |
 | An MCP server | asks once per server and chat, in every mode, before the first call, reading ones too: what the agent writes into a call goes to that server. The servers a CLI brings itself, such as a browser, and the connectors of its account count too. To check when building: that each CLI asks Aitvaras for them |
 | Files and commits | not held back, see below |
+| A file sent to one of the user's own devices (D51) | as in any chat, and only files of the chat's folder, so never an opened attachment. No agent is told about it there |
 | A push, comment, review or pull request; commands on a server the user allowed | not held back, as in any chat (D38, D42): Ask shows a card, in Auto the reviewer decides, which doesn't know that mail was read, and Full access asks nothing. Where there is a card, it says "This chat has read your mail". With web access off they are off too |
 
 **What can't be held back, and where the user sees it:**
@@ -240,7 +241,7 @@ only Mail fetches new mail, so the answer says from when the newest one is.
 
 | Way | Speed | Mail open | Needs | Verdict |
 |---|---|---|---|---|
-| **Mail's files** | subject and sender in about a hundredth of a second, all texts in seconds | no | the folder `Mail`, chosen once by the user, or Full Disk Access | **proposed** |
+| **Mail's files** | subject and sender in about a hundredth of a second, all texts in seconds | no | the folder `Mail`, chosen once by the user, or Full Disk Access | **chosen** |
 | Scripting Mail | slower, and one email at a time, so no search of texts | yes | Automation, which also allows sending and deleting | **backup** |
 | A Mail extension | no access to mail that is already there | yes | turned on in Mail | can't search |
 | Siri's and Shortcuts' actions of Mail | made for a person's shortcut, not for another app | – | – | no |

@@ -23,6 +23,15 @@ use crate::updates::{AgentCopy, UpdateTo};
     rename_all_fields = "camelCase"
 )]
 pub enum AppMessage {
+    /// A file for the user of that device (D51). Answered once it's there.
+    OfferFile {
+        offer: super::files::FileOffer,
+    },
+    /// A piece of a file this device was offered.
+    FileChunk {
+        id: uuid::Uuid,
+        offset: u64,
+    },
     WorkerOptions {
         project: aitvaras_model::ProjectId,
         /// The device that asks knows accounts (D47). An older one gets each
@@ -566,6 +575,8 @@ pub enum ScreenSpec {
     Waiting,
     /// The device's own settings (#232); the others reach it by sync.
     Settings,
+    /// The files that device got and those that wait there (D51).
+    Files,
     /// The commands the user runs there (D43).
     Commands,
     /// One command's output.
@@ -595,6 +606,15 @@ pub struct Confirmed {
     rename_all_fields = "camelCase"
 )]
 pub enum Action {
+    /// Deletes a file of that device (D51).
+    DeleteFile {
+        device: String,
+        id: String,
+    },
+    /// Tries again to send a file that waits there.
+    RetryFile {
+        id: String,
+    },
     /// The user runs a suggested command there (D43).
     Command {
         action: super::commands::CommandAction,
@@ -1051,6 +1071,10 @@ impl Action {
     rename_all_fields = "camelCase"
 )]
 pub enum Reply {
+    /// The file stays where it is, for this reason.
+    FileRefused {
+        problem: aitvaras_store::device_files::FileProblem,
+    },
     WorkerOptions {
         capacity: crate::core::workers::Capacity,
     },

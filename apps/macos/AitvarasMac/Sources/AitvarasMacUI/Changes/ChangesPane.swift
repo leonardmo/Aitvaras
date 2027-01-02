@@ -66,7 +66,7 @@ struct ChangesPane: View {
                     .padding(.horizontal, AitvarasTokens.Space.sm)
                     .padding(.bottom, AitvarasTokens.Space.xs)
                 ForEach(model.files, id: \.path) { file in
-                    FileRow(file: file, selected: file.path == model.selected) {
+                    ChangeFileLine(file: file, selected: file.path == model.selected) {
                         Task { await model.select(file.path) }
                     }
                 }
@@ -85,7 +85,7 @@ struct ChangesPane: View {
 }
 
 /// A file's one-letter change, name and folder.
-struct FileRow: View {
+struct ChangeFileLine: View {
     let file: ChangedFileRow
     let selected: Bool
     let pick: () -> Void
