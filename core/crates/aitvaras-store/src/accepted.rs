@@ -545,7 +545,8 @@ impl WriteCtx<'_> {
 
     /// Notes that this device forgot `device` (or no longer does, once it
     /// pairs with it again): a key that waits here isn't offered then. Only
-    /// on this device; nothing goes into the log.
+    /// on this device; the log hears of no removal. Of a key that isn't in,
+    /// this device also takes back what it signed.
     pub fn set_forgotten(&mut self, device: &str, forgotten: bool) -> Result<(), StoreError> {
         let device = device.to_ascii_lowercase();
         let mut all = self::forgotten(self.conn())?;
@@ -556,12 +557,38 @@ impl WriteCtx<'_> {
             if all.len() >= MAX_GROUP {
                 all.remove(0);
             }
+            self.take_back(&device)?;
             all.push(device);
         } else {
             all.retain(|d| *d != device);
         }
         let json = serde_json::to_string(&all).map_err(|_| StoreError::Refused("can't encode"))?;
         self.set_meta(FORGOTTEN, Some(&json))
+    }
+
+    /// Ends what this device signed for `key`, which isn't in: on a server
+    /// without a screen left, its old introduction alone would let the key
+    /// in. Also in the log, for the devices that join later; one that has
+    /// the record already keeps it.
+    fn take_back(&mut self, key: &str) -> Result<(), StoreError> {
+        if devices::standing(self.conn(), key)? == Standing::Paired {
+            return Ok(());
+        }
+        let Some(me) = meta(self.conn(), OWN)? else {
+            return Ok(());
+        };
+        for record in proofs_about(self.conn(), key)? {
+            if record.signer == me {
+                let entity = record_entity(&record);
+                self.local_op(EntityKind::ToolMark, entity, field::SIGNED, Value::Null)?;
+            }
+        }
+        self.conn().execute(
+            "DELETE FROM device_proofs WHERE mesh_id = ?1 AND signer = ?2",
+            params![key, me],
+        )?;
+        self.changed(Change::Devices);
+        Ok(())
     }
 
     fn set_meta(&mut self, key: &str, value: Option<&str>) -> Result<(), StoreError> {

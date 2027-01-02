@@ -716,6 +716,78 @@ fn only_the_end_of_a_permission_ends_what_the_user_shared() {
     assert!(!shared());
 }
 
+/// What a device said for a key ends when it forgets that key: alone, it
+/// doesn't let it in by itself, and one that joins later doesn't either.
+#[test]
+fn a_forgotten_key_stays_out() {
+    let new_dir = || tempfile::tempdir().unwrap();
+    let forget = |peer: &Peer| {
+        peer.store
+            .write_blocking(|ctx| ctx.set_forgotten(&id(NEW), true))
+            .unwrap();
+    };
+    let introduced = |dir: &tempfile::TempDir, seed| {
+        let server = device(dir, seed, (SERVER, Server), &[(MAC, Screen)]);
+        let mine = record(Introduce, NEW, Screen, SERVER, 5);
+        server
+            .store
+            .write_blocking(move |ctx| ctx.record_signed(&mine))
+            .unwrap();
+        assert!(arrive(&server, &[]).is_empty());
+        server
+    };
+    // Forgotten after or before the last screen went.
+    for (seed, first) in [(31, true), (32, false)] {
+        let (dir, other) = (new_dir(), new_dir());
+        let server = introduced(&dir, seed);
+        if first {
+            forget(&server);
+            remove(&server, MAC);
+        } else {
+            remove(&server, MAC);
+            forget(&server);
+        }
+        assert!(arrive(&server, &[]).is_empty());
+        assert!(!accepts(&server, NEW));
+
+        // Another server of the same group reads the same log.
+        let later = device(&other, seed + 10, (OTHER, Server), &[(SERVER, Server)]);
+        let ops = server.store.read(all_ops).unwrap();
+        later
+            .store
+            .write_blocking(move |ctx| ctx.merge_remote(&ops).map(drop))
+            .unwrap();
+        assert!(arrive(&later, &[]).is_empty());
+        assert!(!accepts(&later, NEW));
+
+        // Paired here again, it counts again.
+        let again = record(Introduce, NEW, Screen, SERVER, 9);
+        server
+            .store
+            .write_blocking(move |ctx| {
+                ctx.set_forgotten(&id(NEW), false)?;
+                ctx.record_signed(&again)
+            })
+            .unwrap();
+        assert_eq!(arrive(&server, &[]), vec![id(NEW)]);
+    }
+
+    // One that is in already stays in: only its removal counts then.
+    let dir = new_dir();
+    let server = introduced(&dir, 33);
+    arrive(&server, &[record(Approve, NEW, Screen, MAC, 6)]);
+    forget(&server);
+    assert!(accepts(&server, NEW));
+    assert_eq!(
+        server
+            .store
+            .read(|c| proofs_about(c, &id(NEW)))
+            .unwrap()
+            .len(),
+        2
+    );
+}
+
 /// A new key starts with nothing forgotten: what the old one forgot is
 /// offered again.
 #[test]
