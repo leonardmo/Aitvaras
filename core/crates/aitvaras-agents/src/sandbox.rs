@@ -773,6 +773,35 @@ pub fn open_for_attaching(
     host: &Host,
     path: &Path,
 ) -> Result<(std::fs::File, std::fs::Metadata), String> {
+    open_allowed(host, path).map(|(file, meta, _)| (file, meta))
+}
+
+/// Opens a file of a chat's `folder` that leaves this device (D51), by the
+/// rules of [`open_for_attaching`], and only if the file that was opened is
+/// inside the folder and not git's own.
+pub fn open_inside(
+    host: &Host,
+    folder: &Path,
+    path: &Path,
+) -> Result<(std::fs::File, std::fs::Metadata), String> {
+    let outside = || "it isn't in this chat's folder".to_owned();
+    let folder = folder.canonicalize().map_err(|_| outside())?;
+    let (file, meta, real) = open_allowed(host, &folder.join(path))?;
+    let inside = real.strip_prefix(&folder).map_err(|_| outside())?;
+    if inside
+        .components()
+        .any(|part| part.as_os_str().eq_ignore_ascii_case(".git"))
+    {
+        return Err("it's one of git's own files".into());
+    }
+    Ok((file, meta))
+}
+
+/// The opened file with its real path.
+fn open_allowed(
+    host: &Host,
+    path: &Path,
+) -> Result<(std::fs::File, std::fs::Metadata, PathBuf), String> {
     // Without blocking: opening a named pipe an agent planted would
     // otherwise wait for a writer forever. Reading a file is unaffected.
     let mut options = std::fs::OpenOptions::new();
@@ -814,7 +843,7 @@ pub fn open_for_attaching(
     if denied.is_read_denied(&real) {
         return Err("it's in a folder agents may not read".into());
     }
-    Ok((file, meta))
+    Ok((file, meta, real))
 }
 
 /// The path of the file `file` has open, with every link resolved.

@@ -229,6 +229,7 @@ pub mod id {
     pub const NOTIFICATIONS: &str = "device.notifications";
     pub const NOTIFICATIONS_SOUND: &str = "device.notifications.sound";
     pub const STAY_CONNECTED: &str = "device.stayConnected";
+    pub const RECEIVE_FILES: &str = "device.files.receive";
     pub const NETWORK_ADDRESSES: &str = "device.network.addresses";
     pub const NETWORK_PORT: &str = "device.network.port";
     pub const UPDATES_KEEP_VERSION: &str = "device.updates.keepVersion";
@@ -303,6 +304,10 @@ const NOTIFY: Place = Place {
 const NETWORK: Place = Place {
     page: Page::Device,
     group: "Network",
+};
+const FILES: Place = Place {
+    page: Page::Device,
+    group: "Files",
 };
 const ACTIVITY: Place = Place {
     page: Page::Device,
@@ -588,6 +593,19 @@ pub const REGISTRY: &[SettingDef] = &[
         default: DefaultValue::Number(0),
         place: NETWORK,
         kind: SettingKind::ThisDevice,
+        class: SettingClass::UserOnly,
+        ..BASE
+    },
+    SettingDef {
+        id: id::RECEIVE_FILES,
+        name: "Receive files",
+        hint: "From your other devices. Nothing opens or runs by itself.",
+        search: &["send", "share", "download", "transfer", "inbox"],
+        value: ValueType::Bool,
+        default: DefaultValue::Bool(true),
+        place: FILES,
+        kind: SettingKind::ThisDevice,
+        // What this device lets in is the user's word only (D51).
         class: SettingClass::UserOnly,
         ..BASE
     },
