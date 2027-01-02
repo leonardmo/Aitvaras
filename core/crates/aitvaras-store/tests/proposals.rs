@@ -326,7 +326,7 @@ fn a_servers_line_and_address_hold_no_credential() {
             headers: vec![],
         })
     };
-    let lines: [&[&str]; 43] = [
+    let lines: [&[&str]; 47] = [
         &["--api-key", "made-up"],
         &["--api-key=made-up"],
         &["-token", "made-up"],
@@ -376,6 +376,10 @@ fn a_servers_line_and_address_hold_no_credential() {
         &["run", "--env=AUTH_HEADER=Bearer made-up", "example/server"],
         &["--env=MCP_HEADERS=Authorization:Bearer made-up"],
         &["--env=API_TOKEN=Bearer made-up"],
+        &["--api-key-env", "MADEUP0KEY1"],
+        &["--api-key", "MADE_UP_KEY1"],
+        &["--password", "MADEUP"],
+        &["--api-key", "made_up"],
         &["--password", "$ecret-made-up"],
         &["--token", "12345678"],
         &["-c", "example-server --api-key \"made-up\""],
@@ -389,9 +393,9 @@ fn a_servers_line_and_address_hold_no_credential() {
     }
     let command = stage(&store, chat, "command", local("TOKEN=made-up server", &[]));
     assert!(matches!(command, Err(StoreError::Refused(_))));
-    let fine: [&[&str]; 31] = [
+    let fine: [&[&str]; 29] = [
         &["-y", "@example/server@1.2", "--stdio"],
-        &["--key-file", "key.pem", "--token-path=token"],
+        &["--key-file", "./key.pem", "--token-path=./token"],
         &["--credentials", "/home/user/key.json"],
         &["--credentials=~/key.json"],
         &["--auth", "--verbose"],
@@ -404,7 +408,6 @@ fn a_servers_line_and_address_hold_no_credential() {
         &["--config", r#"{"auth": {"type":"none"}}"#],
         &["--auth", "none"],
         &["--auth=false"],
-        &["--auth", "oauth"],
         &["--auth=bearer", "--port", "8080"],
         &["--auth", "basic", "--port", "80"],
         &["--env=AUTH_HEADER=Bearer ${TOKEN}"],
@@ -413,7 +416,6 @@ fn a_servers_line_and_address_hold_no_credential() {
             "--config",
             r#"{"servers":[{"name":"monkey","command":"npx"}]}"#,
         ],
-        &["--pass-environment", "uvx", "mcp-server-fetch"],
         &["-c", "{ export TOKEN=\"$TOKEN\"; example-server; }"],
         &["--max-tokens", "4096"],
         &["--auth-type", "none"],

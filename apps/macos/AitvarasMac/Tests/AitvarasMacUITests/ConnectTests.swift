@@ -148,11 +148,14 @@ final class ConnectTests: XCTestCase {
         ) -> HostedState {
             HostedState(signIn: signIn, connection: connection, connecting: false, problem: problem)
         }
+        let connected = McpConnection.connected(tools: ["find", "close"].map {
+            McpToolRow(tool: $0, mark: .read, changed: false, definition: "1")
+        })
         XCTAssertEqual(state(), .untried)
         XCTAssertEqual(state(signIn(.signedIn)), .signedIn)
-        XCTAssertEqual(state(signIn(.signedIn), .connected(tools: 2)), .connected(tools: 2))
+        XCTAssertEqual(state(signIn(.signedIn), connected), .connected(tools: 2))
         // A sign-in that ended wins over an earlier success.
-        XCTAssertEqual(state(signIn(.again), .connected(tools: 2)), .step(.signIn(again: true)))
+        XCTAssertEqual(state(signIn(.again), connected), .step(.signIn(again: true)))
         // The failed sign-in only says it has none.
         XCTAssertEqual(state(signIn(.failed), .needsKey(problem: nil)), .step(.keys(["Authorization"])))
         XCTAssertEqual(

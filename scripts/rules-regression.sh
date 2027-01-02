@@ -17,7 +17,10 @@ cleanup() {
 trap cleanup EXIT
 git worktree add --detach -q "$tree" HEAD
 # The checks under test come from this checkout, uncommitted edits included.
-cp scripts/check-rules.sh "$tree/scripts/check-rules.sh"
+cp scripts/check-rules.sh scripts/word-lists.txt "$tree/scripts/"
+# It reads all the code, so it runs only in its own section.
+without_lists() { printf '#!/bin/sh\nexit 0\n' > "$tree/scripts/check-word-lists.py"; }
+without_lists
 FAILED=0
 
 # expect <pass|fail> <description> <file>  (file text on stdin)
@@ -82,6 +85,78 @@ expect pass "a provider's name without an address" core/crates/aitvaras-chat/src
 expect fail "an SMTP client in the core" core/crates/aitvaras-chat/src/zz.rs <<< 'use lettre::Message;'
 expect fail "a mail composer in the Mac app" apps/macos/AitvarasMac/Sources/AitvarasMacUI/ZZ.swift <<< 'let s = NSSharingService(named: .composeEmail)'
 expect fail "an SMTP address in the Android app" apps/android/app/src/main/kotlin/ZZ.kt <<< 'val s = "smtp://mail.example.org"'
+
+echo "Hard-coded lists"
+cp scripts/check-word-lists.py "$tree/scripts/"
+expect fail "a list of services in the core" core/crates/aitvaras-chat/src/zz.rs <<< 'const S: &[&str] = &["a", "b", "c", "d", "e", "f", "g", "h"];'
+expect fail "a long match over names" core/crates/aitvaras-chat/src/zz.rs <<< 'fn f(s: &str) -> bool { matches!(s, "a" | "b" | "c" | "d" | "e" | "f" | "g" | "h") }'
+expect fail "a list with comments in between" apps/android/app/src/main/kotlin/ZZ.kt <<< $'val s = setOf("a", "b", "c", "d", // more\n "e", "f", "g", "h")'
+expect fail "one more rule about a command" core/crates/aitvaras-commands/src/zz.rs <<< 'fn f(s: &str) -> bool { s == "tool" }'
+# The list file against its base, in a small repository of its own.
+lists="$tmp/lists"
+git init -q "$lists"
+mkdir -p "$lists/scripts" "$lists/core/crates/aitvaras-commands/src"
+cp scripts/check-word-lists.py "$lists/scripts/"
+commands=core/crates/aitvaras-commands/src
+# lists_are <pass|fail> <description> [<number of rules> <file> <kind>]...
+lists_are() {
+    local want=$1 what=$2 got
+    shift 2
+    rm -f "$lists/$commands"/*
+    : > "$lists/scripts/word-lists.txt"
+    while [[ $# -gt 0 ]]; do
+        printf '"rule"; %.0s' $(seq "$1") > "$lists/$commands/$2"
+        echo "$1 $commands/$2 $3" >> "$lists/scripts/word-lists.txt"
+        shift 3
+    done
+    if (cd "$lists" && scripts/check-word-lists.py --base HEAD) > /dev/null 2>&1; then got=pass; else got=fail; fi
+    if [[ "$got" == "$want" ]]; then
+        echo "  ok    $what"
+    else
+        echo "  WRONG $what (expected $want, got $got)" >&2
+        FAILED=1
+    fi
+}
+lists_are pass "the first version of the list file" 4 a.rs "command: x" 4 b.rs "old: x" 4 c.rs "fixed: x" 4 d.rs "guard: x"
+git -C "$lists" add -A
+git -C "$lists" -c user.name=test -c user.email=test@example.invalid -c commit.gpgsign=false commit -q -m base
+lists_are fail "a bigger command entry" 5 a.rs "command: x" 4 b.rs "old: x"
+lists_are fail "a bigger old entry" 4 a.rs "command: x" 5 b.rs "old: x"
+lists_are fail "a bigger command entry renamed to fixed" 5 a.rs "fixed: x" 4 b.rs "old: x"
+lists_are fail "a new command entry" 4 a.rs "command: x" 4 b.rs "old: x" 1 e.rs "command: x"
+lists_are fail "a new command entry in the room of a shorter old one" 4 a.rs "command: x" 1 b.rs "old: x" 3 e.rs "command: x"
+lists_are fail "an unknown kind" 4 a.rs "fine: x"
+lists_are fail "a file listed twice" 4 a.rs "command: x" 4 a.rs "command: x"
+lists_are pass "a command file split in two" 1 a.rs "command: x" 3 e.rs "command: x" 4 b.rs "old: x"
+lists_are pass "a bigger fixed and a bigger guard entry" 4 a.rs "command: x" 4 b.rs "old: x" 5 c.rs "fixed: x" 5 d.rs "guard: x"
+lists_are pass "smaller entries" 1 a.rs "command: x" 1 b.rs "old: x"
+# An old list got shorter: its number must follow, and --lower writes it.
+for kind in command old; do
+    rm "$lists/$commands"/*; printf '"rule";' > "$lists/$commands/a.rs"
+    echo "4 $commands/a.rs $kind: x" > "$lists/scripts/word-lists.txt"
+    if (cd "$lists" && scripts/check-word-lists.py --base HEAD) > /dev/null 2>&1 \
+        || ! (cd "$lists" && scripts/check-word-lists.py --lower --base HEAD) > /dev/null 2>&1; then
+        echo "  WRONG room left in an entry of kind $kind" >&2
+        FAILED=1
+    else
+        echo "  ok    room left in an entry of kind $kind"
+    fi
+done
+# For the others that is no failure. --lower writes the number.
+rm "$lists/$commands"/*; printf '"rule";' > "$lists/$commands/c.rs"
+echo "9 $commands/c.rs fixed: x" > "$lists/scripts/word-lists.txt"
+if (cd "$lists" && scripts/check-word-lists.py --base HEAD && scripts/check-word-lists.py --lower --base HEAD) > /dev/null 2>&1 \
+    && [[ $(cat "$lists/scripts/word-lists.txt") == "1 $commands/c.rs fixed: x" ]]; then
+    echo "  ok    a list that got shorter"
+else
+    echo "  WRONG a list that got shorter" >&2
+    FAILED=1
+fi
+expect pass "a short list" core/crates/aitvaras-chat/src/zz.rs <<< 'const S: &[&str] = &["a", "b", "c"];'
+expect pass "a list in a comment" core/crates/aitvaras-chat/src/zz.rs <<< '// "a", "b", "c", "d", "e", "f", "g", "h"'
+expect pass "a list in a test module" core/crates/aitvaras-chat/src/zz.rs <<< $'#[cfg(test)]\nmod tests {\n    const S: &[&str] = &["a", "b", "c", "d", "e", "f", "g", "h"];\n}'
+expect pass "a list in an integration test" core/crates/aitvaras-chat/tests/zz.rs <<< 'const S: &[&str] = &["a", "b", "c", "d", "e", "f", "g", "h"];'
+without_lists
 
 echo "Migrations"
 # expect_change <description> <command run in the tree>: must fail the check.
