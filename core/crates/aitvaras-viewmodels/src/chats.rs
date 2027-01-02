@@ -313,6 +313,11 @@ pub struct ChatSummary {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub servers: Vec<ChatServer>,
+    /// A review: it changes nothing, and its mode can't be chosen. An older
+    /// peer sends none.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub reads_only: bool,
 }
 
 /// A server a chat may work on.
@@ -524,6 +529,7 @@ impl From<&ChatRecord> for ChatSummary {
             mode_limit: None,
             newer_model: None,
             servers: Vec::new(),
+            reads_only: record.reads_only,
         }
     }
 }

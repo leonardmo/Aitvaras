@@ -320,10 +320,13 @@ impl MergeState {
             sessions: Vec::new(),
             quiet_since_ms: None,
             suggestions: Vec::new(),
+            review: None,
+            review_offer: None,
         });
         live.queue.extend(self.kept.iter().cloned());
         if !live.queue.is_empty() {
             live.suggestions.clear();
+            live.review_offer = None;
         }
         live
     }
@@ -445,6 +448,8 @@ mod tests {
             sessions: Vec::new(),
             quiet_since_ms: None,
             suggestions: Vec::new(),
+            review: None,
+            review_offer: None,
         }
     }
 

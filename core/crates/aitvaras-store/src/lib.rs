@@ -59,6 +59,7 @@ pub mod proposals;
 pub mod replication;
 pub mod repositories;
 pub mod restricted;
+pub mod reviews;
 pub mod servers;
 pub mod settings;
 mod store;

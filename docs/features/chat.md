@@ -974,9 +974,9 @@ How they look: [transcript-and-cards.md](../../design/components/transcript-and-
 
 A second agent looks at what a chat changed, without having seen how it was done.
 
-- **One click starts it:** **Review** in the box of the last answer that changed
-  files, or **Review This** in the chat's menu. The click is the approval, so there is no
-  card. It is there while nothing in the chat runs or waits.
+- **One click starts it:** **Review** in the last answer's box, once the chat changed
+  files that nobody reviewed, or **Review This** in the chat's menu. The click is the
+  approval, so there is no card. It is there while nothing in the chat runs or waits.
 - **Aitvaras writes the task, no model does:** what the user asked for in their own
   words (the last ten messages, without what other agents or Aitvaras wrote), the
   files the chat's edits changed since the last review, and "Find what is wrong". The

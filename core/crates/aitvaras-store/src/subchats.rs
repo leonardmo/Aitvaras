@@ -713,6 +713,9 @@ pub fn ask(
     let Some(parent) = parent(ctx.conn(), child)? else {
         return Ok(false);
     };
+    if reads_only(ctx.conn(), child)? {
+        return Ok(false);
+    }
     let until_ms = Some(ctx.now_ms() + ASK_MS);
     open_ask(
         ctx,
@@ -743,6 +746,11 @@ pub fn cut(text: &str, limit: usize) -> &str {
     &text[..end]
 }
 
+/// A review's words go to the user, never to the agent it reviews.
+fn reads_only(conn: &Connection, child: ChatId) -> Result<bool, StoreError> {
+    Ok(chats::get(conn, child)?.is_some_and(|record| record.reads_only))
+}
+
 fn tell(
     ctx: &mut WriteCtx<'_>,
     child: ChatId,
@@ -753,7 +761,7 @@ fn tell(
     let Some(record) = chats::get(ctx.conn(), child)? else {
         return Ok(false);
     };
-    let Some(parent) = record.parent else {
+    let Some(parent) = record.parent.filter(|_| !record.reads_only) else {
         return Ok(false);
     };
     let message = Message {

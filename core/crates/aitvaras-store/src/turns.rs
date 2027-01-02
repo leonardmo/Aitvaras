@@ -256,6 +256,8 @@ pub fn edit(ctx: &mut WriteCtx<'_>, chat: ChatId, id: Uuid, text: &str) -> Resul
             let brief = handed::read(text).map_or(text, |new| new.text);
             Some(handed::task(parent, true, brief))
         }
+        // Nobody edits these: the chat's own words would become the user's.
+        handed::Kind::Review { .. } | handed::Kind::Findings { .. } => Some(q.text.clone()),
         handed::Kind::Continue => None,
     });
     let text = task.as_deref().unwrap_or(text);

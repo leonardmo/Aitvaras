@@ -69,13 +69,17 @@ impl LaunchMode {
     /// How a chat's next launch runs.
     pub fn of(record: &ChatRecord, web: bool, suggests: bool) -> Self {
         LaunchMode {
-            mode: record.mode,
+            // Ask, so the CLI says what it wants to do.
+            mode: match record.reads_only {
+                true => Mode::Ask,
+                false => record.mode,
+            },
             user_started: record.user_started,
             leaves_sandbox: !record.sandboxed(),
-            web: web && restricted::may_browse(record.mark),
+            web: web && !record.reads_only && restricted::may_browse(record.mark),
             // A subchat's answer goes to its parent's agent.
             suggests: suggests && record.parent.is_none(),
-            reads_only: false,
+            reads_only: record.reads_only,
         }
     }
 }
@@ -1228,9 +1232,11 @@ impl CliLauncher {
             Some(sandbox) => user_shell::read(&self.parent_env, &sandbox).await,
             None => Vec::new(),
         };
+        // A review gets none of Aitvaras's tools: they act outside its sandbox.
+        let gateway = self.gateway.as_ref().filter(|_| !spec.reads_only);
         let commands = self.commands(&spec, &host, &program, &shell);
         let opens_hosts = commands.is_some();
-        let (connection, missing_tools) = match (&self.gateway, chat) {
+        let (connection, missing_tools) = match (gateway, chat) {
             (Some(gateway), Some(chat)) => {
                 let reachable = match sandbox::for_launch(kind, &spec, &host) {
                     Some(sandbox) => sandbox::program_reachable(&sandbox, gateway.helper())
@@ -1571,12 +1577,17 @@ fn chat_spec(cwd: &Path, mode: LaunchMode, profile: Profile) -> LaunchSpec {
     spec.policy = mode.policy();
     spec.unsandboxed = !mode.sandboxed();
     spec.web = mode.web;
+    spec.reads_only = mode.reads_only;
     let suggestions = if mode.suggests {
         format!("\n\n{SUGGESTIONS}")
     } else {
         String::new()
     };
-    spec.instructions = Some(format!("{CHAT_DISPLAY}\n\n{NARRATION}{suggestions}"));
+    spec.instructions = Some(match mode.reads_only {
+        // The answer's form is in its task.
+        true => CHAT_DISPLAY.to_owned(),
+        false => format!("{CHAT_DISPLAY}\n\n{NARRATION}{suggestions}"),
+    });
     spec
 }
 

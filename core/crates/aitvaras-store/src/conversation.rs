@@ -192,7 +192,8 @@ pub fn allowed(conn: &Connection, m: &Message) -> Result<bool, StoreError> {
         let stays = gone || (m.permission == UNDER && subchats::is_under(conn, other, id)?);
         if (!gone && mirrors::is_deleted(conn, id)?)
             || chats::get(conn, id)?
-                .is_some_and(|c| (!stays && c.archived) || c.project != m.project)
+                // A review is asked by nobody, and tells nobody, but the user.
+                .is_some_and(|c| c.reads_only || (!stays && c.archived) || c.project != m.project)
             || (!mirrors::owns(conn, id)?
                 && mirrors::get(conn, id)?.is_some_and(|copy| {
                     (!stays && copy.head.archived == Some(true)) || copy.head.project != m.project

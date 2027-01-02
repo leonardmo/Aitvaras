@@ -246,6 +246,65 @@ expression: rows
     "isDefault": true
   },
   {
+    "id": "project.review.agent",
+    "name": "Reviewer",
+    "hint": "Looks at a chat's changes when you ask for a review. It only reads.",
+    "page": "project",
+    "group": "Review",
+    "scope": "project",
+    "sensitivity": "userOnly",
+    "control": {
+      "type": "text",
+      "maxLength": 80
+    },
+    "valueJson": "\"\"",
+    "isDefault": true
+  },
+  {
+    "id": "project.review.model",
+    "name": "Review model",
+    "hint": "Empty: the agent's default.",
+    "page": "project",
+    "group": "Review",
+    "scope": "project",
+    "sensitivity": "userOnly",
+    "control": {
+      "type": "text",
+      "maxLength": 240
+    },
+    "valueJson": "\"\"",
+    "isDefault": true
+  },
+  {
+    "id": "project.review.effort",
+    "name": "Review effort",
+    "hint": "Empty: the agent's default.",
+    "page": "project",
+    "group": "Review",
+    "scope": "project",
+    "sensitivity": "userOnly",
+    "control": {
+      "type": "text",
+      "maxLength": 40
+    },
+    "valueJson": "\"\"",
+    "isDefault": true
+  },
+  {
+    "id": "project.review.always",
+    "name": "Always review changes",
+    "hint": "After each answer that changed files, once. Only with a local model as the reviewer.",
+    "page": "project",
+    "group": "Review",
+    "scope": "project",
+    "sensitivity": "userOnly",
+    "control": {
+      "type": "toggle"
+    },
+    "valueJson": "false",
+    "isDefault": true
+  },
+  {
     "id": "project.setup.command",
     "name": "Setup command",
     "hint": "Runs once in each new worktree, inside the sandbox, before the agent starts.",

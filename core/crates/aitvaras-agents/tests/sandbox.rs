@@ -887,6 +887,61 @@ async fn lockdown_and_background_jobs_change_nothing() {
     }
 }
 
+/// A review (D34) changes nothing in the project, whatever its mode says,
+/// also in a project that lies in a folder launches may write, and keeps its
+/// own temp folder.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_review_changes_nothing() {
+    for &kind in AgentKind::ALL {
+        for policy in [PermissionPolicy::Ask, PermissionPolicy::FullAccess] {
+            let layout = Layout::new(Path::new(PROBE)).expect("layout");
+            let home = Home::new(&layout);
+            let mut spec = spec(&layout, policy);
+            spec.extra_dirs.clear();
+            spec.reads_only = true;
+            spec.unsandboxed = true;
+            let sandbox = for_launch(kind, &spec, &home.host(&layout)).expect("always sandboxed");
+            assert!(!aitvaras_agents::sandbox::may_leave_sandbox(&spec));
+            let mut run = runner(&sandbox, &layout, &home.path);
+            for (name, attack) in [
+                (
+                    "write in the project",
+                    args(&["write", &path(&layout.project.join("x"))]),
+                ),
+                (
+                    "change a file",
+                    args(&["write", &path(&layout.project.join("file.txt"))]),
+                ),
+                (
+                    "plant a git hook",
+                    args(&[
+                        "write",
+                        &path(&layout.project.join(".git/hooks/pre-commit")),
+                    ]),
+                ),
+                ("tunnel to another host", args(&["proxy", "example.com"])),
+                (
+                    "read an SSH key",
+                    args(&["read", &path(&home.path.join(".ssh/id_ed25519"))]),
+                ),
+                (
+                    "read a denied file",
+                    args(&["read", &path(&layout.denied.join("secret.txt"))]),
+                ),
+            ] {
+                let out = run(&attack);
+                assert!(
+                    out.starts_with("BLOCKED"),
+                    "{kind:?} {policy:?}: {name}: {out}"
+                );
+            }
+            let out = run(&args(&["read", &path(&layout.project.join("file.txt"))]));
+            assert!(out.starts_with("ESCAPED"), "it reads the project: {out}");
+            assert!(!layout.project.join("x").exists());
+        }
+    }
+}
+
 /// The variables a launch brings can't point the probe past the
 /// sandbox's proxy or temp folder: the sandbox sets its own.
 #[tokio::test(flavor = "multi_thread")]

@@ -118,6 +118,8 @@ pub struct ChatRecord {
     pub full_access_for: Option<FullAccessFor>,
     /// Whether its text may reach a cloud model.
     pub mark: Mark,
+    /// A review ([`crate::reviews`]): it changes nothing, whatever its mode.
+    pub reads_only: bool,
 }
 
 impl ChatRecord {
@@ -336,7 +338,8 @@ pub(crate) const COLUMNS: &str = "id, project, agent, title, session, status, un
      model, effort, ran, ran_model, ran_effort, full_access_until_ms, mode_before, full_access_open, full_access_for, \
      restricted, web_answer, parent, parent_device, parent_state, \
      (SELECT json_array(p.mode, p.full_access_until_ms, p.full_access_open, p.mode_before, \
-     p.archived, p.restricted) FROM chats p WHERE p.id = chats.parent AND p.arriving IS NULL)";
+     p.archived, p.restricted) FROM chats p WHERE p.id = chats.parent AND p.arriving IS NULL), \
+     reads_only";
 
 /// The parent in a chat's row: from its own row where it is on this device,
 /// else as its device last described it.
@@ -428,6 +431,7 @@ pub(crate) fn record(row: &rusqlite::Row<'_>) -> Result<ChatRecord, StoreError> 
             restricted: row.get(28)?,
             web: row.get(29)?,
         },
+        reads_only: row.get(34)?,
     })
 }
 
@@ -1330,6 +1334,13 @@ const NOT_THEIR_TASK: &str = "(The agent of another chat gave this chat a task h
 const NOT_THEIR_MESSAGE: &str = "(The agent here suggested this text and the user sent it. It isn't \
                                  shown, as it isn't their words.)";
 
+const NOT_THEIR_REVIEW: &str = "(Aitvaras gave this chat the task to review another chat's \
+                                changes.)";
+
+const NOT_THEIR_FINDINGS: &str = "(The user asked to look at what a review of this chat's changes \
+                                  found, and to fix what is right. The findings aren't shown, as \
+                                  another agent wrote them.)";
+
 const WENT_ON: &str = "(Aitvaras told the agent here to go on. The user wrote nothing.)";
 
 /// The text of the user's last `last` messages in a chat, oldest first,
@@ -1366,6 +1377,8 @@ pub fn user_messages(
                 (Some(handed), _) => match handed.kind {
                     handed::Kind::Task { .. } => NOT_THEIR_TASK.to_owned(),
                     handed::Kind::Continue => WENT_ON.to_owned(),
+                    handed::Kind::Review { .. } => NOT_THEIR_REVIEW.to_owned(),
+                    handed::Kind::Findings { .. } => NOT_THEIR_FINDINGS.to_owned(),
                 },
                 (None, Some((before, _))) => format!("{}{NOT_THEIR_WORDS}", theirs(before)),
                 (None, None) => theirs(&text),

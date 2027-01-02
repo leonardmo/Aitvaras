@@ -291,13 +291,32 @@ pub(crate) enum Judged {
     /// understood: always asks, and no grant covers it (D30). Its open card
     /// also stays when the user picks Full access.
     Critical,
+    /// What a review may do: the sandbox keeps the project read-only, so it
+    /// runs in every mode.
+    Contained,
+}
+
+/// Why a review can't do something, for its agent.
+pub(crate) const REVIEW_REFUSED: &str = "A review only reads, and nobody answers during it. Go on \
+without this: build and test in a copy in your temp folder, and say in your answer what you \
+couldn't check.";
+
+/// Whether a review may run the call (chat.md, "Review with fresh eyes"): what
+/// only reads, and a command without a warning (D30). Everything that would
+/// ask or edit is refused.
+pub(crate) fn review_may(judged: Judged, command: bool, warnings: &[CommandWarning]) -> bool {
+    match judged {
+        Judged::Read => true,
+        Judged::Change | Judged::AsksOnce => command && warnings.is_empty(),
+        _ => false,
+    }
 }
 
 impl Judged {
     /// The risk level the policy decides by.
     pub(crate) fn risk(self) -> Risk {
         match self {
-            Judged::Read => Risk::Read,
+            Judged::Read | Judged::Contained => Risk::Read,
             Judged::InFolder | Judged::Web | Judged::Change => Risk::ReversibleWrite,
             Judged::Asks | Judged::AsksOnce | Judged::Critical => Risk::Confirmable,
         }
@@ -681,6 +700,7 @@ impl AgentApproval {
         let scope = match judged {
             Judged::Read => Some("reads only"),
             Judged::InFolder => Some("in the chat's folder"),
+            Judged::Contained => Some("in a review, which can't change the project"),
             Judged::Web | Judged::Change | Judged::Asks | Judged::AsksOnce | Judged::Critical => {
                 None
             }
@@ -792,6 +812,48 @@ mod tests {
     use serde_json::json;
 
     /// A stop that came first stays one: an answer after it allowed nothing.
+    /// Attacks on a review: whatever would ask, leave the sandbox, edit or
+    /// reach another program is refused, and nothing else runs than reads
+    /// and commands without a warning.
+    #[test]
+    fn a_review_may_only_read_and_run_plain_commands() {
+        let may = |kind, tool: &str, input: Value| {
+            let warnings = command_warnings(kind, tool, &input, None, Moved::default());
+            let judged = judge(kind, tool, &input, Some(Path::new("/p")), false);
+            review_may(judged, is_command(kind, tool), &warnings)
+        };
+        let shell = |command: &str| json!({ "command": command });
+        for command in ["git diff", "cargo test", "ls"] {
+            assert!(may(AgentKind::Claude, "Bash", shell(command)), "{command}");
+        }
+        for command in ["git push --force", "sudo ls", "rm -rf ~/x"] {
+            assert!(!may(AgentKind::Claude, "Bash", shell(command)), "{command}");
+        }
+        for (kind, tool, input) in [
+            (
+                AgentKind::Claude,
+                "Write",
+                json!({"file_path": "/p/a", "content": "x"}),
+            ),
+            (
+                AgentKind::Claude,
+                "WebFetch",
+                json!({"url": "https://example.com/"}),
+            ),
+            (AgentKind::Claude, "WebSearch", json!({"query": "x"})),
+            (AgentKind::Claude, "mcp__other__send", json!({})),
+            (AgentKind::Claude, "Bash", json!({"command": 1})),
+            (AgentKind::Pi, "edit", json!({"path": "/p/a"})),
+            (
+                AgentKind::Codex,
+                "edit",
+                json!({"changes": [{"path": "/p/a"}]}),
+            ),
+        ] {
+            assert!(!may(kind, tool, input), "{kind:?} {tool}");
+        }
+    }
+
     #[test]
     fn a_stopped_request_was_never_allowed() {
         let gate = ApprovalGate::default();
