@@ -434,7 +434,8 @@ A small model says in one sentence what a command does (D30). How it looks is in
 - **One gateway per peer** serves every agent it launches, the built-in agent
   too. It exposes:
   - **Aitvaras tools**, scoped per project: memory, knowledge, calendar/tasks,
-    mail read, activity, settings proposals, mesh capabilities.
+    mail read, activity, settings proposals, mesh capabilities, and sending a
+    file to one of the user's devices (D51).
   - **The user's MCP servers**, namespaced as `<server>__<tool>`. The gateway
     starts stdio servers itself (working folder = the project, secrets put
     into their environment) and calls HTTP servers. Plain HTTP only for

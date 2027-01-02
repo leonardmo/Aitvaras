@@ -462,6 +462,8 @@ Attached to the panel's top, under the grip, so it is where the user acts next:
   change" or "home: only look", and **End** (plain). End closes it at once,
   without a question, because the agent can only ask again. It ends it for this chat only, also
   when the project always allows the server.
+- **With D49 (not built) the lines for servers go:** they are in the Mode chip's menu (`transcript-and-cards.md`,
+  "What a chat may do"), and in a copy under the title.
 - **Catch-up:** while a switch to another agent is pending, one quiet line
   (secondary text, no buttons): "Codex catches up on 212 messages (about 80k
   tokens) with your next message", and ", more than it takes at once" when

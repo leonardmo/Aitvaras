@@ -74,6 +74,7 @@ import app.aitvaras.android.ui.memory.MemoryScreen
 import app.aitvaras.android.ui.pairing.PairingScreen
 import app.aitvaras.android.ui.projects.NewProjectSheet
 import app.aitvaras.android.ui.projects.ProjectScreen
+import app.aitvaras.android.ui.settings.InstallQuestion
 import app.aitvaras.android.ui.settings.SettingsScreen
 import app.aitvaras.tokens.AitvarasTokens as T
 import kotlin.coroutines.cancellation.CancellationException
@@ -198,6 +199,7 @@ internal fun Member(session: Session) {
         Terminal(session)
     }
     session.moving?.let { MoveSheet(session, it) }
+    InstallQuestion(session)
     session.projectActions.draft?.let { NewProjectSheet(session, it) }
 }
 

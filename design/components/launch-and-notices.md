@@ -47,8 +47,9 @@ picks one.
 | **System notification** | a chat needs the user, who isn't looking at it; disappears once answered. Not while they are active in Aitvaras on another device (below) |
 | **Browser page** after a sign-in | the dragon, "Signed in", "You can close this tab." |
 
-**Pressing a notification** opens its chat, also when that started the app, and one
-about a device opens the devices. A chat that is gone by then opens nothing.
+**Pressing a notification** opens its chat, also when that started the app, one
+about a device opens the devices, and one about a file that arrived opens the file
+(`devices-and-sign-in.md`, "Files between devices"). A chat that is gone by then opens nothing.
 One whose device isn't reached yet opens on the phone at once (it says so there), on
 the Mac when the device is, unless the user went elsewhere meanwhile. The Mac and the phone both tell about chats of every paired device they reach, not only
 of their own; each chat has one notification at a time.

@@ -259,3 +259,5 @@ body.reference .settings .page-body { overflow: auto; }
 .s-term-place { font-size: var(--text-caption); color: var(--color-text-secondary); }
 .s-term-out { flex: 1; min-height: 0; overflow: auto; }
 .s-caret { display: inline-block; width: 7px; height: 14px; vertical-align: -2px; background: var(--color-text-terminal-command); }
+.s-new { display: inline-block; width: 7px; height: 7px; margin-left: 4px; border-radius: 50%; background: var(--color-state-running); }
+.s-late { color: var(--color-state-needs-you); }

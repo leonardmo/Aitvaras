@@ -22,6 +22,9 @@ An area is only ever something Aitvaras can enforce itself:
 Servers over SSH are the first area. Others can follow (a connected phone, a folder
 outside the project), each with its own rules in this file.
 
+Folders, ports, other computers, phones and services are designed in
+[chat-permissions.md](chat-permissions.md) (D49), and not built.
+
 ## Servers
 
 ### The cards

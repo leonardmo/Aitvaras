@@ -49,6 +49,8 @@ public final class PairedDevice {
     public let approvals = KeyedList<ApprovalsPatch>()
     /// Its own settings, for its page in Settings (#232).
     public let settings = KeyedList<SettingsPatch>()
+    /// What waits there and what arrived there, if this Mac may use it.
+    public let files = DeviceFiles()
     /// Its own page, once it sent one.
     public private(set) var details: DeviceDetails?
     /// The approval card each sign-in this Mac started waits on.
@@ -95,6 +97,9 @@ public final class PairedDevice {
         }))
         subscriptions.append(remote.subscribeSettings(listener: PatchFeed<SettingsPatch> { [weak self] in
             self?.settings.apply($0)
+        }))
+        subscriptions.append(remote.subscribeFiles(listener: PatchFeed<FilesPatch> { [weak self] in
+            self?.files.apply($0)
         }))
         subscriptions.append(remote.subscribeDevice(listener: PatchFeed<DevicePatch> { [weak self] patches in
             guard let self else { return }
