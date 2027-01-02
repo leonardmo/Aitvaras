@@ -441,6 +441,7 @@ public final class SettingsModel {
 enum SettingIds {
     static let name = "device.name"
     static let notifications = "device.notifications"
+    static let receiveFiles = "device.files.receive"
     static let appearanceMode = "appearance.mode"
     static let backdrop = "appearance.backdrop"
     static let backdropColors = "appearance.backdropColors"

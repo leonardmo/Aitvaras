@@ -23,8 +23,8 @@ use aitvaras_viewmodels::{
     AppDatabase, AppInstaller, AppReleases, ApprovalsListener, AttachmentView, ChangesView,
     ChatAgent, ChatDraft, ChatMatches, ChatMode, ChatModel, ChatSearch, ChatsListener, CliRow,
     Core, CoreConfig, CoreError, DemoAction, DeviceKeyStore, DeviceListener, DeviceSecrets,
-    DevicesListener, DraftPick, DraftPlace, ExplainTarget, FolderListing, GatewayHelper,
-    GroupListener, HandoverChoice, LoginRequest, McpServerInput, McpServersListener,
+    DevicesListener, DraftPick, DraftPlace, ExplainTarget, FileSent, FilesListener, FolderListing,
+    GatewayHelper, GroupListener, HandoverChoice, LoginRequest, McpServerInput, McpServersListener,
     McpSignInsListener, MemoryChangeRow, MemoryEditInput, MemoryFilter, MemoryListener,
     MemorySubscription, MetricsSnapshot, MirrorsListener, MoveOptions, MovePreview, MoveStarted,
     NetworkView, NewChatsRunOn, NewMemoryInput, NewProject, OpenError, OutdatedAgent,
@@ -2172,6 +2172,42 @@ impl AitvarasCore {
         self.run(async move { core.stop_waiting().await }).await
     }
 
+    /// This device's files from and for the user's other devices (D51).
+    pub fn subscribe_files(&self, listener: Arc<dyn FilesListener>) -> Arc<ScreenSubscription> {
+        ScreenSubscription::start(&self.runtime, || self.core.subscribe_files(listener))
+    }
+
+    /// The user sends the file at `path` to `device`.
+    pub async fn send_file(&self, device: String, path: String) -> Result<FileSent, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.send_file(&device, &path).await })
+            .await
+    }
+
+    /// The path of a file `device` sent, to show it. It counts as opened then.
+    pub async fn open_received_file(
+        &self,
+        device: String,
+        id: String,
+    ) -> Result<String, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.open_received_file(&device, &id).await })
+            .await
+    }
+
+    /// Deletes a file here: one that arrived, or one that still waits.
+    pub async fn delete_file(&self, device: String, id: String) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.delete_file(&device, &id).await })
+            .await
+    }
+
+    /// Tries again to send a file that couldn't arrive.
+    pub async fn retry_file(&self, id: String) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.retry_file(&id).await }).await
+    }
+
     /// The paired devices and how they're reached.
     pub fn subscribe_devices(&self, listener: Arc<dyn DevicesListener>) -> Arc<ScreenSubscription> {
         ScreenSubscription::start(&self.runtime, || self.core.subscribe_devices(listener))
@@ -3076,6 +3112,22 @@ impl RemoteCore {
         let r = self.remote.clone();
         self.run(async move { r.set_up_project(&project_id).await })
             .await
+    }
+
+    /// That device's files (D51). The app shows them only if it may use it.
+    pub fn subscribe_files(&self, listener: Arc<dyn FilesListener>) -> Arc<ScreenSubscription> {
+        ScreenSubscription::start(&self.runtime, || self.remote.subscribe_files(listener))
+    }
+
+    pub async fn delete_file(&self, device: String, id: String) -> Result<(), CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.delete_file(&device, &id).await })
+            .await
+    }
+
+    pub async fn retry_file(&self, id: String) -> Result<(), CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.retry_file(&id).await }).await
     }
 
     /// Lets `device` use that device, or no longer (D35). Ask for the

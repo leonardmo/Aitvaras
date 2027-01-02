@@ -98,6 +98,8 @@ import uniffi.aitvaras_viewmodels.FfiConverterTypeDictationListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeDraftPick
 import uniffi.aitvaras_viewmodels.FfiConverterTypeDraftPlace
 import uniffi.aitvaras_viewmodels.FfiConverterTypeExplainTarget
+import uniffi.aitvaras_viewmodels.FfiConverterTypeFileSent
+import uniffi.aitvaras_viewmodels.FfiConverterTypeFilesListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeFolderListing
 import uniffi.aitvaras_viewmodels.FfiConverterTypeGroupListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeHandoverChoice
@@ -161,6 +163,8 @@ import uniffi.aitvaras_viewmodels.FfiConverterTypeWindowRequest
 import uniffi.aitvaras_viewmodels.FfiConverterTypeWorkListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeWorkerEdit
 import uniffi.aitvaras_viewmodels.FfiConverterTypeWorktreeRemovalResult
+import uniffi.aitvaras_viewmodels.FileSent
+import uniffi.aitvaras_viewmodels.FilesListener
 import uniffi.aitvaras_viewmodels.FolderListing
 import uniffi.aitvaras_viewmodels.GroupListener
 import uniffi.aitvaras_viewmodels.HandoverChoice
@@ -254,6 +258,8 @@ import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferDictationListener
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferDraftPick
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferDraftPlace
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferExplainTarget
+import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferFileSent
+import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferFilesListener
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferFolderListing
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferGroupListener
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferHandoverChoice
@@ -1231,6 +1237,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_delete_chat(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_delete_file(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_delete_mcp_server(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_delete_project(
@@ -1311,6 +1319,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_open_pull_request(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_open_received_file(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_outdated_agent(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_pair(
@@ -1361,6 +1371,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_retry_dictation(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_retry_file(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_retry_sign_in_check(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_review_proposal_server(
@@ -1380,6 +1392,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_seed_demo(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_send_command_output(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_send_file(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_send_message(
     ): Int
@@ -1478,6 +1492,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_devices(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_dictation(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_files(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_group(
     ): Int
@@ -1617,6 +1633,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_delete_chat(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_remotecore_delete_file(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_deny(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_discard_changes(
@@ -1689,6 +1707,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_resize_command(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_remotecore_retry_file(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_retry_sign_in_check(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_review_proposal_server(
@@ -1754,6 +1774,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_subscribe_commands(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_subscribe_device(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_remotecore_subscribe_files(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_remotecore_subscribe_projects(
     ): Int
@@ -1924,6 +1946,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_delete_chat(`ptr`: Long,`chatId`: RustBuffer.ByValue,`stop`: Byte,
     ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_delete_file(`ptr`: Long,`device`: RustBuffer.ByValue,`id`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_delete_mcp_server(`ptr`: Long,`serverId`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_delete_project(`ptr`: Long,`projectId`: RustBuffer.ByValue,`listener`: Long,
@@ -2004,6 +2028,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_open_pull_request(`ptr`: Long,`chatId`: RustBuffer.ByValue,`request`: RustBufferPullRequestDraft.ByValue,
     ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_open_received_file(`ptr`: Long,`device`: RustBuffer.ByValue,`id`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_outdated_agent(`ptr`: Long,`agent`: RustBufferChatAgent.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_pair(`ptr`: Long,`link`: RustBuffer.ByValue,
@@ -2054,6 +2080,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_retry_dictation(`ptr`: Long,`id`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_retry_file(`ptr`: Long,`id`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_retry_sign_in_check(`ptr`: Long,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_review_proposal_server(`ptr`: Long,`proposal`: RustBuffer.ByValue,`server`: RustBuffer.ByValue,`picks`: RustBuffer.ByValue,
@@ -2073,6 +2101,8 @@ internal object UniffiLib {
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_seed_demo(`ptr`: Long,`entries`: Int,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_send_command_output(`ptr`: Long,`runId`: RustBuffer.ByValue,
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_send_file(`ptr`: Long,`device`: RustBuffer.ByValue,`path`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_send_message(`ptr`: Long,`chatId`: RustBuffer.ByValue,`text`: RustBuffer.ByValue,
     ): Long
@@ -2171,6 +2201,8 @@ internal object UniffiLib {
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_devices(`ptr`: Long,`listener`: Long,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_dictation(`ptr`: Long,`listener`: Long,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_files(`ptr`: Long,`listener`: Long,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_group(`ptr`: Long,`listener`: Long,uniffi_out_err: Pointer, 
     ): Long
@@ -2348,6 +2380,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_delete_chat(`ptr`: Long,`chatId`: RustBuffer.ByValue,`stop`: Byte,
     ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_remotecore_delete_file(`ptr`: Long,`device`: RustBuffer.ByValue,`id`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_deny(`ptr`: Long,`cardId`: RustBuffer.ByValue,`reason`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_discard_changes(`ptr`: Long,`chatId`: RustBuffer.ByValue,`paths`: RustBuffer.ByValue,
@@ -2420,6 +2454,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_resize_command(`ptr`: Long,`runId`: RustBuffer.ByValue,`columns`: Short,`rows`: Short,uniffi_out_err: Pointer, 
     ): Unit
+    external fun uniffi_aitvaras_ffi_fn_method_remotecore_retry_file(`ptr`: Long,`id`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_retry_sign_in_check(`ptr`: Long,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_review_proposal_server(`ptr`: Long,`proposal`: RustBuffer.ByValue,`server`: RustBuffer.ByValue,`picks`: RustBuffer.ByValue,
@@ -2485,6 +2521,8 @@ internal object UniffiLib {
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_subscribe_commands(`ptr`: Long,`listener`: Long,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_subscribe_device(`ptr`: Long,`listener`: Long,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_remotecore_subscribe_files(`ptr`: Long,`listener`: Long,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_remotecore_subscribe_projects(`ptr`: Long,`listener`: Long,uniffi_out_err: Pointer, 
     ): Long
@@ -2807,6 +2845,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_delete_chat() and 0xFFFF) != 41141) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_delete_file() and 0xFFFF) != 54862) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_delete_mcp_server() and 0xFFFF) != 65341) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2927,6 +2968,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_open_pull_request() and 0xFFFF) != 22127) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_open_received_file() and 0xFFFF) != 16142) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_outdated_agent() and 0xFFFF) != 64088) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -3002,6 +3046,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_retry_dictation() and 0xFFFF) != 9698) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_retry_file() and 0xFFFF) != 38484) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_retry_sign_in_check() and 0xFFFF) != 60620) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -3030,6 +3077,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_send_command_output() and 0xFFFF) != 61778) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_send_file() and 0xFFFF) != 12855) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_send_message() and 0xFFFF) != 5336) {
@@ -3177,6 +3227,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_dictation() and 0xFFFF) != 52169) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_files() and 0xFFFF) != 16947) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_group() and 0xFFFF) != 9130) {
@@ -3386,6 +3439,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_delete_chat() and 0xFFFF) != 56409) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_delete_file() and 0xFFFF) != 18441) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_deny() and 0xFFFF) != 131) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -3494,6 +3550,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_resize_command() and 0xFFFF) != 27929) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_retry_file() and 0xFFFF) != 18071) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_retry_sign_in_check() and 0xFFFF) != 57522) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -3591,6 +3650,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_subscribe_device() and 0xFFFF) != 5976) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_subscribe_files() and 0xFFFF) != 6813) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_subscribe_projects() and 0xFFFF) != 27010) {
@@ -4693,6 +4755,11 @@ public interface AitvarasCoreInterface {
      */
     suspend fun `deleteChat`(`chatId`: kotlin.String, `stop`: kotlin.Boolean)
     
+    /**
+     * Deletes a file here: one that arrived, or one that still waits.
+     */
+    suspend fun `deleteFile`(`device`: kotlin.String, `id`: kotlin.String)
+    
     suspend fun `deleteMcpServer`(`serverId`: kotlin.String)
     
     suspend fun `deleteProject`(`projectId`: kotlin.String, `listener`: ProjectDeletionListener): kotlin.Boolean
@@ -4891,6 +4958,11 @@ public interface AitvarasCoreInterface {
     suspend fun `openPullRequest`(`chatId`: kotlin.String, `request`: PullRequestDraft): kotlin.String
     
     /**
+     * The path of a file `device` sent, to show it. It counts as opened then.
+     */
+    suspend fun `openReceivedFile`(`device`: kotlin.String, `id`: kotlin.String): kotlin.String
+    
+    /**
      * What to tell the user in a chat with `agent` on this device when its CLI is
      * outdated (#637).
      */
@@ -4981,6 +5053,11 @@ public interface AitvarasCoreInterface {
     suspend fun `retryDictation`(`id`: kotlin.String)
     
     /**
+     * Tries again to send a file that couldn't arrive.
+     */
+    suspend fun `retryFile`(`id`: kotlin.String)
+    
+    /**
      * Asks the agents' CLIs again after a check that couldn't tell.
      */
     fun `retrySignInCheck`()
@@ -5022,6 +5099,11 @@ public interface AitvarasCoreInterface {
      * Sends a command's output to its chat. Only the user's click does.
      */
     suspend fun `sendCommandOutput`(`runId`: kotlin.String)
+    
+    /**
+     * The user sends the file at `path` to `device`.
+     */
+    suspend fun `sendFile`(`device`: kotlin.String, `path`: kotlin.String): FileSent
     
     suspend fun `sendMessage`(`chatId`: kotlin.String, `text`: kotlin.String)
     
@@ -5254,6 +5336,11 @@ public interface AitvarasCoreInterface {
      * The browser sign-ins to MCP servers on this device.
      */
     fun `subscribeDictation`(`listener`: DictationListener): ScreenSubscription
+    
+    /**
+     * This device's files from and for the user's other devices (D51).
+     */
+    fun `subscribeFiles`(`listener`: FilesListener): ScreenSubscription
     
     /**
      * Whether this device belongs to the user's others or waits, and which
@@ -6629,6 +6716,33 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
     }
 
     
+    /**
+     * Deletes a file here: one that arrived, or one that still waits.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `deleteFile`(`device`: kotlin.String, `id`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_delete_file(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`device`),
+        FfiConverterString.lower(`id`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
     override suspend fun `deleteMcpServer`(`serverId`: kotlin.String) {
@@ -7623,6 +7737,32 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
 
     
     /**
+     * The path of a file `device` sent, to show it. It counts as opened then.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `openReceivedFile`(`device`: kotlin.String, `id`: kotlin.String) : kotlin.String {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_open_received_file(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`device`),
+        FfiConverterString.lower(`id`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterString.lift(it) },
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
      * What to tell the user in a chat with `agent` on this device when its CLI is
      * outdated (#637).
      */
@@ -8230,6 +8370,32 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
 
     
     /**
+     * Tries again to send a file that couldn't arrive.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `retryFile`(`id`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_retry_file(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`id`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
      * Asks the agents' CLIs again after a check that couldn't tell.
      */override fun `retrySignInCheck`()
         = 
@@ -8452,6 +8618,32 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
         // lift function
         { },
         
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
+     * The user sends the file at `path` to `device`.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `sendFile`(`device`: kotlin.String, `path`: kotlin.String) : FileSent {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_send_file(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`device`),
+        FfiConverterString.lower(`path`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_rust_buffer(future, continuation).let { RustBufferFileSent.create(it.capacity.toULong(), it.len.toULong(), it.data) } },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeFileSent.lift(it) },
         // Error FFI converter
         CoreExceptionExternalErrorHandler,
     )
@@ -9676,6 +9868,23 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
         it,
         
         FfiConverterTypeDictationListener.lower(`listener`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * This device's files from and for the user's other devices (D51).
+     */override fun `subscribeFiles`(`listener`: FilesListener): ScreenSubscription {
+            return FfiConverterTypeScreenSubscription.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_files(
+        it,
+        
+        FfiConverterTypeFilesListener.lower(`listener`),_status)
 }
     }
     )
@@ -12917,6 +13126,8 @@ public interface RemoteCoreInterface {
      */
     suspend fun `deleteChat`(`chatId`: kotlin.String, `stop`: kotlin.Boolean)
     
+    suspend fun `deleteFile`(`device`: kotlin.String, `id`: kotlin.String)
+    
     suspend fun `deny`(`cardId`: kotlin.String, `reason`: kotlin.String?)
     
     /**
@@ -13062,6 +13273,8 @@ public interface RemoteCoreInterface {
      */
     fun `resizeCommand`(`runId`: kotlin.String, `columns`: kotlin.UShort, `rows`: kotlin.UShort)
     
+    suspend fun `retryFile`(`id`: kotlin.String)
+    
     /**
      * Asks that device's CLIs again after a check that couldn't tell.
      */
@@ -13201,6 +13414,11 @@ public interface RemoteCoreInterface {
      * The device's own page: status, agent CLIs, sign-ins.
      */
     fun `subscribeDevice`(`listener`: DeviceListener): ScreenSubscription
+    
+    /**
+     * That device's files (D51). The app shows them only if it may use it.
+     */
+    fun `subscribeFiles`(`listener`: FilesListener): ScreenSubscription
     
     fun `subscribeProjects`(`listener`: ProjectsListener): ScreenSubscription
     
@@ -14126,6 +14344,30 @@ open class RemoteCore: Disposable, AutoCloseable, RemoteCoreInterface
     
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `deleteFile`(`device`: kotlin.String, `id`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_remotecore_delete_file(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`device`),
+        FfiConverterString.lower(`id`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
     override suspend fun `deny`(`cardId`: kotlin.String, `reason`: kotlin.String?) {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
@@ -15010,6 +15252,29 @@ open class RemoteCore: Disposable, AutoCloseable, RemoteCoreInterface
     
 
     
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `retryFile`(`id`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_remotecore_retry_file(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`id`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
     /**
      * Asks that device's CLIs again after a check that couldn't tell.
      */
@@ -15819,6 +16084,23 @@ open class RemoteCore: Disposable, AutoCloseable, RemoteCoreInterface
         it,
         
         FfiConverterTypeDeviceListener.lower(`listener`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * That device's files (D51). The app shows them only if it may use it.
+     */override fun `subscribeFiles`(`listener`: FilesListener): ScreenSubscription {
+            return FfiConverterTypeScreenSubscription.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_aitvaras_ffi_fn_method_remotecore_subscribe_files(
+        it,
+        
+        FfiConverterTypeFilesListener.lower(`listener`),_status)
 }
     }
     )
@@ -17537,6 +17819,10 @@ public object FfiConverterSequenceTypeWaitingPlace: FfiConverterRustBuffer<List<
         }
     }
 }
+
+
+
+
 
 
 

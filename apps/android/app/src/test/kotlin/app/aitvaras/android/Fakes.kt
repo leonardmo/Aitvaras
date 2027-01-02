@@ -38,6 +38,7 @@ import uniffi.aitvaras_viewmodels.DeviceKeyStore
 import uniffi.aitvaras_viewmodels.DeviceListener
 import uniffi.aitvaras_viewmodels.DevicesListener
 import uniffi.aitvaras_viewmodels.DictationListener
+import uniffi.aitvaras_viewmodels.FilesListener
 import uniffi.aitvaras_viewmodels.DraftPick
 import uniffi.aitvaras_viewmodels.DraftPlace
 import uniffi.aitvaras_viewmodels.ExplainTarget
@@ -253,6 +254,7 @@ internal class SilentRemote : RemoteCore(NoHandle) {
         agents += name
     }
     override fun subscribeChats(listener: ChatsListener) = SilentSubscription().also { chats = listener }
+    override fun subscribeFiles(listener: FilesListener) = SilentSubscription()
     override fun subscribeDevice(listener: DeviceListener) = SilentSubscription().also { details = listener }
     override fun subscribeProjects(listener: ProjectsListener) = SilentSubscription().also { projects = listener }
     override fun subscribeSettings(listener: SettingsListener) = SilentSubscription()
@@ -489,6 +491,7 @@ internal class SilentCore : AitvarasCore(NoHandle) {
     override fun subscribeMcpServers(listener: McpServersListener) = SilentSubscription().also { mcpServers = listener }
     override fun subscribeMemories(filter: MemoryFilter, listener: MemoryListener) = MemoryScreenSubscription(NoHandle)
     var mirrors: MirrorsListener? = null
+    override fun subscribeFiles(listener: FilesListener) = SilentSubscription()
     override fun subscribeMirrors(listener: MirrorsListener) = SilentSubscription().also { mirrors = listener }
     override fun subscribeMirrorTranscript(chatId: String, window: WindowRequest, listener: TranscriptListener) = SilentWindow()
     override fun subscribePermissions(listener: PermissionsListener) = SilentSubscription()

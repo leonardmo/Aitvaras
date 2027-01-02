@@ -127,6 +127,10 @@ fun SettingsScreen(session: Session, page: String?) {
         PERMISSIONS -> Permissions(session, leave)
         PHONE -> RegistryPage(session, "This phone", listOf(SettingsPage.DEVICE, SettingsPage.APPEARANCE), leave, { UpdateGroup(session.updates) }) {
             session.dictation.view?.model?.let { model -> item(key = "dictation") { DictationGroup(session.dictation, model) } }
+            item(key = "files") {
+                val receive = session.settings.rows.firstOrNull { it.id == RECEIVE_FILES }
+                FilesGroup(session, null, receive, session.markedSetting == RECEIVE_FILES) { json -> receive?.let { session.set(it, json) } }
+            }
             item(key = "activity") { ActivityRetention(session.activityClearing, session.markedSetting == SettingsSearch.ACTIVITY) }
         }
         ADD_DEVICE -> AddDevicePage(session, leave)
@@ -139,7 +143,7 @@ internal const val CHATS = "chats"
 private const val DEVICE_NAME = "device.name"
 private const val NOTIFICATIONS = "device.notifications"
 internal const val PERMISSIONS = "permissions"
-internal const val PHONE = "phone"
+internal const val PHONE = Session.PHONE_PAGE
 internal const val SERVERS = "servers"
 internal const val ADD_DEVICE = "add-device"
 
@@ -282,7 +286,7 @@ private fun SettingRow.onPhone() = if (id == MotionScale.SETTING) copy(name = "A
 
 @Composable
 private fun RegistryPage(session: Session, title: String, pages: List<SettingsPage>, back: () -> Unit, second: (@Composable () -> Unit)? = null, more: LazyListScope.() -> Unit = {}) {
-    val rows = pages.flatMap { page -> session.settings.rows.filter { it.page == page && it.isForPhone() } }.map { it.onPhone() }
+    val rows = pages.flatMap { page -> session.settings.rows.filter { it.page == page && it.isForPhone() && it.id != RECEIVE_FILES } }.map { it.onPhone() }
     val list = rememberLazyListState()
     val marked = session.markedSetting
     val group = rows.map { it.group }.distinct().indexOf(rows.firstOrNull { it.id == marked }?.group)
@@ -460,7 +464,10 @@ private fun DevicePage(session: Session, device: PairedDevice?, back: () -> Unit
         val rows = device.settings.rows.filter {
             it.page != SettingsPage.APPEARANCE && (it.control is SettingControl.Toggle || it.control is SettingControl.Choice || it.control is SettingControl.Text)
         }
-        registry(rows.filter { it.id != DEVICE_NAME }, online) { row, json -> session.act { device.core.setSetting(row.id, json) } }
+        item(key = "files") {
+            FilesGroup(session, device, rows.firstOrNull { it.id == RECEIVE_FILES }) { json -> session.act { device.core.setSetting(RECEIVE_FILES, json) } }
+        }
+        registry(rows.filter { it.id != DEVICE_NAME && it.id != RECEIVE_FILES }, online) { row, json -> session.act { device.core.setSetting(row.id, json) } }
         if (device.logCanBeCleared) item(key = "activity") {
             ActivityRetention(device.activityClearing(session), name = device.row.name, enabled = online)
         }
