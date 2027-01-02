@@ -45,6 +45,9 @@ pub enum Change {
     ModelServers,
     /// The search service set up here ([`crate::web_search`]).
     WebSearch,
+    /// The messages that can't reach their chat any more
+    /// ([`crate::turns::undelivered`]).
+    Undelivered,
     /// The files the devices send each other ([`crate::device_files`]).
     Files,
     /// One chat's transcript, or its live state (streaming text), which
@@ -55,7 +58,7 @@ pub enum Change {
 impl Change {
     /// What a screen assumes changed when it missed notifications: every
     /// kind, with `Chats` standing for every chat.
-    pub const ALL: [Change; 15] = [
+    pub const ALL: [Change; 16] = [
         Change::Projects,
         Change::Grants,
         Change::Approvals,
@@ -70,6 +73,7 @@ impl Change {
         Change::Agents,
         Change::ModelServers,
         Change::WebSearch,
+        Change::Undelivered,
         Change::Files,
     ];
 
@@ -93,6 +97,7 @@ impl Change {
             | Change::Agents
             | Change::ModelServers
             | Change::WebSearch
+            | Change::Undelivered
             | Change::Files
             | Change::Chat(_) => false,
         }

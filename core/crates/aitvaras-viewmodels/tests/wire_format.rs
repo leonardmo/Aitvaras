@@ -218,6 +218,7 @@ async fn chat_patches_as_json() {
                     held: false,
                     waiting_on: Some("server".into()),
                     undelivered: true,
+                    undelivered_why: Some("the project was deleted".into()),
                     into_turn: true,
                     fits_turn: true,
                     files: 2,
@@ -239,6 +240,15 @@ async fn chat_patches_as_json() {
                             scope: "This project".into(),
                             location: "this device".into(),
                             headers: vec!["X-Region: eu".into()],
+                        }),
+                        skill: Some(aitvaras_viewmodels::proposals::ProposalSkillView {
+                            name: "tidy".into(),
+                            file: ".claude/skills/tidy/SKILL.md".into(),
+                            replaces: true,
+                            lines: vec![aitvaras_viewmodels::proposals::ProposalSkillLine {
+                                change: aitvaras_viewmodels::proposals::SkillLineChange::Removed,
+                                text: "Tidy it".into(),
+                            }],
                         }),
                     }],
                     fields: Vec::new(),

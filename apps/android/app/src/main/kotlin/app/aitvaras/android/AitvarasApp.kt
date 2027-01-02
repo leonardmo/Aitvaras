@@ -148,6 +148,7 @@ class AitvarasApp : Application() {
         registerReceiver(dark, IntentFilter(Intent.ACTION_SCREEN_OFF))
         saved?.let(opened::restore)
         wanted?.let { (device, chat) -> opened.openWhenKnown(device, chat) }
+        if (wantsActivity) opened.openActivity()
         wantedFile?.let { (device, id) -> opened.fileActions.open(device, id) }
         main.launch { connect(opened) }
     }
@@ -208,7 +209,13 @@ class AitvarasApp : Application() {
         if (session == null) wanted = device to chat else session.openWhenKnown(device, chat)
     }
 
+    fun openActivity() {
+        val session = session
+        if (session == null) wantsActivity = true else session.openActivity()
+    }
+
     private var wanted: Pair<String, String>? = null
+    private var wantsActivity = false
 
     /** The same for a file that arrived. */
     fun openFile(device: String, id: String) {

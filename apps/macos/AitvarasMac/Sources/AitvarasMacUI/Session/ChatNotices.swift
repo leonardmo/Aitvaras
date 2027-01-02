@@ -115,6 +115,7 @@ enum NoticeTarget {
         switch target {
         case .chat(let id, let place): ["chat": id].merging(place.deviceId.map { ["device": $0] } ?? [:]) { $1 }
         case .devices: ["page": "devices"]
+        case .activity: ["page": "activity"]
         default: [:]
         }
     }
@@ -123,12 +124,19 @@ enum NoticeTarget {
         if let chat = info["chat"] as? String {
             return .chat(chat, on: (info["device"] as? String).map(Place.device) ?? .mac)
         }
-        return info["page"] as? String == "devices" ? .devices : nil
+        return switch info["page"] as? String {
+        case "devices": .devices
+        case "activity": .activity
+        default: nil
+        }
     }
 
-    /// Of what the core posts: this Mac's chats, and its devices' news.
+    /// Of what the core posts: this Mac's chats, messages that couldn't be
+    /// delivered, and its devices' news.
     static func of(_ notification: NotificationRequest) -> SidebarSelection? {
-        notification.chat.map { .chat($0, on: .mac) } ?? (notification.id.hasPrefix("device-") ? .devices : nil)
+        if let chat = notification.chat { return .chat(chat, on: .mac) }
+        if notification.id.hasPrefix("undelivered-") { return .activity }
+        return notification.id.hasPrefix("device-") ? .devices : nil
     }
 }
 

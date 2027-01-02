@@ -46,8 +46,11 @@ class PhoneNotifier(private val context: Context) : NotificationSink {
             notification.id, FILES, notification.title, notification.body,
             Intent(context, MainActivity::class.java).putExtra(DEVICE, file.device).putExtra(FILE, file.id), locked = "A file arrived",
         )
-        show(notification.id, if (notification.needsYou) NEEDS_YOU else CHATS, notification.title, notification.body, open = null, locked = "News from your devices")
+        show(notification.id, if (notification.needsYou) NEEDS_YOU else CHATS, notification.title, notification.body, page(notification.id), locked = "News from your devices")
     }
+
+    /** A message that couldn't be delivered is kept in Activity. */
+    private fun page(id: String) = if (id.startsWith("undelivered-")) Intent(context, MainActivity::class.java).putExtra(ACTIVITY, true) else null
 
     override fun takeDown(id: String) = manager.cancel(id, 0)
 
@@ -132,6 +135,7 @@ class PhoneNotifier(private val context: Context) : NotificationSink {
     companion object {
         const val DEVICE = "device"
         const val CHAT = "chat"
+        const val ACTIVITY = "activity"
         const val FILE = "file"
         private const val NEEDS_YOU = "needs-you-2"
         private const val CHATS = "chats-2"

@@ -257,8 +257,8 @@ extension QueuedMessage {
     func note(
         working: Bool, paused: Bool = false, card: HandoverCardView? = nil, archived: Bool = false, blocked: Bool = false
     ) -> String? {
-        // Its device answered that it can't take it any more.
-        if undelivered { return "Not delivered: the project was deleted" }
+        // It can't reach this chat any more.
+        if undelivered { return "Not delivered: \(undeliveredWhy ?? "the project was deleted")" }
         if let waitingOn {
             // Kept on this Mac while the chat's device is offline or doesn't
             // allow this Mac: only Delete works until then.

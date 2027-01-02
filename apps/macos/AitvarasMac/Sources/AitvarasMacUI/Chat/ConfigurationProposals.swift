@@ -10,6 +10,12 @@ extension ProposalView {
         return changes[0].connect
     }
 
+    /// What the card asks. A skill alone is asked for by its name.
+    var question: String {
+        guard changes.count == 1, let skill = changes[0].skill else { return "Change your configuration?" }
+        return skill.replaces ? "Change the skill “\(skill.name)”?" : "Add the skill “\(skill.name)”?"
+    }
+
     /// Servers that just connected only tell so.
     var waits: Bool {
         status == "pending" || status == "approved" && (servers.isEmpty || servers.contains { $0.status != "enabled" })
@@ -177,7 +183,7 @@ struct ConfigurationProposalCard: View {
         VStack(alignment: .leading, spacing: 0) {
             CardHead(
                 symbol: "slider.horizontal.3",
-                title: pending ? "Change your configuration?" : proposal.waits ? "Finish setting up" : "All set up",
+                title: pending ? proposal.question : proposal.waits ? "Finish setting up" : "All set up",
                 subtitle: pending && proposal.revision > 1 ? "The previous values changed. Review this update." : nil,
                 tone: tone, count: count())
             VStack(alignment: .leading, spacing: AitvarasTokens.Space.md) {
@@ -230,9 +236,13 @@ struct ConfigurationProposalCard: View {
 
     private func row(_ change: ProposalChangeView) -> some View {
         VStack(alignment: .leading, spacing: AitvarasTokens.Space.xs) {
-            Text(verbatim: change.label).fontWeight(AitvarasTokens.FontWeight.semibold)
-            Text(verbatim: "Before: \(change.before)").foregroundStyle(AitvarasTokens.Color.Text.secondary)
-            Text(verbatim: "After: \(change.after)").textSelection(.enabled)
+            if let skill = change.skill {
+                SkillText(skill: skill, named: proposal.changes.count > 1)
+            } else {
+                Text(verbatim: change.label).fontWeight(AitvarasTokens.FontWeight.semibold)
+                Text(verbatim: "Before: \(change.before)").foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                Text(verbatim: "After: \(change.after)").textSelection(.enabled)
+            }
             if let warning = change.warning {
                 Label(warning, systemImage: "exclamationmark.triangle")
                     .foregroundStyle(AitvarasTokens.Color.Risk.text)

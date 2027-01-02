@@ -153,6 +153,7 @@ import uniffi.aitvaras_viewmodels.FfiConverterTypeTerminalListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeToolMarkKind
 import uniffi.aitvaras_viewmodels.FfiConverterTypeTranscriptListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeTurnAction
+import uniffi.aitvaras_viewmodels.FfiConverterTypeUndeliveredListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeUpdateTo
 import uniffi.aitvaras_viewmodels.FfiConverterTypeUsageListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeWaitingPlace
@@ -218,6 +219,7 @@ import uniffi.aitvaras_viewmodels.TerminalListener
 import uniffi.aitvaras_viewmodels.ToolMarkKind
 import uniffi.aitvaras_viewmodels.TranscriptListener
 import uniffi.aitvaras_viewmodels.TurnAction
+import uniffi.aitvaras_viewmodels.UndeliveredListener
 import uniffi.aitvaras_viewmodels.UpdateTo
 import uniffi.aitvaras_viewmodels.UsageListener
 import uniffi.aitvaras_viewmodels.WaitingPlace
@@ -313,6 +315,7 @@ import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferTerminalListener
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferToolMarkKind
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferTranscriptListener
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferTurnAction
+import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferUndeliveredListener
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferUpdateTo
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferUsageListener
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferWaitingPlace
@@ -1243,6 +1246,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_delete_project(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_delete_undelivered(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_deny(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_device(
@@ -1518,6 +1523,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_subchats(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_transcript(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_undelivered(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_usage(
     ): Int
@@ -1950,6 +1957,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_delete_project(`ptr`: Long,`projectId`: RustBuffer.ByValue,`listener`: Long,
     ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_delete_undelivered(`ptr`: Long,`id`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_deny(`ptr`: Long,`cardId`: RustBuffer.ByValue,`reason`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_device(`ptr`: Long,`device`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -2225,6 +2234,8 @@ internal object UniffiLib {
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_subchats(`ptr`: Long,`parentId`: RustBuffer.ByValue,`listener`: Long,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_transcript(`ptr`: Long,`chatId`: RustBuffer.ByValue,`window`: RustBufferWindowRequest.ByValue,`listener`: Long,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_undelivered(`ptr`: Long,`listener`: Long,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_usage(`ptr`: Long,`listener`: Long,uniffi_out_err: Pointer, 
     ): Long
@@ -2850,6 +2861,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_delete_project() and 0xFFFF) != 24001) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_delete_undelivered() and 0xFFFF) != 41238) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_deny() and 0xFFFF) != 38163) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -3262,6 +3276,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_transcript() and 0xFFFF) != 40512) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_undelivered() and 0xFFFF) != 46525) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_usage() and 0xFFFF) != 22686) {
@@ -4757,6 +4774,11 @@ public interface AitvarasCoreInterface {
     
     suspend fun `deleteProject`(`projectId`: kotlin.String, `listener`: ProjectDeletionListener): kotlin.Boolean
     
+    /**
+     * Deletes one of them, with its files.
+     */
+    suspend fun `deleteUndelivered`(`id`: kotlin.String)
+    
     suspend fun `deny`(`cardId`: kotlin.String, `reason`: kotlin.String?)
     
     /**
@@ -5390,6 +5412,11 @@ public interface AitvarasCoreInterface {
      * One chat's transcript as a window.
      */
     fun `subscribeTranscript`(`chatId`: kotlin.String, `window`: WindowRequest, `listener`: TranscriptListener): WindowScreenSubscription
+    
+    /**
+     * The messages from this device that can't reach their chat any more.
+     */
+    fun `subscribeUndelivered`(`listener`: UndeliveredListener): ScreenSubscription
     
     /**
      * This device's usage limits.
@@ -6776,6 +6803,32 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
         { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_i8(future) },
         // lift function
         { FfiConverterBoolean.lift(it) },
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
+     * Deletes one of them, with its files.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `deleteUndelivered`(`id`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_delete_undelivered(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`id`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_void(future) },
+        // lift function
+        { },
+        
         // Error FFI converter
         CoreExceptionExternalErrorHandler,
     )
@@ -10089,6 +10142,23 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
         FfiConverterString.lower(`chatId`),
         FfiConverterTypeWindowRequest.lower(`window`),
         FfiConverterTypeTranscriptListener.lower(`listener`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * The messages from this device that can't reach their chat any more.
+     */override fun `subscribeUndelivered`(`listener`: UndeliveredListener): ScreenSubscription {
+            return FfiConverterTypeScreenSubscription.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_undelivered(
+        it,
+        
+        FfiConverterTypeUndeliveredListener.lower(`listener`),_status)
 }
     }
     )
@@ -17779,6 +17849,8 @@ public object FfiConverterSequenceTypeWaitingPlace: FfiConverterRustBuffer<List<
         }
     }
 }
+
+
 
 
 

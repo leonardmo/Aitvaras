@@ -117,7 +117,7 @@ const files = () => group('Files', receiveFiles(),
   row('Report.pdf <i class="s-new" title="Not opened yet"></i>', 'From Home server, chat “Garden” · 2.1 MB · 14:05<br>“The version with the new chart”', btn('Open') + btn(ic('ellipsis', 14), 'plain'), { lead: tile('doc') }),
   row('plan.png', 'From Phone · 840 KB · Dec 28, 2026, 9:12', btn('Open') + btn(ic('ellipsis', 14), 'plain'), { lead: tile('doc') }));
 const serverFiles = () => group('Files', receiveFiles(), row('Send a file to Home server', '', btn('Send File…')),
-  row('data.csv', '<span class="s-late">Home server doesn’t have enough space. · 310 MB · 13:20</span>', btn('Try Again') + btn(ic('ellipsis', 14), 'plain'), { lead: tile('doc') }));
+  row('data.csv', '<span class="s-late">Home server doesn’t have enough space · 310 MB · 13:20</span>', btn('Try Again') + btn(ic('ellipsis', 14), 'plain'), { lead: tile('doc') }));
 
 const settingsPages = {
   chats: () => `<h3>Chats</h3>

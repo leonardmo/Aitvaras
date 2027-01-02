@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::chats::ChatStatus;
+use crate::skill_text::{self, SkillCard};
 use crate::{Change, StoreError, WriteCtx, chats, links, mcp, model_servers, ops, settings};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -58,6 +59,22 @@ pub enum ChangeRequest {
     StartChat {
         project: ProjectId,
         message: String,
+    },
+    /// A skill for this project (#195). The tool that stages it fills in
+    /// its file and the text it replaces; the core writes it after the
+    /// approval.
+    WriteSkill {
+        project: ProjectId,
+        name: String,
+        /// The whole SKILL.md.
+        content: String,
+        #[serde(default)]
+        file: String,
+        #[serde(default)]
+        before: Option<String>,
+        /// The folder the chat works in on this device.
+        #[serde(default)]
+        folder: String,
     },
     RemoveMcpServer {
         server: Uuid,
@@ -234,6 +251,9 @@ pub struct Diff {
     /// Set for a hosted server: one card with its name, address and scope.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connect: Option<Connect>,
+    /// Set for a skill: its card shows the text instead of the two values.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skill: Option<SkillCard>,
 }
 
 /// What the card of a hosted server shows before the user connects it.
@@ -482,6 +502,7 @@ fn describe(conn: &Connection, request: &ChangeRequest) -> Result<Diff, StoreErr
             };
             Diff {
                 connect: None,
+                skill: None,
                 label: format!("{}: {target}", def.name),
                 before,
                 after,
@@ -500,6 +521,7 @@ fn describe(conn: &Connection, request: &ChangeRequest) -> Result<Diff, StoreErr
                 .find(|p| p.name.eq_ignore_ascii_case(name));
             Diff {
                 connect: None,
+                skill: None,
                 label: "Project".into(),
                 before: existing.as_ref().map_or(absent, |p| p.name.clone()),
                 after: name.clone(),
@@ -515,6 +537,7 @@ fn describe(conn: &Connection, request: &ChangeRequest) -> Result<Diff, StoreErr
                 .any(|other| other.id != *project && other.name.eq_ignore_ascii_case(name));
             Diff {
                 connect: None,
+                skill: None,
                 label: "Project name".into(),
                 before: existing
                     .as_ref()
@@ -535,6 +558,7 @@ fn describe(conn: &Connection, request: &ChangeRequest) -> Result<Diff, StoreErr
             };
             Diff {
                 connect: None,
+                skill: None,
                 label: format!("Chats in {} can read", name(&from)),
                 before: if linked { name(&to) } else { absent },
                 after: format!("Files of {}", name(&to)),
@@ -562,6 +586,7 @@ fn describe(conn: &Connection, request: &ChangeRequest) -> Result<Diff, StoreErr
             let listed = ops::has_grant(conn, &allowed(command, folder).grant(*project))?;
             Diff {
                 connect: None,
+                skill: None,
                 label: format!(
                     "Always allowed for Pi in {}",
                     target.as_ref().map_or("Project unavailable", |p| &p.name)
@@ -584,6 +609,7 @@ fn describe(conn: &Connection, request: &ChangeRequest) -> Result<Diff, StoreErr
             });
             Diff {
                 connect: None,
+                skill: None,
                 label: format!(
                     "Hosts every command can reach in {}",
                     target.as_ref().map_or("Project unavailable", |p| &p.name)
@@ -601,6 +627,7 @@ fn describe(conn: &Connection, request: &ChangeRequest) -> Result<Diff, StoreErr
             let target = ops::get_project(conn, *project)?;
             Diff {
                 connect: None,
+                skill: None,
                 label: format!(
                     "New chat · {}",
                     target.as_ref().map_or("Project unavailable", |p| &p.name)
@@ -612,11 +639,38 @@ fn describe(conn: &Connection, request: &ChangeRequest) -> Result<Diff, StoreErr
                 applicable: target.is_some() && chats::folder(conn, *project)?.is_some(),
             }
         }
+        ChangeRequest::WriteSkill {
+            project,
+            name,
+            content,
+            file,
+            before,
+            folder,
+        } => {
+            let target = ops::get_project(conn, *project)?;
+            Diff {
+                connect: None,
+                label: format!("Skill {name}"),
+                // What an older app shows: it knows no skill card.
+                before: before.clone().unwrap_or(absent),
+                after: content.clone(),
+                warning: skill_text::warning(name, content)?,
+                snapshot: json!([target, folder]),
+                applicable: target.is_some(),
+                skill: Some(SkillCard {
+                    name: name.clone(),
+                    file: file.clone(),
+                    replaces: before.is_some(),
+                    lines: skill_text::lines(before.as_deref(), content),
+                }),
+            }
+        }
         ChangeRequest::AddModelServer { name, address } => {
             let parsed = model_address(address)?;
             let conflict = model_servers::conflict(conn, name, &parsed)?;
             Diff {
                 connect: None,
+                skill: None,
                 label: format!("Model server {name}"),
                 before: conflict.map_or(absent, |_| "Already in use".into()),
                 after: format!("{parsed}\nOn this device"),
@@ -629,6 +683,7 @@ fn describe(conn: &Connection, request: &ChangeRequest) -> Result<Diff, StoreErr
             let record = model_servers::get(conn, *server)?;
             Diff {
                 connect: None,
+                skill: None,
                 label: "Model server".into(),
                 before: record.as_ref().map_or(absent.clone(), |server| {
                     format!("{}\n{}", server.name, server.address)
@@ -647,6 +702,7 @@ fn describe(conn: &Connection, request: &ChangeRequest) -> Result<Diff, StoreErr
             let record = mcp::get_mcp_server(conn, *server)?;
             Diff {
                 connect: None,
+                skill: None,
                 label: "MCP server".into(),
                 before: record
                     .as_ref()
@@ -679,6 +735,7 @@ fn describe(conn: &Connection, request: &ChangeRequest) -> Result<Diff, StoreErr
                 .map_or("Project unavailable", |project| &project.name);
             Diff {
                 connect: None,
+                skill: None,
                 label: format!("{name} in {project_name}"),
                 before: display(&json!(was_enabled)),
                 after: display(&json!(enabled)),
@@ -702,6 +759,7 @@ fn describe(conn: &Connection, request: &ChangeRequest) -> Result<Diff, StoreErr
                 .map_or("Server unavailable", |record| &record.definition.name);
             Diff {
                 connect: None,
+                skill: None,
                 label: format!("{name}: {tool}"),
                 before: mark
                     .as_ref()
@@ -805,6 +863,7 @@ fn describe(conn: &Connection, request: &ChangeRequest) -> Result<Diff, StoreErr
             };
             Diff {
                 connect,
+                skill: None,
                 label: format!("MCP server {name}"),
                 before: existing
                     .as_ref()
@@ -1435,6 +1494,29 @@ fn stage_from(
                 }
                 format!("chat:{target}")
             }
+            ChangeRequest::WriteSkill {
+                project: target,
+                name,
+                content,
+                file,
+                before,
+                folder,
+            } => {
+                if *target != project {
+                    return Err(StoreError::Refused(
+                        "An agent can only ask for its own project.",
+                    ));
+                }
+                // The tool found out where it goes.
+                if file.is_empty() || folder.is_empty() {
+                    return Err(StoreError::Refused("This chat can't add a skill."));
+                }
+                skill_text::warning(name, content)?;
+                if before.as_deref() == Some(content) {
+                    return Err(StoreError::Refused("The skill already says exactly this."));
+                }
+                format!("skill:{name}")
+            }
             ChangeRequest::AddModelServer { name, address } => {
                 // The card shows the address as it will be reached.
                 let parsed = model_address(address)?;
@@ -1865,7 +1947,8 @@ fn apply(
             ctx.set_grant(&host_grant(*project, host), true)?;
         }
         // Not a stored change: the core starts it once this is committed.
-        ChangeRequest::StartChat { .. } => {}
+        // The same with a skill's file.
+        ChangeRequest::StartChat { .. } | ChangeRequest::WriteSkill { .. } => {}
         ChangeRequest::AddModelServer { name, address } => {
             model_servers::add(ctx, name, &model_address(address)?)?;
         }

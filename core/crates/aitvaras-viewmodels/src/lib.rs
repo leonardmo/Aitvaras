@@ -68,6 +68,7 @@ pub mod transcript;
 pub mod turn_activity;
 mod turn_facts;
 pub mod turn_flow;
+mod undelivered;
 pub mod updates;
 pub mod usage;
 pub mod waiting;
@@ -187,6 +188,7 @@ pub use turn_flow::{
     HandoverChoice, QueuedMessage, ReturnedMessage, SendTiming, StopActions, TurnAction,
     UsageLimitOptions,
 };
+pub use undelivered::{UndeliveredListener, UndeliveredRow};
 pub use updates::{AgentCopy, UPDATE_TOOL, UpdateStep, UpdateTo};
 pub use usage::{AgentUsage, UsageLimitView, UsageListener, UsagePatch, capsule_limits};
 pub use waiting::{WaitingCard, WaitingDesk, WaitingPlace, WaitingShown, WaitingView};

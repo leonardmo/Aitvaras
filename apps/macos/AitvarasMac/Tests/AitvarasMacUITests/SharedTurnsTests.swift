@@ -59,6 +59,7 @@ final class SharedTurnsTests: XCTestCase {
             let held: Bool?
             let waitingOn: String?
             let undelivered: Bool?
+            let undeliveredWhy: String?
             let intoTurn: Bool?
             let fitsTurn: Bool?
         }
@@ -614,7 +615,7 @@ final class SharedTurnsTests: XCTestCase {
         for one in waiting {
             let said = one.message
             let message = QueuedMessage(
-                id: "a", text: "Hi", held: said.held ?? false, waitingOn: said.waitingOn, undelivered: said.undelivered ?? false,
+                id: "a", text: "Hi", held: said.held ?? false, waitingOn: said.waitingOn, undelivered: said.undelivered ?? false, undeliveredWhy: said.undeliveredWhy,
                 intoTurn: said.intoTurn ?? false, fitsTurn: said.fitsTurn ?? false)
             let card = one.card.map {
                 HandoverCardView(queued: "a", summarizeBlocked: nil, summarizing: $0 == "summarizing", failed: nil)

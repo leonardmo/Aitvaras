@@ -379,6 +379,8 @@ const MODEL_REFRESH: Duration = Duration::from_secs(5 * 60);
 /// How often the model servers are asked again while their list shows.
 const MODEL_SERVERS_REFRESH: Duration = Duration::from_secs(10);
 /// How long asking for a sign-in waits for its approval card.
+/// How long a device may take to say where a chat went.
+const LEARN_MIRRORS: Duration = Duration::from_secs(10);
 const LOGIN_CARD_WAIT: Duration = Duration::from_secs(5);
 const ASK_FIRST: Duration = Duration::from_secs(5);
 const ASK_SLOWEST: Duration = Duration::from_secs(60);
@@ -3165,6 +3167,7 @@ async move {
         if approve {
             // Before the approval is spent.
             self.approved_starts(id, true).await?;
+            self.approved_skills(id, true).await?;
         }
         let device = requested_by.map(|device| device.to_hex().chars().take(12).collect());
         let choice =
@@ -3172,6 +3175,7 @@ async move {
         crate::proposals::decide(&self.store, &self.engine, self.mcp_secrets.clone(), choice)
             .await?;
         if approve {
+            self.approved_skills(id, false).await?;
             self.approved_starts(id, false).await?;
         }
         if approve && let Some(gateway) = self.gateway.clone() {
@@ -3189,6 +3193,16 @@ async move {
             });
         }
         Ok(())
+    }
+
+    /// Writes the skills of a proposal the user just approved, or with
+    /// `check` only says whether that can work.
+    async fn approved_skills(&self, id: &str, check: bool) -> Result<(), CoreError> {
+        let proposal = self.load_proposal(id).await?;
+        crate::remote::attachments::on_disk(move || {
+            crate::proposals::write_skills(&proposal, check)
+        })
+        .await
     }
 
     /// Starts the chats of a proposal the user just approved, each with the
@@ -4174,6 +4188,14 @@ async move {
             .await
     }
 
+    /// Asks `device` for what it knows of moved and deleted chats.
+    pub(crate) async fn learn_mirrors_from(&self, device: DeviceId) {
+        if let Ok(mesh) = self.mesh_link() {
+            let pull = mesh.mirrorer.pull_from(device);
+            let _ = tokio::time::timeout(LEARN_MIRRORS, pull).await;
+        }
+    }
+
     /// Pulls mirrors from every paired device now (also happens on its
     /// own whenever a device says its chats changed).
     pub async fn pull_mirrors(&self) -> Result<(), CoreError> {
@@ -4576,6 +4598,53 @@ async move {
         self.chats
             .deliver_with(chat_id(chat)?, id, text, Vec::new(), None, timing.into())
             .await?;
+        Ok(())
+    }
+
+    /// The same for one this device kept, whose chat runs here now. Its
+    /// files go through the rules for attachments again.
+    pub(crate) async fn deliver_kept_here(
+        &self,
+        message: &aitvaras_store::turns::Outgoing,
+        timing: SendTiming,
+    ) -> Result<(), CoreError> {
+        let attachments = self.chats.attachments().clone();
+        let (id, files) = (message.id, message.attachments.clone());
+        let staged = crate::remote::attachments::on_disk(move || {
+            let mut staged = Vec::new();
+            for file in files {
+                let copy = attachments
+                    .outgoing(id, file)
+                    .and_then(|path| attachments.stage_kept(&path));
+                match copy {
+                    Ok(file) => staged.push(file.id),
+                    Err(error) => {
+                        for id in staged {
+                            let _ = attachments.discard(id);
+                        }
+                        return Err(CoreError::Storage {
+                            message: error.to_string(),
+                        });
+                    }
+                }
+            }
+            Ok(staged)
+        })
+        .await?;
+        let sent = self
+            .chats
+            .deliver_with(
+                message.chat,
+                id,
+                &message.text,
+                staged.clone(),
+                None,
+                timing.into(),
+            )
+            .await;
+        // Taken over by the turn, or not wanted any more.
+        self.chats.discard_attachments(staged).await;
+        sent?;
         Ok(())
     }
 

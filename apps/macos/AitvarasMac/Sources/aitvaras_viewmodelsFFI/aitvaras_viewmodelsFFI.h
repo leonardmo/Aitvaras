@@ -425,6 +425,13 @@ typedef void (*UniffiCallbackInterfaceTranscriptListenerMethod0)(uint64_t, RustB
     );
 
 #endif
+#ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_UNDELIVERED_LISTENER_METHOD0
+#define UNIFFI_FFIDEF_CALLBACK_INTERFACE_UNDELIVERED_LISTENER_METHOD0
+typedef void (*UniffiCallbackInterfaceUndeliveredListenerMethod0)(uint64_t, RustBuffer, void* _Nonnull, 
+        RustCallStatus *_Nonnull uniffiCallStatus
+    );
+
+#endif
 #ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_USAGE_LISTENER_METHOD0
 #define UNIFFI_FFIDEF_CALLBACK_INTERFACE_USAGE_LISTENER_METHOD0
 typedef void (*UniffiCallbackInterfaceUsageListenerMethod0)(uint64_t, RustBuffer, void* _Nonnull, 
@@ -663,6 +670,15 @@ typedef struct UniffiVTableCallbackInterfaceTranscriptListener {
     UniffiCallbackInterfaceClone _Nonnull uniffiClone;
     UniffiCallbackInterfaceTranscriptListenerMethod0 _Nonnull onPatches;
 } UniffiVTableCallbackInterfaceTranscriptListener;
+
+#endif
+#ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_UNDELIVERED_LISTENER
+#define UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_UNDELIVERED_LISTENER
+typedef struct UniffiVTableCallbackInterfaceUndeliveredListener {
+    UniffiCallbackInterfaceFree _Nonnull uniffiFree;
+    UniffiCallbackInterfaceClone _Nonnull uniffiClone;
+    UniffiCallbackInterfaceUndeliveredListenerMethod0 _Nonnull onUndelivered;
+} UniffiVTableCallbackInterfaceUndeliveredListener;
 
 #endif
 #ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_USAGE_LISTENER
@@ -1186,6 +1202,26 @@ void uniffi_aitvaras_viewmodels_fn_init_callback_vtable_transcriptlistener(const
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_METHOD_TRANSCRIPTLISTENER_ON_PATCHES
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_METHOD_TRANSCRIPTLISTENER_ON_PATCHES
 void uniffi_aitvaras_viewmodels_fn_method_transcriptlistener_on_patches(uint64_t ptr, RustBuffer patches, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_CLONE_UNDELIVEREDLISTENER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_CLONE_UNDELIVEREDLISTENER
+uint64_t uniffi_aitvaras_viewmodels_fn_clone_undeliveredlistener(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FREE_UNDELIVEREDLISTENER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FREE_UNDELIVEREDLISTENER
+void uniffi_aitvaras_viewmodels_fn_free_undeliveredlistener(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_INIT_CALLBACK_VTABLE_UNDELIVEREDLISTENER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_INIT_CALLBACK_VTABLE_UNDELIVEREDLISTENER
+void uniffi_aitvaras_viewmodels_fn_init_callback_vtable_undeliveredlistener(const UniffiVTableCallbackInterfaceUndeliveredListener* _Nonnull vtable
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_METHOD_UNDELIVEREDLISTENER_ON_UNDELIVERED
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_METHOD_UNDELIVEREDLISTENER_ON_UNDELIVERED
+void uniffi_aitvaras_viewmodels_fn_method_undeliveredlistener_on_undelivered(uint64_t ptr, RustBuffer messages, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_CLONE_USAGELISTENER
@@ -1754,6 +1790,12 @@ uint16_t uniffi_aitvaras_viewmodels_checksum_method_subchatslistener_on_patches(
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_TRANSCRIPTLISTENER_ON_PATCHES
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_TRANSCRIPTLISTENER_ON_PATCHES
 uint16_t uniffi_aitvaras_viewmodels_checksum_method_transcriptlistener_on_patches(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_UNDELIVEREDLISTENER_ON_UNDELIVERED
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_UNDELIVEREDLISTENER_ON_UNDELIVERED
+uint16_t uniffi_aitvaras_viewmodels_checksum_method_undeliveredlistener_on_undelivered(void
     
 );
 #endif

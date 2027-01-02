@@ -1496,6 +1496,21 @@ impl AitvarasCore {
             .await
     }
 
+    /// The messages from this device that can't reach their chat any more.
+    pub fn subscribe_undelivered(
+        &self,
+        listener: Arc<dyn aitvaras_viewmodels::UndeliveredListener>,
+    ) -> Arc<ScreenSubscription> {
+        ScreenSubscription::start(&self.runtime, || self.core.subscribe_undelivered(listener))
+    }
+
+    /// Deletes one of them, with its files.
+    pub async fn delete_undelivered(&self, id: String) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.delete_undelivered(&id).await })
+            .await
+    }
+
     /// The search service chats on local models use on this device.
     pub fn subscribe_web_search(
         &self,

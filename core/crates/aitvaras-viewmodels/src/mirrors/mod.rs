@@ -663,12 +663,16 @@ impl Mirrorer {
                 return Err(invalid("unexpected answer"));
             };
             let last = heads.last().and_then(|h| h.chat().parse::<ChatId>().ok());
+            let before = pulled;
             for entry in heads {
                 // A malformed or refused entry is skipped; the rest still
                 // arrive.
                 if let Ok(true) = self.take(device, entry).await {
                     pulled += 1;
                 }
+            }
+            if pulled > before {
+                self.client.chats_learned().await;
             }
             match (more, last) {
                 (true, Some(last)) if after.is_none_or(|after| last.0 > after.0) => {

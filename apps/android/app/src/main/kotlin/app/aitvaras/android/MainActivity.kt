@@ -121,6 +121,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun openFrom(intent: Intent) {
+        if (intent.getBooleanExtra(PhoneNotifier.ACTIVITY, false)) return (application as AitvarasApp).openActivity()
         val device = intent.getStringExtra(PhoneNotifier.DEVICE) ?: return
         intent.getStringExtra(PhoneNotifier.FILE)?.let { return (application as AitvarasApp).openFile(device, it) }
         val chat = intent.getStringExtra(PhoneNotifier.CHAT) ?: return

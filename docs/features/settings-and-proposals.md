@@ -95,6 +95,8 @@ the cutoff stay. The activity log records how many entries were cleared.
 - **An allowed command for chats on Pi** ([local-models.md](local-models.md)) can
   be proposed for the chat's own project only. The card shows the exact command
   and folder as they would be stored, never the agent's own wording.
+- **A skill for the project** (`write_skill`, [projects.md](projects.md)): the
+  card shows its whole text instead of old → new.
 - **One card per request,** however many changes it has, each as old → new.
   The whole card is approved or rejected.
 - **An open proposal is a card that needs the user** like any other in the

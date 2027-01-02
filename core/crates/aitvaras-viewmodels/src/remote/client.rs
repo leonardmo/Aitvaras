@@ -883,6 +883,7 @@ impl RemoteClient {
             let store = self.store.clone();
             let now = tokio::task::spawn_blocking(move || store.read(devices::digest).ok()).await;
             let now = now.unwrap_or_default();
+            self.settle_kept().await;
             for device in self.paired() {
                 // A resting device syncs by itself, rarely and once it's in
                 // use again. It's only asked after it connected, and when

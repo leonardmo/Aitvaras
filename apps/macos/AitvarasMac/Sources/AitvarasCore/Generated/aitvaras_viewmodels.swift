@@ -573,6 +573,22 @@ fileprivate struct FfiConverterUInt64: FfiConverterPrimitive {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterInt64: FfiConverterPrimitive {
+    typealias FfiType = Int64
+    typealias SwiftType = Int64
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Int64 {
+        return try lift(readInt(&buf))
+    }
+
+    public static func write(_ value: Int64, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterBool : FfiConverter {
     typealias FfiType = Int8
     typealias SwiftType = Bool
@@ -5570,6 +5586,212 @@ public func FfiConverterTypeTranscriptListener_lift(_ handle: UInt64) throws -> 
 #endif
 @Sendable public func FfiConverterTypeTranscriptListener_lower(_ value: TranscriptListener) -> UInt64 {
     return FfiConverterTypeTranscriptListener.lower(value)
+}
+
+
+
+
+
+
+public protocol UndeliveredListener: AnyObject, Sendable {
+    
+    /**
+     * The whole list, the newest first: it is short and changes rarely.
+     */
+    func onUndelivered(messages: [UndeliveredRow]) 
+    
+}
+open class UndeliveredListenerImpl: UndeliveredListener, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_aitvaras_viewmodels_fn_clone_undeliveredlistener(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_aitvaras_viewmodels_fn_free_undeliveredlistener(handle, $0) }
+    }
+
+    
+
+    
+    /**
+     * The whole list, the newest first: it is short and changes rarely.
+     */
+open func onUndelivered(messages: [UndeliveredRow])  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_viewmodels_fn_method_undeliveredlistener_on_undelivered(
+            self.uniffiCloneHandle(),
+        FfiConverterSequenceTypeUndeliveredRow.lower(messages),uniffiCallStatus
+    )
+}
+}
+    
+
+    
+}
+
+
+
+// Put the implementation in a struct so we don't pollute the top-level namespace
+fileprivate struct UniffiCallbackInterfaceUndeliveredListener {
+
+    // Create the VTable using a series of closures.
+    // Swift automatically converts these into C callback functions.
+    //
+    // Store the vtable directly.
+    static let vtable: UniffiVTableCallbackInterfaceUndeliveredListener = UniffiVTableCallbackInterfaceUndeliveredListener(
+        uniffiFree: { (uniffiHandle: UInt64) -> () in
+            do {
+                try FfiConverterTypeUndeliveredListener.handleMap.remove(handle: uniffiHandle)
+            } catch {
+                print("Uniffi callback interface UndeliveredListener: handle missing in uniffiFree")
+            }
+        },
+        uniffiClone: { (uniffiHandle: UInt64) -> UInt64 in
+            do {
+                return try FfiConverterTypeUndeliveredListener.handleMap.clone(handle: uniffiHandle)
+            } catch {
+                fatalError("Uniffi callback interface UndeliveredListener: handle missing in uniffiClone")
+            }
+        },
+        onUndelivered: { (
+            uniffiHandle: UInt64,
+            messages: RustBuffer,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            nonisolated(unsafe) let messages = messages
+
+            let makeCall: @Sendable () throws -> () = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterTypeUndeliveredListener.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.onUndelivered(
+                     messages: try FfiConverterSequenceTypeUndeliveredRow.lift(messages)
+                )
+            }
+
+            
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        }
+    )
+
+    // Rust stores this pointer for future callback invocations, so it must live
+    // for the process lifetime (not just for the init function call).
+    //
+    // `nonisolated(unsafe)` is needed under Swift 6 strict concurrency.
+    // This is safe because the pointee is initialized once during static init
+    // and never mutated by either side of the FFI.  Its fields are C function pointers.
+    nonisolated(unsafe) static let vtablePtr: UnsafePointer<UniffiVTableCallbackInterfaceUndeliveredListener> = {
+        let ptr = UnsafeMutablePointer<UniffiVTableCallbackInterfaceUndeliveredListener>.allocate(capacity: 1)
+        ptr.initialize(to: vtable)
+        return UnsafePointer(ptr)
+    }()
+}
+
+private func uniffiCallbackInitUndeliveredListener() {
+    uniffi_aitvaras_viewmodels_fn_init_callback_vtable_undeliveredlistener(UniffiCallbackInterfaceUndeliveredListener.vtablePtr)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeUndeliveredListener: FfiConverter {
+    fileprivate static let handleMap = UniffiHandleMap<UndeliveredListener>()
+
+    typealias FfiType = UInt64
+    typealias SwiftType = UndeliveredListener
+
+    public static func lift(_ handle: UInt64) throws -> UndeliveredListener {
+        if ((handle & 1) == 0) {
+            // Rust-generated handle, construct a new class that uses the handle to implement the
+            // interface
+            return UndeliveredListenerImpl(unsafeFromHandle: handle)
+        } else {
+            // Swift-generated handle, get the object from the handle map
+            return try handleMap.remove(handle: handle)
+        }
+    }
+
+    public static func lower(_ value: UndeliveredListener) -> UInt64 {
+         if let rustImpl = value as? UndeliveredListenerImpl {
+             // Rust-implemented object.  Clone the handle and return it
+            return rustImpl.uniffiCloneHandle()
+         } else {
+            // Swift object, generate a new vtable handle and return that.
+            return handleMap.insert(obj: value)
+         }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> UndeliveredListener {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: UndeliveredListener, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeUndeliveredListener_lift(_ handle: UInt64) throws -> UndeliveredListener {
+    return try FfiConverterTypeUndeliveredListener.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeUndeliveredListener_lower(_ value: UndeliveredListener) -> UInt64 {
+    return FfiConverterTypeUndeliveredListener.lower(value)
 }
 
 
@@ -14577,18 +14799,26 @@ public struct ProposalChangeView: Equatable, Hashable {
      * For a hosted server, what its card shows instead of the lines above.
      */
     public var connect: ProposalConnectView?
+    /**
+     * For a skill, its text instead of `before` and `after`.
+     */
+    public var skill: ProposalSkillView?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
     public init(label: String, before: String, after: String, warning: String?, 
         /**
          * For a hosted server, what its card shows instead of the lines above.
-         */connect: ProposalConnectView?) {
+         */connect: ProposalConnectView?, 
+        /**
+         * For a skill, its text instead of `before` and `after`.
+         */skill: ProposalSkillView? = nil) {
         self.label = label
         self.before = before
         self.after = after
         self.warning = warning
         self.connect = connect
+        self.skill = skill
     }
 
     
@@ -14611,7 +14841,8 @@ public struct FfiConverterTypeProposalChangeView: FfiConverterRustBuffer {
                 before: FfiConverterString.read(from: &buf), 
                 after: FfiConverterString.read(from: &buf), 
                 warning: FfiConverterOptionString.read(from: &buf), 
-                connect: FfiConverterOptionTypeProposalConnectView.read(from: &buf)
+                connect: FfiConverterOptionTypeProposalConnectView.read(from: &buf), 
+                skill: FfiConverterOptionTypeProposalSkillView.read(from: &buf)
         )
     }
 
@@ -14621,6 +14852,7 @@ public struct FfiConverterTypeProposalChangeView: FfiConverterRustBuffer {
         FfiConverterString.write(value.after, into: &buf)
         FfiConverterOptionString.write(value.warning, into: &buf)
         FfiConverterOptionTypeProposalConnectView.write(value.connect, into: &buf)
+        FfiConverterOptionTypeProposalSkillView.write(value.skill, into: &buf)
     }
 }
 
@@ -15060,6 +15292,131 @@ public func FfiConverterTypeProposalServerView_lift(_ buf: RustBuffer) throws ->
 #endif
 @Sendable public func FfiConverterTypeProposalServerView_lower(_ value: ProposalServerView) -> RustBuffer {
     return FfiConverterTypeProposalServerView.lower(value)
+}
+
+
+public struct ProposalSkillLine: Equatable, Hashable {
+    public var change: SkillLineChange
+    public var text: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(change: SkillLineChange, text: String) {
+        self.change = change
+        self.text = text
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ProposalSkillLine: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeProposalSkillLine: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ProposalSkillLine {
+        return
+            try ProposalSkillLine(
+                change: FfiConverterTypeSkillLineChange.read(from: &buf), 
+                text: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ProposalSkillLine, into buf: inout [UInt8]) {
+        FfiConverterTypeSkillLineChange.write(value.change, into: &buf)
+        FfiConverterString.write(value.text, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeProposalSkillLine_lift(_ buf: RustBuffer) throws -> ProposalSkillLine {
+    return try FfiConverterTypeProposalSkillLine.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeProposalSkillLine_lower(_ value: ProposalSkillLine) -> RustBuffer {
+    return FfiConverterTypeProposalSkillLine.lower(value)
+}
+
+
+/**
+ * A skill an agent wants to add to its project or change (#195).
+ */
+public struct ProposalSkillView: Equatable, Hashable {
+    public var name: String
+    /**
+     * Its file in the project.
+     */
+    public var file: String
+    public var replaces: Bool
+    public var lines: [ProposalSkillLine]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(name: String, 
+        /**
+         * Its file in the project.
+         */file: String, replaces: Bool, lines: [ProposalSkillLine]) {
+        self.name = name
+        self.file = file
+        self.replaces = replaces
+        self.lines = lines
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ProposalSkillView: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeProposalSkillView: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ProposalSkillView {
+        return
+            try ProposalSkillView(
+                name: FfiConverterString.read(from: &buf), 
+                file: FfiConverterString.read(from: &buf), 
+                replaces: FfiConverterBool.read(from: &buf), 
+                lines: FfiConverterSequenceTypeProposalSkillLine.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ProposalSkillView, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterString.write(value.file, into: &buf)
+        FfiConverterBool.write(value.replaces, into: &buf)
+        FfiConverterSequenceTypeProposalSkillLine.write(value.lines, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeProposalSkillView_lift(_ buf: RustBuffer) throws -> ProposalSkillView {
+    return try FfiConverterTypeProposalSkillView.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeProposalSkillView_lower(_ value: ProposalSkillView) -> RustBuffer {
+    return FfiConverterTypeProposalSkillView.lower(value)
 }
 
 
@@ -15603,11 +15960,14 @@ public struct QueuedMessage: Equatable, Hashable {
      */
     public var waitingOn: String?
     /**
-     * Kept on this device, but it won't go out any more: the device that
-     * runs the chat answered that the chat's project was deleted. Only
-     * Delete works on it.
+     * Kept on this device, but it won't go out any more: its chat, project
+     * or device is gone. Only Delete works on it.
      */
     public var undelivered: Bool
+    /**
+     * Why, for the user: "the project was deleted".
+     */
+    public var undeliveredWhy: String?
     /**
      * For the running turn: the agent gets it at its next step.
      */
@@ -15633,10 +15993,12 @@ public struct QueuedMessage: Equatable, Hashable {
          * that device's name ("Queued, delivers when ‹device› is online").
          */waitingOn: String?, 
         /**
-         * Kept on this device, but it won't go out any more: the device that
-         * runs the chat answered that the chat's project was deleted. Only
-         * Delete works on it.
+         * Kept on this device, but it won't go out any more: its chat, project
+         * or device is gone. Only Delete works on it.
          */undelivered: Bool = false, 
+        /**
+         * Why, for the user: "the project was deleted".
+         */undeliveredWhy: String? = nil, 
         /**
          * For the running turn: the agent gets it at its next step.
          */intoTurn: Bool = false, 
@@ -15652,6 +16014,7 @@ public struct QueuedMessage: Equatable, Hashable {
         self.held = held
         self.waitingOn = waitingOn
         self.undelivered = undelivered
+        self.undeliveredWhy = undeliveredWhy
         self.intoTurn = intoTurn
         self.fitsTurn = fitsTurn
         self.files = files
@@ -15678,6 +16041,7 @@ public struct FfiConverterTypeQueuedMessage: FfiConverterRustBuffer {
                 held: FfiConverterBool.read(from: &buf), 
                 waitingOn: FfiConverterOptionString.read(from: &buf), 
                 undelivered: FfiConverterBool.read(from: &buf), 
+                undeliveredWhy: FfiConverterOptionString.read(from: &buf), 
                 intoTurn: FfiConverterBool.read(from: &buf), 
                 fitsTurn: FfiConverterBool.read(from: &buf), 
                 files: FfiConverterUInt32.read(from: &buf)
@@ -15690,6 +16054,7 @@ public struct FfiConverterTypeQueuedMessage: FfiConverterRustBuffer {
         FfiConverterBool.write(value.held, into: &buf)
         FfiConverterOptionString.write(value.waitingOn, into: &buf)
         FfiConverterBool.write(value.undelivered, into: &buf)
+        FfiConverterOptionString.write(value.undeliveredWhy, into: &buf)
         FfiConverterBool.write(value.intoTurn, into: &buf)
         FfiConverterBool.write(value.fitsTurn, into: &buf)
         FfiConverterUInt32.write(value.files, into: &buf)
@@ -18318,6 +18683,90 @@ public func FfiConverterTypeTurnStuck_lift(_ buf: RustBuffer) throws -> TurnStuc
 #endif
 @Sendable public func FfiConverterTypeTurnStuck_lower(_ value: TurnStuck) -> RustBuffer {
     return FfiConverterTypeTurnStuck.lower(value)
+}
+
+
+public struct UndeliveredRow: Equatable, Hashable {
+    public var id: String
+    /**
+     * What the user wrote, for Copy. Empty when it was only files.
+     */
+    public var text: String
+    /**
+     * "For “Garden” on Home server: the chat was deleted or moved".
+     */
+    public var line: String
+    /**
+     * How many files it has with it. They go with Delete.
+     */
+    public var files: UInt32
+    public var atMs: Int64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, 
+        /**
+         * What the user wrote, for Copy. Empty when it was only files.
+         */text: String, 
+        /**
+         * "For “Garden” on Home server: the chat was deleted or moved".
+         */line: String, 
+        /**
+         * How many files it has with it. They go with Delete.
+         */files: UInt32, atMs: Int64) {
+        self.id = id
+        self.text = text
+        self.line = line
+        self.files = files
+        self.atMs = atMs
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension UndeliveredRow: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeUndeliveredRow: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> UndeliveredRow {
+        return
+            try UndeliveredRow(
+                id: FfiConverterString.read(from: &buf), 
+                text: FfiConverterString.read(from: &buf), 
+                line: FfiConverterString.read(from: &buf), 
+                files: FfiConverterUInt32.read(from: &buf), 
+                atMs: FfiConverterInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: UndeliveredRow, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.text, into: &buf)
+        FfiConverterString.write(value.line, into: &buf)
+        FfiConverterUInt32.write(value.files, into: &buf)
+        FfiConverterInt64.write(value.atMs, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeUndeliveredRow_lift(_ buf: RustBuffer) throws -> UndeliveredRow {
+    return try FfiConverterTypeUndeliveredRow.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeUndeliveredRow_lower(_ value: UndeliveredRow) -> RustBuffer {
+    return FfiConverterTypeUndeliveredRow.lower(value)
 }
 
 
@@ -27163,6 +27612,79 @@ public func FfiConverterTypeSignInState_lift(_ buf: RustBuffer) throws -> SignIn
 
 
 
+public enum SkillLineChange: Equatable, Hashable {
+    
+    case same
+    case added
+    case removed
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension SkillLineChange: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSkillLineChange: FfiConverterRustBuffer {
+    typealias SwiftType = SkillLineChange
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SkillLineChange {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .same
+        
+        case 2: return .added
+        
+        case 3: return .removed
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: SkillLineChange, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .same:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .added:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .removed:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSkillLineChange_lift(_ buf: RustBuffer) throws -> SkillLineChange {
+    return try FfiConverterTypeSkillLineChange.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeSkillLineChange_lower(_ value: SkillLineChange) -> RustBuffer {
+    return FfiConverterTypeSkillLineChange.lower(value)
+}
+
+
+
+
 public enum SpanKind: Equatable, Hashable {
     
     case text
@@ -30273,6 +30795,30 @@ fileprivate struct FfiConverterOptionTypeProposalLineView: FfiConverterRustBuffe
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeProposalSkillView: FfiConverterRustBuffer {
+    typealias SwiftType = ProposalSkillView?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeProposalSkillView.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeProposalSkillView.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypePublishView: FfiConverterRustBuffer {
     typealias SwiftType = PublishView?
 
@@ -32289,6 +32835,31 @@ fileprivate struct FfiConverterSequenceTypeProposalServerView: FfiConverterRustB
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeProposalSkillLine: FfiConverterRustBuffer {
+    typealias SwiftType = [ProposalSkillLine]
+
+    public static func write(_ value: [ProposalSkillLine], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeProposalSkillLine.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ProposalSkillLine] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ProposalSkillLine]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeProposalSkillLine.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeProposalView: FfiConverterRustBuffer {
     typealias SwiftType = [ProposalView]
 
@@ -32731,6 +33302,31 @@ fileprivate struct FfiConverterSequenceTypeTranscriptRow: FfiConverterRustBuffer
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeTranscriptRow.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeUndeliveredRow: FfiConverterRustBuffer {
+    typealias SwiftType = [UndeliveredRow]
+
+    public static func write(_ value: [UndeliveredRow], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeUndeliveredRow.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [UndeliveredRow] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [UndeliveredRow]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeUndeliveredRow.read(from: &buf))
         }
         return seq
     }
@@ -33642,6 +34238,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_viewmodels_checksum_method_transcriptlistener_on_patches() != 44610) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_viewmodels_checksum_method_undeliveredlistener_on_undelivered() != 65191) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_viewmodels_checksum_method_usagelistener_on_patches() != 31747) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -33673,6 +34272,7 @@ private let initializationResult: InitializationResult = {
     uniffiCallbackInitSubchatsListener()
     uniffiCallbackInitTerminalListener()
     uniffiCallbackInitTranscriptListener()
+    uniffiCallbackInitUndeliveredListener()
     uniffiCallbackInitUsageListener()
     uniffiCallbackInitWebSearchListener()
     uniffiCallbackInitWorkListener()

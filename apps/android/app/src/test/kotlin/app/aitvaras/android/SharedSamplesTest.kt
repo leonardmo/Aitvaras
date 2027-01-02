@@ -137,6 +137,8 @@ import uniffi.aitvaras_viewmodels.MemoryUndoView
 import uniffi.aitvaras_viewmodels.ProjectRow
 import uniffi.aitvaras_viewmodels.ProjectsPatch
 import uniffi.aitvaras_viewmodels.ProposalChangeView
+import uniffi.aitvaras_viewmodels.ProposalSkillLine
+import uniffi.aitvaras_viewmodels.ProposalSkillView
 import uniffi.aitvaras_viewmodels.ProposalView
 import uniffi.aitvaras_viewmodels.QuestionAnswer
 import uniffi.aitvaras_viewmodels.QuestionOptionView
@@ -159,6 +161,7 @@ import uniffi.aitvaras_viewmodels.ChatServer
 import uniffi.aitvaras_viewmodels.PublishText
 import uniffi.aitvaras_viewmodels.ServerAskView
 import uniffi.aitvaras_viewmodels.ServerChoiceView
+import uniffi.aitvaras_viewmodels.SkillLineChange
 import uniffi.aitvaras_viewmodels.ServerConfirmView
 
 /**
@@ -418,6 +421,23 @@ class SharedSamplesTest {
             ),
             emptyList(), emptyList(),
         )
+        val skill = ProposalView(
+            "s", 1u, "pending", false,
+            listOf(
+                ProposalChangeView(
+                    "Skill release-notes", "", "", "Its header also sets allowed-tools, which can let it use tools or run commands without asking.", null,
+                    ProposalSkillView(
+                        "release-notes", ".claude/skills/release-notes/SKILL.md", true,
+                        listOf(
+                            SkillLineChange.SAME to "---", SkillLineChange.SAME to "name: release-notes", SkillLineChange.SAME to "description: Writes the release notes",
+                            SkillLineChange.ADDED to "allowed-tools: Bash(git log:*)", SkillLineChange.SAME to "---", SkillLineChange.SAME to "",
+                            SkillLineChange.REMOVED to "List the merged changes.", SkillLineChange.ADDED to "Group the merged changes by what they mean for users.",
+                        ).map { (change, text) -> ProposalSkillLine(change, text) },
+                    ),
+                ),
+            ),
+            emptyList(), emptyList(),
+        )
         val core = SilentCore()
         val session = session(core)
         return mapOf(
@@ -477,6 +497,7 @@ class SharedSamplesTest {
             "cards-question" to card(TranscriptItem.Questions("r", listOf(question), false, true), picked),
             "cards-plan" to card(TranscriptItem.Plan("r", plan, false, true)),
             "cards-proposal" to { Proposal(session, core.remote, proposal) },
+            "cards-skill" to { Proposal(session, core.remote, skill) },
             "cards-handover" to {
                 Handover(HandoverView(ChatAgent.CLAUDE_CODE, ChatAgent.CODEX, 212u, 80_000u, 50_000u, true, true, HandoverCardView(null, null, false, null))) {}
             },

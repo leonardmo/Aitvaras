@@ -95,6 +95,8 @@ import uniffi.aitvaras_viewmodels.SubchatSignal
 import uniffi.aitvaras_viewmodels.TranscriptLive
 import uniffi.aitvaras_viewmodels.TurnAction
 import uniffi.aitvaras_viewmodels.WaitingDevice
+import uniffi.aitvaras_viewmodels.UndeliveredListener
+import uniffi.aitvaras_viewmodels.UndeliveredRow
 import uniffi.aitvaras_viewmodels.WorkerChoice
 import uniffi.aitvaras_viewmodels.nextStart
 
@@ -360,6 +362,12 @@ class Session(
     }
 
     /** What waits for the user on any device, with the device that asks. */
+    /** Messages that can't reach their chat any more (pages.md, "Activity"). */
+    var undelivered by mutableStateOf<List<UndeliveredRow>>(emptyList())
+        private set
+
+    fun deleteUndelivered(id: String) = act { core.deleteUndelivered(id) }
+
     val approvals: List<WaitingCard> get() = devices.flatMap { device -> device.waitingCards.map { WaitingCard(device, it) } }
 
     /** The link this phone shows to add a device. A one-time secret, so only in memory. */
@@ -517,6 +525,9 @@ class Session(
         subscriptions += core.subscribeProjects(object : ProjectsListener {
             override fun onPatches(patches: List<ProjectsPatch>) = deliver { projects.apply(patches.map { it.edit() }) }
         })
+        subscriptions += core.subscribeUndelivered(object : UndeliveredListener {
+            override fun onUndelivered(messages: List<UndeliveredRow>) = deliver { undelivered = messages }
+        })
         subscriptions += core.subscribeMirrors(object : MirrorsListener {
             override fun onPatches(patches: List<MirrorsPatch>) = deliver {
                 copies.apply(patches.map { it.edit() })
@@ -606,6 +617,11 @@ class Session(
         } catch (_: Exception) {
             // Nothing to tell: the devices show as offline.
         }
+    }
+
+    fun openActivity() {
+        leaveNewChat()
+        show(Place.Activity)
     }
 
     fun openWhenKnown(device: String, chat: String) {

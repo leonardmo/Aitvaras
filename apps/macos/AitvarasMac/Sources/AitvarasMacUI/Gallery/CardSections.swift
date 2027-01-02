@@ -32,6 +32,7 @@ struct CardsSection: View {
                 AskCard(content: content, inputs: inputs)
             }
             ConfigurationProposalCard(proposal: GallerySample.proposal, target: nil, kept: nil) { "11 of 11" }
+            ConfigurationProposalCard(proposal: GallerySample.skill, target: nil, kept: nil)
             ForEach(GallerySample.outdated, id: \.version) { OutdatedAgentCard(card: $0) { _ in } }
         }
     }
@@ -233,6 +234,26 @@ extension GallerySample {
             ProposalChangeView(
                 label: "Add the server “calendar”", before: "Not set up", after: "calendar.example.org",
                 warning: "It can read your calendar", connect: nil),
+        ], fields: [], servers: [])
+
+    private static let skillLines: [ProposalSkillLine] = [
+        .init(change: .same, text: "---"), .init(change: .same, text: "name: release-notes"),
+        .init(change: .same, text: "description: Writes the release notes"),
+        .init(change: .added, text: "allowed-tools: Bash(git log:*)"), .init(change: .same, text: "---"), .init(change: .same, text: ""),
+        .init(change: .removed, text: "List the merged changes."),
+        .init(change: .added, text: "Group the merged changes by what they mean for users."),
+    ]
+
+    static let skill = ProposalView(
+        id: "s", revision: 1, status: "pending", mayRepeat: false,
+        changes: [
+            ProposalChangeView(
+                label: "Skill release-notes", before: "", after: "",
+                warning: "Its header also sets allowed-tools, which can let it use tools or run commands without asking.",
+                connect: nil,
+                skill: ProposalSkillView(
+                    name: "release-notes", file: ".claude/skills/release-notes/SKILL.md", replaces: true,
+                    lines: skillLines))
         ], fields: [], servers: [])
 
     static var quietRows: [TranscriptItem] {

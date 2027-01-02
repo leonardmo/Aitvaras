@@ -214,6 +214,7 @@ expression: later
           "held": false,
           "waitingOn": "server",
           "undelivered": true,
+          "undeliveredWhy": "the project was deleted",
           "intoTurn": true,
           "fitsTurn": true,
           "files": 2
@@ -238,6 +239,17 @@ expression: later
                 "location": "this device",
                 "headers": [
                   "X-Region: eu"
+                ]
+              },
+              "skill": {
+                "name": "tidy",
+                "file": ".claude/skills/tidy/SKILL.md",
+                "replaces": true,
+                "lines": [
+                  {
+                    "change": "removed",
+                    "text": "Tidy it"
+                  }
                 ]
               }
             }

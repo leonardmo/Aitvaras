@@ -98,3 +98,9 @@
 .ph-any .waiting-bar { height: var(--control-touch); padding: 0 var(--control-padding-lg); font-size: inherit; }
 .ph-any .waiting-card { width: 100%; }
 .ph-any.is-open { inset: 0; padding-top: 104px; align-content: start; background: color-mix(in srgb, var(--color-surface-content) 60%, transparent); }
+
+.ask-skill { display: grid; }
+.ask-skill code { font: var(--text-footnote)/20px var(--font-mono); white-space: pre-wrap; }
+.ask-skill code i { display: inline-block; width: 16px; font-style: normal; }
+.ask-skill .added { background: var(--state-finished-tint); }
+.ask-skill .removed { background: var(--risk-fill); }
