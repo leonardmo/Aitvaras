@@ -682,6 +682,15 @@ fn build(kind: Option<AgentKind>, spec: &LaunchSpec, host: &Host) -> SandboxSpec
         for dir in own_caches(kind, host.home.as_deref()) {
             policy.write_real_dir(dir);
         }
+        // The user's saved passwords, also in a project that holds them: the
+        // home folder or `~/Library`. Only Claude Code changes its own there
+        // ([`own_caches`]).
+        if kind != AgentKind::Claude
+            && cfg!(target_os = "macos")
+            && let Some(home) = &host.home
+        {
+            policy.protect(&home.join("Library/Keychains"), Missing::Folder);
+        }
     } else {
         // No command that reaches another host reads a login.
         if let Some(home) = &spec.profile.home {
@@ -858,8 +867,8 @@ fn own_caches(kind: AgentKind, home: Option<&Path>) -> Vec<PathBuf> {
         AgentKind::Pi => return Vec::new(),
     })];
     // Claude Code keeps its login in the macOS keychain and saves a
-    // refreshed token there (D13). Items stay protected by their own
-    // access lists.
+    // refreshed token there (D13). Their own access lists keep others from
+    // reading the items, but not from deleting or overwriting the file.
     if kind == AgentKind::Claude && cfg!(target_os = "macos") {
         own.push(home.join("Library/Keychains"));
     }
