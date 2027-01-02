@@ -3353,9 +3353,14 @@ impl ChatService {
         lock(&session.own_wakeups).clear();
         session.launched_local.store(local, Ordering::SeqCst);
         *lock(&session.launched_model) = Some(record.running_model());
-        if let Some(window) = window {
-            self.remember_window(session, window).await;
-        }
+        let (agent_name, (model, _)) = (session.backend.name(), record.running_model());
+        let (chat, store) = (session.chat, self.store.clone());
+        // Nothing waits for it, least of all the message.
+        self.runtime.spawn(async move {
+            let launched =
+                store.write(move |ctx| meters::launched(ctx, chat, (&agent_name, &model), window));
+            let _ = launched.await;
+        });
         *lock(&session.launched) = Some(mode);
         // After what it runs on: a waiting message is checked against that.
         *lock(&session.agent) = Some(agent.clone());

@@ -4,7 +4,7 @@
 use aitvaras_model::ChatId;
 use rusqlite::{Connection, OptionalExtension, params};
 
-use crate::chats::ChatRecord;
+use crate::chats::{self, ChatRecord};
 use crate::{Change, StoreError, WriteCtx, backends};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -28,7 +28,10 @@ pub fn report(
     if let Some((_, window)) = context {
         backends::save_window(ctx, agent, model, window)?;
     }
-    let before = known(ctx.conn(), chat, agent, model)?.unwrap_or_default();
+    let Some(record) = chats::get(ctx.conn(), chat)? else {
+        return Ok(());
+    };
+    let before = meter(ctx.conn(), &record, last(ctx.conn(), chat)?, agent, model)?;
     let small = |n: u64| n.min(i64::MAX as u64) as i64;
     let changed = ctx.conn().execute(
         "INSERT INTO chat_meters (chat, agent, model, used, \"window\", speed) \
@@ -39,7 +42,11 @@ pub fn report(
             chat.as_bytes().as_slice(),
             agent,
             model,
-            context.map(|(used, _)| used).or(before.used).map(small),
+            // An empty context is only assumed (`meter`), never kept.
+            context
+                .map(|(used, _)| used)
+                .or(before.used.filter(|used| *used > 0))
+                .map(small),
             context
                 .map(|(_, window)| window)
                 .or(before.window)
@@ -51,6 +58,20 @@ pub fn report(
         ctx.changed(Change::Chat(chat));
     }
     Ok(())
+}
+
+/// The chat's agent runs on `model` from now on, with `window` where the
+/// launch knows it.
+pub fn launched(
+    ctx: &mut WriteCtx<'_>,
+    chat: ChatId,
+    (agent, model): (&str, &str),
+    window: Option<u64>,
+) -> Result<(), StoreError> {
+    if let Some(window) = window {
+        backends::save_window(ctx, agent, model, window)?;
+    }
+    report(ctx, chat, (agent, model), None, None)
 }
 
 /// The context was compacted: how much is left comes with the next report.
@@ -66,61 +87,69 @@ pub fn compacted(ctx: &mut WriteCtx<'_>, chat: ChatId) -> Result<(), StoreError>
 /// What the chat shows now: for what its turn runs on, and between turns for
 /// what the next one will.
 pub fn get(conn: &Connection, chat: &ChatRecord) -> Result<Meter, StoreError> {
-    let (agent, model) = if chat.status.is_active() {
-        (chat.running_agent(), chat.running_model().0)
-    } else {
-        (chat.agent.as_str(), chat.model.clone())
+    let last = last(conn, chat.id)?;
+    if !chat.status.is_active() {
+        return meter(conn, chat, last, &chat.agent, &chat.model);
+    }
+    // Another model picked meanwhile is for the next turn.
+    let agent = chat.running_agent();
+    let model = match &last {
+        Some((by, model, _)) if by == agent => model.clone(),
+        _ => chat.running_model().0,
     };
-    Ok(match known(conn, chat.id, agent, &model)? {
-        Some(meter) => meter,
-        None => Meter {
-            // Nothing was said in it yet, except the first message.
-            used: (chat.rows <= 1).then_some(0),
-            window: backends::window(conn, agent, &model)?,
-            speed: None,
-        },
-    })
+    meter(conn, chat, last, agent, &model)
 }
 
-/// What the chat's last report means for `agent` and `model`; `None` without
-/// one.
-fn known(
-    conn: &Connection,
-    chat: ChatId,
-    agent: &str,
-    model: &str,
-) -> Result<Option<Meter>, StoreError> {
-    let stored = conn
+/// A chat's last report: its agent, its model and what they said.
+type Last = Option<(String, String, Meter)>;
+
+fn last(conn: &Connection, chat: ChatId) -> Result<Last, StoreError> {
+    Ok(conn
         .prepare_cached(
             "SELECT agent, model, used, \"window\", speed FROM chat_meters WHERE chat = ?1",
         )?
         .query_row([chat.as_bytes().as_slice()], |row| {
             let size = |n: Option<i64>| n.map(|n| n.max(0) as u64);
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                Meter {
-                    used: size(row.get(2)?),
-                    window: size(row.get(3)?),
-                    speed: row.get(4)?,
-                },
-            ))
+            let meter = Meter {
+                used: size(row.get(2)?),
+                window: size(row.get(3)?),
+                speed: row.get(4)?,
+            };
+            Ok((row.get(0)?, row.get(1)?, meter))
         })
-        .optional()?;
-    let Some((said_by, said_for, last)) = stored else {
-        return Ok(None);
+        .optional()?)
+}
+
+/// What the last report means for `agent` and `model`.
+fn meter(
+    conn: &Connection,
+    chat: &ChatRecord,
+    last: Last,
+    agent: &str,
+    model: &str,
+) -> Result<Meter, StoreError> {
+    let window = backends::window(conn, agent, model)?;
+    // Nothing was said in it yet, except the first message.
+    let empty = (chat.rows <= 1).then_some(0);
+    let Some((by, of, last)) = last else {
+        return Ok(Meter {
+            used: empty,
+            window,
+            speed: None,
+        });
     };
-    let same = said_by == agent && said_for == model;
+    let same = by == agent && of == model;
     // A launch may have learned another size since. An unnamed model's isn't
     // remembered there.
-    let window = backends::window(conn, agent, model)?.or(last.window.filter(|_| same));
-    Ok(Some(Meter {
-        // Another agent has a session of its own. A model with less room than
-        // is in use says itself what it makes of the chat.
-        used: last
-            .used
-            .filter(|used| said_by == agent && window.is_some_and(|w| *used <= w)),
+    let window = window.or(last.window.filter(|_| same));
+    // Another agent has a session of its own. A model with less room than is
+    // in use says itself what it makes of the chat.
+    let fits = |used: &u64| window.is_some_and(|window| *used <= window);
+    Ok(Meter {
+        used: (last.used)
+            .filter(|used| by == agent && fits(used))
+            .or(empty),
         window,
         speed: last.speed.filter(|_| same),
-    }))
+    })
 }

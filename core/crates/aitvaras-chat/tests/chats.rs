@@ -1084,6 +1084,9 @@ async fn stop_interrupts_the_turn_and_its_pending_card() {
     s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
         .await;
     let agent = fake.latest();
+    // A Stop before that has nothing to interrupt.
+    s.wait_until("its message", |_| (agent.sent().len() == 1).then_some(()))
+        .await;
     agent.request("r1", "Bash");
     let card = s.pending_card().await;
 

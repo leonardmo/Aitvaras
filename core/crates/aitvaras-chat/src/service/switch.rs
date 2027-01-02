@@ -11,7 +11,7 @@ use aitvaras_agents::transcript::{Marker, Row};
 use aitvaras_agents::{AttachmentRef, InputId, TurnOutcome};
 use aitvaras_model::ChatId;
 use aitvaras_store::chats::{self, ChatRecord, ChatStatus};
-use aitvaras_store::{Change, StoreError, backends, turns};
+use aitvaras_store::{StoreError, backends, turns};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -1163,23 +1163,6 @@ impl ChatService {
         let _ = self
             .store
             .write(move |ctx| backends::acknowledged(ctx, chat, &text))
-            .await;
-    }
-
-    /// Remembers the context window the launch has for its model, before its
-    /// agent says it.
-    pub(super) async fn remember_window(&self, session: &Session, window: u64) {
-        let Some((model, _)) = lock(&session.launched_model).clone() else {
-            return;
-        };
-        let (agent, chat) = (session.backend.name(), session.chat);
-        let _ = self
-            .store
-            .write(move |ctx| {
-                backends::save_window(ctx, &agent, &model, window)?;
-                ctx.changed(Change::Chat(chat));
-                Ok(())
-            })
             .await;
     }
 }

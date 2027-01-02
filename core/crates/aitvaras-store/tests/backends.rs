@@ -330,6 +330,10 @@ fn a_chats_figures_belong_to_the_model_that_said_them() {
         .write_blocking(move |ctx| backends::pick(ctx, chat, "codex", "gpt-x", "").map(|_| ()))
         .unwrap();
     assert_eq!(shown(), (None, None, None));
+    peer.store
+        .write_blocking(|ctx| backends::save_window(ctx, "codex", "gpt-x", 500))
+        .unwrap();
+    assert_eq!(shown(), (None, Some(500), None), "a session of its own");
     let status = |status| {
         let write = move |ctx: &mut aitvaras_store::WriteCtx<'_>| {
             chats::set_status(ctx, chat, status, None)
@@ -342,6 +346,16 @@ fn a_chats_figures_belong_to_the_model_that_said_them() {
         (Some(40), Some(50), Some(17)),
         "its turn still runs"
     );
+
+    // So it does when only the model changes, step after step.
+    pick("large");
+    report("small", Some((45, 50)), None);
+    assert_eq!(shown(), (Some(45), Some(50), Some(17)));
+    let launched = move |ctx: &mut aitvaras_store::WriteCtx<'_>| {
+        meters::launched(ctx, chat, ("claude", "large"), Some(600))
+    };
+    peer.store.write_blocking(launched).unwrap();
+    assert_eq!(shown(), (Some(45), Some(600), None), "the next one runs");
 }
 
 #[test]

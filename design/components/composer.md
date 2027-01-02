@@ -98,7 +98,8 @@ work for an hour in one. They keep their last figures between turns, through a
 restart and when a step reports none. Another model keeps the tokens in use,
 with its own window, and starts with no speed; where more is in use than it has
 room for, the context is unknown until it reports. Another agent has a session
-of its own: its size shows at once, and the tokens with its first report. After a compaction the tokens
+of its own: its size shows at once, and the tokens with its first report. While a
+turn runs, the figures are of the model it runs on, also when another was picked. After a compaction the tokens
 in use are unknown until the next answer. How large a local model's context is
 shows as soon as its server said it. Claude Code reports its context only when
 its turn ends. The details say it in tokens, too: "2k of 128k tokens".
