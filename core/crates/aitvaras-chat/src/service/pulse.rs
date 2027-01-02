@@ -243,7 +243,8 @@ impl<'a> Stopping<'a> {
     /// `None` while another one is at work.
     pub(super) fn begin(session: &'a Session) -> Option<Self> {
         let taken = session.stopping.swap(true, Ordering::SeqCst);
-        (!taken).then_some(Stopping(session))
+        // Made only now: dropping one frees the chat for the next.
+        (!taken).then(|| Stopping(session))
     }
 }
 

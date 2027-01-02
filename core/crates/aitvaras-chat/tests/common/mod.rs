@@ -183,10 +183,10 @@ impl Setup {
             if let Some(value) = f(self) {
                 return value;
             }
-            match tokio::time::timeout_at(deadline, changes.recv()).await {
-                Ok(_) => {}
-                Err(_) => panic!("timed out waiting for {what}"),
-            }
+            let now = tokio::time::Instant::now();
+            assert!(now < deadline, "timed out waiting for {what}");
+            // What a fake agent got changes nothing in the store.
+            let _ = tokio::time::timeout(Duration::from_millis(50), changes.recv()).await;
         }
     }
 

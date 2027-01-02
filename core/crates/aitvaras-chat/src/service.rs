@@ -2922,6 +2922,10 @@ impl ChatService {
         mut turn_input: TurnInput,
         turn: u64,
     ) {
+        // Also once the app quits, which is a moment before `shutdown` counts
+        // the turn as over: what ends from then on is no failure of the turn,
+        // and the next start says that Aitvaras quit.
+        let over = || !session.is_current(turn) || self.closing.is_cancelled();
         // Not under `launching`: it can take minutes, and a new mode or the
         // archive waits for that lock.
         if session.agent().is_none() {
@@ -2931,7 +2935,6 @@ impl ChatService {
             let stopped = self.closing.child_token();
             // Before the check: a Stop from here on finds it.
             *lock(&session.setup_stopped) = stopped.clone();
-            let over = || !session.is_current(turn) || self.closing.is_cancelled();
             if over() {
                 return;
             }
@@ -2946,7 +2949,7 @@ impl ChatService {
             let _launching = session.launching.lock().await;
             // Before the check: a Stop from here on finds this launch's.
             *lock(&session.launch_stopped) = self.closing.child_token();
-            if !session.is_current(turn) || self.closing.is_cancelled() {
+            if over() {
                 return;
             }
             let web = self.web_access().await;
@@ -2968,7 +2971,7 @@ impl ChatService {
                     .renew_session(&session, &mut record, wanted, turn_input.id)
                     .await
             {
-                if session.is_current(turn) {
+                if !over() {
                     let notice = Marker::Notice(error.to_string());
                     self.end_turn(&session, Some(notice), ChatStatus::Failed)
                         .await;
@@ -2990,7 +2993,7 @@ impl ChatService {
                 {
                     Ok(agent) => agent,
                     Err(message) => {
-                        if session.is_current(turn) {
+                        if !over() {
                             self.end_turn(
                                 &session,
                                 Some(Marker::Notice(message)),
@@ -3004,7 +3007,7 @@ impl ChatService {
             }
         };
         // Stopped while the agent started.
-        if !session.is_current(turn) {
+        if over() {
             return;
         }
         turn_input.catch_up = self.catch_up(&session).await;
@@ -3030,14 +3033,14 @@ impl ChatService {
         // Last, so nothing that came into the chat meanwhile goes out with
         // this turn: every text for the agent has been read by now.
         if let Err(error) = self.check_turn(&session).await {
-            if session.is_current(turn) {
+            if !over() {
                 let notice = Marker::Notice(error.to_string());
                 self.end_turn(&session, Some(notice), ChatStatus::Failed)
                     .await;
             }
             return;
         }
-        if !session.hand_over(turn) {
+        if over() || !session.hand_over(turn) {
             return;
         }
         let sent = agent.send(turn_input).await;
@@ -3051,7 +3054,7 @@ impl ChatService {
             *lock(&session.catch_up_sent) = Some(note);
         }
         if let Err(error) = sent
-            && session.is_current(turn)
+            && !over()
             && self.is_current(&session)
         {
             self.end_turn(
@@ -3606,10 +3609,13 @@ impl ChatService {
                 drop(lock(&session.tools).take());
             }
         }
-        if self
-            .record(session.chat)
-            .await
-            .is_ok_and(|r| r.status.is_active())
+        // While the app quits, the system may have ended the process, too. The
+        // next start says what happened.
+        if !self.closing.is_cancelled()
+            && self
+                .record(session.chat)
+                .await
+                .is_ok_and(|r| r.status.is_active())
         {
             let failure = failure.unwrap_or(FailureKind::Crashed);
             self.end_turn(

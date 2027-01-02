@@ -836,6 +836,9 @@ mod tests {
                 };
                 mail::insert(ctx, a, 0, &message)?;
                 restricted::restrict(ctx, a)?;
+                // The app delivers a waiting message by itself, maybe before
+                // this test asks for it. Not to a chat that is moving.
+                chats::set_status(ctx, b, chats::ChatStatus::Moving, None)?;
                 Ok((Offer::from(&message), a))
             })
             .await
