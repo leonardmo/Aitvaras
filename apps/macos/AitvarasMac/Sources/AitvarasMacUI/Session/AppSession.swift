@@ -29,6 +29,8 @@ public final class AppSession {
     /// This Mac's agents' usage limits.
     private var usage: [AgentUsage] = []
     public private(set) var activityRetentionRevision: UInt64 = 0
+    /// Clearing the log of each place, for `clearing(on:)`.
+    @ObservationIgnored var clearings: [Place: ActivityClearing] = [:]
     /// What the main area shows.
     public private(set) var selection: SidebarSelection = .newChat(project: nil)
     /// What was open when Settings came up.

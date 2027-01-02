@@ -103,6 +103,13 @@ extension AppSession {
         }
     }
 
+    func clearing(on place: Place) -> ActivityClearing {
+        if let known = clearings[place] { return known }
+        let new = ActivityClearing(session: self, place: place)
+        clearings[place] = new
+        return new
+    }
+
     func answerClearing(_ card: String, on place: Place, approved: Bool) async throws {
         switch (place, approved) {
         case (.mac, true): try await core.approve(cardId: card, forProject: false)

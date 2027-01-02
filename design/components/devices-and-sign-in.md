@@ -35,6 +35,8 @@ Groups, top to bottom, each only where it applies:
    "Files between devices".
 8. **Activity:** Clear entries older than, Clear…. On every device that keeps a
    log and that this one may use. It asks first, in the words of that device's card.
+   The question waits while the page is closed. A yes that doesn't arrive leaves it
+   and says why; a Cancel closes it either way.
 9. **Unpair…** (destructive, asks first); not on this Mac.
 
 Offline: a bar says since when, and its settings are greyed.

@@ -184,17 +184,9 @@ struct ActivityRetention: View {
     var highlighted = false
 
     @State private var days: UInt32 = 30
-    @State private var confirmation: Confirmation?
-    @State private var answering = false
-    @State private var clearing = false
-    @State private var feedback: String?
-
-    private struct Confirmation {
-        let cardId: String
-        let summary: String
-    }
 
     var body: some View {
+        let clearing = session.clearing(on: place)
         SettingsGroup(title: "Activity") {
             SettingsRow(
                 label: "Clear entries older than",
@@ -209,74 +201,22 @@ struct ActivityRetention: View {
                     }
                     .labelsHidden()
                     .fixedSize()
-                    Button("Clear…", role: .destructive) { requestClear() }
+                    Button("Clear…", role: .destructive) { Task { await clearing.start(days: days) } }
                 }
-                .disabled(clearing)
+                .disabled(clearing.busy)
             }
-            if let card = confirmation {
-                SettingsRow(label: card.summary) {
+            if let question = clearing.question {
+                SettingsRow(label: question.summary) {
                     HStack {
-                        Button("Cancel") { answer(card, approved: false) }
-                        Button("Clear Entries", role: .destructive) { answer(card, approved: true) }
+                        Button("Cancel") { Task { await clearing.answer(clear: false) } }
+                        Button("Clear Entries", role: .destructive) { Task { await clearing.answer(clear: true) } }
                     }
-                    .disabled(answering)
                 }
             }
-            if let feedback {
-                SettingsRow(label: feedback) { EmptyView() }
+            if let result = clearing.result {
+                SettingsRow(label: result) { EmptyView() }
             }
         }
-    }
-
-    private func requestClear() {
-        clearing = true
-        feedback = nil
-        let listener = ActivityClearDialog { cardId, summary in
-            confirmation = Confirmation(cardId: cardId, summary: summary)
-        }
-        Task {
-            defer {
-                clearing = false
-                confirmation = nil
-            }
-            do {
-                guard let removed = try await session.clearActivity(days: days, on: place, listener: listener)
-                else { return }
-                switch removed {
-                case 0: feedback = "No entries were old enough to clear."
-                case 1: feedback = "Cleared 1 entry."
-                default: feedback = "Cleared \(removed.formatted()) entries."
-                }
-            } catch {
-                feedback = AppSession.describe(error)
-            }
-        }
-    }
-
-    private func answer(_ card: Confirmation, approved: Bool) {
-        answering = true
-        feedback = nil
-        Task {
-            defer { answering = false }
-            do {
-                try await session.answerClearing(card.cardId, on: place, approved: approved)
-                confirmation = nil
-            } catch {
-                feedback = AppSession.describe(error)
-            }
-        }
-    }
-}
-
-private final class ActivityClearDialog: ActivityClearListener {
-    let present: @MainActor @Sendable (String, String) -> Void
-
-    init(present: @escaping @MainActor @Sendable (String, String) -> Void) {
-        self.present = present
-    }
-
-    func confirm(cardId: String, summary: String) {
-        Task { @MainActor in present(cardId, summary) }
     }
 }
 
@@ -414,7 +354,6 @@ struct DevicePage: View {
                 }
             }
             if device.logCanBeCleared {
-                // Another device's page starts without this one's question.
                 ActivityRetention(session: session, place: .device(device.id), name: device.name)
                     .id(device.id)
                     .disabled(!device.isOnline)

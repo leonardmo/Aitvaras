@@ -198,7 +198,7 @@ final class ServerPairingTests: XCTestCase {
         XCTAssertTrue(row.canAllow, "no other device has a screen")
         await session.setAccess(row, allowed: true, on: place)
         XCTAssertNil(session.lastError)
-        try await until("the device page") { server.takesChats && server.details?.clis.count == 3 }
+        try await until("the device page") { server.takesChats && server.details?.clis.count == 4 }
         XCTAssertEqual(session.blockedDevices.map(\.id), [])
 
         // Projects sync: one made on the Mac shows on the server.
@@ -352,25 +352,39 @@ final class ServerPairingTests: XCTestCase {
 
         // Its old entries go only after a yes to the server's own card.
         XCTAssertTrue(server.logCanBeCleared)
+        let clearing = session.clearing(on: place)
+        XCTAssertTrue(session.clearing(on: place) === clearing, "it outlives its page")
+        XCTAssertFalse(session.clearing(on: .mac) === clearing)
         for approved in [false, true] {
-            var card: (id: String, summary: String)?
-            let listener = ClearActivityProbe { card = ($0, $1) }
-            let clearing = Task { try await session.clearActivity(days: 7, on: place, listener: listener) }
-            try await until("the card") { card != nil }
-            let shown = try XCTUnwrap(card)
+            let run = Task { await clearing.start(days: 7) }
+            try await until("the card") { clearing.question != nil }
+            let shown = try XCTUnwrap(clearing.question)
             XCTAssertTrue(shown.summary.contains("more than 7 days"), shown.summary)
             XCTAssertFalse(shown.summary.contains("this device"), shown.summary)
-            try await session.answerClearing(shown.id, on: place, approved: approved)
-            let removed = try await clearing.value
-            XCTAssertEqual(removed, approved ? 0 : nil)
+            XCTAssertNil(session.clearing(on: .mac).question)
+            await clearing.answer(clear: approved)
+            await run.value
+            XCTAssertEqual(clearing.result, approved ? "No entries were old enough to clear." : nil)
+            XCTAssertNil(clearing.question)
+            XCTAssertFalse(clearing.busy)
         }
         try await until("the entry there") {
             log.list.window.rows.contains { $0.summary == "Cleared 0 entries older than 7 days" }
         }
 
+        // An answer that doesn't arrive: a yes leaves the question, a no doesn't.
+        let lost = Task { await clearing.start(days: 7) }
+        try await until("the last card") { clearing.question != nil }
         self.server?.terminate()
         self.server?.waitUntilExit()
         try await until("the server away") { !server.isOnline }
+        await clearing.answer(clear: true)
+        XCTAssertNotNil(clearing.question)
+        XCTAssertNotNil(clearing.result)
+        await clearing.answer(clear: false)
+        XCTAssertNil(clearing.question)
+        XCTAssertNotNil(clearing.result)
+        lost.cancel()
         do {
             _ = try await session.clearActivity(days: 7, on: place, listener: ClearActivityProbe { _, _ in })
             XCTFail("an offline server cleared its log")
