@@ -30,6 +30,7 @@ import app.aitvaras.android.ui.ButtonKind
 import app.aitvaras.android.ui.StateDot
 import app.aitvaras.android.ui.Symbol
 import app.aitvaras.android.ui.TypeRole
+import app.aitvaras.android.ui.softShadow
 import app.aitvaras.tokens.AitvarasTokens as T
 import uniffi.aitvaras_viewmodels.ActivityStepState
 import uniffi.aitvaras_viewmodels.TurnActivity
@@ -46,7 +47,7 @@ internal fun TurnSummary(activity: TurnActivity, detailsOpen: Boolean, toggleDet
     val now = remember(activity) { System.currentTimeMillis() }
     val shape = RoundedCornerShape(T.Radius.lg)
     Column(
-        modifier.fillMaxWidth().clip(shape).background(T.Color.Surface.card())
+        modifier.fillMaxWidth().softShadow(T.Shadow.card, T.Radius.lg).clip(shape).background(T.Color.Surface.card())
             .background(if (activity.phase == TurnPhase.FINISHED) T.Color.State.finishedTint() else T.Color.Fill.secondary())
             .border(HAIRLINE, T.Color.Line.separator(), shape).semantics { contentDescription = "Summary" },
     ) {

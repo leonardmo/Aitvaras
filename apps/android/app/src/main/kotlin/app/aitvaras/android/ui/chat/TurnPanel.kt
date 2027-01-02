@@ -199,7 +199,7 @@ private fun RunningTurn(
             Box(Modifier.pointerInput(Unit) {}) { if (activity.panel && (open || panelSeen > 0f || part.value > 0f)) Box(Modifier.graphicsLayer { alpha = contentSeen }) { PanelBody(stage, detailsOpen, toggleDetails, stop) { want(false) } } }
         },
         modifier.softShadow(T.Shadow.card, radius).clip(RoundedCornerShape(radius))
-            .then(if (panelSeen > 0f) Modifier.background(T.Color.Surface.card().copy(alpha = panelSeen)) else Modifier),
+            .background(T.Color.Surface.card()),
     ) { (pill, panel), constraints ->
         val small = pill.measure(Constraints(minWidth = constraints.maxWidth, maxWidth = constraints.maxWidth))
         val large = panel.measure(Constraints(minWidth = constraints.maxWidth, maxWidth = constraints.maxWidth))

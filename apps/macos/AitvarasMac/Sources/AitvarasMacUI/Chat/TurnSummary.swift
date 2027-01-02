@@ -39,10 +39,10 @@ struct TurnSummary: View {
         .foregroundStyle(Tokens.Color.Text.primary)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
-            shape.fill(Tokens.Color.Surface.card)
             shape.fill(activity.phase == .finished ? Tokens.Color.State.finishedTint : Tokens.Color.Fill.secondary)
         }
         .clipShape(shape)
+        .background { shape.fill(Tokens.Color.Surface.card).tokenShadow(Tokens.Shadow.card) }
         .overlay { shape.strokeBorder(Tokens.Color.Line.separator, lineWidth: 0.5).allowsHitTesting(false) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Summary")
