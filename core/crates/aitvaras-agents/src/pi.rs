@@ -31,8 +31,8 @@ use crate::codex::{IMPLEMENT_PLAN, PLAN_INSTRUCTION, widens_sandbox};
 use crate::error::AgentError;
 use crate::event::{
     AgentEvent, CommandInfo, CompactTrigger, FailureKind, InputId, McpServerInfo, RequestId,
-    RequestKind, RetryCause, Role, SetupReport, StepStatus, ToolStatus, TurnOrigin, TurnOutcome,
-    Usage, WakeReason,
+    RequestKind, RetryCause, Role, SetupReport, ToolStatus, TurnOrigin, TurnOutcome, Usage,
+    WakeReason,
 };
 use crate::input::{self, CatchUp, MentionContext, Segment, TurnInput};
 use crate::launch::{
@@ -936,7 +936,8 @@ struct Pending {
 struct Turn {
     accepted: Vec<InputId>,
     after_tool: bool,
-    /// It said something since the last tool result, step lists aside.
+    /// It said something since the last tool result, apart from those that
+    /// leave an answer the answer (`steps::keeps_answer`).
     said: bool,
     failure: Option<FailureKind>,
     interrupted: bool,
@@ -953,6 +954,8 @@ struct Call {
     /// What events call it. Its own ID can come again: in a later message,
     /// or after the next launch.
     shown_as: String,
+    /// It leaves an answer before it the answer.
+    quiet: bool,
     tool: String,
     /// The gate asked, and the answer was allow.
     allowed: bool,
@@ -1326,21 +1329,14 @@ impl PiProtocol {
 
     fn assistant_message(&mut self, message: &Value, out: &mut Out) {
         let text = text_of(&message["content"]);
-        let calls = message["content"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|part| part["type"] == "toolCall")
-            // An answer may come with the last step list, which has nothing
-            // left to do. It is still one.
-            .any(|part| {
-                !part["name"].as_str().is_some_and(steps::is_call)
-                    || !steps::read(&part["arguments"]).is_ok_and(|steps| {
-                        steps
-                            .iter()
-                            .all(|step| step.status == StepStatus::Completed)
-                    })
-            });
+        let parts = message["content"].as_array().into_iter().flatten();
+        let commentary =
+            !steps::may_end_with(parts.filter(|part| part["type"] == "toolCall").map(|part| {
+                (
+                    part["name"].as_str().unwrap_or_default(),
+                    &part["arguments"],
+                )
+            }));
         let failed = message["stopReason"] == "error";
         if let Some(turn) = &mut self.turn {
             turn.failure = failed.then(|| failure_kind(&message["errorMessage"]));
@@ -1356,7 +1352,7 @@ impl PiProtocol {
                 role: Role::Assistant,
                 text,
                 input: None,
-                commentary: calls,
+                commentary,
             });
         }
         let usage = &message["usage"];
@@ -1437,7 +1433,7 @@ impl PiProtocol {
         }
         let denied = call.denied.clone();
         let shown_as = call.shown_as.clone();
-        let steps = steps::is_call(&call.tool);
+        let quiet = call.quiet;
         if last {
             self.calls.remove(id);
         }
@@ -1455,7 +1451,7 @@ impl PiProtocol {
             });
         }
         if let Some(turn) = &mut self.turn {
-            turn.said &= steps;
+            turn.said &= quiet;
             turn.after_tool = !turn.said;
         }
         let status = match denied {
@@ -1576,6 +1572,7 @@ impl PiProtocol {
                     id.to_owned(),
                     Call {
                         shown_as: shown_as.clone(),
+                        quiet: steps::keeps_answer(tool, &frame["args"]),
                         tool: tool.to_owned(),
                         allowed: false,
                         denied: None,

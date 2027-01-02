@@ -276,6 +276,8 @@ class SharedSamplesTest {
         if (phase == TurnPhase.WORKING) null else started + 104_000u, 0u,
     )
 
+    private fun words(text: String, kind: SpanKind = SpanKind.TEXT, bold: Boolean = false, link: String? = null) = MdSpan(text, kind, bold, false, false, link, null)
+
     private fun activity(): Map<String, @Composable () -> Unit> {
         val running = call(
             7, ActivityKind.TERMINAL, "Bash", "cargo test sync", ToolRowState.RUNNING,
@@ -283,12 +285,26 @@ class SharedSamplesTest {
         )
         val finished = turn(
             TurnPhase.FINISHED, 4,
-            narration = "Finished: The sync test waits for the merged event instead of a fixed 200 ms, and passed 20 times in a row. The same wait is still in two other tests.",
+            narration = "The sync test waits for the merged event instead of a fixed 200 ms, and passed 20 times in a row. The same wait is still in two other tests.",
         ).copy(
             changes = listOf(FileChange("sync_test.rs", 14u, 6u), FileChange("sync_events.rs", 3u, 0u)),
             checks = listOf(CheckResult("cargo test sync", true)), commands = 7u,
+            // As the core sends it: each link with its host.
+            said = listOf(
+                MdBlock(
+                    0u, 0u, null,
+                    MdBlockKind.Paragraph(
+                        listOf(
+                            words("The sync test waits for the "), words("merged", SpanKind.CODE), words(" event instead of a fixed 200 ms, and passed "),
+                            words("20 times", bold = true), words(" in a row. The same wait is still in two other tests, see "),
+                            words("the notes", link = "https://example.org/sync"), words(" (example.org)."),
+                        ),
+                    ),
+                ),
+            ),
         )
-        val failed = turn(TurnPhase.FINISHED, narration = "Finished: The change is in, but one test still fails.").copy(
+        val failed = turn(TurnPhase.FINISHED, narration = "The change is in, but one test still fails.").copy(
+            open = true,
             changes = (1..6).map { FileChange("src/module_$it/very_long_file_name_$it.rs", 10u, 2u) }, files = 6u,
             checks = listOf(CheckResult("cargo clippy", null), CheckResult("cargo test", false)),
             alerts = listOf("1 command with a warning failed: Deletes files"), warned = "2 commands ran on another computer", commands = 3u, memories = 1u,
@@ -342,7 +358,6 @@ class SharedSamplesTest {
 
     private fun step(number: Int, vararg spans: MdSpan) = MdBlock(0u, 1u, ListMarker("$number.", null), MdBlockKind.Paragraph(spans.toList()))
 
-    private fun span(text: String, kind: SpanKind = SpanKind.TEXT) = MdSpan(text, kind, false, false, false, null, null)
 
     private val KEY = "ssh-ed25519 SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"
     private val OTHER_KEY = "ssh-ed25519 SHA256:n4bQgYhMfWWaL+qgxVrQFaO/TxsrC4Is0V1sFbDwCgg"
@@ -368,8 +383,8 @@ class SharedSamplesTest {
         val picked = CardInputs().apply { pick("5 seconds", question) }
         val plan = Markdown(
             "", listOf(
-                step(1, span("Replace the fixed wait with the "), span("merged", SpanKind.CODE), span(" event")),
-                step(2, span("Add a 5 s timeout with a clear message")), step(3, span("Run the test 20 times on CI")),
+                step(1, words("Replace the fixed wait with the "), words("merged", SpanKind.CODE), words(" event")),
+                step(2, words("Add a 5 s timeout with a clear message")), step(3, words("Run the test 20 times on CI")),
             ),
         )
         val proposal = ProposalView(

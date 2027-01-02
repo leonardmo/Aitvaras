@@ -228,14 +228,20 @@ async fn claudes_calls_of_aitvarass_list_are_the_step_list() {
     assert!(reported(PermissionPolicy::Lockdown, calls).await.is_empty());
 }
 
-/// The last list may come with the answer, and nothing after it.
+/// The last list or a memory to save may come with the answer, and nothing
+/// after it (#683).
 #[tokio::test(start_paused = true)]
 async fn an_answer_before_the_last_list_is_the_answer() {
     for (text, tool, without) in [
         ("All fixed.", "mcp__aitvaras__aitvaras_set_steps", false),
-        ("All fixed.", "mcp__aitvaras__aitvaras_memory_save", true),
+        ("All fixed.", "mcp__aitvaras__aitvaras_memory_save", false),
+        ("All fixed.", "mcp__aitvaras__aitvaras_memory_trash", false),
+        // Any other call may be what the text only announced.
+        ("I look it up.", "mcp__aitvaras__aitvaras_memory_find", true),
+        ("I save it.", "mcp__other__aitvaras_memory_save", true),
         // A list alone is no answer.
         ("", "mcp__aitvaras__aitvaras_set_steps", true),
+        ("", "mcp__aitvaras__aitvaras_memory_save", true),
     ] {
         let sink = Arc::new(Sink::new(move |frame| match frame["type"].as_str() {
             Some("control_request") => vec![json!({
