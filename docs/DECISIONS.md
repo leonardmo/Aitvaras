@@ -481,8 +481,9 @@ format (UUIDv7) and ownership and version fields from the start.
     When it ends, also in the middle of a turn, the chat goes back to the
     mode it had before, or to the project's default if it started in Full
     access. Without a time limit it outlives a restart, holds for that one
-    chat only (no new chat starts with it), and the chat always says so,
-    with one click to end it. Only the user picks it, on this
+    chat only (no new chat starts with it), and the chat always says so, in
+    red. Ending it is the first entry in the menu of that button, so two
+    clicks at every width. Only the user picks it, on this
     device or on one they allowed to control it. With Pi, the harness for
     local models, it stops the questions but keeps the sandbox (D31).
   - Plan is not a mode but a separate toggle (#133).

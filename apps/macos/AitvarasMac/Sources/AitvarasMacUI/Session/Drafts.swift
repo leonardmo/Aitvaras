@@ -78,6 +78,14 @@ final class Draft {
         chosenMode = mode.map { NewChatMode(choice: $0, place: place, onPi: onPi, before: before) }
     }
 
+    /// Back to what the user chose before Full access, or to the usual mode.
+    /// Where that is Full access itself, ending it still ends it.
+    func endFullAccess(usually: ChatMode?, on place: Place, onPi: Bool) {
+        // No reviewer reads along on a local model.
+        let usual: ModeChoice? = usually == .fullAccess ? .mode(onPi ? .ask : .auto) : nil
+        chosenMode = (chosenMode?.before ?? usual).map { NewChatMode(choice: $0, place: place, onPi: onPi) }
+    }
+
     /// The new chat goes there now: a mode that doesn't hold for it is gone for
     /// good, also when the user changes back.
     func settleMode(on place: Place, onPi: Bool) {

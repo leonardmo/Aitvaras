@@ -831,11 +831,9 @@ struct Composer: View {
 
     private func endFullAccess() {
         guard let chat = session.openChat else {
-            // No reviewer reads along on a local model.
             let agent = newChoice.agent
-            let fallback: ChatMode = agent == .pi ? .ask : .auto
-            let before = session.projectMode(in: newChatProject, on: runOn, agent: agent) ?? fallback
-            chooseMode(.mode(before == .fullAccess ? fallback : before))
+            let usual = session.projectMode(in: newChatProject, on: runOn, agent: agent)
+            draft.endFullAccess(usually: usual, on: runOn, onPi: agent == .pi)
             return
         }
         changing { await session.endFullAccess(for: chat) }

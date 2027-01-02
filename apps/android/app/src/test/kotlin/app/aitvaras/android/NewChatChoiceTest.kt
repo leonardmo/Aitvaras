@@ -7,6 +7,7 @@ import app.aitvaras.android.session.SavedPlace
 import app.aitvaras.android.session.Session
 import app.aitvaras.android.ui.DockFace
 import app.aitvaras.android.ui.chat.AccountChoice
+import app.aitvaras.android.session.NewChat
 import app.aitvaras.android.session.holding
 import app.aitvaras.android.session.worksInFolder
 import app.aitvaras.android.ui.chats.QuickHits
@@ -26,6 +27,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import uniffi.aitvaras_viewmodels.AgentAccount
+import uniffi.aitvaras_viewmodels.AttachmentKind
+import uniffi.aitvaras_viewmodels.AttachmentView
 import uniffi.aitvaras_viewmodels.BundledPi
 import uniffi.aitvaras_viewmodels.ChatAgent
 import uniffi.aitvaras_viewmodels.ChatMode
@@ -293,6 +296,57 @@ class NewChatChoiceTest {
         // Nothing written: the device's own agent, as for any default it can't run.
         chat.draft = ""
         assertEquals(ChatAgent.CLAUDE_CODE, chat.agent)
+    }
+
+    /** It stays local whatever else is done to the draft, and however it came back. */
+    @Test
+    fun aDraftForAnUnnamedLocalDefaultNeverTurnsToACloudAgentByItself() {
+        phone.defaults = NewChatDefaultsView("pi", null, "", "", ChatMode.ASK)
+        val servers = listOf(modelServer(serverModel("a")))
+        fun Session.loseServers() = phone.remotes["a"]!!.details!!.onPatches(
+            listOf(DevicePatch.Reset(devices.first { it.id == "a" }.details!!.copy(modelServers = emptyList()))),
+        )
+        fun new(write: NewChat.() -> Unit): Pair<Session, NewChat> {
+            val session = session(listOf(account("claude")), emptyList(), servers)
+            session.startNewChat("general")
+            return session to session.on("a").also(write)
+        }
+        fun NewChat.addFile() = attachments.restore(listOf(AttachmentView("file", "plan.txt", AttachmentKind.FILE, "text/plain", 1uL, null, null, null, null, null)))
+
+        val typesOn = new { draft = "Plan" }
+        typesOn.first.loseServers()
+        typesOn.second.draft = "Plan the garden"
+        assertEquals("typed on", ChatAgent.PI, typesOn.second.agent)
+
+        val effort = new { draft = "Plan"; effort = "high" }
+        effort.second.draft = "Plan the garden"
+        effort.first.loseServers()
+        assertEquals("an effort was picked", ChatAgent.PI, effort.second.agent)
+
+        val file = new { addFile() }
+        file.first.loseServers()
+        assertEquals("only a file", ChatAgent.PI, file.second.agent)
+        file.second.attachments.remove(file.second.attachments.items.single())
+        assertEquals("nothing waits any more", ChatAgent.CLAUDE_CODE, file.second.agent)
+
+        val changed = new { draft = "Plan" }
+        phone.defaults = NewChatDefaultsView("claude", null, "", "", ChatMode.ASK)
+        changed.second.readDefaults()
+        changed.first.loseServers()
+        changed.second.draft = "Plan the garden"
+        assertEquals("the default changed", ChatAgent.PI, changed.second.agent)
+
+        // Android ended the app, and the server is gone when it is back.
+        phone.defaults = NewChatDefaultsView("pi", null, "", "", ChatMode.ASK)
+        new { draft = "Plan" }.first.drafts.flush()
+        phone.defaultsWait = CompletableDeferred()
+        val after = session(listOf(account("claude")), emptyList())
+        after.loseServers()
+        after.startNewChat("general")
+        assertEquals("Plan" to ChatAgent.PI, after.newChat!!.run { draft to agent })
+        phone.defaultsWait!!.complete(Unit)
+        after.newChat!!.draft = "Plan the garden"
+        assertEquals("back after a restart", ChatAgent.PI, after.newChat!!.agent)
     }
 
     /** Another project was chosen while it started: after a failed start it is still for a local model. */

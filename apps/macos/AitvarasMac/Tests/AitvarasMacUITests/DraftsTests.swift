@@ -67,6 +67,20 @@ final class DraftsTests: XCTestCase {
         XCTAssertEqual(draft.mode(on: .mac, onPi: false), .fullAccess(open: true))
         draft.settleMode(on: .device("d"), onPi: false)
         XCTAssertEqual(draft.mode(on: .device("d"), onPi: false), .mode(.ask))
+
+        // So does ending Full access; else the usual mode, never Full access.
+        draft.choose(.fullAccess(open: true), on: .mac, onPi: false)
+        draft.endFullAccess(usually: .auto, on: .mac, onPi: false)
+        XCTAssertEqual(draft.mode(on: .mac, onPi: false), .mode(.ask))
+        draft.choose(nil, on: .mac, onPi: false)
+        draft.choose(.fullAccess(open: false), on: .mac, onPi: false)
+        draft.endFullAccess(usually: .auto, on: .mac, onPi: false)
+        XCTAssertNil(draft.mode(on: .mac, onPi: false))
+        for (onPi, ended) in [(false, ChatMode.auto), (true, .ask)] {
+            draft.choose(nil, on: .mac, onPi: onPi)
+            draft.endFullAccess(usually: .fullAccess, on: .mac, onPi: onPi)
+            XCTAssertEqual(draft.mode(on: .mac, onPi: onPi), .mode(ended))
+        }
         await session.close()
     }
 

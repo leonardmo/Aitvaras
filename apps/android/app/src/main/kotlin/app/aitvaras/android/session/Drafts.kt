@@ -34,6 +34,10 @@ class Draft(val place: DraftPlace, val attachments: Attachments) {
             chat?.holdLocal()
         }
 
+    init {
+        attachments.changed = { chat?.holdLocal() }
+    }
+
     /** The new chat it is written for, with everything chosen there. */
     var chat by mutableStateOf<NewChat?>(null)
 

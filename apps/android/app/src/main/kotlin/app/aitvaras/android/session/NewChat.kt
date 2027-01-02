@@ -203,11 +203,19 @@ class NewChat(
         if (parent != null || device != null) return
         val meant = written.pick?.device?.takeIf { written.waits }
         device = if (meant == null) usualDevice() else session.devices.firstOrNull { it.id == meant }
+        if (meant != null) holdRestored()
     }
 
-    /** What is written while a local model is the default belongs to it. */
+    /** What is written while it runs on a local model belongs to it, until nothing waits any more or the user chooses another agent or device. */
     internal fun holdLocal() {
-        heldOn = device?.id?.takeIf { onLocalDefault }
+        val here = device?.id
+        val held = written.waits && chosenAgent == ChatAgent.PI && (heldOn == here || known && agent == ChatAgent.PI)
+        heldOn = here.takeIf { held }
+    }
+
+    /** One that came back was local when it was saved, also where its server is gone now. */
+    private fun holdRestored() {
+        if (touched && written.waits && chosenAgent == ChatAgent.PI && localOn == null) heldOn = device?.id
     }
 
     /** Also when the user comes back to it: what they didn't choose follows the defaults, which may have changed since. */
@@ -360,6 +368,7 @@ class NewChat(
         chosenEffort = saved.effort
         // A local model never becomes a cloud agent because the parent moved.
         localOn = if (parent == null) saved.localOn else parent.device.id.takeIf { chosenAgent == ChatAgent.PI }
+        holdRestored()
     }
 
     /** What is written for it goes on with everything chosen here, unless its device is gone. */

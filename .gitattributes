@@ -7,7 +7,9 @@
 
 Package.resolved linguist-generated=true
 
-# Entries of two branches at the same place don't conflict: both stay. So
-# merging main costs no new review round. When both changed the same entry,
-# both versions stay, too: read "Unreleased" after such a merge.
+# Entries of two branches at the same place don't conflict: git keeps the lines
+# of both, so merging main costs no new review round. It works by line and
+# knows no entries, so read "Unreleased" after every merge and revert: an entry
+# both changed is there twice, a last line two entries share only once, and a
+# deleted entry can come back.
 CHANGELOG.md merge=union

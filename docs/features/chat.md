@@ -934,7 +934,9 @@ that of the project used last.
     tries again.
   - The chat says when it continues by itself, above the message field, and the user
     can turn that off there. What the line says comes from the core for every app
-    (`next_start`), from the chat and its subchats on all devices in reach.
+    (`next_start`), from the chat and its subchats on all devices. Of a device that
+    can't be reached now, it counts what was last known: its subchat still reports
+    once it is back.
   - A wake-up's delay is clamped to between 1 minute and 1 hour, as the CLIs
     do.
 
