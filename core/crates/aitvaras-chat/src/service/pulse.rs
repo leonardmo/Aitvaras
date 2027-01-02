@@ -781,5 +781,9 @@ mod tests {
         assert!(pulse.say(at(5), AFTER, at(125)));
         pulse.event(&text(), at(126));
         assert_eq!(pulse.stuck(false, AFTER, at(126)), None);
+        // The next try is open and the model's server answers: it responds.
+        pulse.event(&retry(RetryCause::Provider), at(130));
+        pulse.sign(Some(at(150)));
+        assert_eq!(pulse.stuck(false, AFTER, at(150)), None);
     }
 }

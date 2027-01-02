@@ -66,6 +66,11 @@ pub trait Transport: Send + Sync + std::fmt::Debug {
     async fn close(&self);
     /// The exit code, once the CLI has exited.
     async fn exit_code(&self) -> Option<i32>;
+    /// The last sign of life that doesn't come from the CLI: its model works
+    /// on an open request, which the CLI says nothing about.
+    fn last_sign(&self) -> Option<tokio::time::Instant> {
+        None
+    }
 }
 
 /// What to start: an absolute executable, arguments, a working folder,
@@ -436,6 +441,7 @@ pub struct ProcessTransport {
     /// The sandbox's network, temp folder and placeholders; all end with
     /// the process (dropped after `child`, which kills it).
     proxy: Option<Proxy>,
+    model: Option<LaunchModel>,
     sandboxed: bool,
     _temp: Option<tempfile::TempDir>,
     _gate: Option<tempfile::TempDir>,
@@ -464,7 +470,9 @@ impl ProcessTransport {
     /// Starts the process, inside its sandbox if the spec has one. Call
     /// inside a Tokio runtime.
     pub fn spawn(spec: &ProcessSpec) -> Result<Self, TransportError> {
-        Self::start(Prepared::new(spec)?)
+        let mut started = Self::start(Prepared::new(spec)?)?;
+        started.model = spec.model.clone();
+        Ok(started)
     }
 
     /// [`Self::spawn`] in two steps, for tests that take the proxy's place.
@@ -506,6 +514,7 @@ impl ProcessTransport {
             child: Mutex::new(child),
             stderr_tail,
             proxy,
+            model: None,
             sandboxed,
             _temp: temp,
             _gate: gate,
@@ -527,6 +536,10 @@ impl ProcessTransport {
 
 #[async_trait]
 impl Transport for ProcessTransport {
+    fn last_sign(&self) -> Option<tokio::time::Instant> {
+        self.model.as_ref()?.0.last_sign()
+    }
+
     async fn send_line(&self, line: &str) -> Result<(), TransportError> {
         if line.len() > MAX_LINE_BYTES {
             return Err(TransportError::LineTooLong);

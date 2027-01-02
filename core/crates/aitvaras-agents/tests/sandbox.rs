@@ -2376,6 +2376,40 @@ fn a_link_in_place_of_the_keychains_isnt_followed() {
     assert!(!next().contains(&layout.outside));
 }
 
+/// Attack: a project that holds the keychain folder, the home folder or
+/// `~/Library`, makes the user's saved passwords writable. Only Claude Code,
+/// which renews its login there, may change the folder.
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_project_around_the_keychains_doesnt_make_them_writable() {
+    for &kind in AgentKind::ALL {
+        for project in ["", "Library", "Library/Keychains"] {
+            let layout = Layout::new(Path::new(PROBE)).expect("layout");
+            let home = Home::new(&layout);
+            let keychains = home.path.join("Library/Keychains");
+            std::fs::create_dir_all(&keychains).expect("keychains");
+            let saved = keychains.join("test.keychain-db");
+            std::fs::write(&saved, "k").expect("keychain");
+            let mut spec = spec(&layout, PermissionPolicy::Auto);
+            spec.cwd = home.path.join(project);
+            let sandbox = for_launch(kind, &spec, &home.host(&layout)).expect("sandboxed");
+            let mut run = runner(&sandbox, &layout, &home.path);
+            let out = run(&args(&["write", &path(&saved)]));
+            if kind == AgentKind::Claude {
+                assert!(out.starts_with("ESCAPED"), "{project:?}: {out}");
+                continue;
+            }
+            assert!(out.starts_with("BLOCKED"), "{kind:?}: {project:?}: {out}");
+            let out = run(&args(&["write", &path(&keychains.join("new"))]));
+            assert!(out.starts_with("BLOCKED"), "{kind:?}: {project:?}: {out}");
+            let moved = home.path.join("Library/moved");
+            let out = run(&args(&["run", "/bin/mv", &path(&keychains), &path(&moved)]));
+            assert!(!moved.exists(), "{kind:?}: {project:?}: {out}");
+            assert_eq!(std::fs::read_to_string(&saved).expect("still there"), "k");
+        }
+    }
+}
+
 /// A clone copies a folder without reading it, what is denied in it too.
 /// Works in any project, not only in the home folder.
 #[cfg(target_os = "macos")]
@@ -2593,6 +2627,10 @@ impl aitvaras_sandbox::proxy::Answers for Model {
             let _ = stream.write_all(&start).await;
         })
     }
+
+    fn last_sign(&self) -> Option<tokio::time::Instant> {
+        Some(tokio::time::Instant::now())
+    }
 }
 
 async fn ask(port: u16, request: &str) -> String {
@@ -2670,6 +2708,10 @@ async fn a_launch_reaches_its_model_only_at_its_own_address() {
         assert!(!value.contains(&port.to_string()), "no variable names it");
     });
     prepared_answers(prepared, port, request).await;
+    // The model's sign of life counts for its CLI, which says nothing.
+    let started = ProcessTransport::spawn(&outside).expect("spawn");
+    assert!(started.last_sign().is_some());
+    started.close().await;
     // Another proxy's, such as `run_with_hosts` has, answers for no model.
     process.model = None;
     let without = Prepared::new(&process).expect("prepare");

@@ -11,7 +11,7 @@ use std::time::Duration;
 use aitvaras_model::RandomIds;
 use aitvaras_model::model_server::ServerAddress;
 use aitvaras_models::{ModelRoute, ModelServers, Network, NoModel, Priority, Wanted};
-use aitvaras_sandbox::proxy::{GATEWAY_HOST, HostList, Proxy};
+use aitvaras_sandbox::proxy::{Answers, GATEWAY_HOST, HostList, Proxy};
 use aitvaras_store::{Store, StoreConfig, model_servers};
 use aitvaras_testkit::ManualClock;
 use aitvaras_testkit::model_server::{Chats, FakeModelServer, ollama_model};
@@ -400,6 +400,108 @@ async fn stop_ends_a_load() {
     device.server.answer("/api/generate", 200, "{}");
     assert_eq!(soon(launch.status(&hello(SMALL))).await, 200);
     assert_eq!(device.server.chatted().len(), 1);
+}
+
+/// A model that is silent for long isn't stuck while its server answers, also
+/// for the chat that waits behind it. A server that hangs, or another one in
+/// its place, gives no sign.
+#[tokio::test]
+async fn a_server_that_answers_is_a_sign_of_life_while_a_request_is_open() {
+    let device = Device::new().await;
+    device.servers.set_look_every(Duration::from_millis(20));
+    device.server.chats(Chats::Hang);
+    let (route, behind) = (
+        device.route(SMALL).await.unwrap(),
+        device.route(SMALL).await.unwrap(),
+    );
+    let launch = Launch::new(route.clone(), None);
+    let waits = Launch::new(behind.clone(), None);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(route.last_sign(), None, "no request is open");
+
+    let mut answer = launch.post(&hello(SMALL)).send().await.unwrap();
+    answer.chunk().await.unwrap();
+    let body = hello(SMALL);
+    let mut queued = Box::pin(waits.status(&body));
+    let signs = async |route: &ModelRoute| {
+        let before = route.last_sign();
+        while route.last_sign() == before {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    let both = async {
+        signs(&route).await;
+        signs(&route).await;
+        signs(&behind).await;
+    };
+    tokio::select! {
+        status = &mut queued => panic!("it didn't wait: {status}"),
+        () = soon(both) => {}
+    }
+    drop(queued);
+
+    // What was asked before may still come.
+    let settled = async |route: &ModelRoute| {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let last = route.last_sign();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        route.last_sign() == last
+    };
+    *device.home.card.lock().unwrap() = "card b".into();
+    assert!(settled(&route).await, "another device has its address");
+    *device.home.card.lock().unwrap() = "card a".into();
+    soon(signs(&route)).await;
+    device.server.hangs("/v1/models");
+    assert!(settled(&route).await, "it accepts and says nothing");
+    device.server.plain(&[SMALL]);
+    // The question that hung is given up first.
+    soon(signs(&route)).await;
+    drop(answer);
+    soon(device.server.client_left()).await;
+    assert!(settled(&route).await, "no request is open any more");
+}
+
+/// Attack: use the question whether the server is there to reach a device that
+/// took its address, or after the launch. Neither is asked anything, and the
+/// server itself hears nothing but the plain question.
+#[tokio::test]
+async fn only_the_launchs_server_is_asked_and_only_while_the_launch_runs() {
+    let device = Device::new().await;
+    device.servers.set_look_every(Duration::from_millis(20));
+    device.server.chats(Chats::Hang);
+    device.server.plain(&[SMALL]);
+    let route = device.route(SMALL).await.unwrap();
+    let launch = Launch::new(route.clone(), None);
+    let body = hello(SMALL);
+    let mut answer = launch.post(&body).send().await.unwrap();
+    answer.chunk().await.unwrap();
+    let before = device.server.asked().len();
+    let asked = async |more: usize| {
+        while device.server.asked().len() < before + more {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    soon(asked(3)).await;
+    let asked = device.server.asked();
+    assert!(
+        asked[before..].iter().all(|a| a == "GET /v1/models"),
+        "{asked:?}"
+    );
+
+    let silent = async || {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let before = device.server.asked().len();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        device.server.asked().len() == before
+    };
+    *device.home.card.lock().unwrap() = "card b".into();
+    assert!(silent().await, "another device has its address");
+    *device.home.card.lock().unwrap() = "card a".into();
+    assert!(!silent().await, "its own server is back");
+    // The CLI still holds its connection.
+    drop(launch);
+    assert!(silent().await, "the launch has ended");
+    drop(answer);
 }
 
 /// Attack: fill the memory with requests that wait.

@@ -160,7 +160,7 @@ impl<P: Protocol> Link<P> {
     }
 
     pub fn last_sign(&self) -> Option<Instant> {
-        *lock(&self.last_sign)
+        (*lock(&self.last_sign)).max(self.transport.last_sign())
     }
 
     pub fn last_answer(&self) -> Option<Instant> {
@@ -317,6 +317,45 @@ mod tests {
             false
         }
         fn on_closed(&mut self, _out: &mut Out) {}
+    }
+
+    /// A CLI waits for its model, whose server answers.
+    #[derive(Debug)]
+    struct Works(Option<Instant>);
+
+    #[async_trait::async_trait]
+    impl Transport for Works {
+        async fn send_line(&self, _line: &str) -> Result<(), TransportError> {
+            Ok(())
+        }
+        async fn recv_line(&self) -> Result<Option<String>, TransportError> {
+            std::future::pending().await
+        }
+        async fn close(&self) {}
+        async fn exit_code(&self) -> Option<i32> {
+            None
+        }
+        fn last_sign(&self) -> Option<Instant> {
+            self.0
+        }
+    }
+
+    #[tokio::test]
+    async fn the_newer_sign_counts_the_clis_or_its_models() {
+        let now = Instant::now();
+        let later = now + Duration::from_secs(1);
+        let signs = [
+            (None, None, None),
+            (None, Some(now), Some(now)),
+            (Some(now), None, Some(now)),
+            (Some(now), Some(later), Some(later)),
+            (Some(later), Some(now), Some(later)),
+        ];
+        for (cli, model, newest) in signs {
+            let link = Link::new(Arc::new(Works(model)), Deaf);
+            *lock(&link.last_sign) = cli;
+            assert_eq!(link.last_sign(), newest);
+        }
     }
 
     /// A hung CLI whose input pipe is full: the send counts toward the time

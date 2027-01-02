@@ -508,6 +508,10 @@ Built in the core (#509).
   ends the wait for a model that still loads, so the next message, another
   agent or Delete doesn't wait for it. A
   launch can have four more requests waiting.
+- **While a request is open,** its server is asked every 20 seconds for its list
+  of models, which every server can answer. Any answer within 10 seconds, from
+  the same place as before, is a sign of life for the chat ([chat.md](chat.md),
+  "Is it really working?").
 - **The other ports stay closed.** The sandbox opens only the launch's own port
   now. When D31's localhost is built, the ports of the listed servers have to be
   left out; a test of the launch's sandbox holds that.

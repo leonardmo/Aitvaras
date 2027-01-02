@@ -126,6 +126,7 @@ impl Launcher for ToolLauncher {
             missing_tools,
             told_tools: !self.without_tools.load(Ordering::SeqCst),
             local: false,
+            window: None,
         })
     }
 
