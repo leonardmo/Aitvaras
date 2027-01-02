@@ -273,6 +273,7 @@
   background: linear-gradient(180deg, var(--color-surface-gloss), transparent 30%), var(--color-surface-card); box-shadow: inset 0 1px 0 var(--color-surface-glass-edge), inset 0 0 0 .5px var(--color-line-separator), var(--shadow-popover); }
 [data-sheet] .ph-sheet { transform: none; }
 /* Android's own dialog, for what the user has to read or decide. */
+.ph-ask { display: grid; gap: var(--space-sm); margin: var(--space-xl) var(--space-sm); padding: var(--space-xl); border-radius: var(--radius-dialog-touch); background: var(--color-surface-card); box-shadow: var(--shadow-popover); } .ph-ask b { font-size: var(--text-title3); } .ph-ask p { margin: 0; color: var(--color-text-secondary); } .ph-ask .row { justify-content: flex-end; }
 .ph-error { position: absolute; z-index: 11; left: 12px; right: 12px; bottom: 96px; display: flex; align-items: center; gap: var(--space-sm); padding: var(--space-sm) var(--space-xs) var(--space-sm) var(--space-lg); border-radius: var(--radius-lg-touch); }
 .ph-error > .icon { flex: none; color: var(--color-state-failed); }
 .ph-grip { position: absolute; top: 8px; left: 50%; width: 36px; height: 4px; margin-left: -18px; border-radius: var(--radius-full); background: var(--color-line-border); }

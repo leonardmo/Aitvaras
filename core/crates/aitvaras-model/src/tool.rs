@@ -62,6 +62,9 @@ impl ToolDefinition {
 /// What the names of Aitvaras's memory tools start with.
 pub const MEMORY_TOOLS: &str = "aitvaras_memory_";
 
+/// Sends a file of the chat's folder to another device (D51).
+pub const SEND_FILE_TOOL: &str = "aitvaras_send_file";
+
 /// The gateway's configuration proposal tool.
 pub const CONFIGURATION_PROPOSAL_TOOL: &str = "aitvaras_propose_configuration";
 

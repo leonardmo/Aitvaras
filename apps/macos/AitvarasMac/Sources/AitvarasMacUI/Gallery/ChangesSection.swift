@@ -26,7 +26,7 @@ struct ChangesSection: View {
             HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(files, id: \.path) { file in
-                        FileRow(file: file, selected: file.path == "README.md") {}
+                        ChangeFileLine(file: file, selected: file.path == "README.md") {}
                     }
                     Spacer(minLength: 0)
                 }

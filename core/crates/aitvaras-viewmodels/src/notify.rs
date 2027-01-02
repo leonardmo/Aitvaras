@@ -142,6 +142,10 @@ fn take_back(core: &Weak<Core>, app: Arc<dyn Notifier>, id: String, halted: Halt
 }
 
 impl Notifier for ChosenNotifier {
+    fn withdraw(&self, id: &str) {
+        self.app.withdraw(id);
+    }
+
     fn notify(&self, notification: Notification) {
         // News about the devices themselves shows on each of them at once:
         // it can be about the very device that claims to be in use.
