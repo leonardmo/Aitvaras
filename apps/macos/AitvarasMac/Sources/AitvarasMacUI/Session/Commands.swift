@@ -55,6 +55,8 @@ final class Commands {
     /// The panel's size in characters, for the next command's start.
     @ObservationIgnored private var size: (columns: UInt16, rows: UInt16) = (80, 24)
     @ObservationIgnored private var starting: Set<SuggestedCommand> = []
+    /// The runs whose output is on its way to the chat.
+    @ObservationIgnored private var sending: Set<String> = []
     @ObservationIgnored private var changed: [String: ContinuousClock.Instant] = [:]
     /// Commands that ended and whose panel showed it.
     private var seen: Set<String> = []
@@ -261,8 +263,17 @@ final class Commands {
     /// The output stays here until this press. One meant for Stop, which was
     /// in the same place, sends nothing.
     func send(_ row: CommandRow, sent: @escaping @MainActor () -> Void) {
-        guard settled(row.chat) else { return }
-        attempt({ try await $0.sendCommandOutput(runId: row.id) }, then: sent)
+        // One press sends it once, however fast the next one comes.
+        guard settled(row.chat), sending.insert(row.id).inserted else { return }
+        Task {
+            defer { sending.remove(row.id) }
+            do {
+                try await core.sendCommandOutput(runId: row.id)
+                sent()
+            } catch {
+                report(error)
+            }
+        }
     }
 
     private func attempt(

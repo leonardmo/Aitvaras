@@ -390,7 +390,8 @@ A small model says in one sentence what a command does (D30). How it looks is in
 - **What it gets:** the command as the agent asked for it, and the folder it runs
   in. Only Codex says where a command runs; a folder any other call names is
   ignored. Claude Code's shell keeps its folder, so once an earlier command may have
-  moved it, the folder is "unknown". Not the chat, the agent's reason, the warnings
+  moved it, the folder is "unknown", as it always is for a command on one of the
+  user's servers. Not the chat, the agent's reason, the warnings
   or any file. A command over 16 KB isn't explained at all, since a cut one could
   hide its end.
 - **Which model:** Settings, Chats, "Explain commands", per agent. "Small model"

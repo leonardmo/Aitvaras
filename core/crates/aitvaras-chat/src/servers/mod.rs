@@ -918,6 +918,24 @@ impl Drop for FixedAsk {
     }
 }
 
+fn described(looks: bool, server: &str, command: &str) -> String {
+    let how = if looks { "Look at" } else { "Work on" };
+    let command = plain_name(&clean(command), 200).unwrap_or_default();
+    format!("{how} {server}: {command}")
+}
+
+/// Whether an entry of the activity log with this `summary` could be a
+/// [`SERVER_TOOL`] call with `input`.
+pub(crate) fn reads_as(summary: &str, input: &Value) -> bool {
+    let (Some(server), Some(command)) = (input["server"].as_str(), input["command"].as_str())
+    else {
+        return false;
+    };
+    [true, false]
+        .iter()
+        .any(|looks| described(*looks, server, command) == summary)
+}
+
 /// One command, sorted. It runs what it holds, whatever its input says.
 #[derive(Debug)]
 struct FixedRun {
@@ -937,10 +955,7 @@ impl Tool for FixedRun {
     }
 
     fn describe(&self, _input: &Value) -> String {
-        let how = if self.looks { "Look at" } else { "Work on" };
-        let command = clean(&self.command);
-        let command = plain_name(&command, 200).unwrap_or_default();
-        format!("{how} {}: {command}", self.server)
+        described(self.looks, &self.server, &self.command)
     }
 
     /// Without a reviewer nobody could tell whether the user asked for it.

@@ -33,9 +33,9 @@ object QuickHits {
     fun of(session: Session, chat: NewChat): List<QuickHit> = matching(chat.draft, all(session, chat)) { it.title }
 
     private fun all(session: Session, chat: NewChat): List<QuickHit> {
-        /** What was typed was only to find this. */
+        /** What was typed was only to find this, unless it starts a chat already. */
         fun go(work: () -> Unit) = {
-            chat.draft = ""
+            if (!chat.starting) chat.draft = ""
             work()
         }
 

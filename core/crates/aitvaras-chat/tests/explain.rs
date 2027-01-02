@@ -142,6 +142,32 @@ async fn the_agents_small_model_sees_only_the_command_and_its_folder() {
     assert_eq!(fake.helper_prompts.lock().unwrap().len(), 1);
 }
 
+/// A command on one of the user's servers is explained too, from the command
+/// alone: not where it runs, and not in a folder of this device.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_on_a_server_is_explained_without_a_folder() {
+    let (s, fake, chat, agent) = chat_on(CLAUDE).await;
+    agent.emit(AgentEvent::ToolStarted {
+        call: "t1".into(),
+        name: "mcp__aitvaras__aitvaras_server".into(),
+        input: json!({ "server": "home", "command": "rm -rf /srv/build" }),
+    });
+    let seq = s
+        .wait_until("the row", |s| {
+            rows(s, chat)
+                .into_iter()
+                .find(|(_, row)| matches!(row, Row::Tool { .. }))
+                .map(|(seq, _)| seq)
+        })
+        .await;
+    let row = Explains::Row { chat, seq };
+    let said = s.service.explain(row, false).await.unwrap();
+    assert_eq!(said.as_deref(), Some("Deletes the folder build."));
+    let prompt = fake.helper_prompts.lock().unwrap()[0].clone();
+    assert!(prompt.contains("rm -rf /srv/build") && prompt.contains("Folder: unknown\n"));
+    assert!(!prompt.contains("home"));
+}
+
 /// Whatever the model says, the card still waits for the user, with its
 /// warnings, and nothing was granted, answered or told to the agent.
 #[tokio::test(flavor = "multi_thread")]

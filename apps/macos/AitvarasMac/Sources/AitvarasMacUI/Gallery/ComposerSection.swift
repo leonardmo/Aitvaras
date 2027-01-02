@@ -209,6 +209,13 @@ struct ComposerSection: View {
             }
             .frame(width: 600)
         }
+        sample("What starts the chat by itself, and a chat that doesn't") {
+            VStack(spacing: AitvarasTokens.Space.sm) {
+                NextStartRow(start: .subchats(count: 1), now: Self.noon, resume: {}, stop: {})
+                NextStartRow(start: .never, now: Self.noon, resume: {}, stop: {})
+            }
+            .frame(width: 600)
+        }
         sample("The row with room, less room and little room") {
             VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) {
                 row.frame(width: 640)
@@ -264,12 +271,12 @@ struct ComposerSection: View {
             .tokenShadow(AitvarasTokens.Shadow.popover)
     }
 
-    var row: some View { row(device: "This Mac", model: "sonnet") }
+    var row: some View { row(model: "sonnet") }
 
     /// One chat of an additional account, at three widths.
     @ViewBuilder var accountRows: some View {
         ForEach([700, 600, 480] as [CGFloat], id: \.self) { width in
-            row(device: "This Mac", model: "sonnet", account: "claude@work").frame(width: width)
+            row(model: "sonnet", account: "claude@work").frame(width: width)
         }
     }
 
@@ -314,16 +321,18 @@ struct ComposerSection: View {
         row(device: "Studio computer", model: "long")
     }
 
-    private func row(device: String, model: String, account: String? = nil) -> some View {
+    /// Without a device the chat runs on this Mac.
+    private func row(device: String? = nil, model: String, account: String? = nil) -> some View {
         ComposerControls {
             Image(systemName: "paperclip")
                 .frame(width: AitvarasTokens.Control.heightSm, height: AitvarasTokens.Control.heightSm)
         } chips: {
-            Chip(text: device, symbol: "laptopcomputer", opensMenu: true, shortens: true)
+            Chip(text: device ?? "This Mac", symbol: "laptopcomputer", opensMenu: true, shortens: true,
+                 iconOnly: device == nil)
             ModelChip(choice: ModelChoice(agent: .claudeCode, model: model, effort: "high", account: account),
                       models: Self.longNamed, agents: ChatAgent.all,
                       accounts: account == nil ? [] : Self.accounts) { _ in }
-            Chip(text: "Auto", symbol: "sparkle", opensMenu: true)
+            ModeChip(state: ModeState(mode: .auto), pick: { _ in }, end: {})
         } meters: { fold in
             if fold.hasWholeUsage {
                 ContextPill(used: 0.35)

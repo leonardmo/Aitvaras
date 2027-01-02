@@ -46,10 +46,9 @@ struct TurnPanel: View {
             .frame(width: room.size.width, height: model.height, alignment: .topLeading)
             .clipShape(shape)
             .background {
-                // Always there, so it grows and shrinks with the shape.
+                // As flat as the chat's other cards, open and folded.
                 shape.fill(Tokens.Color.Surface.card)
-                    .tokenShadow(Tokens.Shadow.floating)
-                    .opacity(open ? 1 : 0)
+                    .tokenShadow(Tokens.Shadow.card)
             }
             .overlay { shape.strokeBorder(Tokens.Color.Line.separator, lineWidth: 0.5).allowsHitTesting(false) }
             .animation(Motion.allowsMovement ? Moves.Compact.shapeSize.animation : nil, value: open)
@@ -420,7 +419,7 @@ private struct StepList: View {
         ScrollViewReader { scroll in
             ScrollView(.vertical) {
                 VStack(spacing: 0) {
-                    ForEach(steps.indices, id: \.self) { index in row(index).id(index) }
+                    ForEach(Array(steps.enumerated()), id: \.offset) { index, step in row(step, at: index).id(index) }
                 }
             }
             .scrollIndicators(.never)
@@ -434,8 +433,7 @@ private struct StepList: View {
 
     private var active: Int { steps.firstIndex { $0.state != .done } ?? steps.count - 1 }
 
-    private func row(_ index: Int) -> some View {
-        let step = steps[index]
+    private func row(_ step: ActivityStep, at index: Int) -> some View {
         let size = Tokens.Icon.stepMark
         return HStack(spacing: Tokens.Space.sm) {
             mark(step.state).frame(width: size, height: size)
