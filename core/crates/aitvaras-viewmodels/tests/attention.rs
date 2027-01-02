@@ -708,3 +708,48 @@ async fn a_resting_phone_waits_too_and_still_counts_the_cards() {
     theirs.answer_questions(&chat, "q1", answers).await.unwrap();
     says("q1", "Answered on mac").await;
 }
+
+/// A "No sign of life" that shows goes once the agent is back, and one about
+/// a chat that gave up once the user goes on with it (#712).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_shows_about_a_stuck_chat_goes_when_it_goes_on() {
+    let Home { mac, .. } = home().await;
+    let chats = ChatsMirror::new();
+    let _sub = mac.core.subscribe_chats(chats.clone());
+    mac.core.set_quiet_after(Duration::from_millis(100));
+    let before = mac.launcher.launched();
+    let chat = start(&mac).await;
+    until(|| async { mac.launcher.launched() > before }).await;
+    let agent = mac.launcher.latest().await;
+    agent.emit(aitvaras_agents::AgentEvent::SessionStarted {
+        session: "native".into(),
+    });
+    let id = format!("stuck-{chat}");
+    until(|| async { mac.notified().contains(&id) }).await;
+    assert_eq!(mac.notifier.withdrawn(), [] as [String; 0], "still silent");
+    mac.core.set_quiet_after(LONG);
+    agent.emit(common::chat::message("m", "Back"));
+    until(|| async { mac.notifier.withdrawn().contains(&id) }).await;
+
+    agent.emit(aitvaras_agents::AgentEvent::TurnEnded {
+        inputs: Vec::new(),
+        outcome: aitvaras_agents::TurnOutcome::Failed(aitvaras_agents::FailureKind::Provider),
+        without_answer: false,
+        fork_point: None,
+    });
+    let is = |state: ChatState| chats.get(&chat).is_some_and(|row| row.state == state);
+    chats.deliveries.until(|| is(ChatState::Failed)).await;
+    let earlier = mac.notifier.withdrawn().len();
+    mac.core.engine().notify(aitvaras_model::Notification {
+        id: id.clone(),
+        title: "Go".into(),
+        body: "Three tries to continue didn't work.".into(),
+        kind: aitvaras_model::NotificationKind::Notice,
+        chat: Some(chat.parse().unwrap()),
+        silent: false,
+    });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(mac.notifier.withdrawn().len(), earlier, "it failed: news");
+    mac.core.send_message(&chat, "Go on").await.unwrap();
+    until(|| async { mac.notifier.withdrawn().len() > earlier }).await;
+}

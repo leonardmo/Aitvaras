@@ -65,6 +65,11 @@ Read these before adding a setting. Tests check rules 1, 3 and 8.
 8. **Search finds every setting** and jumps to it. A project's setting opens
    General's page, which shows them all; the setup command opens a project with a
    repository, which the hit names, and isn't found while there is none.
+   Groups the apps fill themselves (Agents, Agent versions, Model servers, Web
+   search, Dictation) are found by their heading and open their page. Agents
+   don't run on a phone, so there those open the page of the first device it may
+   use, which the hit names, and aren't found while there is none; Dictation is
+   on the phone's own page.
 
 And before adding one at all: pick a good default first. It becomes a
 setting only if people really want different things.

@@ -262,8 +262,8 @@ The one entry for everything the user wants done.
   for you" or "Not responding", as in the panel. The Mac has the sidebar beside
   the chat for that; on the phone the list is out of sight, and so is the panel
   once the user scrolls up.
-- **No Changes view and no branch chip yet:** the files are on the device that
-  runs the chat, and the Mac shows changes only for its own chats too.
+- **Changes** is a page over the chat, opened by a chip with the branch
+  (changes-and-worktrees.md, "On the phone").
 - **Transcript** uses the full width with 20 dp at the sides. A long press
   selects text inside one message, not across rows as on the Mac, so the menu of
   the selection has **Copy message** too, for all of it. TalkBack has it as an

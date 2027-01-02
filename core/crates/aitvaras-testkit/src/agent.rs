@@ -19,6 +19,8 @@ pub struct FakeAgent {
     rx: tokio::sync::Mutex<mpsc::UnboundedReceiver<AgentEvent>>,
     pub answers: Mutex<Vec<(String, Answer)>>,
     pub sent: Mutex<Vec<String>>,
+    /// The ID each message sent came under.
+    inputs: Mutex<Vec<InputId>>,
     /// The catch-up that went with each message sent.
     pub catch_ups: Mutex<Vec<Option<String>>>,
     /// The attachments that went with each message sent.
@@ -79,6 +81,7 @@ impl FakeAgent {
             rx: tokio::sync::Mutex::new(rx),
             answers: Mutex::new(Vec::new()),
             sent: Mutex::new(Vec::new()),
+            inputs: Mutex::new(Vec::new()),
             catch_ups: Mutex::new(Vec::new()),
             attachments: Mutex::new(Vec::new()),
             literal: Mutex::new(Vec::new()),
@@ -186,6 +189,13 @@ impl FakeAgent {
             .clone()
     }
 
+    pub fn inputs(&self) -> Vec<InputId> {
+        self.inputs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
     pub fn sent(&self) -> Vec<String> {
         self.sent
             .lock()
@@ -230,6 +240,10 @@ impl Agent for FakeAgent {
         // Held until the acknowledgement is queued: a test that sees the
         // message can end the turn, and that must come after it.
         let mut sent_texts = self.sent.lock().unwrap_or_else(PoisonError::into_inner);
+        self.inputs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(input.id);
         sent_texts.push(input.text);
         self.literal
             .lock()

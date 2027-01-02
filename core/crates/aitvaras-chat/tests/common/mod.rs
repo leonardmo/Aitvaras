@@ -531,6 +531,7 @@ impl Launcher for FakeLauncher {
             agent: self.launch(kind, cwd, start, mode).await?,
             connection: None,
             missing_tools: None,
+            told_tools: true,
             local: kind == AgentKind::Pi && !self.early.load(Ordering::SeqCst),
         })
     }
@@ -747,6 +748,7 @@ impl Launcher for GatedLauncher {
             agent: self.launch(kind, cwd, start, mode).await?,
             connection: None,
             missing_tools: None,
+            told_tools: true,
             local: kind == AgentKind::Pi && !self.inner.early.load(Ordering::SeqCst),
         })
     }

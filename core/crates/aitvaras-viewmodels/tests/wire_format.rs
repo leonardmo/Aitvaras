@@ -220,6 +220,7 @@ async fn chat_patches_as_json() {
                     undelivered: true,
                     into_turn: true,
                     fits_turn: true,
+                    files: 2,
                 }],
                 workers: Vec::new(),
                 proposals: vec![aitvaras_viewmodels::proposals::ProposalView {

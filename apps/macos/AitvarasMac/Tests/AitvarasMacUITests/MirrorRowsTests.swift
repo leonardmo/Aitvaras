@@ -22,6 +22,19 @@ final class MirrorRowsTests: XCTestCase {
         XCTAssertEqual(rows.map(\.selection), [.chat("a", on: .device("laptop"))])
     }
 
+    /// Then a new chat there gets its own worktree by default.
+    func testAChatThatWaitsForTheUserStillWorksInTheFolder() {
+        var row = chat("a")
+        for state in [ChatState.running, .needsYou] {
+            row.state = state
+            XCTAssertTrue(row.worksInFolder(of: "p"))
+            XCTAssertFalse(row.worksInFolder(of: "other"))
+        }
+        row.archived = true
+        XCTAssertFalse(row.worksInFolder(of: "p"))
+        XCTAssertFalse(chat("b").worksInFolder(of: "p"))
+    }
+
     /// The Move sheet offers "Move When This Turn Ends".
     func testAChatMovesDuringATurnButNotWhileItsCardWaits() {
         func canMove(_ state: ChatState) -> Bool {

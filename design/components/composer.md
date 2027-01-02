@@ -31,8 +31,8 @@ Carry-over: #35.
   - **Device chip:** on the device the user sits at ("This Mac") it is the icon
     alone, with the name in its tooltip. Another device has its name.
   - No two controls open the same menu.
-- **Own worktree:** in a new chat of a git project, a chip that is on or off,
-  gone once the chat started.
+- **Own worktree:** in a new chat of a git project, on any device, a chip that
+  is on or off, gone once the chat started.
 - **Full access** is one chip in the risk color: "Full access 42m", or "Full
   access ∞" without a time limit. Its tooltip and VoiceOver say it in words ("Full
   access until you turn it off"). Its panel starts with **End Full access**, so it
@@ -155,7 +155,8 @@ concentric with the panel's: the Mac popover's 20 pt minus the padding gives
 for meaning: only a risky choice has one. One-column panels have no heading (the
 chip says what they are); arrow keys and Return work in them.
 
-- **Device:** this Mac and the paired ones; offline ones greyed. In a git project also the Own worktree switch.
+- **Device:** this Mac and the paired ones; offline ones greyed, and one that
+  doesn't let this device in says "Not allowed". In a git project also the Own worktree switch.
 - **Model:** three columns divided by lines: agent, model, effort. The panel has
   one fixed size (five rows tall), so it doesn't jump while choosing; a longer
   list scrolls in its column. An agent row ends in its usage as a small capsule

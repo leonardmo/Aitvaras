@@ -71,6 +71,7 @@ impl IdSource for SequentialIds {
 #[derive(Debug, Default)]
 pub struct RecordingNotifier {
     posted: Mutex<Vec<Notification>>,
+    withdrawn: Mutex<Vec<String>>,
 }
 
 impl RecordingNotifier {
@@ -81,12 +82,22 @@ impl RecordingNotifier {
     pub fn posted(&self) -> Vec<Notification> {
         self.posted.lock().map(|p| p.clone()).unwrap_or_default()
     }
+
+    pub fn withdrawn(&self) -> Vec<String> {
+        self.withdrawn.lock().map(|w| w.clone()).unwrap_or_default()
+    }
 }
 
 impl Notifier for RecordingNotifier {
     fn notify(&self, notification: Notification) {
         if let Ok(mut posted) = self.posted.lock() {
             posted.push(notification);
+        }
+    }
+
+    fn withdraw(&self, id: &str) {
+        if let Ok(mut withdrawn) = self.withdrawn.lock() {
+            withdrawn.push(id.to_owned());
         }
     }
 }

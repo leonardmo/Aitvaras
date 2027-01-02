@@ -46,6 +46,9 @@ struct DiffRow: Equatable {
                 rows.append(DiffRow(kind: .context, old: old, new: new, text: String(line.dropFirst())))
                 old += 1
                 new += 1
+            } else if line.hasPrefix("…") {
+                // The device cut a long diff here and says so.
+                rows.append(DiffRow(kind: .hunk, old: nil, new: nil, text: String(line)))
             } else if line.hasPrefix("diff ") {
                 // The next file's header.
                 inHunk = false

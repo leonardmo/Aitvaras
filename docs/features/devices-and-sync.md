@@ -37,7 +37,11 @@ Decisions: D1, D5, D7, D8, D9, D11.
     "Waiting for your OK"; on the server, `aitvarasd stop-waiting`. Where
     nothing waits, it is refused and changes nothing. When it can't be
     stored, the device goes on waiting and says so, also when the app is
-    closed meanwhile.
+    closed meanwhile. A device that already belongs with the one it asked
+    forgets nobody: only the waiting ends. One that got into another group
+    meanwhile forgets every device it had asked and that isn't in its group,
+    so that a late yes lets none of them in; devices that wait for a yes in
+    its own group go on waiting.
   - A pairing that fails ends an earlier waiting for the same device too, as
     its key is dropped: the device isn't shown as removed.
   - Only the other device can turn this one down. That this one dropped the

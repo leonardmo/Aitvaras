@@ -49,6 +49,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -217,6 +218,14 @@ private fun Header(session: Session, chat: OpenChat, modifier: Modifier) {
         Column(Modifier.padding(start = (T.Control.touch + T.Space.sm) * 2)) {
             if (summary?.restricted == true) RestrictedChip(summary, Modifier.padding(top = T.Space.xs), device?.let { { session.act { it.core.liftRestriction(chat.id) } } })
             if (summary?.sandboxed == false) UnsandboxedChip(Modifier.padding(top = T.Space.xs))
+            if (session.hasChanges(chat)) {
+                val worktree = summary?.worktree
+                val gone = worktree?.gone == true
+                Chip(
+                    if (gone) "Worktree is gone" else worktree?.branch ?: "Changes", Modifier.semantics { onClick("Show changes", null) },
+                    R.drawable.sym_fork_right, risky = gone, height = HEADER_CHIP,
+                ) { session.openChanges(chat) }
+            }
             val commands = with(session) { chat.commands }
             commands?.running(chat.id)?.let { running -> Chip("Command running", symbol = R.drawable.sym_terminal, height = HEADER_CHIP) { commands.open(running) } }
             LinkedChats(session, chat)

@@ -150,6 +150,8 @@ pub struct NotificationRequest {
 #[uniffi::export(with_foreign)]
 pub trait NotificationSink: Send + Sync {
     fn post(&self, notification: NotificationRequest);
+    /// Takes down the one posted under this ID, if it still shows.
+    fn take_down(&self, id: String);
 }
 
 struct SinkNotifier(Arc<dyn NotificationSink>);
@@ -170,6 +172,10 @@ impl Notifier for SinkNotifier {
             chat: notification.chat.map(|chat| chat.to_string()),
             silent: notification.silent,
         });
+    }
+
+    fn withdraw(&self, id: &str) {
+        self.0.take_down(id.to_owned());
     }
 }
 
@@ -2452,6 +2458,20 @@ impl RemoteCore {
             .await
     }
 
+    /// The servers the chat's project lists in its `.mcp.json` there, while
+    /// the user hasn't answered the offer to look at them.
+    pub async fn listed_servers(&self, chat: String) -> Result<Vec<String>, CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.listed_servers(&chat).await }).await
+    }
+
+    /// Review gives each its own card in the chat.
+    pub async fn answer_listed_servers(&self, chat: String, review: bool) -> Result<(), CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.answer_listed_servers(&chat, review).await })
+            .await
+    }
+
     /// Keeps a chat there on its model's version (#637).
     pub async fn keep_chat_model(&self, chat_id: String) -> Result<(), CoreError> {
         let client = self.remote.clone();
@@ -2888,6 +2908,79 @@ impl RemoteCore {
     pub async fn clear_project_caches(&self, project_id: String) -> Result<(), CoreError> {
         let r = self.remote.clone();
         self.run(async move { r.clear_project_caches(&project_id).await })
+            .await
+    }
+
+    /// The Changes view of a chat there, as on this device.
+    pub async fn chat_changes(&self, chat_id: String) -> Result<ChangesView, CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.chat_changes(&chat_id).await })
+            .await
+    }
+
+    pub async fn chat_diff(&self, chat_id: String, path: String) -> Result<String, CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.chat_diff(&chat_id, &path).await })
+            .await
+    }
+
+    /// Commits there and returns the commit.
+    pub async fn commit_changes(
+        &self,
+        chat_id: String,
+        message: String,
+        paths: Vec<String>,
+    ) -> Result<String, CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.commit_changes(&chat_id, &message, paths).await })
+            .await
+    }
+
+    /// Returns once its card is answered and it ran, as the two below.
+    pub async fn discard_changes(
+        &self,
+        chat_id: String,
+        paths: Vec<String>,
+    ) -> Result<(), CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.discard_changes(&chat_id, paths).await })
+            .await
+    }
+
+    pub async fn push_chat_branch(&self, chat_id: String) -> Result<String, CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.push_chat_branch(&chat_id).await })
+            .await
+    }
+
+    pub async fn open_pull_request(
+        &self,
+        chat_id: String,
+        request: PullRequestDraft,
+    ) -> Result<String, CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.open_pull_request(&chat_id, request).await })
+            .await
+    }
+
+    pub async fn pull_request_preview(
+        &self,
+        chat_id: String,
+    ) -> Result<PullRequestDraft, CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.pull_request_preview(&chat_id).await })
+            .await
+    }
+
+    pub async fn accept_git_state(&self, chat_id: String) -> Result<(), CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.accept_git_state(&chat_id).await })
+            .await
+    }
+
+    pub async fn recreate_worktree(&self, chat_id: String) -> Result<(), CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.recreate_worktree(&chat_id).await })
             .await
     }
 
