@@ -191,6 +191,23 @@ pub fn is_memory_call(tool: &str, input: &serde_json::Value) -> bool {
         && word("name").or(word("tool")).is_some_and(is_memory_tool)
 }
 
+/// Whether a call saves, updates or trashes a memory. An agent often makes
+/// one after its answer, and the answer stays the answer. Before any other
+/// call, a text may only have announced it.
+pub fn is_memory_write(tool: &str, input: &serde_json::Value) -> bool {
+    let writes = |name: &str| {
+        own_tool_name(name)
+            .strip_prefix(MEMORY_TOOLS)
+            .is_some_and(|what| matches!(what, "save" | "update" | "trash"))
+    };
+    is_memory_call(tool, input)
+        && (writes(tool)
+            || input["name"]
+                .as_str()
+                .or_else(|| input["tool"].as_str())
+                .is_some_and(writes))
+}
+
 /// The persisted proposal card is the record of its changes. Raw agent
 /// arguments are omitted even when the gateway refused the input.
 pub fn is_configuration_proposal_call(tool: &str, input: &serde_json::Value) -> bool {
@@ -414,6 +431,34 @@ mod tests {
             annotations: None,
             always_asks: false,
         }
+    }
+
+    #[test]
+    fn only_what_changes_a_memory_is_a_memory_write() {
+        let none = serde_json::json!({});
+        for tool in [
+            "mcp__aitvaras__aitvaras_memory_save",
+            "aitvaras.aitvaras_memory_update",
+            "aitvaras_memory_trash",
+        ] {
+            assert!(is_memory_write(tool, &none), "{tool}");
+        }
+        for tool in [
+            "mcp__aitvaras__aitvaras_memory_find",
+            "mcp__other__aitvaras_memory_save",
+            "mcp__aitvaras__aitvaras_propose_configuration",
+            "Bash",
+        ] {
+            assert!(!is_memory_write(tool, &none), "{tool}");
+        }
+        let through = |input| is_memory_write("mcp__aitvaras__call_tool", &input);
+        assert!(through(serde_json::json!({"name": "aitvaras_memory_save"})));
+        assert!(!through(
+            serde_json::json!({"name": "aitvaras_memory_find"})
+        ));
+        assert!(!through(
+            serde_json::json!({"server": "notes", "tool": "aitvaras_memory_save"})
+        ));
     }
 
     #[test]

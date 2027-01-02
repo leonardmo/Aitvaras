@@ -104,18 +104,16 @@ class DeviceFilesTest {
         assertNull(shadowOf(app).nextStartedActivity)
 
         val question = session.fileActions.question!!
-        shadowOf(app.packageManager).setPackageArchiveInfo(
-            question.file.path,
-            PackageInfo().apply {
+        // Its maker chose the name, so nothing hidden in it reaches the dialog.
+        val info = PackageInfo().apply {
+            packageName = "app.example.garden"
+            versionName = "1.4"
+            applicationInfo = ApplicationInfo().apply {
                 packageName = "app.example.garden"
-                versionName = "1.4"
-                applicationInfo = ApplicationInfo().apply {
-                    packageName = "app.example.garden"
-                    nonLocalizedLabel = "Gar\u202eden\nplanner"
-                }
-            },
-        )
-        val read = files.app(question.file)
+                nonLocalizedLabel = "Gar\u202eden\nplanner"
+            }
+        }
+        val read = files.named(info, question.file)
         assertEquals(AppPackage("Garden planner", "1.4", "app.example.garden"), read)
     }
 

@@ -234,7 +234,9 @@ final class SharedTurnsTests: XCTestCase {
         let warned: String?
         let steps: [Pair<String>]?
         let memories: UInt32?
+        let open: Bool?
         let title: String
+        let color: String
         let said: String?
         let meta: String
         let facts: [String]
@@ -353,12 +355,14 @@ final class SharedTurnsTests: XCTestCase {
             turn.commands = summary.commands ?? 0
             turn.memories = summary.memories ?? 0
             turn.alerts = summary.alerts ?? []
+            turn.open = summary.open ?? false
             turn.warned = summary.warned
             turn.changes = (summary.changes ?? []).map { FileChange(path: $0.text, added: $0.values[0], removed: $0.values[1]) }
             turn.checks = (summary.checks ?? []).map { CheckResult(command: $0.text, passed: $0.values[0]) }
             let model = TurnPanelModel(turn, automatic: false)
             XCTAssertEqual(model.title(at: Date()), summary.title, summary.name)
             XCTAssertEqual(model.narration, summary.said, summary.name)
+            XCTAssertEqual(TurnSummary.tint(turn).rawValue, summary.color, summary.name)
             XCTAssertEqual(TurnSummary(model: model).meta, summary.meta, summary.name)
             XCTAssertEqual(TurnSummary.facts(turn).map(line), summary.facts, summary.name)
         }

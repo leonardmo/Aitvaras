@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
@@ -138,13 +139,15 @@ class SharedFiles(private val context: Context) {
 
     /** What Android reads in an app package, or null if it can't. The package's maker chose the words. */
     suspend fun app(file: File): AppPackage? = withContext(Dispatchers.IO) {
-        val packages = context.packageManager
-        val info = packages.getPackageArchiveInfo(file.path, PackageManager.PackageInfoFlags.of(0)) ?: return@withContext null
-        val app = info.applicationInfo ?: return@withContext null
+        context.packageManager.getPackageArchiveInfo(file.path, PackageManager.PackageInfoFlags.of(0))?.let { named(it, file) }
+    }
+
+    internal fun named(info: PackageInfo, file: File): AppPackage? {
+        val app = info.applicationInfo ?: return null
         // Only then its name can be read from the file.
         app.sourceDir = file.path
         app.publicSourceDir = file.path
-        AppPackage(oneLine(app.loadLabel(packages).toString()).ifEmpty { info.packageName }, oneLine(info.versionName.orEmpty()), info.packageName)
+        return AppPackage(oneLine(app.loadLabel(context.packageManager).toString()).ifEmpty { info.packageName }, oneLine(info.versionName.orEmpty()), info.packageName)
     }
 
     /** Android lets this app hand over packages. The user allows it once, in Android's settings. */

@@ -197,7 +197,6 @@ fun clock(ms: Long): String {
 object TurnWords {
     /** Until a call shows how long it runs. */
     private const val LONG_CALL = 10_000L
-    private const val FINISHED = "Finished:"
 
     /** "Searched the web", "Terminal", "add_event (calendar)". */
     fun name(entry: ActivityEntry) = entry.label ?: if (entry.kind == ActivityKind.TERMINAL) "Terminal" else ToolNames.plain(entry.name)
@@ -219,21 +218,17 @@ object TurnWords {
         return when (activity.phase) {
             TurnPhase.WORKING -> "Working"
             TurnPhase.WAITING -> "Waiting for you"
-            TurnPhase.FINISHED -> "Finished"
+            TurnPhase.FINISHED -> if (saysMore(activity)) "In short" else "Finished"
             TurnPhase.STOPPED -> "Stopped"
             TurnPhase.FAILED -> "Failed"
         }
     }
 
-    /** The newest sentence. The heading says "Finished" already. */
-    fun narration(activity: TurnActivity): String? {
-        val text = activity.narration ?: return null
-        if (activity.phase != TurnPhase.FINISHED || !text.startsWith(FINISHED)) return text
-        return text.removePrefix(FINISHED).trim().replaceFirstChar { it.uppercase() }
-    }
+    /** The box has more than its head. */
+    fun saysMore(activity: TurnActivity) = activity.narration != null || TurnFacts.of(activity).isNotEmpty()
 
     /** The pill's sentence. Nothing where the title says it all. */
-    fun doing(activity: TurnActivity): String? = if (activity.phase == TurnPhase.WAITING || activity.stopsBy != null) null else narration(activity)
+    fun doing(activity: TurnActivity): String? = if (activity.phase == TurnPhase.WAITING || activity.stopsBy != null) null else activity.narration
 
     /** The time the agent worked, without the time it waited for the user; null when it isn't known. */
     fun elapsed(activity: TurnActivity, now: Long): String? =
