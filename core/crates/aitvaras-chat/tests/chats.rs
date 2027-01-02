@@ -126,6 +126,69 @@ async fn a_launch_says_how_large_the_context_is() {
     assert_eq!(used, None);
 }
 
+/// A turn the agent starts itself runs in the process that is there, whatever
+/// was picked since; the user's next one runs on the pick from its start.
+#[tokio::test]
+async fn figures_follow_the_model_a_turn_runs_on() {
+    use aitvaras_agents::{TurnOrigin, WakeReason};
+
+    let launcher = Arc::new(FakeLauncher::default());
+    let model = |id: &str, default| aitvaras_agents::ModelInfo {
+        id: id.into(),
+        aliases: Vec::new(),
+        name: id.into(),
+        description: String::new(),
+        efforts: Vec::new(),
+        default_effort: None,
+        default,
+        more: false,
+    };
+    *launcher.models.lock().unwrap() = vec![model("one", true), model("two", false)];
+    let s = setup(launcher.clone()).await;
+    s.service.refresh_models(CLAUDE, false).await.unwrap();
+    let chat = s
+        .service
+        .start_chat(ProjectId::GENERAL, CLAUDE, "Hello")
+        .await
+        .unwrap();
+    s.wait_until("its message", |_| {
+        (launcher.launched() == 1 && launcher.latest().sent().len() == 1).then_some(())
+    })
+    .await;
+    let agent = launcher.latest();
+    agent.emit(AgentEvent::Usage(Usage {
+        context_tokens: 70,
+        context_window: Some(100),
+        ..Usage::default()
+    }));
+    s.wait_until("the figures", |s| {
+        (context(s, chat) == Some((70, 100))).then_some(())
+    })
+    .await;
+    agent.end_turn();
+    s.finish_turn(chat, None).await;
+
+    s.service.set_model(chat, "two", "").await.unwrap();
+    assert_eq!(meter(&s, chat).window, None, "the next turn's");
+    agent.emit(AgentEvent::TurnStarted {
+        origin: TurnOrigin::Autonomous(WakeReason::Scheduled),
+    });
+    s.wait_until("its own turn", |s| {
+        s.chat(chat).status.is_active().then_some(())
+    })
+    .await;
+    assert_eq!(context(&s, chat), Some((70, 100)));
+    agent.end_turn();
+    s.finish_turn(chat, None).await;
+
+    s.service.send(chat, "Go on").await.unwrap();
+    s.wait_until("the next turn", |s| {
+        s.chat(chat).status.is_active().then_some(())
+    })
+    .await;
+    assert_eq!(meter(&s, chat).window, None, "before its first report");
+}
+
 /// A local model can work for an hour in one turn: its figures don't wait for
 /// the end, and a step that says nothing keeps them.
 #[tokio::test]

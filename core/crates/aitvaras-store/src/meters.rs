@@ -31,22 +31,28 @@ pub fn report(
     let Some(record) = chats::get(ctx.conn(), chat)? else {
         return Ok(());
     };
-    let before = meter(ctx.conn(), &record, last(ctx.conn(), chat)?, agent, model)?;
+    let last = last(ctx.conn(), chat)?;
+    // As it was said, also where this model has less room: another one may
+    // run after all.
+    let used = (last.as_ref())
+        .filter(|(by, ..)| by == agent)
+        .and_then(|(.., last)| last.used);
+    let before = meter(ctx.conn(), &record, last, agent, model)?;
     let small = |n: u64| n.min(i64::MAX as u64) as i64;
     let changed = ctx.conn().execute(
         "INSERT INTO chat_meters (chat, agent, model, used, \"window\", speed) \
          SELECT id, ?2, ?3, ?4, ?5, ?6 FROM chats WHERE id = ?1 \
          ON CONFLICT (chat) DO UPDATE SET agent = excluded.agent, model = excluded.model, \
-           used = excluded.used, \"window\" = excluded.\"window\", speed = excluded.speed",
+           used = excluded.used, \"window\" = excluded.\"window\", speed = excluded.speed \
+         WHERE (chat_meters.agent, chat_meters.model, chat_meters.used, \
+             chat_meters.\"window\", chat_meters.speed) \
+           IS NOT (excluded.agent, excluded.model, excluded.used, excluded.\"window\", \
+             excluded.speed)",
         params![
             chat.as_bytes().as_slice(),
             agent,
             model,
-            // An empty context is only assumed (`meter`), never kept.
-            context
-                .map(|(used, _)| used)
-                .or(before.used.filter(|used| *used > 0))
-                .map(small),
+            context.map(|(used, _)| used).or(used).map(small),
             context
                 .map(|(_, window)| window)
                 .or(before.window)

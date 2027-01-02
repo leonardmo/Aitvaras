@@ -5003,6 +5003,12 @@ impl ChatService {
                 }
                 if let Some((start, text)) = &turn_start {
                     start.store(ctx, chat, text)?;
+                    // What is picked from here on is for the next turn. One the
+                    // agent starts itself stays with what its process runs.
+                    if let Some(record) = chats::get(ctx.conn(), chat)? {
+                        let (model, _) = record.running_model();
+                        meters::launched(ctx, chat, (record.running_agent(), &model), None)?;
+                    }
                 }
                 if let Some(json) = start {
                     // Its turn reports for the one it goes on with.

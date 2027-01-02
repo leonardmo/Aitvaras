@@ -357,19 +357,25 @@ fn a_chats_figures_belong_to_the_model_that_said_them() {
     peer.store.write_blocking(launched).unwrap();
     assert_eq!(shown(), (Some(45), Some(600), None), "the next one runs");
 
-    // Picked between turns, it runs from the turn's first moment.
-    status(ChatStatus::Idle);
-    pick("opus-x");
-    status(ChatStatus::Running);
-    assert_eq!(shown(), (Some(45), Some(120), None));
     // A launch that doesn't know its size still says what runs.
-    pick("small");
-    assert_eq!(shown(), (Some(45), Some(120), None));
-    let launched = move |ctx: &mut aitvaras_store::WriteCtx<'_>| {
-        meters::launched(ctx, chat, ("claude", "small"), None)
+    let launched = |model: &'static str| {
+        let write = move |ctx: &mut aitvaras_store::WriteCtx<'_>| {
+            meters::launched(ctx, chat, ("claude", model), None)
+        };
+        peer.store.write_blocking(write).unwrap();
     };
-    peer.store.write_blocking(launched).unwrap();
-    assert_eq!(shown(), (Some(45), Some(50), None));
+    launched("opus-x");
+    assert_eq!(shown(), (Some(45), Some(120), None));
+    // What didn't fit into one that never ran isn't forgotten.
+    report("opus-x", Some((70, 120)), None);
+    launched("small");
+    assert_eq!(shown(), (None, Some(50), None));
+    launched("opus-x");
+    assert_eq!(shown(), (Some(70), Some(120), None));
+    // Saying the same again wakes nobody.
+    let changes = peer.store.subscribe();
+    launched("opus-x");
+    assert!(changes.is_empty());
 }
 
 #[test]
