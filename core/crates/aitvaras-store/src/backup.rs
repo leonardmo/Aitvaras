@@ -54,13 +54,22 @@ pub enum MigrateError {
     },
     /// A migration failed and the database was restored from `backup`.
     #[error("migration failed, restored from the backup: {error}")]
-    Restored { error: StoreError, backup: PathBuf },
+    Restored {
+        error: StoreError,
+        backup: PathBuf,
+        /// As in [`MigrateError::NotRestored`].
+        earlier: Option<PathBuf>,
+    },
     /// A migration failed and so did the restore. `backup` has the data.
     #[error("migration failed ({error}) and so did restoring the backup: {restore}")]
     NotRestored {
         error: StoreError,
         restore: std::io::Error,
         backup: PathBuf,
+        /// The backup of an earlier try at the same update that wasn't
+        /// restored either. What `backup` copied may already have lacked
+        /// changes that this one has.
+        earlier: Option<PathBuf>,
     },
 }
 
@@ -84,16 +93,17 @@ pub fn migrate_list_with_backup(
     backups: &Path,
     migrations: &[(&str, &str)],
 ) -> Result<MigrationOutcome, MigrateError> {
-    migrate_list_copying(db, backups, migrations, vacuum_into)
+    migrate_list_copying(db, backups, migrations, vacuum_into, restore)
 }
 
-/// [`migrate_list_with_backup`] with the copy as a parameter, so tests can
-/// fill the disk.
+/// [`migrate_list_with_backup`] with the copy and the restore as parameters,
+/// so tests can fill the disk and look in between.
 fn migrate_list_copying(
     db: &Path,
     backups: &Path,
     migrations: &[(&str, &str)],
     copy: impl Fn(&Connection, &Path) -> Result<(), BackupError>,
+    restore: impl Fn(&Path, &Path) -> std::io::Result<()>,
 ) -> Result<MigrationOutcome, MigrateError> {
     let target = migrations.len() as u32;
     let Some(from) = read_version(db).map_err(MigrateError::Unreadable)? else {
@@ -126,6 +136,7 @@ fn migrate_list_copying(
         }
         Err(error) => {
             drop(conn);
+            let earlier = marked_before(db, backups, from);
             // First, so that it also holds after a crash in between. Without
             // space for it, the restore matters more.
             let mark = sidecar(&backup, KEEP_MARK);
@@ -134,12 +145,17 @@ fn migrate_list_copying(
                 Ok(()) => {
                     let _ = fs::remove_file(&mark);
                     drop_earlier_attempts(db, backups, from, &backup);
-                    Err(MigrateError::Restored { error, backup })
+                    Err(MigrateError::Restored {
+                        error,
+                        backup,
+                        earlier,
+                    })
                 }
                 Err(restore) => Err(MigrateError::NotRestored {
                     error,
                     restore,
                     backup,
+                    earlier,
                 }),
             }
         }
@@ -273,6 +289,13 @@ fn is_marked(backup: &Path) -> bool {
     sidecar(backup, KEEP_MARK).exists()
 }
 
+/// The oldest marked backup of `version`.
+fn marked_before(db: &Path, backups: &Path, version: u32) -> Option<PathBuf> {
+    let all = list_backups(db, backups).unwrap_or_default();
+    all.into_iter()
+        .find(|backup| is_marked(backup) && version_of(db, backup) == Some(version))
+}
+
 /// The schema version in a backup's name.
 fn version_of(db: &Path, backup: &Path) -> Option<u32> {
     let name = backup.file_name()?.to_str()?;
@@ -382,7 +405,7 @@ mod tests {
                 None,
             )))
         };
-        let error = migrate_list_copying(&db, &backups, &[V1, V2], fills_up).unwrap_err();
+        let error = migrate_list_copying(&db, &backups, &[V1, V2], fills_up, restore).unwrap_err();
         assert!(
             matches!(error, MigrateError::Backup { no_space: true, .. }),
             "{error}"
@@ -451,7 +474,10 @@ mod tests {
         let good = restore_that_fails(&db, &backups);
         for _ in 0..3 {
             let error = migrate_list_with_backup(&db, &backups, &[V1, BROKEN]).unwrap_err();
-            assert!(matches!(error, MigrateError::Restored { .. }), "{error}");
+            let MigrateError::Restored { earlier, .. } = error else {
+                panic!("{error}");
+            };
+            assert_eq!(earlier.as_ref(), Some(&good));
             std::thread::sleep(std::time::Duration::from_millis(3));
         }
         assert_eq!((notes(&db), notes(&good)), (0, 1));
@@ -459,6 +485,41 @@ mod tests {
         let all = list_backups(&db, &backups).unwrap();
         assert_eq!(all.len(), 2);
         assert_eq!(all.iter().filter(|b| is_marked(b)).count(), 1);
+    }
+
+    /// Failing twice names the good backup beside the newest one.
+    #[test]
+    fn a_second_failed_restore_names_the_first_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        let (db, backups) = with_a_note(dir.path());
+        let good = restore_that_fails(&db, &backups);
+        fs::create_dir(sidecar(&db, ".restoring")).unwrap();
+        let error = migrate_list_with_backup(&db, &backups, &[V1, BROKEN]).unwrap_err();
+        let MigrateError::NotRestored {
+            backup, earlier, ..
+        } = error
+        else {
+            panic!("{error}");
+        };
+        assert!(backup != good && earlier == Some(good));
+    }
+
+    /// A crash while it is being put back leaves the mark, too.
+    #[test]
+    fn a_backup_is_marked_before_it_is_restored() {
+        let dir = tempfile::tempdir().unwrap();
+        let (db, backups) = with_a_note(dir.path());
+        let seen = std::cell::Cell::new(false);
+        let put_back = |db: &Path, backup: &Path| {
+            seen.set(is_marked(backup));
+            restore(db, backup)
+        };
+        let all = [V1, BROKEN];
+        let error = migrate_list_copying(&db, &backups, &all, vacuum_into, put_back).unwrap_err();
+        let MigrateError::Restored { backup, .. } = error else {
+            panic!("{error}");
+        };
+        assert!(seen.get() && !is_marked(&backup));
     }
 
     #[test]

@@ -201,7 +201,11 @@ internal class SilentRemote : RemoteCore(NoHandle) {
 
     /** Each card the user said yes to, and the clearing asked for, as [SilentCore] has it. */
     val approved = mutableListOf<String>()
-    override suspend fun approve(cardId: String, forProject: Boolean) { approved += cardId }
+    var approveFails: Exception? = null
+    override suspend fun approve(cardId: String, forProject: Boolean) {
+        approveFails?.let { throw it }
+        approved += cardId
+    }
     var clearingDays: UInt? = null
     lateinit var clearer: ActivityClearListener
     var cleared = CompletableDeferred<ULong?>()

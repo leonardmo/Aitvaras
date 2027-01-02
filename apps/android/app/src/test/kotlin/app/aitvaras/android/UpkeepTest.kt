@@ -142,6 +142,11 @@ class UpkeepTest {
         assertEquals(30u, server.clearingDays)
         assertNull(phone.clearingDays)
         server.clearer.confirm("card", "Remove entries on Home server")
+        // A yes that doesn't arrive leaves the question.
+        server.approveFails = CoreException.Unreachable("Home server is offline.")
+        compose.onNodeWithText("Clear Entries").performClick()
+        compose.waitForIdle()
+        server.approveFails = null
         exists("Remove entries on Home server")
         compose.onNodeWithText("Clear Entries").performClick()
         compose.waitForIdle()

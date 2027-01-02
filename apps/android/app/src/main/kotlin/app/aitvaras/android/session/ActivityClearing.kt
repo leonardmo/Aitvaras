@@ -49,10 +49,16 @@ class ActivityClearing(private val session: Session, private val device: PairedD
         val asked = question ?: return
         question = null
         noting {
-            when {
-                device == null -> if (clear) session.core.approve(asked.card, false) else session.core.deny(asked.card, null)
-                clear -> device.core.approve(asked.card, false)
-                else -> device.core.deny(asked.card, null)
+            try {
+                when {
+                    device == null -> if (clear) session.core.approve(asked.card, false) else session.core.deny(asked.card, null)
+                    clear -> device.core.approve(asked.card, false)
+                    else -> device.core.deny(asked.card, null)
+                }
+            } catch (error: Exception) {
+                // The card still waits there, and it is shown only once.
+                if (busy) question = asked
+                throw error
             }
         }
     }

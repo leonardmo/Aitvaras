@@ -138,11 +138,9 @@ fn shortened(mut row: ActivityRow) -> ActivityRow {
     for text in [&mut row.tool, &mut row.summary, &mut row.outcome_text] {
         cut(text, MAX_TEXT);
     }
-    if let Some(detail) = &mut row.detail {
-        if detail.len() > MAX_DETAIL {
-            cut(detail, MAX_DETAIL);
-            detail.push_str(REST);
-        }
+    if let Some(detail) = row.detail.as_mut().filter(|text| text.len() > MAX_DETAIL) {
+        cut(detail, MAX_DETAIL);
+        detail.push_str(REST);
     }
     row
 }

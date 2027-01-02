@@ -158,6 +158,21 @@ pub async fn run(options: Options, root: &std::path::Path) -> Result<Exit, Daemo
                     tracing::error!(error = %e, backup = %backup.display(), "migration failed and the database could not be restored");
                 }
             }
+            if let MigrateError::Restored {
+                earlier: Some(earlier),
+                ..
+            }
+            | MigrateError::NotRestored {
+                earlier: Some(earlier),
+                ..
+            } = &e
+            {
+                tracing::error!(
+                    backup = %earlier.display(),
+                    "an earlier try couldn't restore the database, so the newest backup may lack \
+                     changes; this older one is from before that"
+                );
+            }
             // Each try copies the whole database, and the same version hardly
             // ever gets further.
             if matches!(
@@ -778,10 +793,12 @@ mod tests {
             error: broken(),
             restore: std::io::Error::other("full"),
             backup: "backup".into(),
+            earlier: None,
         });
         let restored = DaemonError::Migrate(MigrateError::Restored {
             error: broken(),
             backup: "backup".into(),
+            earlier: None,
         });
         assert_eq!(lost.code(), NEEDS_A_PERSON_EXIT_CODE);
         assert_eq!(restored.code(), 1);

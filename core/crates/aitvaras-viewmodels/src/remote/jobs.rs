@@ -121,7 +121,10 @@ impl<T: Clone + Send + Sync + 'static> Jobs<T> {
         enough: impl FnMut(&Progress<T>) -> bool,
     ) -> Result<Progress<T>, CoreError> {
         let stopped = || CoreError::Invalid {
-            message: format!("Aitvaras restarted there before this was done. {}", self.look),
+            message: format!(
+                "Aitvaras restarted there before this was done. {}",
+                self.look
+            ),
         };
         let mut progress = {
             let jobs = lock(&self.all);

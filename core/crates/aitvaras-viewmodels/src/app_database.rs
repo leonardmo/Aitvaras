@@ -107,6 +107,15 @@ fn brief(error: &StoreError) -> String {
     }
 }
 
+/// After an earlier try that couldn't restore the data.
+fn older(backup: &Path) -> String {
+    let name = backup.file_name().unwrap_or_default().to_string_lossy();
+    format!(
+        "An earlier try couldn't restore it, so the latest changes may be missing. \
+         They are in the older backup {name}; keep a copy of it."
+    )
+}
+
 fn describe(error: MigrateError, backups: &Path) -> OpenError {
     let update_failed = |message: String| OpenError::UpdateFailed {
         message,
@@ -136,15 +145,24 @@ fn describe(error: MigrateError, backups: &Path) -> OpenError {
                 brief(&error)
             ),
         },
-        MigrateError::Restored { error, .. } => update_failed(format!(
+        MigrateError::Restored { error, earlier, .. } => update_failed(format!(
             "Your data couldn't be updated for this version, so it was restored from the \
-             backup. Nothing was lost.\n\n{}",
+             backup. {}\n\n{}",
+            earlier.map_or_else(|| "Nothing was lost.".to_owned(), |old| older(&old)),
             brief(&error)
         )),
-        MigrateError::NotRestored { error, restore, .. } => update_failed(format!(
+        MigrateError::NotRestored {
+            error,
+            restore,
+            earlier,
+            ..
+        } => update_failed(format!(
             "Your data couldn't be updated for this version, and restoring it failed too. \
-             The backup from before the update is safe; keep a copy of \
-             it.\n\n{}\n{restore}",
+             {}\n\n{}\n{restore}",
+            earlier.map_or_else(
+                || "The backup from before the update is safe; keep a copy of it.".to_owned(),
+                |old| older(&old)
+            ),
             brief(&error)
         )),
     }
@@ -168,6 +186,25 @@ mod tests {
             .unwrap()
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap()
+    }
+
+    /// "Nothing was lost" only when that is so (#591).
+    #[test]
+    fn an_older_backup_is_named_when_changes_may_be_missing() {
+        let said = |earlier: Option<&str>| {
+            let error = MigrateError::Restored {
+                error: StoreError::Invalid("broken".into()),
+                backup: "new.bak".into(),
+                earlier: earlier.map(PathBuf::from),
+            };
+            describe(error, Path::new("backups")).to_string()
+        };
+        assert!(said(None).contains("Nothing was lost."));
+        let missing = said(Some("backups/good.bak"));
+        assert!(
+            missing.contains("older backup good.bak") && !missing.contains("Nothing was lost"),
+            "{missing}"
+        );
     }
 
     #[test]

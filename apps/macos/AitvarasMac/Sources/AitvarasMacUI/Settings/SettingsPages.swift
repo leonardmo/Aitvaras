@@ -401,7 +401,9 @@ struct DevicePage: View {
                 }
             }
             if device.logCanBeCleared {
+                // Another device's page starts without this one's question.
                 ActivityRetention(session: session, place: .device(device.id), name: device.name)
+                    .id(device.id)
                     .disabled(!device.isOnline)
             }
         }
