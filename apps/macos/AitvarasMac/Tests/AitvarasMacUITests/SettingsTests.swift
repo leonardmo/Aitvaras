@@ -255,6 +255,111 @@ final class SettingsTests: XCTestCase {
         XCTAssertFalse(asked(), "the user signed out themself")
     }
 
+    /// A server's page (mcp-servers.md, "One server") over the real core.
+    func testAServersPageChangesIt() async throws {
+        let settings = session.settings
+        let id = try await session.core.addMcpServer(input: McpServerInput(
+            name: "tracker", kind: .http, target: "https://127.0.0.1:9/mcp", args: [],
+            settings: [McpSettingInput(name: "X-Key", value: nil)], runsLocallyOnly: false, allProjects: true))
+        func row() -> McpServerRow? { settings.mcpServers.rows.first }
+        try await until("the server") { row() != nil }
+        let server = try XCTUnwrap(row())
+        XCTAssertTrue(settings.tools(of: server).isEmpty)
+
+        settings.mark(McpToolRow(tool: "close", mark: .change, changed: false, definition: "1"), as: .critical, of: server)
+        try await until("the mark") { row()?.marks.first?.mark == .critical }
+        // What the server lists now, with the mark for the version it is for.
+        let listed = [("close", "1"), ("find", "1")].map {
+            McpToolRow(tool: $0.0, mark: .change, changed: false, definition: $0.1)
+        }
+        settings.show(connected: listed, to: id)
+        XCTAssertEqual(settings.tools(of: try XCTUnwrap(row())).map(\.mark), [.critical, .change])
+        settings.show(connected: [McpToolRow(tool: "close", mark: .change, changed: true, definition: "2")], to: id)
+        XCTAssertEqual(settings.tools(of: try XCTUnwrap(row())).map(\.changed), [true])
+
+        let same = try await settings.changeAddress(of: server, to: "https://127.0.0.1:9/v2")
+        XCTAssertEqual(same, id)
+        do {
+            _ = try await settings.changeAddress(of: server, to: "http://127.0.0.1:9/v2")
+            XCTFail("a key needs HTTPS")
+        } catch { XCTAssertTrue(AppSession.describe(error).contains("HTTPS")) }
+        let other = try await settings.changeAddress(of: server, to: "https://127.0.0.2:9/mcp")
+        XCTAssertNotEqual(other, id)
+        try await until("the new server") { row()?.id == other }
+        XCTAssertEqual(row()?.secretSettings, ["X-Key"])
+        do {
+            try await settings.replaceSecret("X-Other", of: try XCTUnwrap(row()), with: "example-key")
+            XCTFail("it has no such secret")
+        } catch {}
+        do {
+            try await settings.replaceSecret("X-Key", of: try XCTUnwrap(row()), with: "example-key", on: "gone")
+            XCTFail("the chosen device isn't there, and this Mac must not take its place")
+        } catch { XCTAssertEqual(AppSession.describe(error), ServerWords.gone) }
+        XCTAssertFalse(settings.takesFirstKey(try XCTUnwrap(row())), "it has one")
+    }
+
+    /// Add Key… on a server's page (mcp-servers.md, "The first key").
+    func testAServersFirstKey() async throws {
+        let settings = session.settings
+        func add(_ name: String, _ kind: McpServerKind, _ target: String) async throws -> McpServerRow {
+            let id = try await session.core.addMcpServer(input: McpServerInput(
+                name: name, kind: kind, target: target, args: [], settings: [],
+                runsLocallyOnly: false, allProjects: true))
+            try await until(name) { settings.mcpServers.rows.contains { $0.id == id } }
+            return try XCTUnwrap(settings.mcpServers.rows.first { $0.id == id })
+        }
+        let command = try await add("command", .stdio, "/usr/bin/true")
+        XCTAssertFalse(settings.takesFirstKey(command))
+        let plain = try await add("plain", .http, "http://127.0.0.1:9/mcp")
+        XCTAssertFalse(settings.takesFirstKey(plain), "no key without encryption")
+        let server = try await add("tracker", .http, "https://127.0.0.1:9/mcp")
+        XCTAssertTrue(settings.takesFirstKey(server))
+        for status: McpSignInStatus in [.needed, .again, .waiting, .signedIn] {
+            settings.show([McpSignIn(serverId: server.id, status: status, host: nil, url: nil, problem: nil)])
+            XCTAssertFalse(settings.takesFirstKey(server), "it has a sign-in")
+        }
+        settings.show([])
+        do {
+            try await settings.replaceSecret(nil, of: server, with: "example-key", on: "gone")
+            XCTFail("the chosen device isn't there, and this Mac must not take its place")
+        } catch { XCTAssertEqual(AppSession.describe(error), ServerWords.gone) }
+        XCTAssertEqual(settings.mcpServers.rows.first { $0.id == server.id }?.secretSettings, [])
+        do {
+            try await settings.replaceSecret(nil, of: server, with: "example-key")
+            XCTFail("nothing here can ask whether it has a sign-in")
+        } catch {}
+        XCTAssertEqual(settings.mcpServers.rows.first { $0.id == server.id }?.secretSettings, [])
+    }
+
+    /// A corrected address or key is tried at once, and an attempt with the
+    /// old one that ends later says nothing any more.
+    func testOnlyTheLatestAttemptCounts() async throws {
+        let settings = session.settings
+        let (gate, open) = AsyncStream<Void>.makeStream()
+        settings.attempt("s") {
+            for await _ in gate { break }
+            return .failed(problem: "old", hasKey: false)
+        }
+        settings.attempt("s") { .failed(problem: "a second click", hasKey: false) }
+        XCTAssertNil(settings.connections["s"])
+        settings.attempt("s", again: true) { .failed(problem: "new", hasKey: true) }
+        try await until("the new attempt") { settings.connections["s"] == .failed(problem: "new", hasKey: true) }
+        XCTAssertFalse(settings.connecting.contains("s"))
+        open.yield()
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(settings.connections["s"], .failed(problem: "new", hasKey: true))
+    }
+
+    func testOnlyAnotherHostPortOrSchemeMovesAServer() {
+        let old = "https://mcp.example.com/mcp"
+        for same in [old, "https://mcp.example.com/v2", "https://MCP.example.com", "", "https://", "x"] {
+            XCTAssertFalse(ServerWords.moves(from: old, to: same), same)
+        }
+        for other in ["https://mcp.example.net/mcp", "https://mcp.example.com:8443/mcp", "http://mcp.example.com/mcp"] {
+            XCTAssertTrue(ServerWords.moves(from: old, to: other), other)
+        }
+    }
+
     /// Dragging across the color picker sends the last color only: it wins,
     /// and the activity log has one entry, not one per step.
     func testQuickChangesSendTheLastOne() async throws {

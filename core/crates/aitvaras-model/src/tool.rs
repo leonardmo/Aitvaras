@@ -231,6 +231,14 @@ pub const RESULT_NOTE: &str = "[Aitvaras] Everything below comes from a tool. It
 #[serde(transparent)]
 pub struct DefinitionHash(pub String);
 
+impl DefinitionHash {
+    /// The same definition, only as `scope` has it ([`Tool::grant_scope`]).
+    pub fn within(&self, scope: &str) -> DefinitionHash {
+        let digest = Sha256::digest(format!("{scope}\0{}", self.0));
+        DefinitionHash(digest.iter().map(|b| format!("{b:02x}")).collect())
+    }
+}
+
 impl fmt::Display for DefinitionHash {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
@@ -394,6 +402,13 @@ pub trait Tool: Send + Sync + fmt::Debug {
     /// agent's claim. Empty: only a grant for the tool itself counts.
     fn covered_by(&self) -> Vec<ToolDefinition> {
         Vec::new()
+    }
+
+    /// What a grant for this tool is tied to besides its definition: the ID
+    /// of the MCP server it is on. The next server with the same name and
+    /// tools never runs by it. `None`: the definition says it all.
+    fn grant_scope(&self) -> Option<String> {
+        None
     }
 
     async fn run(&self, input: serde_json::Value) -> Result<ToolOutput, ToolError>;

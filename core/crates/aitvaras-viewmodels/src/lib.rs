@@ -133,7 +133,7 @@ pub use links::ProjectLink;
 pub use logins::{Checked, CliRow, LoginRow, LoginStage, SignInCli, SignInState};
 pub use mcp_servers::{
     McpProjectSwitch, McpServerInput, McpServerKind, McpServerRow, McpServersListener,
-    McpServersPatch, McpSettingInput, ToolMarkKind, ToolMarkView,
+    McpServersPatch, McpSettingInput, McpToolRow, ToolMarkKind, ToolMarkView,
 };
 pub use mcp_sign_in::{McpSignIn, McpSignInStatus, McpSignInsListener};
 pub use memory::{
