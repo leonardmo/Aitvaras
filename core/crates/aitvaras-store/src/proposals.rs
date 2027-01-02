@@ -1002,8 +1002,7 @@ fn json_holds_a_secret(data: &Value, named: bool) -> bool {
                 .any(credential_field);
             fields.iter().any(|(name, data)| {
                 let counts = name.to_ascii_lowercase().ends_with("tokens") && data.is_number();
-                let named = !says_where_or_which(name)
-                    && (named || credential_field(name) || (value_named && name == "value"));
+                let named = named || credential_field(name) || (value_named && name == "value");
                 !counts && json_holds_a_secret(data, named)
             })
         }
@@ -1021,12 +1020,11 @@ fn words_hold_a_secret(words: impl Iterator<Item = String>) -> bool {
     let words: Vec<String> = words.filter(|word| !word.is_empty()).collect();
     words.iter().enumerate().any(|(at, word)| {
         let next = words.get(at + 1).map(String::as_str);
-        // `Bearer …`, also in `--env=NAME=Bearer …`. `--auth oauth` only says
-        // which kind, unlike `Authorization: OAuth …`.
+        // `Bearer …`, also in `--env=NAME=Bearer …`.
         let scheme = word.rsplit(['=', ':']).next().unwrap_or_default();
         let header = word.contains(':') || (at > 0 && words[at - 1].ends_with(':'));
-        if (is_scheme(scheme) || (header && scheme.eq_ignore_ascii_case("oauth")))
-            && next.is_some_and(|next| !next.starts_with('-') && is_a_value(next))
+        if is_scheme(scheme)
+            && next.is_some_and(|next| (header || !next.starts_with('-')) && is_a_value(next))
         {
             return true;
         }
@@ -1051,34 +1049,15 @@ fn is_scheme(text: &str) -> bool {
     one_of(text, &["bearer", "basic"])
 }
 
-/// Whether `text` can be a credential itself. `--auth none` says which kind
-/// there is, or that there is none.
+/// Whether `text` can be a credential itself: not when it points to one, or
+/// says that there is none.
 fn is_a_value(text: &str) -> bool {
-    let kinds = ["none", "null", "no", "off", "false", "true", "oauth"];
+    let nothing = ["none", "null", "no", "off", "false", "true"];
     !text.is_empty()
         && !points_to_a_file(text)
         && !names_a_variable(text)
         && !is_scheme(text)
-        && !one_of(text, &kinds)
-}
-
-/// `--key-file` and `TOKEN_PATH` say where it is, `--auth-type` which kind.
-fn says_where_or_which(name: &str) -> bool {
-    let last = name.rsplit(['-', '_']).next().unwrap_or_default();
-    one_of(
-        last,
-        &[
-            "file",
-            "path",
-            "dir",
-            "env",
-            "environment",
-            "type",
-            "method",
-            "mode",
-            "name",
-        ],
-    )
+        && !one_of(text, &nothing)
 }
 
 /// Whether `word` names a credential, and it or the word after it has the
@@ -1094,10 +1073,6 @@ fn names_a_secret(word: &str, next: Option<&str>) -> bool {
         .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.');
     if !plain {
         return false;
-    }
-    if says_where_or_which(name) {
-        // `--env=NAME=value`.
-        return own.is_some_and(|rest| names_a_secret(rest, None));
     }
     // `--max-tokens 4096` counts them, and `--no-auth` takes no value.
     let number = |text: &str| !text.is_empty() && text.chars().all(|c| c.is_ascii_digit());
@@ -1129,18 +1104,23 @@ fn names_a_secret(word: &str, next: Option<&str>) -> bool {
     }
 }
 
-/// `$API_KEY` or `${API_KEY}`: the value comes from a field of its own.
+/// `$API_KEY`, `${API_KEY}` or `API_KEY`: the value comes from a field of its
+/// own.
 fn names_a_variable(text: &str) -> bool {
-    text.strip_prefix('$').is_some_and(|name| {
-        let name = name
-            .strip_prefix('{')
-            .and_then(|name| name.strip_suffix('}'))
-            .unwrap_or(name);
+    let is_name = |name: &str, digits: bool| {
         name.starts_with(|c: char| c.is_ascii_uppercase() || c == '_')
             && name
                 .chars()
-                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
-    })
+                .all(|c| c.is_ascii_uppercase() || c == '_' || (digits && c.is_ascii_digit()))
+    };
+    match text.strip_prefix('$') {
+        Some(name) => {
+            let inner = name.strip_prefix('{').and_then(|n| n.strip_suffix('}'));
+            is_name(inner.unwrap_or(name), true)
+        }
+        // A key may be in capitals too, but not in words without a digit.
+        None => text.contains('_') && is_name(text, false),
+    }
 }
 
 /// `/home/user/key.json`, `~/key.json`, `./key.json`.
