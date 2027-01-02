@@ -183,8 +183,9 @@ async fn figures_follow_the_model_a_turn_runs_on() {
 
     launcher.loading.store(true, Ordering::SeqCst);
     s.service.send(chat, "Go on").await.unwrap();
-    s.wait_until("its launch to wait", |_| {
-        (launcher.loads.load(Ordering::SeqCst) == 1).then_some(())
+    // Nothing is stored when it begins.
+    poll("its launch to wait", || {
+        launcher.loads.load(Ordering::SeqCst) == 1
     })
     .await;
     assert!(s.chat(chat).status.is_active());
