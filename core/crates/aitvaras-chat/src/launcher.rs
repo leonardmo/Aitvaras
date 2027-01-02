@@ -1460,12 +1460,12 @@ pub(crate) fn mode_note(mode: Mode, sandboxed: bool) -> String {
     )
 }
 
-/// `gh` finds no login inside the sandbox, so agents asked to leave it for
-/// every look at GitHub (#686). Like [`PAGES`] at every launch.
+/// `gh` and `glab` find no login inside the sandbox, so agents asked to leave
+/// it for every look at GitHub (#686). Like [`PAGES`] at every launch.
 pub const GITHUB: &str = "\n\n\
-Inside your commands, gh and git have no login. Where the aitvaras MCP server has them, use \
-aitvaras_github to read pull requests, issues, checks and Actions logs, and aitvaras_git_fetch \
-to update origin's branches. When the user asks for it, aitvaras_github_post comments or reviews \
+Inside your commands, gh, glab and git have no login. Where the aitvaras MCP server has them, \
+use aitvaras_github to read pull or merge requests, issues, checks and CI logs on GitHub and \
+GitLab, and aitvaras_git_fetch to update origin's branches. When the user asks for it, aitvaras_github_post comments or reviews \
 there in their name, and aitvaras_git_push pushes this chat's branch.";
 
 /// One yes per server instead of a card for every `ssh` that leaves the

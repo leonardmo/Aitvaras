@@ -695,7 +695,7 @@ impl ScreenHost {
             ScreenSpec::Activity { window } => Handle::Window(
                 core.subscribe_activity(window, Arc::new(super::activity::ForwardLog(forward))),
             ),
-            ScreenSpec::Device => {
+            ScreenSpec::Device { gitlab } => {
                 let withdrawn = Arc::new(Withdrawn::default());
                 opening = withdrawn.round.clone().try_lock_owned().ok();
                 let told = withdrawn.clone();
@@ -710,7 +710,7 @@ impl ScreenHost {
                             logins.clone(),
                             store.clone(),
                             me.clone(),
-                            (from, resting.clone(), told.clone()),
+                            (from, resting.clone(), told.clone(), gitlab),
                             forward.clone(),
                         )
                     }
@@ -1467,10 +1467,11 @@ async fn device_screen(
     logins: Arc<Logins>,
     store: Store,
     me: String,
-    (viewer, resting, withdrawn): (
+    (viewer, resting, withdrawn, gitlab): (
         DeviceId,
         watch::Receiver<BTreeSet<DeviceId>>,
         Arc<Withdrawn>,
+        bool,
     ),
     forward: Arc<Forward>,
 ) {
@@ -1592,6 +1593,7 @@ async fn device_screen(
             let servers = servers.list().await.unwrap_or_default();
             details.model_servers = servers.into_iter().map(crate::model_servers::row).collect();
         }
+        details.for_viewer(gitlab);
         if last.as_ref() != Some(&details) {
             forward.push_page(details.clone());
             last = Some(details);

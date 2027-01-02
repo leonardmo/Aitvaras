@@ -24,7 +24,7 @@ class SignInSpot(val cli: SignInCli, asked: String?) {
         fun first(cli: SignInCli) = when (cli) {
             SignInCli.CLAUDE_CODE -> "claude"
             SignInCli.CODEX -> "codex"
-            SignInCli.GIT_HUB -> null
+            SignInCli.GIT_HUB, SignInCli.GIT_LAB -> null
         }
     }
 }

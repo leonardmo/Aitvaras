@@ -14,10 +14,10 @@
 8 apps/macos/AitvarasMac/Sources/AitvarasCore/Attachments/AttachmentConversion.swift fixed: picture formats
 18 core/crates/aitvaras-agents/src/claude.rs fixed: the CLI's own commands and flags
 9 core/crates/aitvaras-agents/src/launch.rs fixed: variables of the system
-8 core/crates/aitvaras-agents/src/login.rs fixed: flags of the sign-in command
+16 core/crates/aitvaras-agents/src/login.rs fixed: flags of two sign-in commands
 8 core/crates/aitvaras-agents/src/pi.rs fixed: flags Pi is started with
 16 core/crates/aitvaras-agents/src/registries.rs old: hosts of package registries
-40 core/crates/aitvaras-agents/src/sandbox.rs guard: paths of keys and logins agents may not read
+42 core/crates/aitvaras-agents/src/sandbox.rs guard: paths of keys and logins agents may not read
 8 core/crates/aitvaras-agents/src/transport.rs fixed: the proxy variables
 17 core/crates/aitvaras-agents/src/user_shell.rs old: variables of build tools taken from the user's shell
 8 core/crates/aitvaras-chat/src/attachments.rs fixed: picture formats
@@ -25,7 +25,7 @@
 27 core/crates/aitvaras-chat/src/git/clone.rs old: git's error texts
 28 core/crates/aitvaras-chat/src/git/hooks.rs fixed: git's hooks
 12 core/crates/aitvaras-chat/src/git/mod.rs fixed: git's variables
-19 core/crates/aitvaras-chat/src/github/gh.rs fixed: variables gh needs
+20 core/crates/aitvaras-chat/src/github/gh.rs fixed: variables gh and glab need
 10 core/crates/aitvaras-chat/src/github/read.rs fixed: the tool's own choices
 18 core/crates/aitvaras-chat/src/github/write.rs old: words that order a bot in a comment
 29 core/crates/aitvaras-chat/src/servers/ssh.rs fixed: options of ssh
