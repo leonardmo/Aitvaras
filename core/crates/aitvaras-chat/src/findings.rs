@@ -17,8 +17,8 @@ const MAX_FILES: usize = 200;
 /// The rules of a review, in one paragraph.
 pub(crate) const RULES: &str = "\
 Find what is wrong with these changes: bugs, missing cases, and things the user asked for that \
-aren't there. Judge the files as they are now. You don't know how the other agent explains its \
-work, so check for yourself. You can only read: the project folder is read-only and every edit is \
+aren't there. Judge the files as they are now, and nothing else: you aren't shown what the other \
+agent only said in the chat, so never ask for it. Check everything for yourself. You can only read: the project folder is read-only and every edit is \
 refused, as is everything that would ask the user, because nobody answers here. To run tests that \
 write files, let them write to your temp folder, or copy the project there first. In a git \
 repository, look at its changes and newest commits too, since commands may have changed files that \
@@ -128,7 +128,7 @@ pub(crate) fn passed_on(result: &ReviewResult) -> Option<String> {
                 if items.is_empty() {
                     continue;
                 }
-                text.push_str(&format!("## {title}\n\n"));
+                text.push_str(&format!("{title}:\n\n"));
                 for item in items {
                     text.push_str(&format!("- {item}\n"));
                 }
