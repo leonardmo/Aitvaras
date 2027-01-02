@@ -84,6 +84,8 @@ final class SharedSamplesTests: XCTestCase {
         all["access-asked"] = (AnyView(GallerySample.accessRows(.waits(askedMs: 1))), 760)
         all["access-turned-down"] = (AnyView(GallerySample.accessRows(.turnedDown)), 760)
         all["access-card"] = (AnyView(GallerySample.accessCard()), 760)
+        all["files-arrived"] = (AnyView(GallerySample.files(GallerySample.arrivedFiles)), 760)
+        all["files-waiting"] = (AnyView(GallerySample.files(GallerySample.waitingFiles)), 760)
         all["access-same-name"] = (AnyView(GallerySample.accessCard(sameName: true)), 760)
         return all
     }

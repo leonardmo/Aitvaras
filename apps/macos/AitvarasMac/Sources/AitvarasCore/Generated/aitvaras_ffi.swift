@@ -1052,6 +1052,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      */
     func deleteChat(chatId: String, stop: Bool) async throws 
     
+    /**
+     * Deletes a file here: one that arrived, or one that still waits.
+     */
+    func deleteFile(device: String, id: String) async throws 
+    
     func deleteMcpServer(serverId: String) async throws 
     
     func deleteProject(projectId: String, listener: ProjectDeletionListener) async throws  -> Bool
@@ -1250,6 +1255,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func openPullRequest(chatId: String, request: PullRequestDraft) async throws  -> String
     
     /**
+     * The path of a file `device` sent, to show it. It counts as opened then.
+     */
+    func openReceivedFile(device: String, id: String) async throws  -> String
+    
+    /**
      * What to tell the user in a chat with `agent` on this device when its CLI is
      * outdated (#637).
      */
@@ -1340,6 +1350,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func retryDictation(id: String) async throws 
     
     /**
+     * Tries again to send a file that couldn't arrive.
+     */
+    func retryFile(id: String) async throws 
+    
+    /**
      * Asks the agents' CLIs again after a check that couldn't tell.
      */
     func retrySignInCheck() 
@@ -1381,6 +1396,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      * Sends a command's output to its chat. Only the user's click does.
      */
     func sendCommandOutput(runId: String) async throws 
+    
+    /**
+     * The user sends the file at `path` to `device`.
+     */
+    func sendFile(device: String, path: String) async throws  -> FileSent
     
     func sendMessage(chatId: String, text: String) async throws 
     
@@ -1613,6 +1633,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      * The browser sign-ins to MCP servers on this device.
      */
     func subscribeDictation(listener: DictationListener)  -> ScreenSubscription
+    
+    /**
+     * This device's files from and for the user's other devices (D51).
+     */
+    func subscribeFiles(listener: FilesListener)  -> ScreenSubscription
     
     /**
      * Whether this device belongs to the user's others or waits, and which
@@ -2635,6 +2660,25 @@ open func deleteChat(chatId: String, stop: Bool)async throws   {
         )
 }
     
+    /**
+     * Deletes a file here: one that arrived, or one that still waits.
+     */
+open func deleteFile(device: String, id: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_delete_file(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(device),FfiConverterString.lower(id)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
 open func deleteMcpServer(serverId: String)async throws   {
     return
         try  await uniffiRustCallAsync(
@@ -3366,6 +3410,25 @@ open func openPullRequest(chatId: String, request: PullRequestDraft)async throws
 }
     
     /**
+     * The path of a file `device` sent, to show it. It counts as opened then.
+     */
+open func openReceivedFile(device: String, id: String)async throws  -> String  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_open_received_file(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(device),FfiConverterString.lower(id)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
      * What to tell the user in a chat with `agent` on this device when its CLI is
      * outdated (#637).
      */
@@ -3801,6 +3864,25 @@ open func retryDictation(id: String)async throws   {
 }
     
     /**
+     * Tries again to send a file that couldn't arrive.
+     */
+open func retryFile(id: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_retry_file(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(id)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
      * Asks the agents' CLIs again after a check that couldn't tell.
      */
 open func retrySignInCheck()  {try! rustCall() {
@@ -3960,6 +4042,25 @@ open func sendCommandOutput(runId: String)async throws   {
             completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
             freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
             liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * The user sends the file at `path` to `device`.
+     */
+open func sendFile(device: String, path: String)async throws  -> FileSent  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_send_file(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(device),FfiConverterString.lower(path)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeFileSent_lift,
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -4826,6 +4927,19 @@ open func subscribeDictation(listener: DictationListener) -> ScreenSubscription 
     uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_dictation(
             self.uniffiCloneHandle(),
         FfiConverterTypeDictationListener_lower(listener),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * This device's files from and for the user's other devices (D51).
+     */
+open func subscribeFiles(listener: FilesListener) -> ScreenSubscription  {
+    return try!  FfiConverterTypeScreenSubscription_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_files(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeFilesListener_lower(listener),uniffiCallStatus
     )
 })
 }
@@ -6883,6 +6997,8 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
      */
     func deleteChat(chatId: String, stop: Bool) async throws 
     
+    func deleteFile(device: String, id: String) async throws 
+    
     func deny(cardId: String, reason: String?) async throws 
     
     /**
@@ -7028,6 +7144,8 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
      */
     func resizeCommand(runId: String, columns: UInt16, rows: UInt16) throws 
     
+    func retryFile(id: String) async throws 
+    
     /**
      * Asks that device's CLIs again after a check that couldn't tell.
      */
@@ -7167,6 +7285,11 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
      * The device's own page: status, agent CLIs, sign-ins.
      */
     func subscribeDevice(listener: DeviceListener)  -> ScreenSubscription
+    
+    /**
+     * That device's files (D51). The app shows them only if it may use it.
+     */
+    func subscribeFiles(listener: FilesListener)  -> ScreenSubscription
     
     func subscribeProjects(listener: ProjectsListener)  -> ScreenSubscription
     
@@ -7773,6 +7896,22 @@ open func deleteChat(chatId: String, stop: Bool)async throws   {
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_remotecore_delete_chat(
                         self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterBool.lower(stop)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+open func deleteFile(device: String, id: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_delete_file(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(device),FfiConverterString.lower(id)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -8413,6 +8552,22 @@ open func resizeCommand(runId: String, columns: UInt16, rows: UInt16)throws   {t
 }
 }
     
+open func retryFile(id: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_retry_file(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(id)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
     /**
      * Asks that device's CLIs again after a check that couldn't tell.
      */
@@ -8977,6 +9132,19 @@ open func subscribeDevice(listener: DeviceListener) -> ScreenSubscription  {
     uniffi_aitvaras_ffi_fn_method_remotecore_subscribe_device(
             self.uniffiCloneHandle(),
         FfiConverterTypeDeviceListener_lower(listener),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * That device's files (D51). The app shows them only if it may use it.
+     */
+open func subscribeFiles(listener: FilesListener) -> ScreenSubscription  {
+    return try!  FfiConverterTypeScreenSubscription_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_method_remotecore_subscribe_files(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeFilesListener_lower(listener),uniffiCallStatus
     )
 })
 }
@@ -10539,6 +10707,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_delete_chat() != 41141) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_delete_file() != 54862) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_delete_mcp_server() != 65341) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -10659,6 +10830,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_open_pull_request() != 22127) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_open_received_file() != 16142) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_outdated_agent() != 64088) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -10734,6 +10908,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_retry_dictation() != 9698) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_retry_file() != 38484) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_retry_sign_in_check() != 60620) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -10762,6 +10939,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_send_command_output() != 61778) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_send_file() != 12855) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_send_message() != 5336) {
@@ -10909,6 +11089,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_dictation() != 52169) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_files() != 16947) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_group() != 9130) {
@@ -11115,6 +11298,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_delete_chat() != 56409) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_delete_file() != 18441) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_deny() != 131) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -11223,6 +11409,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_resize_command() != 27929) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_retry_file() != 18071) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_retry_sign_in_check() != 57522) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -11320,6 +11509,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_subscribe_device() != 5976) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_subscribe_files() != 6813) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_subscribe_projects() != 27010) {

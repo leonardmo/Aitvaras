@@ -166,6 +166,7 @@ pairing links carry, so no other machine can pair with it.
 | `aitvarasd pair --new-key` | The same, but always gives this server a new key first. Use it when the server was removed on another device and doesn't know: a removed key can't be paired again. The server then needs your OK like a new device. |
 | `aitvarasd status` | Device id, port, paired devices, devices waiting for your OK, setup and update state. |
 | `aitvarasd unpair <device id>` | Removes a paired or waiting device and cuts its connection. |
+| `aitvarasd files` | Lists the files your devices sent here, with their paths, and those that wait here for another device. `--delete <id>` deletes one. |
 | `aitvarasd allow <device id>` | Lets a paired device use this server: run chats here and change its settings (**May use this device** in the app). `status` shows the id. |
 | `aitvarasd stop-waiting` | While the server waits for your OK after pairing: stops waiting and forgets the devices it paired with, on the server only. Your other devices aren't told. Pair again to join. |
 | `aitvarasd accounts` | Lists the agents set up here, their accounts and whether they're signed in. |
