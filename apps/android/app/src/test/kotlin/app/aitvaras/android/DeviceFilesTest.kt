@@ -92,8 +92,9 @@ class DeviceFilesTest {
         assertEquals("*/*", shadowOf(app).nextStartedActivity.type)
 
         // Attack: an app package whose name doesn't say so, which Android's installer would take.
-        for (name in listOf("Garden", "garden.apk.", "garden.build")) {
-            session.fileActions.show(app.packageResourcePath, name, "From Server")
+        val unknown = "application/octet-stream"
+        for ((name, type) in listOf("Garden" to unknown, "garden.apk." to unknown, "garden.build" to unknown, "Report.pdf" to "*/*", "a.zip" to "application/*")) {
+            session.fileActions.show(app.packageResourcePath, name, "From Server", type)
             assertNull(name, shadowOf(app).nextStartedActivity)
             assertEquals(name, app.packageName, session.fileActions.question?.app?.id)
             session.fileActions.dismiss()

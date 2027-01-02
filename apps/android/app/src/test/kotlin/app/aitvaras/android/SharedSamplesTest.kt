@@ -236,7 +236,7 @@ class SharedSamplesTest {
             ),
             "files-waiting" to rows(
                 file("garden.apk", "Waits for Phone · 12 MB", FileState.WAITING),
-                file("data.csv", "Home server doesn't have enough space. · 310 MB", FileState.STUCK),
+                file("data.csv", "Home server doesn't have enough space", FileState.STUCK),
             ),
         )
     }

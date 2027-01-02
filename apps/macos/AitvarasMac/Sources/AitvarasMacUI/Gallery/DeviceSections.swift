@@ -59,7 +59,7 @@ extension GallerySample {
     ]
     static let waitingFiles = [
         file("garden.apk", "Waits for Phone · 12 MB", .waiting),
-        file("data.csv", "Home server doesn't have enough space. · 310 MB", .stuck),
+        file("data.csv", "Home server doesn't have enough space", .stuck),
     ]
 
     private static func file(_ name: String, _ line: String, _ state: FileState, note: String? = nil) -> PlacedFile {

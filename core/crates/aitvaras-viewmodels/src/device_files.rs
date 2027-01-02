@@ -212,7 +212,8 @@ fn sent_row(file: SentFile, device: &str) -> FileRow {
     FileRow {
         id: file.file.id.to_string(),
         line: match file.problem {
-            Some(problem) => why(problem, device),
+            // The app puts the time behind it.
+            Some(problem) => why(problem, device).trim_end_matches('.').to_owned(),
             None => format!("Waits for {device} · {}", size(file.file.bytes)),
         },
         device: file.file.device,

@@ -158,7 +158,7 @@ class SharedFiles(private val context: Context) {
 
     companion object {
         /** No app says it opens this, so Android is asked for every app. */
-        const val UNKNOWN = "application/octet-stream"
+        private const val UNKNOWN = "application/octet-stream"
 
         /** The core's own limit for a file. */
         const val MAX_BYTES = 100L * 1024 * 1024
