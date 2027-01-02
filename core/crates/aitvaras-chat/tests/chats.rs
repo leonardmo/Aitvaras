@@ -22,6 +22,7 @@ use aitvaras_model::{
 };
 use aitvaras_store::approvals;
 use aitvaras_store::chats::ChatStatus;
+use aitvaras_store::meters::{self, Meter};
 use aitvaras_testkit::agent::turn_ended;
 use common::{
     FakeLauncher, FakeNetwork, GatedLauncher, Missing, ReplayLauncher, Says, Setup, WINDOW, poll,
@@ -79,6 +80,164 @@ async fn codex_answers_and_the_transcript_is_stored() {
     plain(CODEX).await;
 }
 
+fn meter(s: &Setup, chat: ChatId) -> Meter {
+    let record = s.chat(chat);
+    s.store.read(|conn| meters::get(conn, &record)).unwrap()
+}
+
+/// The tokens in use and the window, once both are known.
+fn context(s: &Setup, chat: ChatId) -> Option<(u64, u64)> {
+    let meter = meter(s, chat);
+    meter.used.zip(meter.window)
+}
+
+/// The size is there before the first step said anything.
+#[tokio::test]
+async fn a_launch_says_how_large_the_context_is() {
+    let launcher = Arc::new(FakeLauncher::default());
+    launcher.window.store(32_000, Ordering::SeqCst);
+    *launcher.models.lock().unwrap() = vec![aitvaras_agents::ModelInfo {
+        id: "small".into(),
+        aliases: Vec::new(),
+        name: "Small".into(),
+        description: String::new(),
+        efforts: Vec::new(),
+        default_effort: None,
+        default: true,
+        more: false,
+    }];
+    let s = setup(launcher.clone()).await;
+    s.service.refresh_models(CLAUDE, false).await.unwrap();
+    let chat = s
+        .service
+        .start_chat(ProjectId::GENERAL, CLAUDE, "Hello")
+        .await
+        .unwrap();
+    s.service.set_model(chat, "small", "").await.unwrap();
+    s.wait_until("the size", |s| {
+        (meter(s, chat).window == Some(32_000)).then_some(())
+    })
+    .await;
+    // That it is empty is only assumed, and not kept once more was said.
+    let mut later = s.chat(chat);
+    assert_eq!(meter(&s, chat).used, Some(0));
+    later.rows = 5;
+    let used = s.store.read(|c| meters::get(c, &later)).unwrap().used;
+    assert_eq!(used, None);
+}
+
+/// A turn the agent starts itself runs in the process that is there, whatever
+/// was picked since; the user's next one runs on the pick from its start.
+#[tokio::test]
+async fn figures_follow_the_model_a_turn_runs_on() {
+    use aitvaras_agents::{TurnOrigin, WakeReason};
+
+    let launcher = Arc::new(FakeLauncher::default());
+    let model = |id: &str, default| aitvaras_agents::ModelInfo {
+        id: id.into(),
+        aliases: Vec::new(),
+        name: id.into(),
+        description: String::new(),
+        efforts: Vec::new(),
+        default_effort: None,
+        default,
+        more: false,
+    };
+    *launcher.models.lock().unwrap() = vec![model("one", true), model("two", false)];
+    let s = setup(launcher.clone()).await;
+    s.service.refresh_models(CLAUDE, false).await.unwrap();
+    let chat = s
+        .service
+        .start_chat(ProjectId::GENERAL, CLAUDE, "Hello")
+        .await
+        .unwrap();
+    s.wait_until("its message", |_| {
+        (launcher.launched() == 1 && launcher.latest().sent().len() == 1).then_some(())
+    })
+    .await;
+    let agent = launcher.latest();
+    agent.emit(AgentEvent::Usage(Usage {
+        context_tokens: Some(70),
+        context_window: Some(100),
+        ..Usage::default()
+    }));
+    s.wait_until("the figures", |s| {
+        (context(s, chat) == Some((70, 100))).then_some(())
+    })
+    .await;
+    agent.end_turn();
+    s.finish_turn(chat, None).await;
+
+    s.service.set_model(chat, "two", "").await.unwrap();
+    assert_eq!(meter(&s, chat).window, None, "the next turn's");
+    agent.emit(AgentEvent::TurnStarted {
+        origin: TurnOrigin::Autonomous(WakeReason::Scheduled),
+    });
+    s.wait_until("its own turn", |s| {
+        s.chat(chat).status.is_active().then_some(())
+    })
+    .await;
+    assert_eq!(context(&s, chat), Some((70, 100)));
+    agent.end_turn();
+    s.finish_turn(chat, None).await;
+
+    launcher.loading.store(true, Ordering::SeqCst);
+    s.service.send(chat, "Go on").await.unwrap();
+    // Nothing is stored when it begins.
+    poll("its launch to wait", || {
+        launcher.loads.load(Ordering::SeqCst) == 1
+    })
+    .await;
+    assert!(s.chat(chat).status.is_active());
+    assert_eq!(meter(&s, chat).window, None, "before its process is there");
+    s.service.stop(chat).await.unwrap();
+}
+
+/// A local model can work for an hour in one turn: its figures don't wait for
+/// the end, and a step that says nothing keeps them.
+#[tokio::test]
+async fn context_and_speed_follow_every_step() {
+    let launcher = Arc::new(FakeLauncher::default());
+    let s = setup(launcher.clone()).await;
+    let chat = s
+        .service
+        .start_chat(ProjectId::GENERAL, AgentKind::Pi, "Hello")
+        .await
+        .unwrap();
+    s.wait_until("the first input", |s| {
+        matches!(s.rows(chat).first(), Some(Row::User { accepted: true, .. })).then_some(())
+    })
+    .await;
+    assert_eq!(meter(&s, chat).used, Some(0), "before the first answer");
+    let agent = launcher.latest();
+    let step = |used, speed| {
+        AgentEvent::Usage(Usage {
+            context_tokens: used,
+            context_window: Some(40_000),
+            tokens_per_second: speed,
+            ..Usage::default()
+        })
+    };
+    for (used, speed, shown) in [
+        (Some(1_000), Some(42), (1_000, 42)),
+        (Some(2_500), None, (2_500, 42)),
+        (None, None, (2_500, 42)),
+        (Some(3_000), Some(17), (3_000, 17)),
+    ] {
+        agent.emit(step(used, speed));
+        s.wait_until("the step's figures", |s| {
+            let meter = meter(s, chat);
+            (meter.used.zip(meter.speed) == Some(shown)).then_some(())
+        })
+        .await;
+        assert_eq!(s.chat(chat).status, ChatStatus::Running);
+    }
+    agent.end_turn();
+    s.finish_turn(chat, None).await;
+    assert_eq!(context(&s, chat), Some((3_000, 40_000)));
+    assert_eq!(meter(&s, chat).speed, Some(17));
+}
+
 async fn recorded_context(
     kind: AgentKind,
     expected: (u64, u64),
@@ -92,11 +251,11 @@ async fn recorded_context(
         .await
         .unwrap();
     assert_eq!(s.finish_turn(chat, None).await.status, ChatStatus::Idle);
-    assert_eq!(s.service.live(chat).context, Some(expected));
+    assert_eq!(context(&s, chat), Some(expected));
 
     s.service.send(chat, "/compact").await.unwrap();
     assert_eq!(s.finish_turn(chat, None).await.status, ChatStatus::Idle);
-    assert_eq!(s.service.live(chat).context, after_compaction);
+    assert_eq!(context(&s, chat), after_compaction);
     assert_eq!(
         s.rows(chat)
             .iter()
@@ -218,7 +377,7 @@ async fn garbage_and_missing_context_reports_leave_the_gauge_empty() {
                 .await
                 .unwrap();
             assert_eq!(s.finish_turn(chat, None).await.status, ChatStatus::Idle);
-            assert_eq!(s.service.live(chat).context, None);
+            assert_eq!(context(&s, chat), None);
             assert!(launcher.problems().is_empty(), "{:?}", launcher.problems());
         }
     }
@@ -262,7 +421,7 @@ async fn compact_waits_for_the_turn_and_resets_the_report_and_additions() {
     })
     .await;
     assert_eq!(agent.sent(), ["Hello", "/compact"]);
-    assert_eq!(s.service.live(chat).context, Some((80, 100)));
+    assert_eq!(context(&s, chat), Some((80, 100)));
     assert_eq!(s.service.live(chat).added_context_bytes, 42);
 
     agent.emit(AgentEvent::Compacted {
@@ -272,7 +431,7 @@ async fn compact_waits_for_the_turn_and_resets_the_report_and_additions() {
     agent.emit(AgentEvent::ContextAdded { bytes: 13 });
     agent.end_turn();
     s.finish_turn(chat, None).await;
-    assert_eq!(s.service.live(chat).context, None);
+    assert_eq!(context(&s, chat), None);
     assert_eq!(s.service.live(chat).added_context_bytes, 13);
     assert!(!s.service.live(chat).compact_queued);
 }
@@ -556,7 +715,7 @@ async fn codex_legacy_compaction_preserves_fresh_usage_and_ignores_stale_usage()
     s.finish_turn(chat, None).await;
     s.service.send(chat, "/compact").await.unwrap();
     assert_eq!(s.finish_turn(chat, None).await.status, ChatStatus::Idle);
-    assert_eq!(s.service.live(chat).context, Some((16_916, 258_400)));
+    assert_eq!(context(&s, chat), Some((16_916, 258_400)));
     assert_eq!(
         s.rows(chat)
             .iter()
@@ -998,6 +1157,9 @@ async fn stop_interrupts_the_turn_and_its_pending_card() {
     s.wait_until("the agent", |_| (fake.launched() == 1).then_some(()))
         .await;
     let agent = fake.latest();
+    // A Stop before that has nothing to interrupt.
+    s.wait_until("its message", |_| (agent.sent().len() == 1).then_some(()))
+        .await;
     agent.request("r1", "Bash");
     let card = s.pending_card().await;
 

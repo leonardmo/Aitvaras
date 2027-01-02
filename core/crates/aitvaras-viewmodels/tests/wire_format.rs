@@ -364,7 +364,7 @@ fn remote_messages_as_json() {
         },
         AppMessage::Subscribe {
             sub: 2,
-            screen: ScreenSpec::Device,
+            screen: ScreenSpec::Device { gitlab: true },
         },
         AppMessage::Subscribe {
             sub: 3,

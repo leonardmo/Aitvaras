@@ -6110,7 +6110,7 @@ impl RemoteDevice {
         let (client, device) = (Arc::downgrade(&self.client), self.device);
         self.client.subscribe(
             self.device,
-            ScreenSpec::Device,
+            ScreenSpec::Device { gitlab: true },
             None,
             move |mut patches: Vec<DevicePatch>| {
                 for DevicePatch::Reset { details } in &mut patches {

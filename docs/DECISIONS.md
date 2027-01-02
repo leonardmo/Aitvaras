@@ -289,8 +289,8 @@ Confirmed by the #108 spike (`core/crates/aitvaras-mesh`).
     screen first, it is that only one. A hacked server that removes every
     device with a screen can let in one of its own. It can also give a
     device that pairs with it a wrong first set of keys, overwrite records
-    in the log that others haven't read yet (the new device then waits and
-    is approved again), lie about who removed a device, and, if it was
+    in the log, also those others read already, for a device that isn't in
+    yet (it then waits and is approved again, or has to be paired again), lie about who removed a device, and, if it was
     trusted before the upgrade, claim then to have a screen. It can tell
     another device that it was removed without removing it: that device
     then shows "Removed" and its own removals stay on it, while every other
@@ -1708,12 +1708,12 @@ and server and updates them itself.
   asks every time. A CLI's own updates are off whenever Aitvaras runs it.
   → [features/agents.md](features/agents.md), "Aitvaras's own copies of the CLIs"
 
-### D38: Agents read and write GitHub with the user's own login ✅
+### D38: Agents read and write GitHub and GitLab with the user's own login ✅
 Inside the sandbox `gh` finds no login, so agents asked to leave it for every
 look at a pull request. Aitvaras reads GitHub for them instead, and fetches from
 the project's remote (D31, "Git that needs more than the sandbox").
-- **Through the user's own `gh` and git login (D13).** Neither Aitvaras nor the
-  agent sees the token. Without `gh` or a sign-in the agent gets a plain message;
+- **Through the user's own `gh` or `glab` and git login (D13).** Neither Aitvaras nor the
+  agent sees the token. Without the CLI or a sign-in the agent gets a plain message;
   there is no other way in.
 - **The project's own repository needs no card.** Both tools only read (D14).
   Aitvaras notes the project's remote before the first agent runs there. If the
@@ -1725,20 +1725,24 @@ the project's remote (D31, "Git that needs more than the sandbox").
   isn't logged.
 - **Another repository asks once per chat.**
 - **All of it is outside text (D19),** also what the user wrote on GitHub.
-- **GitHub only for now.** Other forges come through the same tools later.
+- **GitHub and GitLab, through the same tools** (GitLab since January 2027, #687, #688).
+  Which one it is, the host's name says, so a company's own server needs a name with
+  `github` or `gitlab` in it. Other forges come through the same tools later.
 - **They also comment, review, push the chat's own branch and bring it up to date
   with the main branch.** Ask shows a card; in Auto the reviewer decides by the
   user's own messages (D33), and without one the user does; Full access asks
   nothing. What was shown is what is sent, or nothing.
 - **These ask in every mode:** another repository, also one allowed for reading; a
   text that may give a bot an order, such as `/merge`; a push that changes what
-  GitHub Actions runs; a push to a branch whose protection Aitvaras can't check.
+  GitHub Actions or GitLab CI runs; a push to a branch whose protection Aitvaras can't check.
   This covers only Aitvaras's own GitHub tools. A `gh` or `git push` that an agent
   runs itself is a command like any other (D14, D30, D31). Inside the sandbox it finds
   no login, and leaving the sandbox for one command asks in every mode. Where Full
   access has turned the sandbox off (D31), it asks nothing.
 - **A chat whose task an agent wrote asks below Full access,** since that task has
   none of the user's words for the reviewer to go by (D19).
+- **On GitLab, a line it would carry out itself is never posted,** such as `/merge`: with a
+  bot it may be an order, here it is one.
 - **Left out:** approving, requesting changes, merging, closing, deleting, releases,
   repository settings, secrets and starting workflows. There is no tool for them.
   Never a force push, nor one to the default or a protected branch.
@@ -1960,6 +1964,32 @@ differ between programs and systems and grow old. So approvals rest on limits, a
 - **The old rules go in the same change** that puts this in, never before, and none is added until then.
 - Changing it is security-relevant (AGENTS.md).
   → [features/chat-permissions.md](features/chat-permissions.md), [the comparison](research/2027-01-02-approvals-compared.md)
+
+### D50: An agent gets only the mail the user allowed ✅
+*Designed, not built (#757). The maintainer approved it on 2027-01-02, after seeing the cards.*
+- **The search runs where the mail is.** Before the user's yes an agent learns nothing of what
+  was found: no subject, no sender, no number. It does learn whether there is anything, since only then a card
+  comes; five empty searches in a row are the limit.
+- **Two ways, and the user picks.** Selected emails: one card, exactly those. Free search: the agent searches and
+  reads by itself in the accounts and the period the user allowed, for this chat, until they end it or don't use it
+  for a day. The agent may propose either. Free search turns web access off in the chat, with Aitvaras's GitHub and server
+  tools, unless the user keeps it.
+- **A cloud model needs a second yes for free search.** It names the company and says that it can't be undone.
+- **It asks in every mode,** Full access included, and nothing allows it for good (D14).
+  This is about project chats. The Aitvaras chat can't get mail this way yet, and what D2 says about it stays.
+- **Who may see it stays known.** A chat that read mail remembers its receivers, and the core checks them before any model,
+  helper models included, gets its text. A new receiver asks, also from one company to another.
+  This widens the mark of restricted chats (D20) and doesn't add a second one. A yes for mail never opens a chat with sensitive memories.
+- **Otherwise emails are an ordinary result,** like a file the agent read: no new start, no other sandbox. What the agent writes into
+  the project isn't held back; the mail card says so.
+- **The limit is in the core** of the device that has the mail, for every source and every
+  asking device (D7).
+- **Mail text isn't kept** in the history, its copies or the activity log, except what the agent itself writes, its search words included.
+- **Only a device with a screen answers** a mail card, never a server (as in D43).
+- **Attachments belong to their email:** no card of their own.
+- **Apple Mail is read from its files.** Scripting is only the backup for the day Apple changes the files: it needs Mail
+  open, can't search texts in useful time, and its permission would also allow sending and deleting.
+  → [features/accounts.md](features/accounts.md), "Mail in a chat"
 
 ### D51: Any file can go to one of the user's own devices 🔍
 "Send the PDF to my phone", "put the new build on my phone": one way for every

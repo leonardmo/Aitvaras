@@ -221,13 +221,18 @@ extension ChatAgent {
 }
 
 extension SignInCli {
-    /// The agent it signs in; none for GitHub.
+    /// The agent it signs in; none for GitHub and GitLab.
     var agent: ChatAgent? {
         switch self {
         case .claudeCode: .claudeCode
         case .codex: .codex
-        case .gitHub: nil
+        case .gitHub, .gitLab: nil
         }
+    }
+
+    /// What a code server's login is for.
+    var forgeHint: String {
+        "For \(self == .gitLab ? "merge" : "pull") requests and private repositories."
     }
 }
 

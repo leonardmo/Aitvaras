@@ -22,6 +22,10 @@ Groups, top to bottom, each only where it applies:
    on that device. On This Mac its row has Licenses…, a sheet with the license of
    Pi and of everything compiled into it. The phone shows no licenses, because
    it carries no Pi; a server keeps them in a file next to its own.
+   **Code servers:** the GitHub CLI ("For pull requests and private repositories")
+   and the GitLab CLI ("For merge requests and private repositories"), each only
+   where it is installed, with its sign-in. On the Mac a group of its own, on the
+   phone rows after the accounts, where a group of one row would be lost.
 3. **Agent versions:** which Claude Code and Codex chats there run, see below.
 4. **Model servers** and **Web search:** see below.
 5. **Notifications.**

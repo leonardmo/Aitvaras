@@ -884,3 +884,57 @@ async fn a_project_below_the_data_volume_covers_nested_hooks() {
         assert!(!marker.exists(), "{n}: the planted hook ran");
     }
 }
+
+/// A clone that fetches one branch has no place of its own for another one's
+/// push (#647).
+#[tokio::test]
+async fn a_pushed_branch_counts_as_pushed_in_a_single_branch_clone() {
+    let f = fixture();
+    let clone = f.root.join("single");
+    let from = format!("file://{}", f.remote.display());
+    let to = clone.to_str().unwrap();
+    sh(
+        &f.root,
+        &["clone", "-q", "--single-branch", "--depth=1", &from, to],
+    );
+    sh(&clone, &["config", "user.name", "Alex"]);
+    sh(&clone, &["config", "user.email", "alex@example.org"]);
+    sh(&clone, &["config", "commit.gpgSign", "false"]);
+    sh(&clone, &["switch", "-q", "-c", "topic"]);
+    let commit = |n: &str| sh(&clone, &["commit", "-q", "--allow-empty", "-m", n]);
+    commit("One");
+    let git = Git::new();
+    let locked = git.open_main(&clone).await.unwrap();
+    let pushed = async || locked.branch_state("topic").await.unwrap().pushed;
+    assert!(!pushed().await);
+    locked.push(&clone, "topic", Some(&[])).await.unwrap();
+    assert!(pushed().await);
+    commit("Two");
+    assert!(!pushed().await);
+    locked.push(&clone, "topic", Some(&[])).await.unwrap();
+    assert!(pushed().await);
+}
+
+/// What Aitvaras ignores of signals isn't passed on to a hook (#547).
+#[tokio::test]
+async fn a_hook_starts_with_every_signal_at_its_default() {
+    use std::os::unix::fs::PermissionsExt;
+    aitvaras_sandbox::spawn::ignore_signals();
+    let f = fixture();
+    let hook = f.repo.join(".git/hooks/pre-commit");
+    let said = f.root.join("ignored");
+    let script = aitvaras_sandbox::spawn::IGNORED_SCRIPT;
+    std::fs::write(
+        &hook,
+        format!("#!/bin/sh\n({script}) > '{}'\n", said.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(f.repo.join("a.txt"), "a\n").unwrap();
+    let git = Git::new();
+    let locked = git.open_main(&f.repo).await.unwrap();
+    locked.commit(&f.repo, "A", &[], Some(&[])).await.unwrap();
+    // Git itself ignores this one while a hook runs.
+    let said = std::fs::read_to_string(said).unwrap();
+    assert_eq!(said.replace("PIPE ", ""), "");
+}
