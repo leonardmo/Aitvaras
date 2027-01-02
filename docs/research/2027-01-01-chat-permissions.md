@@ -4,6 +4,9 @@
 Linux 7.0 with Landlock ABI 8 in containers of Docker Desktop. No product code was changed: small scripts used the
 sandbox's real base profile with the rules the design would add.*
 
+**Since then (2027-01-02):** the kinds for a phone and for a service in a container are dropped, because each is a special case for one program; a general stand-in for any program replaces
+them. The card counts below are for the old idea. Newer: [approvals compared](2027-01-02-approvals-compared.md).
+
 **Result:** folders, ports, single computers, one phone and a service can each be opened alone on macOS. On Linux only
 folders can today; the rest needs the network namespace D31 describes. Three parts of the first idea didn't hold and
 were changed: adb's port, rules for hosts, and "what the sandbox blocked" on Linux.

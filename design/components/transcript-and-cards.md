@@ -254,25 +254,26 @@ The cases are in `design/turns.json`, "servers".
 
 | Card | Actions |
 |---|---|
-| Areas: "Let this chat use these?" (one: "Let this chat use Phone “Test phone”?"), then one well per area: glyph, name, what becomes possible, and a checkbox; a server has its menu instead. Then the agent's reason, and a line that says how long Once and For this chat last | Don't allow (secondary), Once (secondary), For this chat (primary); the last two greyed while nothing is picked |
-| A program that already runs: "Let this chat use Postgres on port 5432?", risk color, what its rights mean, and how long Once lasts | For this chat (plain), Don't allow (secondary), Once (primary); as one row among several it has the risk strip, and Once is the card's primary |
-| Outside the sandbox: as today | Let the reviewer decide… (plain; left out where it isn't offered), Deny (secondary), Once (primary) |
-| "Let the reviewer decide in this chat?", in place of that card: what it means, then what still asks | Back (secondary), Allow in this chat (primary) |
-| What runs later: "Change what your terminal runs at its start?", the file, the command, the risk strip | For this chat (plain), Deny (secondary), Once (primary) |
+| Things to use: "Let this chat use these?", then one well each: glyph, name, what becomes possible, and a checkbox; a server has its menu instead. Then the agent's reason, and a line that says how long Once and For this chat last | Don't allow (secondary), Once (secondary), For this chat (primary); the last two greyed while nothing is picked |
+| A program, or a port of this device, which have the user's rights; and whatever the reviewer stopped and the agent found no other way for. Risk color | For this chat (plain), Deny (secondary), Once (primary); as one row among several it has the risk strip, and Once is the card's primary |
 | An approval that has Always allow today | For this chat (plain; the line above it says for what), Deny (secondary), Once (primary) |
 
+- **A card says the goal and the effect, never the steps.** Title: what the user says yes to, a verb first, at most 9 words, "Turn off the server's firewall?". One sentence on what is different afterwards and what
+  can't be undone. "Why you're asked:" and one sentence. "Written by a model." No path, option or name from the code. The command is folded under "Show command".
 - Whatever asks every time (below) keeps Deny and its one yes, and never gets For this chat. Allow once is
   called Once then; a yes with words of its own, such as Allow in this chat for sensitive memories, keeps them.
-- **Files a command may run** stand under its command, folded, one row each: name and lines, to open. Without a review the strip says "May run 3 files
-  this chat changed. Nobody has checked them.", and where changes can't be listed "May run files in ~/Notes that aren't shown here. Nobody has checked them."; after one outside the sandbox "Not checked: installed packages, files Git ignores and files outside the project." If one changed while the
+- **Files a command may run** stand under "Show command", one row each: name and lines, to open. After a review the card says "Not checked: installed packages, files Git ignores and files
+  outside the project."; without one "May run 3 files this chat changed. Nobody has checked them.", or "May run files in ~/Notes that aren't shown here. Nobody has checked them." If one changed while the
   card waited, the card comes again with "convert.py changed since you were asked".
+- **A stop without a card** is a row: "Stopped: would delete your photos. The agent found another way." It opens to the reason and the command, with **Allow next time** (plain).
+- **A command that changed the project** has **Undo** (plain) on its row, and so has the turn.
 - **After For this chat:** one quiet line in the transcript, "This chat may now use …", with **Undo** (plain).
   Once undone or ended it says "Ended" and has no button.
 - **The view "This chat may also …"** is the lower part of the Mode chip's menu, on the phone of the sheet with the chat's
   settings. Nothing else opens it, except in a copy whose device is away: there the chip "May also use 2 things" stands under the title, where
   "Outside the sandbox" does, and opens the list alone as a popover (phone: a sheet). On a chat of another device its title names that device. Two groups: what this chat got, and "All chats of Website may". The
-  menu shows five rows and then scrolls. A row has glyph, what it may do, when it was last used, and **End** (plain). Leaving the
-  sandbox, a port and what runs later are in `risk.text`. Below: Settings… (plain) and **End All** (secondary). Ending asks nothing.
+  menu shows five rows and then scrolls. A row has glyph, what it may do, when it was last used, and **End** (plain). A program and a port
+  of this device are in `risk.text`. What was stopped is the last group. Below: Settings… (plain) and **End All** (secondary). Ending asks nothing.
 - **The dot** on the Mode chip's glyph, 6 pt in the chip's text color, says that there is something. Its room is always kept, and a screen reader hears "Auto,
   may also use 4 things". Dot and title are the same in every mode, Full access included.
 - An ended row keeps its place and says "Ended" until the menu closes. A row that is ending says "Ending"; one on a device that doesn't answer says "Ends when Home server answers", and a public host
