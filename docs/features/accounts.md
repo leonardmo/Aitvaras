@@ -93,7 +93,8 @@ switch it on: only the cards do.
   - A chat that runs without the sandbox can reach the web with a command. Its card says so.
   - A fork and a chat that gets text from this one have web access off too. A chat that only gets a memory from it doesn't.
   - Commands still reach what they reached before: GitHub, the package registries and the hosts allowed in the project. Another host is a card.
-  - **Mail pauses nothing the user allowed** the chat or the project (D49: a folder, an address, a server, a program), in neither way. Only Aitvaras's own server tools go off with web access.
+  - **Aitvaras's own GitHub and server tools are refused while web access is off,** also for a server the user allowed. Its row in "This chat may also …" says "Off with web access" and keeps End. It works again once web access is on.
+  - **A folder, an address and a program the user allowed** the chat or the project (D49) stay open, in both ways, and the chat can ask for more as before.
 - **It ends by itself** when the chat is archived or moved to another device. So does opening selected emails again.
 - **Ending it** stops further reading at once. It can't take back what the company got, and the card and the list say so.
 
@@ -184,7 +185,8 @@ notifications and copies. Also tested: reading mail starts no agent again and st
 limit: a day later, after a restart, with the clock set back, and with an agent that searches by itself meanwhile. A chat with mail and a sensitive memory: after a yes to another
 company's model it still runs only on a local one. A new way for text to leave a chat needs its row and its test. The rows that say "not held back" have none.
 Also tested: a server that approves its own request is refused, no file holds a subject while a search runs, and the two answers about the web in both orders.
-What the chat was allowed before (D49) works the same after both kinds of yes, and no row says "Paused".
+A folder, an address and a program allowed before, for the chat or the project, work the same after both kinds of yes. An allowed server and GitHub are refused in free search without web access and work again with it. An MCP server
+asks once more after either yes, also where its tool was allowed before.
 The secret word also stands in an attachment: after End, a day, archive, Move and turning mail off it is nowhere, and another chat can't read it before.
 
 ### Mail is outside text
