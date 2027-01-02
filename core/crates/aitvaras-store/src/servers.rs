@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 use aitvaras_model::{ChatId, ProjectId, ServerGrant};
 use rusqlite::{Connection, OptionalExtension, params};
 
+use crate::agent_keys;
 use crate::error::StoreError;
 use crate::ops;
 use crate::store::{Change, WriteCtx};
@@ -180,6 +181,8 @@ pub fn end(
     chat: ChatId,
     server: &str,
 ) -> Result<bool, StoreError> {
+    // Full access has approvals without a yes of the chat's own.
+    agent_keys::drop_certificates(ctx, chat, Some(server))?;
     let Some(area) = get(ctx.conn(), me, chat, server)? else {
         return Ok(false);
     };
@@ -219,6 +222,7 @@ pub fn forget(
             "DELETE FROM chat_servers WHERE chat = ?1 AND server = ?2",
             params![chat.as_bytes().as_slice(), area.server],
         )?;
+        agent_keys::drop_certificates(ctx, *chat, Some(&area.server))?;
         changed(ctx, *chat);
     }
     for (project, grant) in grants(ctx.conn(), me)? {
@@ -319,7 +323,7 @@ pub(crate) fn end_all(ctx: &mut WriteCtx<'_>, chat: ChatId) -> Result<(), StoreE
         "DELETE FROM chat_servers WHERE chat = ?1",
         [chat.as_bytes().as_slice()],
     )?;
-    Ok(())
+    agent_keys::drop_certificates(ctx, chat, None)
 }
 
 fn changed(ctx: &mut WriteCtx<'_>, chat: ChatId) {

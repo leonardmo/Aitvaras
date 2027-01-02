@@ -2252,6 +2252,48 @@ async fn a_card_for_servers_takes_its_own_answers() {
         let target = aitvaras_viewmodels::ExplainTarget::Card { card: card.clone() };
         assert!(!matches!(core.explain(&target).await, Ok(Some(_))));
     }
+    // Attack 1 (D48): no click answers for the agents' key, and a made-up
+    // approval doesn't either. Turning the server down needs none.
+    let key = serde_json::json!({ "number": 7, "server": format!("aitvaras-{}", "0".repeat(64)),
+        "login": "ssh-ed25519 AAAA", "seconds": 3600 });
+    let mut home = server("home");
+    home["agents_key"] = key.clone();
+    let keyed = [
+        card(
+            4,
+            ask,
+            serde_json::json!({ "servers": [home, server("nas")] }),
+        ),
+        card(
+            5,
+            "aitvaras_server",
+            serde_json::json!({ "server": "home", "command": "uptime", "place": "a@b",
+                "agents_key": key }),
+        ),
+    ];
+    let keyed_ids: Vec<_> = keyed.iter().map(|card| card.id.to_string()).collect();
+    core.store()
+        .write(move |ctx| {
+            for card in &keyed {
+                aitvaras_store::approvals::insert(ctx, card)?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    for card in &keyed_ids {
+        assert!(core.approve(card, false).await.is_err());
+        let made_up = core.approve_with_key(card, "made up".into()).await;
+        assert!(made_up.is_err());
+    }
+    let only_home = core.approve_servers(&keyed_ids[0], names(&["home"]), vec![], false);
+    assert!(only_home.await.is_err());
+    assert!(state(4).is_pending() && state(5).is_pending());
+    core.approve_servers(&keyed_ids[0], names(&["nas"]), vec![], false)
+        .await
+        .unwrap();
+    core.deny(&keyed_ids[1], None).await.unwrap();
+
     core.approve_servers(&ids[0], names(&["nas"]), names(&["home"]), true)
         .await
         .unwrap();

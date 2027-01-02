@@ -3200,3 +3200,209 @@ async fn a_device_named_like_another_one_is_marked() {
     .await;
     assert_eq!(on_user.row(&new).unwrap().name, "mA c");
 }
+
+/// The agents' SSH keys (D48) with the devices' real keys: who approves is the
+/// same on every device, a server never does, and a removed phone's approval
+/// key ends on the others.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn approval_keys_travel_signed_and_only_from_screens() {
+    use aitvaras_store::agent_keys::{Says, Statement, approval_keys, confirmation};
+    use p256::ecdsa::{Signature, SigningKey, signature::Signer};
+
+    let net = MemoryNetwork::new();
+    let (server, mac, phone) = three(&net).await;
+    let all = [&server, &mac, &phone];
+    let secret = |seed: u8| SigningKey::from_slice(&[seed; 32]).unwrap();
+    let point = |seed: u8| {
+        let point = secret(seed).verifying_key().to_sec1_point(false);
+        Some(point.as_bytes().to_vec())
+    };
+    let counting = |on: &Peer| -> Vec<String> {
+        let keys = on.core.store().read(approval_keys).unwrap();
+        let keys = keys.into_iter().filter(|key| key.counts);
+        let mut devices: Vec<_> = keys.map(|key| key.device).collect();
+        devices.sort();
+        devices
+    };
+    let everywhere = async |expected: &[&Peer]| {
+        let mut expected: Vec<_> = expected.iter().map(|peer| peer.id()).collect();
+        expected.sort();
+        eventually(async || {
+            for device in all {
+                device.catch_up().await;
+            }
+            all.iter().all(|on| counting(on) == expected)
+        })
+        .await;
+    };
+
+    mac.core.set_approval_key(point(1)).await.unwrap();
+    everywhere(&[&mac]).await;
+    // The server wants to approve, in its own name and in the phone's.
+    server.core.set_approval_key(point(3)).await.unwrap();
+    let key = aitvaras_ssh_keys::Approver::from_point(&point(3).unwrap());
+    let key = Some(key.unwrap().text());
+    let forged = Statement::new(Says::Key { key }, &phone.id(), 99);
+    let signed = server.mesh.sign(&forged.message().unwrap()).unwrap();
+    let forged = forged.sign_with(&signed.certificate, &signed.signature);
+    // The phone's waits until the Mac's approval key confirmed it. The server
+    // writes over what it said, which the phone then says again.
+    phone.core.set_approval_key(point(2)).await.unwrap();
+    server.catch_up().await;
+    server
+        .core
+        .store()
+        .write(move |ctx| {
+            let value = serde_json::to_value(&forged)?;
+            ctx.local_op(EntityKind::ToolMark, forged.entity(), "agentKeys", value)
+        })
+        .await
+        .unwrap();
+    let waiting = || {
+        let keys = mac.core.store().read(approval_keys).unwrap();
+        keys.into_iter().find(|key| key.device == phone.id())
+    };
+    eventually(async || {
+        mac.catch_up().await;
+        waiting().is_some()
+    })
+    .await;
+    let found = waiting().unwrap();
+    assert!(!found.counts);
+    everywhere(&[&mac]).await;
+    for (seed, expected) in [(3, &[&mac][..]), (1, &[&mac, &phone])] {
+        let proof: Signature = secret(seed).sign(&confirmation(&found.device, &found.key));
+        mac.core
+            .confirm_approval_key(&found.device, &found.key, proof.to_der().as_bytes())
+            .await
+            .unwrap();
+        everywhere(expected).await;
+    }
+
+    // Attacks 2 and 3: the phone writes the check's words from its own list,
+    // and signs nothing for a server that isn't in it.
+    let keys: std::collections::BTreeSet<_> = ["ssh-ed25519 AAAA".to_owned()].into();
+    let id = aitvaras_ssh_keys::ServerId::new("alex", &keys);
+    let home = aitvaras_store::agent_keys::AgentServer {
+        id: id.as_str().into(),
+        name: "home".into(),
+        account: "alex".into(),
+        address: "home.example.net".into(),
+        port: 2222,
+        keys,
+    };
+    mac.core.set_agent_server(home, false).await.unwrap();
+    let login = aitvaras_ssh_keys::Approver::from_point(&point(4).unwrap());
+    let login = login.unwrap().text();
+    let ask = |server: &str| {
+        serde_json::json!({ "number": 7, "server": server, "login": login, "seconds": 28_800,
+            "command": "uptime" })
+        .to_string()
+    };
+    eventually(async || {
+        phone.catch_up().await;
+        phone
+            .core
+            .prepare_approval(&ask(id.as_str()), false)
+            .is_ok()
+    })
+    .await;
+    let prepared = phone.core.prepare_approval(&ask(id.as_str()), false);
+    let prepared = prepared.unwrap();
+    assert_eq!(prepared.words(), "Let agents use “home” for 8 hours");
+    assert_eq!(prepared.place(), "alex@home.example.net, port 2222");
+    let once = phone.core.prepare_approval(&ask(id.as_str()), true);
+    assert_eq!(
+        once.unwrap().words(),
+        "Let agents run one command on “home”"
+    );
+    let other = format!("aitvaras-{}", "0".repeat(64));
+    for (on, ask) in [
+        (&phone, ask(&other)),
+        (&phone, "{}".into()),
+        // It has no approval key that counts.
+        (&server, ask(id.as_str())),
+    ] {
+        server.catch_up().await;
+        assert!(on.core.prepare_approval(&ask, false).is_err());
+    }
+    // Settings show it, with a line for each device that approves.
+    let views = std::sync::Arc::new(AgentKeys::default());
+    let _keys = phone.core.subscribe_agent_keys(views.clone());
+    let view = || views.0.lock().unwrap().clone().unwrap_or_default();
+    eventually(async || view().servers.len() == 1).await;
+    assert!(view().approves_here && view().warning.is_none());
+    let row = view().servers.remove(0);
+    assert_eq!(row.place, "alex@home.example.net, port 2222");
+    assert_eq!(
+        (row.tested, row.agents_key, row.seconds),
+        (false, false, Some(28_800))
+    );
+    assert_eq!(row.lines.lines().count(), 2);
+    assert!(
+        row.lines
+            .lines()
+            .all(|line| line.starts_with("restrict,cert-authority,"))
+    );
+    phone
+        .core
+        .set_agent_key_use(id.as_str(), true, None, true)
+        .await
+        .unwrap();
+    eventually(async || view().servers[0].agents_key).await;
+    let row = view().servers.remove(0);
+    assert_eq!((row.tested, row.seconds, row.notify), (true, None, true));
+    // Another device's entry can't be removed, nor a second one take its name.
+    assert!(phone.core.remove_agent_server(id.as_str()).await.is_err());
+    let more: std::collections::BTreeSet<_> = ["ssh-ed25519 BBBB".to_owned()].into();
+    let twin = serde_json::json!({
+        "id": aitvaras_ssh_keys::ServerId::new("alex", &more).as_str(),
+        "name": "home", "account": "alex", "address": "other.example.net", "port": 22,
+        "keys": more,
+    });
+    assert!(
+        phone
+            .core
+            .add_agent_server(&twin.to_string())
+            .await
+            .is_err()
+    );
+    // A server whose ID isn't made from what it shows isn't taken at all.
+    let mut lies = twin.clone();
+    (lies["id"], lies["name"]) = (serde_json::json!(id.as_str()), serde_json::json!("nas"));
+    assert!(
+        phone
+            .core
+            .add_agent_server(&lies.to_string())
+            .await
+            .is_err()
+    );
+
+    // Only the phone's own key finishes it.
+    let sign = |seed: u8| {
+        let prepared = phone.core.prepare_approval(&ask(id.as_str()), false);
+        let prepared = prepared.unwrap();
+        let signature: Signature = secret(seed).sign(&prepared.to_sign().unwrap());
+        prepared.finish(signature.to_der().as_bytes())
+    };
+    assert!(sign(1).is_err());
+    assert!(sign(2).is_ok());
+
+    mac.core.unpair(&phone.id()).await.unwrap();
+    eventually(async || {
+        for device in [&server, &mac] {
+            device.catch_up().await;
+        }
+        [&server, &mac].iter().all(|on| counting(on) == [mac.id()])
+    })
+    .await;
+}
+
+#[derive(Default)]
+struct AgentKeys(std::sync::Mutex<Option<aitvaras_viewmodels::AgentKeysView>>);
+
+impl aitvaras_viewmodels::AgentKeysListener for AgentKeys {
+    fn on_agent_keys(&self, view: aitvaras_viewmodels::AgentKeysView) {
+        *self.0.lock().unwrap() = Some(view);
+    }
+}

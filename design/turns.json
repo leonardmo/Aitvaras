@@ -351,6 +351,41 @@
       "warnings": ["Deletes data", "Restarts or shuts down the machine"],
       "command": "sudo rm -rf /srv/old && sudo reboot",
       "buttons": ["Deny", "Allow once"]
+    },
+    {
+      "name": "With the agents' own key one more line says for how long",
+      "tool": "aitvaras_ask_server",
+      "input": {"servers": [{"server": "home", "access": "change", "place": "alex@home.example.net", "keys": ["ssh-ed25519 SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"], "may_look": false, "agents_key": {"number": 7, "server": "aitvaras-0000000000000000000000000000000000000000000000000000000000000000", "login": "SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU", "seconds": 28800}}], "reason": null},
+      "title": "Work on your server “home”?",
+      "place": "alex@home.example.net",
+      "lines": [["Only look", "Runs a short list of commands that only read, also with admin rights. It can see almost everything there, private files included."], ["Look and change", "Can change everything there, also with admin rights. Deleting data, restarting the machine, passwords and a few other things still ask."], ["", "Nothing on this computer can be changed from there. It ends with this chat, or when you end it."], ["Agents' key", "For 8 hours, in this chat."]],
+      "keys": ["ssh-ed25519 SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"],
+      "asks": [["home", "alex@home.example.net", "change"]],
+      "approvals": [["home", "8 hours", false]],
+      "buttons": ["Don't allow", "Only look", "Look and change"]
+    },
+    {
+      "name": "When only the approval of the agents' key is missing, the card is about that",
+      "tool": "aitvaras_server",
+      "input": {"server": "home", "command": "df -h", "timeout_seconds": 120, "place": "alex@home.example.net", "looks": true, "does": [], "agents_key": {"number": 7, "server": "aitvaras-0000000000000000000000000000000000000000000000000000000000000000", "login": "SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU", "seconds": 28800, "command": "df -h"}},
+      "title": "Use the agents' key for “home”?",
+      "place": "alex@home.example.net",
+      "lines": [["Agents' key", "For 8 hours, in this chat."]],
+      "command": "df -h",
+      "approvals": [["home", "8 hours", true]],
+      "buttons": ["Don't allow", "Only this command", "Allow for 8 hours"]
+    },
+    {
+      "name": "A command that asks anyway and needs the agents' key is one card",
+      "tool": "aitvaras_server",
+      "input": {"server": "home", "command": "sudo reboot", "timeout_seconds": 120, "place": "alex@home.example.net", "looks": false, "does": ["Restarts or shuts down the machine"], "agents_key": {"number": 7, "server": "aitvaras-0000000000000000000000000000000000000000000000000000000000000000", "login": "SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU", "seconds": 28800, "command": "sudo reboot"}},
+      "title": "Run this on “home”?",
+      "place": "alex@home.example.net",
+      "lines": [["Agents' key", "For 8 hours, in this chat."]],
+      "warnings": ["Restarts or shuts down the machine"],
+      "command": "sudo reboot",
+      "approvals": [["home", "8 hours", true]],
+      "buttons": ["Don't allow", "Only this command", "Allow for 8 hours"]
     }
   ],
   "proposalLines": [

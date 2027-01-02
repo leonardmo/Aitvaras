@@ -493,6 +493,10 @@ own: beside the chat there is no room.
   updates, shortcuts, network addresses) is left out. While it can't be
   reached its rows are greyed, and the text below its state says why and what to do:
   it is offline, it can't be reached from here, or one side needs an update.
+- **Agent keys** is the same as on the Mac. Copy also offers Android's share sheet,
+  because the lines are needed on another device. Without a fingerprint or another strong
+  biometric on the phone, Turn On… says to add one in Android's settings; the screen lock's
+  PIN isn't enough.
 - **Permissions** shows allowed commands as on the Mac, each with Remove, and **Allow
   Command…** below them. The device is always another one: no chat runs here.
 - **Signing in an agent:** the page opens in the phone's browser. The phone

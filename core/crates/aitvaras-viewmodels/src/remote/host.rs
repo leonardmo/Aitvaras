@@ -1046,8 +1046,35 @@ impl ScreenHost {
                 always,
             } => {
                 let on = Some(core.device_name(&from));
-                core.approve_servers_on(&card, look, change, always, on)
+                core.approve_servers_on(&card, look, change, always, Vec::new(), on)
                     .await?;
+                Reply::Done
+            }
+            Action::ApproveServersWithKeys {
+                card,
+                look,
+                change,
+                always,
+                approvals,
+            } => {
+                let on = Some(core.device_name(&from));
+                core.approve_servers_on(&card, look, change, always, approvals, on)
+                    .await?;
+                Reply::Done
+            }
+            Action::ApproveWithKey { card, approval } => {
+                let on = Some(core.device_name(&from));
+                core.approve_with_key_on(&card, approval, on).await?;
+                Reply::Done
+            }
+            Action::LookUpAgentServer { name } => Reply::AgentServer {
+                server: Box::new(core.find_agent_server(&name).await?),
+            },
+            Action::AskAgentKeyTest { server } => Reply::AgentKeyTest {
+                ask: core.ask_agent_key_test(&server)?,
+            },
+            Action::TestAgentKey { ask, approval } => {
+                core.test_agent_key(&ask, &approval).await?;
                 Reply::Done
             }
             Action::EndServer { chat, server } => {

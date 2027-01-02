@@ -1803,6 +1803,7 @@ access. A card should be rare, worth denying and understandable. So the user app
   archived, and no other chat gets it. **Always in this project** covers the project's
   chats on that device, until the user removes it in Settings.
 - **With the user's own `ssh`, settings and keys (D13),** and bound to the server's host key.
+  Or, per server, with keys that belong to the agents alone (D48).
 - **Whose server it is, is a question of its own to the user,** in every mode, Full access
   included, never the reviewer's or an agent's: for a server this device doesn't know, and as a
   warning for one whose key changed. A changed key ends every yes for that server. A confirmed
@@ -1897,3 +1898,27 @@ subchat's text, so it is never chosen without a word.
   agent's oldest account, and the card says that it can't name it.
 - Changing this is security-relevant (AGENTS.md).
   → [features/chat.md](features/chat.md), "Subchats"
+
+### D48: Agents have SSH keys of their own, approved with a fingerprint
+With the user's own key an agent's access can't be limited, ended or told apart from the
+user's, and the server never learns that a yes was needed.
+- **Agents get their own keys, per server and by the user's choice.** The user's own keys
+  stay as they are (D13), and Aitvaras never falls back to them.
+- **The server checks the yes itself.** A login key per device signs in only with an
+  OpenSSH certificate, which the approval key of a Mac or a phone signs after Touch ID
+  or a fingerprint. Both are made where they are used and never leave. A Linux server may
+  ask, never approve.
+- **One approval is one chat and one server:** 8 hours by default, 7 days at most, or only one
+  command. Each certificate needs the check again, in every mode, also under "Always
+  in this project" and Full access.
+- **The device that signs says what it signs.** It looks the server up itself and never takes
+  words an agent wrote.
+- **No cryptography of our own.** OpenSSH's certificates, the system's `ssh`, the
+  systems' secure hardware and maintained libraries. A test before the build showed that they
+  fit together (#739).
+- **Not part of the sandbox (D31).** An agent never gets a key, a certificate or the
+  connection, in any mode. Aitvaras uses them for it.
+- The same check for turning on Full access and for the list that always asks comes as its own
+  change: it changes the approval of every chat, not only of servers.
+- Changing it is security-relevant (AGENTS.md).
+  → [features/areas.md](features/areas.md), "The agents' own keys"

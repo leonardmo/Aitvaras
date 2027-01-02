@@ -116,9 +116,10 @@ fi
 
 # Email addresses must use reserved example domains (RFC 2606/6761) or the
 # GitHub noreply addresses, plus GitHub's public support address, which
-# Dependabot puts in the sign-off of every commit. URL userinfo (https://user@host) is not an address.
+# Dependabot puts in the sign-off of every commit, and two names of OpenSSH's
+# protocol that only look like addresses (D48). URL userinfo (https://user@host) is not an address.
 ADDRESS='(^|[^/:A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}'
-ALLOWED='@([A-Za-z0-9-]+\.)*(example\.(com|org|net|edu)|example|invalid|test|localhost)$|@users\.noreply\.github\.com$|^(noreply|support)@github\.com$|\.(png|jpe?g|gif|svg|webp|pdf)$'
+ALLOWED='@([A-Za-z0-9-]+\.)*(example\.(com|org|net|edu)|example|invalid|test|localhost)$|@users\.noreply\.github\.com$|^(noreply|support)@github\.com$|^session-bind@openssh\.com$|^publickey-hostbound-v00@openssh\.com$|\.(png|jpe?g|gif|svg|webp|pdf)$'
 hits=$(grep -E "$ADDRESS" "$GENERIC_INPUT" | while IFS= read -r record; do
     text=${record#*:}; text=${text#*:}
     if grep -o -E "$ADDRESS" <<<"$text" | sed -E 's/^[^A-Za-z0-9._%+-]//' \

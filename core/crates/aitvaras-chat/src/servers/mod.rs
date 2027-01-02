@@ -12,6 +12,7 @@
 //! yes (`connection.rs`), and sorts every command by fixed rules
 //! ([`aitvaras_commands::on_server`]).
 
+mod agents;
 mod card;
 mod config;
 mod connection;
@@ -30,6 +31,10 @@ use aitvaras_model::{
     Tool, ToolDefinition, ToolError, ToolOutput, plain_name,
 };
 use aitvaras_policy::Engine;
+use aitvaras_ssh_keys::KeyError;
+use aitvaras_ssh_keys::agent::LoginKey;
+use aitvaras_store::agent_keys::AgentServer;
+use aitvaras_store::agent_keys::{self, Held};
 use aitvaras_store::servers::Area;
 use aitvaras_store::{Store, StoreError, chats, restricted, servers, worktrees};
 use aitvaras_tools::{AitvarasTool, CallState, LaunchContext};
@@ -38,11 +43,16 @@ use serde_json::{Value, json};
 use tokio::sync::watch;
 
 use crate::github::{clean, hides};
-pub use card::{ServerAsk, ServerCard, ServerConfirm, answer_scope, answer_words, server_card};
+use agents::AgentKeys;
+pub use agents::{CannotSign, KeyAsk, Pick, Prepared, key_asks, prepare};
+pub use card::{
+    KeyNeed, ServerAsk, ServerCard, ServerConfirm, answer_scope, answer_words, server_card,
+    time_words,
+};
 use config::Roots;
-use connection::{Connection, Connections, Ended, Refused};
+use connection::{AgentSignIn, Connection, Connections, Ended, Refused};
 use identity::Known;
-pub use ssh::{Place, SignIn, Ssh};
+pub use ssh::{Place, SignIn, Ssh, fingerprints};
 
 const MOST_COMMAND: usize = 16 * 1024;
 const USUAL_TIME: u64 = 120;
@@ -66,6 +76,7 @@ struct Shared {
     store: Store,
     engine: Arc<Engine>,
     connections: Connections,
+    keys: AgentKeys,
     minds: Mutex<Minds>,
 }
 
@@ -171,6 +182,26 @@ impl std::fmt::Debug for ServerTools {
     }
 }
 
+impl Shared {
+    /// Where a server of the user's settings is. Nothing connects.
+    async fn find(&self, server: &str) -> Result<ssh::Found, String> {
+        let folders = self.store.read(|conn| {
+            let projects = chats::folders(conn)?.into_iter().map(|(_, path)| path);
+            let trees = worktrees::list(conn)?.into_iter().map(|tree| tree.path);
+            Ok(projects.chain(trees).map(PathBuf::from).collect::<Vec<_>>())
+        });
+        let folders = folders.map_err(|error| store_failed(error).to_string())?;
+        let own = |address: &str| {
+            self.store
+                .read(|conn| servers::known(conn, &self.store.device_hex(), address))
+                .map_err(|error| store_failed(error).to_string())
+        };
+        // The user gave the name, so looking for it tells nobody anything new.
+        let ssh = self.connections.ssh();
+        ssh.find(server, &Roots::new(folders), own, |_| true).await
+    }
+}
+
 #[derive(Debug)]
 struct Offer {
     tools: ServerTools,
@@ -185,6 +216,7 @@ impl ServerTools {
             connections: Connections::new(store.clone(), dir),
             store,
             engine,
+            keys: AgentKeys::default(),
             minds: Mutex::default(),
         }))
     }
@@ -193,6 +225,66 @@ impl ServerTools {
     pub fn with_ssh(self, ssh: Ssh) -> Self {
         self.0.connections.set_ssh(ssh);
         self
+    }
+
+    /// The agents' login key in this device's secure hardware (D48). Without
+    /// one it exists in memory only.
+    pub fn with_login_key(self, key: Arc<dyn LoginKey>) -> Self {
+        self.0.keys.set_login(key);
+        self
+    }
+
+    /// [`Self::with_login_key`], once the app has read it. What was approved
+    /// for another key doesn't count any more.
+    pub fn set_login_key(&self, key: Arc<dyn LoginKey>) {
+        self.0.keys.set_login(key);
+    }
+
+    /// Takes the user's approval for the agents' key, as their device signed
+    /// it, if it is the one that the card asked for. Before the card's answer.
+    pub async fn take_approval(&self, ask: &KeyAsk, approval: &str) -> Result<(), KeyError> {
+        let shared = &self.0;
+        shared
+            .keys
+            .take(&shared.store, ask.number(), approval)
+            .await
+    }
+
+    /// Looks up a server by its name here, for the list in Settings. Nothing
+    /// signs in. The error is for the user.
+    pub async fn look_up(&self, name: &str) -> Result<AgentServer, String> {
+        agents::as_entry(name, &self.0.find(name).await?)
+    }
+
+    /// Asks for the approval that [`Self::test`] needs.
+    pub fn ask_test(&self, server: &str) -> Result<KeyAsk, String> {
+        self.0.keys.ask_test(&self.0.store, server)
+    }
+
+    /// Signs in once with the agents' key, to see whether the server takes it.
+    /// The error is for the user.
+    pub async fn test(&self, ask: &KeyAsk, approval: &str) -> Result<(), String> {
+        let shared = &self.0;
+        let held = (shared.keys.checked(&shared.store, ask.number(), approval))
+            .map_err(|error| format!("This approval doesn't count: {error}."))?;
+        let server = (shared.store)
+            .read(|conn| agent_keys::server(conn, ask.server()))
+            .map_err(|error| store_failed(error).to_string())?
+            .ok_or("This server isn't in the list any more.")?;
+        let found = shared.find(&server.name).await?;
+        let found = agents::by_agents_key(&server.name, found, &server)?;
+        let login = shared.keys.login().map_err(|error| error.to_string())?;
+        shared
+            .connections
+            .test(&server.name, &found, AgentSignIn { login, held })
+            .await
+    }
+
+    /// Takes it back, when the card's answer didn't count after all.
+    pub async fn drop_approval(&self, ask: &KeyAsk) {
+        let number = ask.id();
+        let drop = (self.0.store).write(move |ctx| agent_keys::use_up(ctx, &number));
+        let _ = drop.await;
     }
 
     /// Ends what a crashed run left open. Also done before the first use.
@@ -334,7 +426,78 @@ impl Call {
             self.shared.minds().may_look.contains(&key)
         };
         let ssh = self.shared.connections.ssh();
-        ssh.find(server, &roots, own, may_look).await
+        let found = ssh.find(server, &roots, own, may_look).await?;
+        agents::whose_key(store, server, found)
+    }
+
+    /// What the card has to ask the approval key for, too.
+    fn ask_key(
+        &self,
+        server: &str,
+        place: &Place,
+        command: Option<&str>,
+    ) -> Result<Option<KeyAsk>, ToolError> {
+        let shared = &self.shared;
+        shared
+            .keys
+            .ask(&shared.store, self.chat, server, place, command)
+    }
+
+    /// Where a command would go and by whose key, before anything connects.
+    async fn place_of(&self, server: &str, yes: Option<&Yes>) -> Result<Option<Place>, ToolError> {
+        if !self.full_access() {
+            return Ok(yes.map(|yes| yes.place.clone()));
+        }
+        // Looking it up takes a moment, which most users need never wait for.
+        let any = self.shared.store.read(agent_keys::any_in_use);
+        if !any.map_err(store_failed)? {
+            return Ok(None);
+        }
+        let found = self.find(server).await;
+        Ok(Some(
+            found
+                .map_err(|why| failed(format!("{NOTHING_RAN} {why}")))?
+                .place,
+        ))
+    }
+
+    /// The approval to sign in with at `place`, where one is needed. One for a
+    /// single command is used up here, and only for the step it was asked for.
+    async fn sign_in(
+        &self,
+        place: &Place,
+        step: &FixedRun,
+    ) -> Result<Option<AgentSignIn>, Refused> {
+        if place.sign_in == SignIn::Own {
+            return Ok(None);
+        }
+        let shared = &self.shared;
+        let held = shared
+            .keys
+            .held(&shared.store, self.chat, &step.server, place);
+        let held = held.map_err(|_| Refused::NoApproval)?;
+        let mine = step.key.as_ref().map(KeyAsk::id);
+        let fits = |held: &Held| match &held.command {
+            None => true,
+            Some(command) => *command == step.command && Some(&held.number) == mine.as_ref(),
+        };
+        let held = held
+            .into_iter()
+            .filter(fits)
+            .min_by_key(|held| held.command.is_some());
+        let held = held.ok_or(Refused::NoApproval)?;
+        if held.command.is_some() {
+            let number = held.number.clone();
+            let taken = shared
+                .store
+                .write(move |ctx| agent_keys::use_up(ctx, &number))
+                .await;
+            if !taken.unwrap_or(false) {
+                return Err(Refused::NoApproval);
+            }
+        }
+        let login = shared.keys.login().map_err(|_| Refused::NoApproval)?;
+        Ok(Some(AgentSignIn { login, held }))
     }
 
     /// The card's facts, looked up: whose server it is first, one at a time,
@@ -372,17 +535,27 @@ impl Call {
             if now.as_ref().is_some_and(|now| now.changes || !change) && !self.full_access() {
                 continue;
             }
-            shown.push(json!({
+            let mut line = json!({
                 "server": server,
                 "access": if change { "change" } else { "look" },
                 "place": place.shown(),
                 "keys": place.fingerprints(),
                 "may_look": now.is_some(),
-            }));
+            });
+            // In Full access nobody is asked here, and so not for a key.
+            let key = match self.full_access() {
+                true => None,
+                false => self.ask_key(&server, &place, None)?,
+            };
+            if let Some(key) = &key {
+                line[agents::ASKED] = json!(key);
+            }
+            shown.push(line);
             wanted.push(Wanted {
                 server,
                 place,
                 change,
+                key,
             });
         }
         let input = json!({
@@ -439,15 +612,22 @@ impl Call {
             .await
             .map_err(|_| failed("Aitvaras can't read this command."))?;
         self.covers(&server, yes.as_ref(), sorted.looks)?;
+        let place = self.place_of(&server, yes.as_ref()).await?;
+        let key = match &place {
+            Some(place) => self.ask_key(&server, place, Some(&command))?,
+            None => None,
+        };
         let mut definition = run_definition();
-        definition.always_asks = sorted.risks.iter().any(|risk| risk.always_asks());
+        // Only the user's own check makes an approval, so only they answer.
+        definition.always_asks =
+            key.is_some() || sorted.risks.iter().any(|risk| risk.always_asks());
         definition.risk = match (definition.always_asks, sorted.looks) {
             (true, _) => Risk::Confirmable,
             (false, true) => Risk::Read,
             (false, false) => Risk::ReversibleWrite,
         };
         let does: Vec<_> = sorted.risks.iter().map(|risk| risk.words()).collect();
-        let input = json!({
+        let mut input = json!({
             "server": server,
             "command": command,
             "timeout_seconds": seconds,
@@ -455,6 +635,10 @@ impl Call {
             "looks": sorted.looks,
             "does": does,
         });
+        if let Some(key) = &key {
+            input[agents::ASKED] = json!(key);
+            input["place"] = json!(place.map(|place| place.shown()));
+        }
         Ok(FixedCall {
             tool: Arc::new(FixedRun {
                 call: Arc::clone(self),
@@ -464,6 +648,9 @@ impl Call {
                 looks: sorted.looks,
                 risks: sorted.risks,
                 limit: Duration::from_secs(seconds),
+                key,
+                shown: AtomicBool::new(false),
+                yes: AtomicBool::new(false),
             }),
             input,
         })
@@ -564,7 +751,8 @@ impl Call {
         ))
     }
 
-    async fn connection(&self, server: &str) -> Result<Arc<Connection>, ToolError> {
+    async fn connection(&self, step: &FixedRun) -> Result<Arc<Connection>, ToolError> {
+        let server = step.server.as_str();
         let free = self.full_access();
         let yes = self.yes(server)?;
         let allowed = yes.map(|yes| yes.place);
@@ -584,7 +772,9 @@ impl Call {
         let key = (self.chat, server.to_owned());
         let connections = &self.shared.connections;
         match connections
-            .get(&key, place.as_ref(), self.find(server))
+            .get(&key, place.as_ref(), self.find(server), async |place| {
+                self.sign_in(place, step).await
+            })
             .await
         {
             Ok(connection) => Ok(connection),
@@ -609,6 +799,10 @@ impl Call {
                 "{NOTHING_RAN} The user hasn't confirmed yet that {server} is their server. Call \
                  {ASK_SERVER_TOOL}: it asks them."
             ))),
+            Err(Refused::NoApproval) => Err(failed(format!(
+                "{NOTHING_RAN} On {server} agents use their own key, and the user's approval for \
+                 it is missing or has ended. Try again: Aitvaras then asks them."
+            ))),
             Err(Refused::Closed) => Err(closed(server)),
             Err(Refused::Other(why)) => Err(failed(format!("{NOTHING_RAN} {why}"))),
         }
@@ -616,7 +810,9 @@ impl Call {
 
     async fn run(&self, step: &FixedRun) -> Result<ToolOutput, ToolError> {
         let server = &step.server;
-        let connection = self.connection(server).await?;
+        let connection = self.connection(step).await?;
+        // One for a single command ends with it, however that goes.
+        let _once = connection.is_once().then(|| CloseAfter(&connection));
         // The user may have ended it while the card or the sign-in waited.
         let yes = self.yes(server)?;
         let there = yes.filter(|yes| yes.place.covers(&connection.place));
@@ -801,12 +997,23 @@ impl Tool for ServerTool {
     }
 }
 
+/// Closes the connection when dropped.
+struct CloseAfter<'a>(&'a Connection);
+
+impl Drop for CloseAfter<'_> {
+    fn drop(&mut self) {
+        self.0.close();
+    }
+}
+
 /// One server of a question.
 #[derive(Debug)]
 struct Wanted {
     server: String,
     place: Place,
     change: bool,
+    /// What the approval key is asked for with it.
+    key: Option<KeyAsk>,
 }
 
 impl Wanted {
@@ -911,6 +1118,9 @@ impl Tool for FixedAsk {
 
 impl Drop for FixedAsk {
     fn drop(&mut self) {
+        for key in self.wanted.iter().filter_map(|wanted| wanted.key.as_ref()) {
+            self.call.shared.keys.forget(key);
+        }
         if self.shown.load(Ordering::SeqCst) && self.answer().is_none() {
             let no = self.wanted.iter().map(Wanted::looking).collect();
             self.call.shared.turned_down(self.call.chat, vec![no], true);
@@ -928,6 +1138,28 @@ struct FixedRun {
     looks: bool,
     risks: Vec<ServerRisk>,
     limit: Duration,
+    /// What the approval key is asked for, when the chat has no approval.
+    key: Option<KeyAsk>,
+    /// The user got to see that question, and answered yes.
+    shown: AtomicBool,
+    yes: AtomicBool,
+}
+
+impl FixedRun {
+    fn asked(&self) -> BTreeSet<String> {
+        BTreeSet::from([format!("key {}", self.server)])
+    }
+}
+
+impl Drop for FixedRun {
+    fn drop(&mut self) {
+        let Some(key) = &self.key else { return };
+        let shared = &self.call.shared;
+        shared.keys.forget(key);
+        if self.shown.load(Ordering::SeqCst) && !self.yes.load(Ordering::SeqCst) {
+            shared.turned_down(self.call.chat, vec![self.asked()], true);
+        }
+    }
 }
 
 #[async_trait]
@@ -945,6 +1177,12 @@ impl Tool for FixedRun {
 
     /// Without a reviewer nobody could tell whether the user asked for it.
     fn screen(&self, _input: &Value) -> Screening {
+        if self.key.is_some() {
+            let screening = self.call.shared.nagged(self.call.chat, &self.asked());
+            let shown = matches!(screening, Screening::Usual);
+            self.shown.store(shown, Ordering::SeqCst);
+            return screening;
+        }
         if self.looks && self.risks.is_empty() {
             Screening::Usual
         } else {
@@ -957,8 +1195,13 @@ impl Tool for FixedRun {
         true
     }
 
+    /// An approval of the agents' key needs the user in every mode.
     fn asks_in_full_access(&self) -> bool {
-        false
+        self.key.is_some()
+    }
+
+    fn approved(&self, _scope: ApprovalScope) {
+        self.yes.store(true, Ordering::SeqCst);
     }
 
     /// The yes is for this one command.

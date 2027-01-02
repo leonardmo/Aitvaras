@@ -4,6 +4,8 @@
 use aitvaras_model::{ASK_SERVER_TOOL, ApprovalScope, SERVER_TOOL};
 use serde_json::Value;
 
+use super::agents::key_asks;
+
 /// A card for servers, for one command there, or about whose server it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ServerCard {
@@ -24,6 +26,23 @@ pub struct ServerCard {
     pub asks: Vec<ServerAsk>,
     /// It asks whose server it is.
     pub confirm: Option<ServerConfirm>,
+    /// The approvals of the agents' key that a yes needs (D48), one check
+    /// each.
+    pub approvals: Vec<KeyNeed>,
+}
+
+/// What one check of the user is for. The device that signs looks the server
+/// up by `ask` and never goes by the name here.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeyNeed {
+    /// As the card names it.
+    pub server: String,
+    /// The [`super::KeyAsk`], for [`super::prepare`].
+    pub ask: String,
+    /// Such as "8 hours".
+    pub time: String,
+    /// It can be for this one command alone.
+    pub only_command: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -66,24 +85,77 @@ fn texts(input: &Value, key: &str) -> Vec<String> {
         .collect()
 }
 
+/// "8 hours", as the card and the check say it.
+pub fn time_words(seconds: u64) -> String {
+    let (count, unit) = match seconds {
+        86_400.. if seconds.is_multiple_of(86_400) => (seconds / 86_400, "day"),
+        3_600.. if seconds.is_multiple_of(3_600) => (seconds / 3_600, "hour"),
+        _ => (seconds.div_ceil(60), "minute"),
+    };
+    format!("{count} {unit}{}", if count == 1 { "" } else { "s" })
+}
+
+/// Adds what the card needs of the agents' key: one more line, and a card
+/// about the key alone where nothing else is asked.
+fn with_approvals(mut card: ServerCard, input: &Value) -> ServerCard {
+    let servers = input["servers"].as_array();
+    card.approvals = (key_asks(&input.to_string()).into_iter())
+        .filter_map(|(at, ask)| {
+            let named = match servers {
+                Some(servers) => servers.get(usize::try_from(at).ok()?)?,
+                None => input,
+            };
+            Some(KeyNeed {
+                server: text(named, "server")?,
+                time: time_words(ask.seconds()),
+                only_command: ask.is_for_a_command(),
+                ask: serde_json::to_string(&ask).ok()?,
+            })
+        })
+        .collect();
+    let times = match &card.approvals[..] {
+        [] => return card,
+        [one] if card.asks.len() < 2 => format!("For {}", one.time),
+        several => {
+            let each = several.iter();
+            each.map(|one| format!("“{}” for {}", one.server, one.time))
+                .collect::<Vec<_>>()
+                .join(", ")
+        }
+    };
+    card.lines
+        .push(line("Agents' key", &format!("{times}, in this chat.")));
+    if let (true, [one]) = (
+        card.asks.is_empty() && card.warnings.is_empty(),
+        &card.approvals[..],
+    ) {
+        card.title = format!("Use the agents' key for “{}”?", one.server);
+    }
+    card
+}
+
 /// The card for a call of `tool` with `input`, as the approval stores them.
 /// `None` for any other tool: only Aitvaras's own have these exact names.
 pub fn server_card(tool: &str, input: &str) -> Option<ServerCard> {
     let input: Value = serde_json::from_str(input).ok()?;
     match tool {
         ASK_SERVER_TOOL if input["identity"].is_string() => identity(&input),
-        ASK_SERVER_TOOL => ask(&input),
-        SERVER_TOOL => Some(ServerCard {
-            title: format!("Run this on “{}”?", text(&input, "server")?),
-            place: text(&input, "place").unwrap_or_default(),
-            lines: Vec::new(),
-            warnings: texts(&input, "does"),
-            reason: None,
-            command: Some(text(&input, "command")?),
-            keys: Vec::new(),
-            asks: Vec::new(),
-            confirm: None,
-        }),
+        ASK_SERVER_TOOL => Some(with_approvals(ask(&input)?, &input)),
+        SERVER_TOOL => {
+            let card = ServerCard {
+                title: format!("Run this on “{}”?", text(&input, "server")?),
+                place: text(&input, "place").unwrap_or_default(),
+                lines: Vec::new(),
+                warnings: texts(&input, "does"),
+                reason: None,
+                command: Some(text(&input, "command")?),
+                keys: Vec::new(),
+                asks: Vec::new(),
+                confirm: None,
+                approvals: Vec::new(),
+            };
+            Some(with_approvals(card, &input))
+        }
         _ => None,
     }
 }
@@ -114,6 +186,7 @@ fn ask(input: &Value) -> Option<ServerCard> {
         keys: Vec::new(),
         asks,
         confirm: None,
+        approvals: Vec::new(),
     };
     if let [only] = &card.asks[..] {
         let more = servers[0]["may_look"] == true;
@@ -214,6 +287,7 @@ fn identity(input: &Value) -> Option<ServerCard> {
             no: "Don't connect".into(),
             warns: input["identity"] == "changed",
         }),
+        approvals: Vec::new(),
     })
 }
 
@@ -311,6 +385,10 @@ mod tests {
                 })
                 .collect();
             assert_eq!(json!(asks), or_empty("asks"));
+            let approvals: Vec<_> = (card.approvals.iter())
+                .map(|need| json!([need.server, need.time, need.only_command]))
+                .collect();
+            assert_eq!(json!(approvals), or_empty("approvals"));
             let warns = card.confirm.as_ref().is_some_and(|confirm| confirm.warns);
             assert_eq!(json!(warns), json!(case["warns"] == true));
             if let Some(confirm) = &card.confirm {
@@ -322,6 +400,20 @@ mod tests {
                 };
                 assert_eq!(json!(buttons), case["buttons"]);
             }
+        }
+    }
+
+    #[test]
+    fn a_time_reads_as_one() {
+        for (seconds, words) in [
+            (60, "1 minute"),
+            (3_600, "1 hour"),
+            (28_800, "8 hours"),
+            (86_400, "1 day"),
+            (604_800, "7 days"),
+            (5_400, "90 minutes"),
+        ] {
+            assert_eq!(time_words(seconds), words);
         }
     }
 

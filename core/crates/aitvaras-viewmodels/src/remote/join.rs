@@ -31,6 +31,7 @@ use aitvaras_store::devices::{self, Standing};
 use aitvaras_store::{Store, StoreError, WriteCtx};
 use serde::{Deserialize, Serialize};
 
+use crate::core::agent_keys::KeyChecks;
 use crate::error::CoreError;
 use crate::remote::Network;
 
@@ -195,6 +196,7 @@ impl Joiner {
                 store.write_blocking(move |ctx| {
                     let unsigned = ctx.start_accepting(&me, role, &pinned)?;
                     ctx.settle_devices(&check)?;
+                    ctx.settle_agent_keys(&KeyChecks)?;
                     // What's here from before this counts as told.
                     if role == DeviceRole::Screen && accepted::announced(ctx.conn())?.is_none() {
                         crate::remote::news::news(ctx, &me)?;
@@ -280,7 +282,9 @@ impl Joiner {
                         ctx.record_signed(&record)?;
                     }
                 }
-                ctx.settle_devices(&check)
+                let got = ctx.settle_devices(&check)?;
+                ctx.settle_agent_keys(&KeyChecks)?;
+                Ok(got)
             })
             .await?;
         self.unsigned_role.store(false, Ordering::Relaxed);

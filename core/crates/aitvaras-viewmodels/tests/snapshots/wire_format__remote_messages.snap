@@ -389,6 +389,51 @@ expression: messages
   {
     "type": "action",
     "action": {
+      "type": "approveServersWithKeys",
+      "card": "a",
+      "look": [],
+      "change": [
+        "home"
+      ],
+      "always": false,
+      "approvals": [
+        "certificate"
+      ]
+    }
+  },
+  {
+    "type": "action",
+    "action": {
+      "type": "approveWithKey",
+      "card": "a",
+      "approval": "certificate"
+    }
+  },
+  {
+    "type": "action",
+    "action": {
+      "type": "lookUpAgentServer",
+      "name": "home"
+    }
+  },
+  {
+    "type": "action",
+    "action": {
+      "type": "askAgentKeyTest",
+      "server": "aitvaras-0"
+    }
+  },
+  {
+    "type": "action",
+    "action": {
+      "type": "testAgentKey",
+      "ask": "{}",
+      "approval": "certificate"
+    }
+  },
+  {
+    "type": "action",
+    "action": {
       "type": "endServer",
       "chat": "c",
       "server": "home"

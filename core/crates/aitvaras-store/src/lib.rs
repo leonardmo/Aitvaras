@@ -16,6 +16,8 @@
 //! - [`settings`]: values of the settings registry (replicated, or this
 //!   device's own).
 //! - [`accepted`]: the devices this one accepts, from signed records.
+//! - [`agent_keys`]: the agents' own SSH keys: who approves, for which servers
+//!   (from signed records), and the approvals held here (this device's own).
 //! - [`approvals`]: approval cards (owned).
 //! - [`activity`]: the append-only activity log with full-text search
 //!   (owned).
@@ -35,6 +37,7 @@ pub mod accepted;
 pub mod access;
 pub mod accounts;
 pub mod activity;
+pub mod agent_keys;
 pub mod agent_models;
 pub mod approvals;
 pub mod backends;

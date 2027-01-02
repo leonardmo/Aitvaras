@@ -774,6 +774,33 @@ pub enum Action {
         change: Vec<String>,
         always: bool,
     },
+    /// The same with the user's approvals where agents have their own key
+    /// (D48): certificates, which only this encrypted connection carries.
+    ApproveServersWithKeys {
+        card: String,
+        look: Vec<String>,
+        change: Vec<String>,
+        always: bool,
+        approvals: Vec<String>,
+    },
+    /// The yes to one command there, with such an approval.
+    ApproveWithKey {
+        card: String,
+        approval: String,
+    },
+    /// A server this device knows by that name, for Settings → Agent keys.
+    LookUpAgentServer {
+        name: String,
+    },
+    /// What the user approves for one test sign-in from this device.
+    AskAgentKeyTest {
+        server: String,
+    },
+    /// Signs in there once with the agents' key and that approval.
+    TestAgentKey {
+        ask: String,
+        approval: String,
+    },
     /// Ends a chat's work on one of the user's servers.
     EndServer {
         chat: String,
@@ -1055,6 +1082,12 @@ pub enum Reply {
     /// A yes or no, never since when.
     InUse {
         in_use: bool,
+    },
+    AgentServer {
+        server: Box<aitvaras_store::agent_keys::AgentServer>,
+    },
+    AgentKeyTest {
+        ask: String,
     },
     /// `None`: explanations are off for that agent.
     Explained {

@@ -1,5 +1,6 @@
 //! The core as an app sees it: subscriptions to screens, and actions.
 
+pub(crate) mod agent_keys;
 pub(crate) mod attention;
 pub mod commands;
 pub mod conversation;
@@ -320,6 +321,7 @@ pub struct Core {
     updates: Option<Arc<crate::updates::Updates>>,
     model_servers: Arc<aitvaras_models::ModelServers>,
     search_service: Arc<crate::web_search::SearchServiceTool>,
+    agent_keys: Arc<crate::agent_keys::AgentKeysTool>,
     dictation: Option<Arc<aitvaras_dictation::Dictation>>,
     /// The devices that asked for a sign-in here: whose sign-ins
     /// [`Core::idle`] looks at.
@@ -724,6 +726,8 @@ impl Core {
             model_servers.clone(),
         ));
         tools.register(search_service.clone());
+        let agent_keys = crate::agent_keys::AgentKeysTool::new(store.clone());
+        tools.register(agent_keys.clone());
         let dictation = dictation::open(config.speech_engine, state_dir.as_ref(), &home);
         tools.register(dictation::SpeechModelTool::new(dictation.clone()));
         tools.register(crate::links::LinkTool::new(store.clone()));
@@ -934,6 +938,7 @@ impl Core {
             updates,
             model_servers,
             search_service,
+            agent_keys,
             dictation,
             sign_in_owners: std::sync::Mutex::default(),
             served: tokio::sync::watch::Sender::new(()),
@@ -5265,7 +5270,21 @@ async move {
         change: Vec<String>,
         always: bool,
     ) -> Result<(), CoreError> {
-        self.approve_servers_on(card, look, change, always, None)
+        self.approve_servers_on(card, look, change, always, Vec::new(), None)
+            .await
+    }
+
+    /// [`Self::approve_servers`], with the user's approvals where agents have
+    /// their own key (D48), one for each such server it allows.
+    pub async fn approve_servers_with_keys(
+        &self,
+        card: &str,
+        look: Vec<String>,
+        change: Vec<String>,
+        always: bool,
+        approvals: Vec<String>,
+    ) -> Result<(), CoreError> {
+        self.approve_servers_on(card, look, change, always, approvals, None)
             .await
     }
 
@@ -5275,6 +5294,7 @@ async move {
         look: Vec<String>,
         change: Vec<String>,
         always: bool,
+        approvals: Vec<String>,
         on: Option<String>,
     ) -> Result<(), CoreError> {
         let id = card_id(card)?;
@@ -5292,7 +5312,7 @@ async move {
         .ok_or_else(|| CoreError::Invalid {
             message: "Choose what this chat may do on these servers.".into(),
         })?;
-        Ok(self.engine.approve_on(id, scope, on).await?)
+        self.answer_card(card, scope, &approvals, on).await
     }
 
     /// The user ends the chat's work on one of their servers: its connection
@@ -5326,7 +5346,7 @@ async move {
         } else {
             ApprovalScope::Once
         };
-        Ok(self.engine.approve_on(card_id(card)?, scope, on).await?)
+        self.answer_card(card, scope, &[], on).await
     }
 
     pub async fn deny(&self, card: &str, reason: Option<String>) -> Result<(), CoreError> {
@@ -6589,6 +6609,32 @@ impl RemoteDevice {
             look,
             change,
             always,
+        })
+        .await
+    }
+
+    pub async fn approve_servers_with_keys(
+        &self,
+        card: &str,
+        look: Vec<String>,
+        change: Vec<String>,
+        always: bool,
+        approvals: Vec<String>,
+    ) -> Result<(), CoreError> {
+        self.done(Action::ApproveServersWithKeys {
+            card: card.to_owned(),
+            look,
+            change,
+            always,
+            approvals,
+        })
+        .await
+    }
+
+    pub async fn approve_with_key(&self, card: &str, approval: String) -> Result<(), CoreError> {
+        self.done(Action::ApproveWithKey {
+            card: card.to_owned(),
+            approval,
         })
         .await
     }

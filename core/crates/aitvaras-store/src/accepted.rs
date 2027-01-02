@@ -160,11 +160,11 @@ impl Signed {
     }
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn unhex(text: &str) -> Option<Vec<u8>> {
+pub(crate) fn unhex(text: &str) -> Option<Vec<u8>> {
     // A certificate or signature is never larger than this.
     if text.len() > 8192 || !text.len().is_multiple_of(2) || !text.is_ascii() {
         return None;
@@ -675,6 +675,7 @@ impl WriteCtx<'_> {
         self.conn().execute("DELETE FROM device_proofs", [])?;
         self.conn().execute("DELETE FROM device_access", [])?;
         crate::project_code::forget_devices(self)?;
+        crate::agent_keys::forget_devices(self)?;
         self.conn().execute("DELETE FROM access_asks", [])?;
         self.set_meta(JOINING, None)?;
         self.set_meta(REMOVED_BY, None)?;

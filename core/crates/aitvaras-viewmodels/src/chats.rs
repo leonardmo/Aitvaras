@@ -323,6 +323,53 @@ pub struct ChatServer {
     pub name: String,
     /// It may change things there, or only look.
     pub changes: bool,
+    /// The agents' own key signs in there, by the user's approval (D48).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub key: Option<ServerKeyView>,
+}
+
+/// The approval of the agents' key that a chat uses on a server.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct ServerKeyView {
+    pub until_ms: u64,
+    /// The device the user approved it on; empty when it has no name.
+    pub approved_on: String,
+}
+
+/// The servers of `chat`, with the agents' key where it is used. In Full access
+/// a chat can have that without a yes of its own.
+fn chat_servers(
+    conn: &rusqlite::Connection,
+    me: &str,
+    chat: aitvaras_model::ChatId,
+    now_ms: u64,
+) -> Result<Vec<ChatServer>, StoreError> {
+    let areas = servers::list(conn, me, chat)?.into_iter();
+    let mut rows: Vec<_> = areas
+        .map(|area| ChatServer {
+            name: area.server,
+            changes: area.changes,
+            key: None,
+        })
+        .collect();
+    for (name, ends, by) in aitvaras_store::agent_keys::in_use(conn, chat, now_ms / 1000)? {
+        let key = Some(ServerKeyView {
+            until_ms: ends.saturating_mul(1000),
+            approved_on: by,
+        });
+        match rows.iter_mut().find(|row| row.name == name) {
+            Some(row) => row.key = key,
+            None => rows.push(ChatServer {
+                name,
+                changes: true,
+                key,
+            }),
+        }
+    }
+    Ok(rows)
 }
 
 /// The most servers kept of another device's chat.
@@ -695,13 +742,7 @@ impl Screen for ChatsScreen {
                     row.worktree = worktrees.get(&record.id).map(ChatWorktree::from);
                     row.keep_awake = awake.contains(&record.id);
                     row.newer_model = newer.of(conn, &record)?;
-                    row.servers = servers::list(conn, &me, record.id)?
-                        .into_iter()
-                        .map(|area| ChatServer {
-                            name: area.server,
-                            changes: area.changes,
-                        })
-                        .collect();
+                    row.servers = chat_servers(conn, &me, record.id, now)?;
                     Ok(row)
                 })
                 .collect()

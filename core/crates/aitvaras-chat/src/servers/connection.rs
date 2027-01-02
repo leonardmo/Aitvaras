@@ -10,6 +10,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use aitvaras_model::ChatId;
+use aitvaras_ssh_keys::agent::{Agent, LoginKey};
+use aitvaras_ssh_keys::certificate;
+use aitvaras_store::agent_keys::{self, Held};
 use aitvaras_store::chats::{self, ChatStatus};
 use aitvaras_store::{Change, Store, servers};
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -18,7 +21,7 @@ use tokio::sync::Semaphore;
 use tokio::sync::broadcast::error::RecvError;
 use tokio_util::sync::{CancellationToken, DropGuard};
 
-use super::ssh::{Found, Place, Ssh};
+use super::ssh::{Found, Place, SignIn, Ssh};
 
 /// Longer than `ssh` itself waits, also through another machine.
 const MEET: Duration = Duration::from_secs(40);
@@ -46,6 +49,15 @@ pub(super) struct Connection {
     free: AtomicBool,
     slots: Semaphore,
     used: Mutex<Instant>,
+    /// The approval it signed in with, where agents have their own key (D48).
+    approval: Option<Held>,
+}
+
+/// What signs in where agents have their own key.
+#[derive(Debug)]
+pub(super) struct AgentSignIn {
+    pub login: Arc<dyn LoginKey>,
+    pub held: Held,
 }
 
 /// How a command ended.
@@ -67,12 +79,24 @@ struct Slot {
     /// How often the user ended it: one that is being made then doesn't count.
     ended: AtomicUsize,
     connection: Mutex<Option<Arc<Connection>>>,
+    /// Those for a single command, which nothing else goes through.
+    once: Mutex<Vec<Arc<Connection>>>,
 }
 
 impl Slot {
     fn open(&self) -> Option<Arc<Connection>> {
         let connection = lock(&self.connection);
         connection.clone().filter(|connection| connection.is_open())
+    }
+
+    /// Every open one.
+    fn all(&self) -> Vec<Arc<Connection>> {
+        let mut once = lock(&self.once);
+        once.retain(|connection| connection.is_open());
+        self.open()
+            .into_iter()
+            .chain(once.iter().cloned())
+            .collect()
     }
 }
 
@@ -85,6 +109,8 @@ pub(super) enum Refused {
     Changed,
     /// Nobody said yet that the server is the right one.
     Unknown,
+    /// The user has to approve the agents' key first.
+    NoApproval,
     /// The connection ended.
     Closed,
     Other(String),
@@ -108,6 +134,11 @@ impl Connection {
 
     pub fn close(&self) {
         self.close.cancel();
+    }
+
+    /// For a single command.
+    pub fn is_once(&self) -> bool {
+        (self.approval.as_ref()).is_some_and(|held| held.command.is_some())
     }
 
     fn touch(&self) {
@@ -210,6 +241,7 @@ impl Connections {
         key: &Key,
         yes: Option<&Place>,
         find: impl Future<Output = Result<Found, String>>,
+        sign_in: impl AsyncFnOnce(&Place) -> Result<Option<AgentSignIn>, Refused>,
     ) -> Result<Arc<Connection>, Refused> {
         self.watch().await;
         let slot = lock(&self.slots).entry(key.clone()).or_default().clone();
@@ -220,7 +252,8 @@ impl Connections {
             return Err(Refused::Closed);
         }
         if let Some(connection) = slot.open() {
-            if yes.is_none_or(|yes| yes.covers(&connection.place)) {
+            let fits = yes.is_none_or(|yes| yes.covers(&connection.place));
+            if fits && self.approved(&connection) {
                 connection.free.store(yes.is_none(), Ordering::SeqCst);
                 connection.touch();
                 return Ok(connection);
@@ -234,8 +267,15 @@ impl Connections {
         if let Some(yes) = yes {
             found.place = yes.still(&found.place).ok_or(Refused::Changed)?;
         }
-        let connection = Arc::new(self.connect(&key.1, &found, yes.is_none()).await?);
-        *lock(&slot.connection) = Some(Arc::clone(&connection));
+        let agents = sign_in(&found.place).await?;
+        let once = (agents.as_ref()).is_some_and(|agents| agents.held.command.is_some());
+        let connection = self.connect(&key.1, &found, yes.is_none(), agents).await?;
+        let connection = Arc::new(connection);
+        if once {
+            lock(&slot.once).push(Arc::clone(&connection));
+        } else {
+            *lock(&slot.connection) = Some(Arc::clone(&connection));
+        }
         if slot.ended.load(Ordering::SeqCst) != ended {
             connection.close();
             return Err(Refused::Closed);
@@ -248,10 +288,15 @@ impl Connections {
         let slot = lock(&self.slots).get(key).cloned();
         if let Some(slot) = slot {
             slot.ended.fetch_add(1, Ordering::SeqCst);
-            if let Some(connection) = slot.open() {
+            for connection in slot.all() {
                 connection.close();
             }
         }
+    }
+
+    /// Whether the approval of `connection` still counts.
+    fn approved(&self, connection: &Connection) -> bool {
+        approved(&self.store, connection)
     }
 
     /// Closes every connection and waits until none is left. No new one opens.
@@ -261,8 +306,9 @@ impl Connections {
         let closed = async {
             for slot in slots {
                 let _making = slot.making.lock().await;
-                let connection = lock(&slot.connection).clone();
-                if let Some(connection) = connection {
+                let open = lock(&slot.connection).clone();
+                let once = lock(&slot.once).clone();
+                for connection in open.into_iter().chain(once) {
                     connection.gone.cancelled().await;
                 }
             }
@@ -270,7 +316,17 @@ impl Connections {
         let _ = tokio::time::timeout(LAST_WAIT, closed).await;
     }
 
-    async fn connect(&self, name: &str, found: &Found, free: bool) -> Result<Connection, Refused> {
+    async fn connect(
+        &self,
+        name: &str,
+        found: &Found,
+        free: bool,
+        agents: Option<AgentSignIn>,
+    ) -> Result<Connection, Refused> {
+        // Whichever of the two is missing, the user's key doesn't step in.
+        if agents.is_some() != matches!(found.place.sign_in, SignIn::Agents { .. }) {
+            return Err(Refused::NoApproval);
+        }
         let broken = |_| Refused::Other("Aitvaras can't prepare the connection.".into());
         make_private(&self.dir).map_err(broken)?;
         // Short: a Unix socket's path has about 100 bytes.
@@ -281,11 +337,33 @@ impl Connections {
         let alias = format!("aitvaras-{id}");
         let files = Files(vec![socket.clone(), known.clone()]);
         write_private(&known, &known_lines(&alias, &found.place.keys)).map_err(broken)?;
+        // With an ending, so that a later start only deletes it.
+        let at = self.dir.join(format!("{id}.agent"));
+        let agent = match &agents {
+            Some(AgentSignIn { login, held }) => {
+                let certificate =
+                    certificate::read(&held.certificate).map_err(|_| Refused::NoApproval)?;
+                let (user, keys) = (&found.place.user, &found.place.keys);
+                let agent = Agent::open(&at, Arc::clone(login), &certificate, user, keys);
+                Some(agent.map_err(broken)?)
+            }
+            None => None,
+        };
         let mut child = self
             .ssh()
-            .connect(name, found, &alias, &known, &socket)
+            .connect(
+                name,
+                found,
+                &alias,
+                &known,
+                &socket,
+                agent.as_ref().map(|_| &*at),
+            )
             .spawn()
             .map_err(|_| Refused::Other("ssh doesn't start on this device.".into()))?;
+        if let (Some(agent), Some(process)) = (&agent, child.id()) {
+            agent.only(process);
+        }
         let mut said = child.stderr.take();
         let ready = async {
             loop {
@@ -308,7 +386,17 @@ impl Connections {
             Ok(Err(())) => {
                 let kept = Kept::default();
                 kept.read(said.take()).await;
-                return Err(why(&kept.text().0));
+                let said = kept.text().0;
+                let denied = ["Permission denied", "Too many authentication"];
+                if agent.is_some() && denied.iter().any(|text| said.contains(text)) {
+                    return Err(Refused::Other(NOT_ACCEPTED.into()));
+                }
+                return Err(why(&said));
+            }
+            Err(_) if agent.is_some() => {
+                return Err(Refused::Other(format!(
+                    "{name} didn't let Aitvaras in in time."
+                )));
             }
             Err(_) => {
                 return Err(Refused::Other(format!(
@@ -318,8 +406,16 @@ impl Connections {
             }
         }
         let (gone, close) = (CancellationToken::new(), self.all.child_token());
+        // The login key has answered, and answers nobody from here on.
+        drop(agent);
         tokio::spawn(hold(child, said, files, gone.clone(), close.clone()));
+        let approval = agents.map(|agents| agents.held);
+        if let Some(held) = &approval {
+            let (store, ends) = (self.store.clone(), held.ends);
+            tokio::spawn(close_at(store, ends, close.clone(), gone.clone()));
+        }
         Ok(Connection {
+            approval,
             place: found.place.clone(),
             socket,
             gone,
@@ -334,6 +430,29 @@ impl Connections {
         self.all.is_cancelled()
     }
 
+    /// Signs in once and runs nothing but [`super::agents::TEST`].
+    pub async fn test(&self, name: &str, found: &Found, agents: AgentSignIn) -> Result<(), String> {
+        let said = |refused| match refused {
+            Refused::Changed => "The server shows another host key than before.".to_owned(),
+            Refused::Other(why) if why == NOT_ACCEPTED => {
+                "The server didn't accept the agents' key. Are its lines in \
+                 ~/.ssh/authorized_keys of that user there?"
+                    .to_owned()
+            }
+            Refused::Other(why) => why,
+            _ => "The connection ended.".to_owned(),
+        };
+        let connection = self.connect(name, found, false, Some(agents)).await;
+        let connection = connection.map_err(said)?;
+        let limit = Duration::from_secs(20);
+        let ended = self.run(&connection, super::agents::TEST, limit).await;
+        connection.close();
+        match ended.map_err(said)?.code {
+            Some(0) => Ok(()),
+            _ => Err("The server took the key but didn't run a command.".into()),
+        }
+    }
+
     /// Runs `command` through `connection`.
     pub async fn run(
         &self,
@@ -343,7 +462,8 @@ impl Connections {
     ) -> Result<Ended, Refused> {
         const CLOSED: Refused = Refused::Closed;
         let _slot = connection.slots.acquire().await.map_err(|_| CLOSED)?;
-        if !connection.is_open() {
+        if !connection.is_open() || !self.approved(connection) {
+            connection.close();
             return Err(CLOSED);
         }
         let mut child = self
@@ -421,13 +541,21 @@ impl Connections {
                 tokio::select! {
                     () = all.cancelled() => return,
                     change = changes.recv() => match change {
-                        Ok(Change::Chats | Change::Chat(_) | Change::Grants) | Err(RecvError::Lagged(_)) => {}
+                        Ok(Change::Chats | Change::Chat(_) | Change::Grants | Change::Devices)
+                        | Err(RecvError::Lagged(_)) => {}
                         Ok(_) => continue,
                         Err(RecvError::Closed) => return,
                     },
                     _ = minute.tick() => {}
                 }
                 tidy(&store, &slots);
+                let now = store.now_ms() / 1000;
+                if store
+                    .read(|conn| agent_keys::any_over(conn, now))
+                    .unwrap_or(false)
+                {
+                    let _ = store.write(agent_keys::end_over).await;
+                }
             }
         });
     }
@@ -437,7 +565,10 @@ fn tidy(store: &Store, slots: &Slots) {
     let me = store.device_hex();
     let open: Vec<_> = lock(slots)
         .iter()
-        .filter_map(|(key, slot)| Some((key.clone(), slot.open()?)))
+        .flat_map(|(key, slot)| {
+            let open = slot.all().into_iter();
+            open.map(|connection| (key.clone(), connection))
+        })
         .collect();
     for ((chat, server), connection) in open {
         let covered = store.read(|conn| {
@@ -450,11 +581,44 @@ fn tidy(store: &Store, slots: &Slots) {
             Ok(here && (yes || connection.free.load(Ordering::SeqCst)))
         });
         // Not when the store can't be read, either.
-        if !covered.unwrap_or(false) || connection.idle() {
+        if !covered.unwrap_or(false) || connection.idle() || !approved(store, &connection) {
             connection.close();
         }
     }
-    lock(slots).retain(|_, slot| Arc::strong_count(slot) > 1 || slot.open().is_some());
+    lock(slots).retain(|_, slot| Arc::strong_count(slot) > 1 || !slot.all().is_empty());
+}
+
+const NOT_ACCEPTED: &str = "The server didn't accept the agents' own key. Aitvaras doesn't use the \
+                            user's own key instead. Tell the user: in Settings, under Agent keys, \
+                            they see the lines that belong on the server, and can test them.";
+
+/// Whether the approval behind `connection` counts now. Not when the store
+/// can't be read, either. Where the user's own key signed in there is none.
+fn approved(store: &Store, connection: &Connection) -> bool {
+    let now = store.now_ms() / 1000;
+    connection.approval.as_ref().is_none_or(|held| {
+        store
+            .read(|conn| agent_keys::stands(conn, held, now))
+            .unwrap_or(false)
+    })
+}
+
+/// Closes a connection when its approval ends: the server wouldn't. It looks at
+/// the clock again and again, because a timer stands still while the device
+/// sleeps.
+async fn close_at(store: Store, ends: u64, close: CancellationToken, gone: CancellationToken) {
+    const LOOK: Duration = Duration::from_secs(5);
+    loop {
+        let left = (ends * 1000).saturating_sub(store.now_ms());
+        if left == 0 {
+            close.cancel();
+            return;
+        }
+        tokio::select! {
+            () = gone.cancelled() => return,
+            () = tokio::time::sleep(LOOK.min(Duration::from_millis(left))) => {}
+        }
+    }
 }
 
 /// Holds the connection's process until it ends or is to close.
@@ -630,6 +794,7 @@ mod tests {
             free: AtomicBool::new(true),
             slots: Semaphore::new(AT_ONCE),
             used: Mutex::new(Instant::now()),
+            approval: None,
         });
         let slots = Slots::default();
         let slot = Slot {
