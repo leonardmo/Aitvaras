@@ -27,7 +27,8 @@ Groups, top to bottom, each only where it applies:
 5. **Notifications.**
 6. **May use “Home server”** ("May use this Mac" there): see below. Then where it
    is reachable.
-7. **Activity:** how long entries are kept, Clear….
+7. **Activity:** Clear entries older than, Clear…. On every device that keeps a
+   log and that this one may use. It asks first, in the words of that device's card.
 8. **Unpair…** (destructive, asks first); not on this Mac.
 
 Offline: a bar says since when, and its settings are greyed.

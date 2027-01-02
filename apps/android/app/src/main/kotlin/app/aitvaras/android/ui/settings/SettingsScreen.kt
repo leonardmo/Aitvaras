@@ -61,6 +61,7 @@ import app.aitvaras.android.session.PairedDevice
 import app.aitvaras.android.session.Session
 import app.aitvaras.android.session.SettingValues
 import app.aitvaras.android.session.chatAgent
+import app.aitvaras.android.session.logCanBeCleared
 import app.aitvaras.android.ui.AitvarasButton
 import app.aitvaras.android.ui.Ask
 import app.aitvaras.android.ui.AskText
@@ -344,17 +345,17 @@ private fun BatterySaving() {
     }
 }
 
-/** Clear old entries of this phone's log (docs/features/settings-and-proposals.md, "Activity retention"). */
+/** Clear old entries of the log of the device [name] (docs/features/settings-and-proposals.md, "Activity retention"). */
 @Composable
-internal fun ActivityRetention(clearing: ActivityClearing, marked: Boolean = false) {
+internal fun ActivityRetention(clearing: ActivityClearing, marked: Boolean = false, name: String = "this phone", enabled: Boolean = true) {
     var days by rememberSaveable { mutableIntStateOf(30) }
     var choosing by remember { mutableStateOf(false) }
     Group(title = "Activity") {
         Marked(marked) {
-            ListRow("Clear entries older than", "Removes them from this phone's activity log and search for good.", onClick = { choosing = true }) { Next("$days days") }
+            ListRow("Clear entries older than", "Removes them from the activity log and search of $name for good.", onClick = { choosing = true }) { Next("$days days") }
         }
         ListRow("Clear entries", clearing.result.orEmpty()) {
-            AitvarasButton("Clear…", kind = ButtonKind.Destructive, enabled = !clearing.busy, small = true) { clearing.start(days.toUInt()) }
+            AitvarasButton("Clear…", kind = ButtonKind.Destructive, enabled = enabled && !clearing.busy, small = true) { clearing.start(days.toUInt()) }
         }
     }
     if (choosing) Sheet("Clear entries older than", { choosing = false }) {
@@ -460,6 +461,9 @@ private fun DevicePage(session: Session, device: PairedDevice?, back: () -> Unit
             it.page != SettingsPage.APPEARANCE && (it.control is SettingControl.Toggle || it.control is SettingControl.Choice || it.control is SettingControl.Text)
         }
         registry(rows.filter { it.id != DEVICE_NAME }, online) { row, json -> session.act { device.core.setSetting(row.id, json) } }
+        if (device.logCanBeCleared) item(key = "activity") {
+            ActivityRetention(remember(device) { ActivityClearing(session, device) }, name = device.row.name, enabled = online)
+        }
         item(key = "unpair") { GlassButton("Unpair…") { unpairing = true } }
     }
     if (unpairing && device != null) Ask(

@@ -1951,8 +1951,14 @@ public final class AppSession {
         updates.check()
     }
 
-    func clearActivity(days: UInt32, listener: ActivityClearListener) async throws -> UInt64? {
-        let removed = try await core.clearActivity(days: days, listener: listener)
+    /// Clears old entries of the log of `place`. The listener gets the card
+    /// of that device, which `answerClearing` answers.
+    func clearActivity(days: UInt32, on place: Place = .mac, listener: ActivityClearListener) async throws -> UInt64? {
+        let removed =
+            switch place {
+            case .mac: try await core.clearActivity(days: days, listener: listener)
+            case .device(let id): try await reached(id).remote.clearActivity(days: days, listener: listener)
+            }
         if removed != nil {
             activityRetentionRevision &+= 1
         }

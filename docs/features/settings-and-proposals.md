@@ -74,10 +74,16 @@ sidebar shows where a setting applies:
 
 ## Activity retention
 
-On this device's Settings page, **Clear entries older than** offers 7, 30, 90, or
-365 days. After confirmation, it permanently removes entries older than
-that age from this device's activity log and search. Entries exactly at
+On the page of each device that keeps a log, **Clear entries older than** offers
+7, 30, 90, or 365 days. After confirmation, it permanently removes entries older
+than that age from that device's activity log and search. Entries exactly at
 the cutoff stay. The activity log records how many entries were cleared.
+
+For another device the question is that device's own card, which names it and can
+be answered in either app or on any device that may use it (D14). Only a device
+with a screen that may use it can ask. The log there records which device asked.
+The question stays open there while the connection is lost, and asking again
+after a lost answer makes no second one.
 
 ## Proposals
 
@@ -290,7 +296,8 @@ Some repositories list MCP servers in `.mcp.json`. Chats don't load that
 file. Instead, a chat in such a project offers once to look at them: Review or Not
 Now. That holds for a chat on any device, from the Mac and the phone: the device
 that runs the chat reads its own folder and remembers the answer for it. Only
-a device with a screen may ask or answer.
+a device with a screen may ask or answer. Either answer is in the activity log of
+the device that runs the chat, with the device it came from (D14).
 
 - **The file is untrusted input.** Reading it adds and starts nothing. Review
   puts an ordinary card in the chat for each server, only for this project and the

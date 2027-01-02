@@ -887,6 +887,10 @@ pub enum Action {
         project: String,
         command: String,
     },
+    /// Clears old entries of the activity log there.
+    ClearLog {
+        action: super::activity::ClearLog,
+    },
     /// Searches the device's activity log.
     SearchActivity {
         query: String,
@@ -1127,6 +1131,9 @@ pub enum Reply {
     },
     Changes {
         reply: super::changes::ChangesReply,
+    },
+    LogCleared {
+        state: super::activity::LogCleared,
     },
     ActivityHits {
         search: crate::ActivitySearch,

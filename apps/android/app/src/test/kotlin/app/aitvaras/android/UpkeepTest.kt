@@ -1,5 +1,6 @@
 package app.aitvaras.android
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
@@ -16,9 +17,13 @@ import app.aitvaras.android.session.Session
 import app.aitvaras.android.session.devicesForCommands
 import app.aitvaras.android.session.hasLog
 import app.aitvaras.android.ui.AitvarasTheme
+import app.aitvaras.android.ui.DockState
+import app.aitvaras.android.ui.LocalDock
 import app.aitvaras.android.ui.activity.ActivityScreen
 import app.aitvaras.android.ui.projects.ProjectScreen
 import app.aitvaras.android.ui.settings.AllowCommand
+import app.aitvaras.android.ui.settings.SettingsScreen
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -123,6 +128,39 @@ class UpkeepTest {
         compose.onNodeWithText("Entry 3").assertDoesNotExist()
         assertTrue("its screen is closed", server.logWindows.single().ended)
         assertNull(session.deviceLog)
+    }
+
+    /** Its page clears its log after its own card; the phone's core has no part in it. */
+    @Test
+    fun theLogOfAnotherDeviceIsClearedOnItsPage() {
+        paired(row("server", "Home server"))
+        show { CompositionLocalProvider(LocalDock provides DockState()) { SettingsScreen(session, "server") } }
+        compose.onNodeWithText("Clear…").assertDoesNotExist()
+        says(server)
+        compose.onNodeWithText("Clear…").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals(30u, server.clearingDays)
+        assertNull(phone.clearingDays)
+        server.clearer.confirm("card", "Remove entries on Home server")
+        exists("Remove entries on Home server")
+        compose.onNodeWithText("Clear Entries").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("card") to emptyList<Any>(), server.approved to phone.answers)
+        server.cleared.complete(2uL)
+        exists("Cleared 2 entries.")
+
+        // A no, and then it goes away.
+        server.cleared = CompletableDeferred()
+        compose.onNodeWithText("Clear…").performClick()
+        compose.waitForIdle()
+        server.clearer.confirm("second", "Remove more?")
+        compose.onNodeWithText("Cancel").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("second"), server.denied)
+        server.cleared.completeExceptionally(CoreException.Unreachable("Home server is offline."))
+        exists("Home server is offline.")
+        paired(row("server", "Home server", DeviceLink.OFFLINE))
+        compose.onNodeWithText("Clear…").assertIsNotEnabled()
     }
 
     @Test

@@ -198,6 +198,18 @@ internal class SilentRemote : RemoteCore(NoHandle) {
     /** Each card the user said no to. */
     val denied = mutableListOf<String>()
     override suspend fun deny(cardId: String, reason: String?) { denied += cardId }
+
+    /** Each card the user said yes to, and the clearing asked for, as [SilentCore] has it. */
+    val approved = mutableListOf<String>()
+    override suspend fun approve(cardId: String, forProject: Boolean) { approved += cardId }
+    var clearingDays: UInt? = null
+    lateinit var clearer: ActivityClearListener
+    var cleared = CompletableDeferred<ULong?>()
+    override suspend fun clearActivity(days: UInt, listener: ActivityClearListener): ULong? {
+        clearingDays = days
+        clearer = listener
+        return cleared.await()
+    }
     val transcripts = mutableMapOf<String, TranscriptListener>()
     override fun subscribeTranscript(chatId: String, window: WindowRequest, listener: TranscriptListener) = SilentWindow().also { transcripts[chatId] = listener }
     var approvals: ApprovalsListener? = null

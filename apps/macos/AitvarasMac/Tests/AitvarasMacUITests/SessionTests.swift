@@ -714,7 +714,7 @@ final class SessionTests: XCTestCase {
     }
 }
 
-private final class ClearActivityProbe: ActivityClearListener {
+final class ClearActivityProbe: ActivityClearListener {
     let received: @MainActor @Sendable (String, String) -> Void
 
     init(received: @escaping @MainActor @Sendable (String, String) -> Void) {

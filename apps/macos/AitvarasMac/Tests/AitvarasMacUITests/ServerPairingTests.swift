@@ -350,9 +350,31 @@ final class ServerPairingTests: XCTestCase {
         let empty = try await session.cacheSize(of: garden, on: place)
         XCTAssertEqual(empty, 0)
 
+        // Its old entries go only after a yes to the server's own card.
+        XCTAssertTrue(server.logCanBeCleared)
+        for approved in [false, true] {
+            var card: (id: String, summary: String)?
+            let listener = ClearActivityProbe { card = ($0, $1) }
+            let clearing = Task { try await session.clearActivity(days: 7, on: place, listener: listener) }
+            try await until("the card") { card != nil }
+            let shown = try XCTUnwrap(card)
+            XCTAssertTrue(shown.summary.contains("more than 7 days"), shown.summary)
+            XCTAssertFalse(shown.summary.contains("this device"), shown.summary)
+            try await session.answerClearing(shown.id, on: place, approved: approved)
+            let removed = try await clearing.value
+            XCTAssertEqual(removed, approved ? 0 : nil)
+        }
+        try await until("the entry there") {
+            log.list.window.rows.contains { $0.summary == "Cleared 0 entries older than 7 days" }
+        }
+
         self.server?.terminate()
         self.server?.waitUntilExit()
         try await until("the server away") { !server.isOnline }
+        do {
+            _ = try await session.clearActivity(days: 7, on: place, listener: ClearActivityProbe { _, _ in })
+            XCTFail("an offline server cleared its log")
+        } catch {}
         XCTAssertEqual(server.logNote, "\(server.name) is offline.")
         XCTAssertEqual(session.placesForCommands(in: garden), [])
         do {

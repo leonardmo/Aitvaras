@@ -119,8 +119,13 @@ impl Env {
     }
 
     fn spawn(&self) -> Server {
+        self.spawn_with(&[])
+    }
+
+    fn spawn_with(&self, env: &[(&str, &str)]) -> Server {
         let mut child = self
             .command()
+            .envs(env.iter().copied())
             .arg("run")
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
@@ -516,7 +521,7 @@ fn a_failed_update_of_the_database_waits_before_the_next_try() {
         (
             Some("aitvaras.db.restoring/x"),
             "could not be restored",
-            "put the backup in place",
+            "then restart aitvarasd",
         ),
     ] {
         let env = Env::new();
@@ -540,6 +545,58 @@ fn a_failed_update_of_the_database_waits_before_the_next_try() {
     }
 }
 
+/// At the end of the wait the server ends with the code that keeps systemd
+/// from starting it again, and its advice gets the data back, also what was
+/// only in the write-ahead log.
+#[test]
+fn a_database_that_was_not_restored_comes_back_from_its_backup() {
+    let env = Env::new();
+    std::fs::create_dir_all(env.state.join("aitvaras.db.restoring/x")).expect("in the way");
+    let db = env.state.join("aitvaras.db");
+    let beside = |suffix: &str| env.state.join(format!("aitvaras.db{suffix}"));
+    // As a crash leaves it: the last changes are in the WAL alone.
+    let open = env.home.join("open.db");
+    let mut conn = rusqlite::Connection::open(&open).expect("open");
+    conn.pragma_update(None, "journal_mode", "WAL")
+        .expect("wal");
+    aitvaras_store::migrate_to(&mut conn, 1).expect("migrate");
+    conn.execute_batch(
+        "PRAGMA wal_checkpoint(TRUNCATE);
+         CREATE TABLE chats (mine TEXT); INSERT INTO chats VALUES ('kept');",
+    )
+    .expect("table");
+    std::fs::copy(&open, &db).expect("copy");
+    std::fs::copy(env.home.join("open.db-wal"), beside("-wal")).expect("copy");
+    drop(conn);
+
+    let mut server = env.spawn_with(&[("AITVARASD_TEST_MIGRATE_AGAIN_MS", "1")]);
+    server.wait_for_line("then restart aitvarasd");
+    assert_eq!(server.wait_exit(), 78);
+
+    // A log that is left would be replayed over the backup.
+    std::fs::write(beside("-wal"), "what the failed update left").expect("write");
+    for suffix in ["", "-wal", "-shm", "-journal"] {
+        let _ = std::fs::remove_file(beside(suffix));
+    }
+    let backups = std::fs::read_dir(env.state.join("backups")).expect("backups");
+    let backup = backups
+        .map(|entry| entry.expect("entry").path())
+        .find(|path| path.extension().is_some_and(|end| end == "bak"))
+        .expect("a backup");
+    std::fs::copy(backup, &db).expect("copy");
+    let conn = rusqlite::Connection::open(&db).expect("open");
+    let mine: String = conn
+        .query_row("SELECT mine FROM chats", [], |row| row.get(0))
+        .expect("row");
+    assert_eq!(mine, "kept");
+    // What failed is out of the way: the server updates it and runs.
+    conn.execute_batch("DROP TABLE chats").expect("drop");
+    drop(conn);
+    std::fs::remove_dir_all(env.state.join("aitvaras.db.restoring")).expect("remove");
+    let mut server = env.start();
+    assert_eq!(server.terminate(), 0);
+}
+
 #[test]
 fn a_database_from_a_newer_build_is_left_alone_and_the_service_stops() {
     let env = Env::new();
@@ -560,7 +617,13 @@ fn the_cli_explains_when_the_service_is_not_running() {
     let env = Env::new();
     let (ok, out) = env.cli(&["pair"]);
     assert!(!ok);
-    assert!(out.contains("isn't running"), "{out}");
+    // With the folder it looked in: the service may use another one.
+    assert!(out.contains("No aitvarasd answers in"), "{out}");
+    assert!(out.contains(&*env.state.to_string_lossy()), "{out}");
+    assert!(
+        out.contains("--state-dir") && !out.contains("restart"),
+        "{out}"
+    );
     let (ok, out) = env.cli(&["version"]);
     assert!(ok);
     assert_eq!(out.trim(), RUNNING);

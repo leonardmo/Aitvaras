@@ -37,6 +37,9 @@ val PairedDevice.needsUpdateForUpkeep get() = details?.showsActivity == false
 /** Its log, build caches and allowed commands can be reached now. */
 val PairedDevice.takesUpkeep get() = takesChats && details?.showsActivity == true
 
+/** Its page has "Clear entries older than", also while it is away. */
+val PairedDevice.logCanBeCleared get() = details?.let { it.mayUse && it.showsActivity } == true
+
 /** Why its log can't be shown now; null while it can, and until the device told. */
 val PairedDevice.logNote: String?
     get() = when {

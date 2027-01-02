@@ -3,23 +3,18 @@
 //! action passes the policy there (D14).
 //!
 //! Push, Discard and a pull request wait for the user's answer on a card,
-//! and a commit for its hooks, which can take minutes. So an action is
-//! started once under an ID, and the app asks for its result until there is
-//! one. A connection that breaks meanwhile neither ends nor repeats it.
+//! and a commit for its hooks, which can take minutes. So each is a job
+//! ([`super::jobs`]).
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
-use aitvaras_contain::lock;
 use aitvaras_mesh::DeviceId;
 use serde::{Deserialize, Serialize};
-use tokio::sync::watch;
-use tokio::time::Instant;
 use uuid::Uuid;
 
 use super::commands::needs_screen;
-use super::devices::DeviceLink;
+use super::jobs::{Jobs, Progress};
 use super::wire::{Action, Reply};
 use crate::changes::{ChangesView, PullRequestDraft};
 use crate::core::{Core, RemoteDevice, unexpected};
@@ -29,20 +24,11 @@ use crate::error::CoreError;
 /// message has.
 const FILES_ROOM: usize = 512 * 1024;
 const DIFF_ROOM: usize = 768 * 1024;
-/// How long the device waits with "not yet"; less than the app's deadline.
-const ANSWER_WITHIN: Duration = Duration::from_secs(5);
 /// How long reading waits there while git is at work, such as for a hook.
 pub(super) const READ_WITHIN: Duration = Duration::from_secs(60);
 /// The app's deadline for that; longer, or a busy repository would count as an
 /// offline device.
 pub(super) const READ_DEADLINE: Duration = Duration::from_secs(70);
-/// How long the app goes on asking a device that doesn't answer.
-const AWAY_WITHIN: Duration = Duration::from_secs(60);
-const ASK_AGAIN: Duration = Duration::from_secs(1);
-/// Actions of one device that may wait at once.
-const MAX_WAITING: usize = 8;
-/// How long a result waits to be fetched.
-const KEPT: Duration = Duration::from_secs(60 * 60);
 
 /// What the user does in the Changes view.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -119,66 +105,17 @@ pub enum ChangesReply {
     },
 }
 
-type Outcome = Option<Result<String, CoreError>>;
+/// The actions other devices started here; each comes to what git said.
+pub(super) type GitJobs = Jobs<String>;
 
-struct Job {
-    outcome: watch::Receiver<Outcome>,
-    started: Instant,
-}
+pub(super) const LOOK_AGAIN: &str = "Look at the changes again.";
 
-/// The actions other devices started here.
-#[derive(Default)]
-pub(super) struct GitJobs(Mutex<HashMap<(DeviceId, Uuid), Job>>);
-
-impl GitJobs {
-    fn start(
-        &self,
-        core: &Arc<Core>,
-        from: DeviceId,
-        id: Uuid,
-        chat: String,
-        act: GitAct,
-    ) -> Result<(), CoreError> {
-        let mut jobs = lock(&self.0);
-        jobs.retain(|_, job| job.outcome.borrow().is_none() || job.started.elapsed() < KEPT);
-        if jobs.contains_key(&(from, id)) {
-            return Ok(());
-        }
-        let waits = |((of, _), job): (&(DeviceId, Uuid), &Job)| {
-            *of == from && job.outcome.borrow().is_none()
-        };
-        if jobs.iter().filter(|job| waits(*job)).count() >= MAX_WAITING {
-            return Err(CoreError::Invalid {
-                message: "Answer the cards that wait first.".into(),
-            });
-        }
-        let (done, outcome) = watch::channel(None);
-        let core = core.clone();
-        tokio::spawn(async move {
-            let result = core.git_act_for(&chat, act, &from).await;
-            done.send_replace(Some(result));
-        });
-        let started = Instant::now();
-        jobs.insert((from, id), Job { outcome, started });
-        Ok(())
-    }
-
-    /// What it came to, or `None` while there is nothing yet.
-    async fn result(&self, from: DeviceId, id: Uuid) -> Result<Option<String>, CoreError> {
-        let stopped = || CoreError::Invalid {
-            message: "Aitvaras restarted there before this was done. Look at the changes again."
-                .into(),
-        };
-        let mut outcome = {
-            let jobs = lock(&self.0);
-            jobs.get(&(from, id)).ok_or_else(stopped)?.outcome.clone()
-        };
-        match tokio::time::timeout(ANSWER_WITHIN, outcome.wait_for(Option::is_some)).await {
-            Err(_) => Ok(None),
-            Ok(Err(_)) => Err(stopped()),
-            Ok(Ok(result)) => result.clone().transpose(),
-        }
-    }
+fn said(progress: Progress<String>) -> Result<ChangesReply, CoreError> {
+    let said = match progress {
+        Progress::Done(result) => Some(result?),
+        Progress::Runs | Progress::Asks { .. } => None,
+    };
+    Ok(ChangesReply::Done { said })
 }
 
 /// For another device: only one with a screen, where a user looks and clicks.
@@ -200,14 +137,13 @@ pub(super) async fn act(
             draft: unless_busy(core.pull_request_preview(&chat)).await?,
         },
         ChangesAction::Start { id, chat, act } => {
-            jobs.start(core, from, id, chat, act)?;
-            ChangesReply::Done {
-                said: jobs.result(from, id).await?,
-            }
+            let core = core.clone();
+            jobs.start(from, id, |_| async move {
+                core.git_act_for(&chat, act, &from).await
+            })?;
+            said(jobs.result(from, id).await?)?
         }
-        ChangesAction::Result { id } => ChangesReply::Done {
-            said: jobs.result(from, id).await?,
-        },
+        ChangesAction::Result { id } => said(jobs.result(from, id).await?)?,
     })
 }
 
@@ -347,44 +283,17 @@ impl RemoteDevice {
             chat: chat.to_owned(),
             act,
         };
-        let online = || self.client.link(&self.device()) == Some(DeviceLink::Online);
-        let was_online = online();
-        let mut reply = self.changes(start.clone()).await;
-        // A device that went away just now may have got it, and only its
-        // answer is lost. The same ID again starts nothing a second time.
-        let maybe = was_online && !online();
-        let mut started = false;
-        let mut away: Option<Instant> = None;
-        loop {
-            match reply {
-                Ok(ChangesReply::Done { said: Some(said) }) => return Ok(said),
-                Ok(ChangesReply::Done { said: None }) => {
-                    started = true;
-                    away = None;
-                }
-                Ok(_) => return Err(unexpected()),
-                // It goes on there, whatever the connection does.
-                Err(CoreError::Unreachable { .. })
-                    if (started || maybe)
-                        && away.get_or_insert_with(Instant::now).elapsed() < AWAY_WITHIN =>
-                {
-                    tokio::time::sleep(ASK_AGAIN).await;
-                }
-                Err(CoreError::Unreachable { message }) if started || maybe => {
-                    return Err(CoreError::Unreachable {
-                        message: format!(
-                            "{message} It may still be done there. Look at the changes once it's back."
-                        ),
-                    });
-                }
-                Err(error) => return Err(error),
-            }
-            let next = match started {
-                true => ChangesAction::Result { id },
-                false => start.clone(),
-            };
-            reply = self.changes(next).await;
-        }
+        let start = Action::Changes { action: start };
+        let again = Action::Changes {
+            action: ChangesAction::Result { id },
+        };
+        self.job(start, again, "Look at the changes", |reply| match reply {
+            Reply::Changes {
+                reply: ChangesReply::Done { said },
+            } => Ok(said),
+            _ => Err(unexpected()),
+        })
+        .await
     }
 }
 

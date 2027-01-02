@@ -52,6 +52,9 @@ Notable changes per release. The format follows
   address and keep its key, give any of your devices its key, a Linux server too, and set
   each tool to Reads, Changes or Critical. A server that moves to another host never gets
   the old key, sign-in or Always allow.
+- **Clear the log of another device:** a server's page, or another Mac's, now has Clear
+  entries older than, on the Mac and on the phone. That device asks first and logs who
+  asked.
 
 ### Changed
 
@@ -67,6 +70,14 @@ Notable changes per release. The format follows
 
 ### Fixed
 
+- **After a failed update of the database,** trying again can no longer delete the only
+  good backup. When a server can't restore it, its journal now says every step to get the
+  data back.
+- **`aitvarasd` commands that reach no server** name the folder they looked in, instead of
+  advising to restart a service that may be fine.
+- **Activity says more:** Review and Not Now for the MCP servers a project lists are in the
+  log, with the device the answer came from, and a long detail of another device says that
+  it was cut.
 - **Aitvaras on the Mac no longer quits at midnight.** On the phone, "Today" in an open
   Activity page now becomes "Yesterday" at midnight, too.
 - **Going on after the right usage limit:** when Codex doesn't say which limit it

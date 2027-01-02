@@ -1666,7 +1666,7 @@ fn require_stable_chat(conn: &Connection, proposal: &Proposal) -> Result<(), Sto
 }
 
 /// Most open proposals a chat holds.
-const MAX_UNRESOLVED: usize = 10;
+pub const MAX_UNRESOLVED: usize = 10;
 
 fn unresolved(conn: &Connection, chat: ChatId) -> Result<usize, StoreError> {
     let count: i64 = conn.query_row(

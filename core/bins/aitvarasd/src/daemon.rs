@@ -34,7 +34,7 @@ const IDLE_EVERY: Duration = Duration::from_secs(15);
 /// How often pins are compared with the saved file.
 const SAVE_PEERS_EVERY: Duration = Duration::from_secs(1);
 /// After a migration that failed.
-const MIGRATE_AGAIN: Duration = Duration::from_secs(60 * 60);
+pub const MIGRATE_AGAIN: Duration = Duration::from_secs(60 * 60);
 /// After the control socket couldn't take a connection.
 const ACCEPT_AGAIN: Duration = Duration::from_secs(1);
 
@@ -49,6 +49,8 @@ pub struct Options {
     pub exe: PathBuf,
     pub key: Option<UpdateKey>,
     pub feed: Feed,
+    /// How long it waits after a migration that failed.
+    pub migrate_again: Duration,
     /// Run the background update check (off in tests).
     pub check_updates: bool,
 }
@@ -166,11 +168,17 @@ pub async fn run(options: Options, root: &std::path::Path) -> Result<Exit, Daemo
             ) {
                 let wait = async {
                     if matches!(e, MigrateError::NotRestored { .. }) {
-                        tracing::error!("ending in an hour; put the backup in place first");
+                        let db = state.database();
+                        tracing::error!(
+                            database = %db.display(),
+                            "ending in an hour and staying off. To get the data back, now or later: move \
+                             the database and the files next to it that end in -wal, -shm and -journal \
+                             away, copy the backup to the database's place, then restart aitvarasd"
+                        );
                     } else {
                         tracing::error!("ending in an hour; restart aitvarasd to try again now");
                     }
-                    tokio::time::sleep(MIGRATE_AGAIN).await;
+                    tokio::time::sleep(options.migrate_again).await;
                 };
                 tokio::select! {
                     // First, so that it listens before the log says so.

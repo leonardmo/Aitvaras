@@ -8,6 +8,7 @@
 use aitvaras_contain::{lock, supervised};
 use std::fmt;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -30,7 +31,7 @@ use zeroize::Zeroizing;
 
 use super::{Core, CoreError};
 use crate::mcp_servers::{McpToolRow, ToolMarkKind, listed_tools};
-use crate::mcp_sign_in::{run_for_user, run_for_user_on, user_action};
+use crate::mcp_sign_in::{run_for_user, run_for_user_in, run_for_user_on, user_action};
 use crate::proposals::{
     ProposalCredential, ServerStep, header_value, is_credential, key_count, problem_logged,
     review_server, save_credential,
@@ -221,6 +222,63 @@ impl Tool for KeyAction {
             })
             .await
             .map_err(|error| ToolError::Failed(error.to_string()))?;
+        Ok(done(&self.definition))
+    }
+}
+
+/// The user's answer to a project's own list of servers.
+struct OfferAction {
+    definition: ToolDefinition,
+    store: Store,
+    offer: Mutex<Option<Offer>>,
+    /// Each server gets its card, or none does.
+    review: bool,
+    /// How many cards there are.
+    staged: AtomicU32,
+}
+
+impl fmt::Debug for OfferAction {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OfferAction")
+            .field("review", &self.review)
+            .finish_non_exhaustive()
+    }
+}
+
+#[async_trait::async_trait]
+impl Tool for OfferAction {
+    fn definition(&self) -> &ToolDefinition {
+        &self.definition
+    }
+
+    fn describe(&self, _input: &Value) -> String {
+        self.definition.title.clone()
+    }
+
+    async fn run(&self, _input: Value) -> Result<ToolOutput, ToolError> {
+        let Some(offer) = lock(&self.offer).take() else {
+            return Err(ToolError::Failed("This was already answered.".into()));
+        };
+        let (chat, project, review) = (offer.chat, offer.project, self.review);
+        let requests = offer
+            .servers
+            .into_iter()
+            .map(|server| server.into_request(project))
+            .collect();
+        let (folder, device) = (offer.folder, self.store.device_hex());
+        let staged = self
+            .store
+            .write(move |ctx| {
+                proposals::set_list_offered(ctx, &folder)?;
+                if !review {
+                    return Ok(0);
+                }
+                // Without room for all, the offer stays for later.
+                proposals::stage_listed(ctx, chat, project, device, requests)
+            })
+            .await
+            .map_err(|error| ToolError::Failed(error.to_string()))?;
+        self.staged.store(staged as u32, Ordering::Relaxed);
         Ok(done(&self.definition))
     }
 }
@@ -438,28 +496,33 @@ impl Core {
     /// chat, with what the file says now; Connect and Approve stay theirs.
     /// Returns how many cards there are.
     pub async fn answer_listed_servers(&self, chat: &str, review: bool) -> Result<u32, CoreError> {
+        self.answer_listed_servers_for(chat, review, None).await
+    }
+
+    pub(crate) async fn answer_listed_servers_for(
+        &self,
+        chat: &str,
+        review: bool,
+        requested_by: Option<&DeviceId>,
+    ) -> Result<u32, CoreError> {
         let Some(offer) = self.offer(chat).await? else {
             return Ok(0);
         };
-        let (chat, project) = (offer.chat, offer.project);
-        let requests = offer
-            .servers
-            .into_iter()
-            .map(|server| server.into_request(project))
-            .collect();
-        let (folder, device) = (offer.folder, self.store.device_hex());
-        let staged = self
-            .store
-            .write(move |ctx| {
-                proposals::set_list_offered(ctx, &folder)?;
-                if !review {
-                    return Ok(0);
-                }
-                // Without room for all, the offer stays for later.
-                proposals::stage_listed(ctx, chat, project, device, requests)
-            })
-            .await?;
-        Ok(staged as u32)
+        let (chat, count) = (offer.chat, offer.servers.len());
+        let servers = if count == 1 { "server" } else { "servers" };
+        let title = match review {
+            true => format!("Ask about the {count} MCP {servers} the project lists"),
+            false => format!("Not now for the {count} MCP {servers} the project lists"),
+        };
+        let action = Arc::new(OfferAction {
+            definition: user_action("mcp.answer_list", &title),
+            store: self.store.clone(),
+            offer: Mutex::new(Some(offer)),
+            review,
+            staged: AtomicU32::new(0),
+        });
+        run_for_user_in(self, action.clone(), requested_by, Some(chat)).await?;
+        Ok(action.staged.load(Ordering::Relaxed))
     }
 
     async fn offer(&self, chat: &str) -> Result<Option<Offer>, CoreError> {

@@ -2911,6 +2911,21 @@ impl RemoteCore {
             .await
     }
 
+    /// Clears old entries of that device's activity log, as on this one; its
+    /// card is answered with `approve` or `deny` there.
+    pub async fn clear_activity(
+        &self,
+        days: u32,
+        listener: Arc<dyn ActivityClearListener>,
+    ) -> Result<Option<u64>, CoreError> {
+        let r = self.remote.clone();
+        self.run(async move {
+            r.clear_activity(days, move |card, summary| listener.confirm(card, summary))
+                .await
+        })
+        .await
+    }
+
     /// The Changes view of a chat there, as on this device.
     pub async fn chat_changes(&self, chat_id: String) -> Result<ChangesView, CoreError> {
         let r = self.remote.clone();

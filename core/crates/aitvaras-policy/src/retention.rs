@@ -11,17 +11,27 @@ use crate::{CallResult, Engine, PolicyError, ToolCall};
 
 impl Engine {
     /// A one-shot local Settings tool. Each request requires its own
-    /// approval card, including if another request used the same age.
+    /// approval card, including if another request used the same age. The
+    /// card says that the entries are on `place`; `asked` is who asked for
+    /// it, if not the user on this device.
     pub async fn clear_activity(
         &self,
         days: u32,
+        place: &str,
+        asked: Option<String>,
         on_approval: impl FnOnce(CardId, String) + Send + 'static,
     ) -> Result<Option<u64>, PolicyError> {
         if days == 0 {
             return Err(StoreError::Invalid("Choose an age of at least one day.".into()).into());
         }
         let invocation = InvocationId::new(self.store.ids().as_ref());
+        let provenance = Provenance {
+            input: asked,
+            ..Provenance::default()
+        };
         let tool = Arc::new(ClearActivity {
+            place: place.to_owned(),
+            provenance: provenance.clone(),
             store: self.store.clone(),
             days,
             invocation,
@@ -44,7 +54,7 @@ impl Engine {
                     tool: tool.definition.name.clone(),
                     input: json!({"days": days}),
                     project: None,
-                    provenance: Provenance::default(),
+                    provenance,
                     chat_mode: false,
                     mode: Mode::Ask,
                 },
@@ -62,7 +72,9 @@ impl Engine {
 #[derive(Debug)]
 struct ClearActivity {
     store: Store,
+    place: String,
     days: u32,
+    provenance: Provenance,
     invocation: InvocationId,
     removed: OnceLock<u64>,
     definition: ToolDefinition,
@@ -80,14 +92,21 @@ impl Tool for ClearActivity {
         } else {
             format!("{} days", self.days)
         };
-        format!("Permanently remove activity entries on this device that are more than {age} old.")
+        format!(
+            "Permanently remove activity entries on {} that are more than {age} old.",
+            self.place
+        )
     }
 
     async fn run(&self, _: Value) -> Result<ToolOutput, ToolError> {
-        let (days, invocation, device) = (self.days, self.invocation, self.store.device_hex());
+        let (days, invocation) = (self.days, self.invocation);
+        let provenance = Provenance {
+            device: Some(self.store.device_hex()),
+            ..self.provenance.clone()
+        };
         let removed = self
             .store
-            .write(move |ctx| activity::clear_older_than(ctx, days, invocation, device))
+            .write(move |ctx| activity::clear_older_than(ctx, days, invocation, provenance))
             .await
             .map_err(|error| ToolError::Failed(error.to_string()))?;
         let _ = self.removed.set(removed);

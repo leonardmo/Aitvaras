@@ -6,8 +6,11 @@ import androidx.compose.runtime.setValue
 import java.text.NumberFormat
 import uniffi.aitvaras_ffi.ActivityClearListener
 
-/** Clearing old entries of this phone's activity log. The core asks first, with a card of its own. Used on the main thread only. */
-class ActivityClearing(private val session: Session) {
+/**
+ * Clearing old entries of a device's activity log, this phone's without a [device]. That device asks first, with a card of
+ * its own. Used on the main thread only.
+ */
+class ActivityClearing(private val session: Session, private val device: PairedDevice? = null) {
     data class Question(val card: String, val summary: String)
 
     var question by mutableStateOf<Question?>(null)
@@ -26,9 +29,10 @@ class ActivityClearing(private val session: Session) {
         noting {
             try {
                 // Null when the user said no.
-                val removed = session.core.clearActivity(days, object : ActivityClearListener {
+                val asks = object : ActivityClearListener {
                     override fun confirm(cardId: String, summary: String) = session.onMain { if (busy) question = Question(cardId, summary) }
-                }) ?: return@noting
+                }
+                val removed = (if (device != null) device.core.clearActivity(days, asks) else session.core.clearActivity(days, asks)) ?: return@noting
                 result = when (removed) {
                     0uL -> "No entries were old enough to clear."
                     1uL -> "Cleared 1 entry."
@@ -44,7 +48,13 @@ class ActivityClearing(private val session: Session) {
     fun answer(clear: Boolean) {
         val asked = question ?: return
         question = null
-        noting { if (clear) session.core.approve(asked.card, false) else session.core.deny(asked.card, null) }
+        noting {
+            when {
+                device == null -> if (clear) session.core.approve(asked.card, false) else session.core.deny(asked.card, null)
+                clear -> device.core.approve(asked.card, false)
+                else -> device.core.deny(asked.card, null)
+            }
+        }
     }
 
     private fun noting(work: suspend () -> Unit) = session.act {

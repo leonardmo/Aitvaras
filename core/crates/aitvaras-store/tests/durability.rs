@@ -76,7 +76,7 @@ fn the_retention_migration_indexes_existing_activity_for_windows_and_search() {
                 ctx,
                 1,
                 InvocationId::new(ctx.ids()),
-                device
+                by(device)
             ))
             .unwrap(),
         1
@@ -255,4 +255,12 @@ fn a_crash_mid_write_loses_only_whole_writes() {
         .write_blocking(move |ctx| activity::append(ctx, entry(invocation, "after")))
         .unwrap();
     assert_eq!(appended.seq, count + 1);
+}
+
+/// An entry that `device` made itself.
+fn by(device: String) -> aitvaras_model::Provenance {
+    aitvaras_model::Provenance {
+        device: Some(device),
+        ..Default::default()
+    }
 }
