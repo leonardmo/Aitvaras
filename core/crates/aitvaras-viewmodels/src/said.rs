@@ -527,6 +527,11 @@ mod tests {
             ("![chart](https://example.org/p.png)", "chart (example.org)"),
             ("![chart](p.png)", "chart"),
             ("[run](javascript:x)", "run"),
+            ("[key](file:///etc/hosts)", "key"),
+            (
+                "<a href=\"https://evil.example\">safe</a>",
+                "<a href=\"https://evil.example\">safe</a>",
+            ),
         ] {
             assert_eq!(words(text), shown, "{text:?}");
         }
