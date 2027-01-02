@@ -1614,8 +1614,12 @@ async fn stop_waiting_after_joining_elsewhere_forgets_the_one_it_waited_for() {
 
     net.set_online(server_id, true);
     net.set_online(mac_id, true);
-    phone.catch_up().await;
     let code = accepted::short_code(&laptop.id());
+    eventually(async || {
+        phone.catch_up().await;
+        phone.waiting().await.iter().any(|w| w.code == code)
+    })
+    .await;
     let device = shown(&phone.core, &code).await;
     let _ = phone
         .core

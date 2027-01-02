@@ -957,10 +957,15 @@ impl ChatService {
                         // The summary's CLI ended or didn't start, or the app
                         // did: with the card answered that must not stop what
                         // waits behind it. Only the user's own Stop does.
-                        if chats::get(ctx.conn(), chat)?.is_some_and(|r| {
-                            matches!(r.status, ChatStatus::Failed | ChatStatus::Stopped)
-                                && !r.automation_paused
-                        }) {
+                        // With nothing to go on, a lost turn of the agent's
+                        // own keeps its Retry.
+                        let goes_on = summarized || !turns::queue(ctx.conn(), chat)?.is_empty();
+                        if goes_on
+                            && chats::get(ctx.conn(), chat)?.is_some_and(|r| {
+                                matches!(r.status, ChatStatus::Failed | ChatStatus::Stopped)
+                                    && !r.automation_paused
+                            })
+                        {
                             chats::set_status(ctx, chat, ChatStatus::Idle, None)?;
                         }
                         Ok(item)

@@ -608,6 +608,40 @@ async fn cancel_after_a_summary_without_a_cli_and_a_newer_message_lets_the_queue
     cancel_brings_second(&s, chat).await;
 }
 
+/// The old agent's own turn at the card fails, without a summary: Cancel
+/// with nothing behind the card leaves that failure, so the user can still
+/// retry it. A message behind the card goes on.
+#[tokio::test(flavor = "multi_thread")]
+async fn cancel_keeps_a_failed_turn_unless_something_waits() {
+    for second in [false, true] {
+        let (s, fake) = with_models().await;
+        let chat = long_chat(&s, &fake).await;
+        s.service.set_agent(chat, CODEX, "m-1", "").await.unwrap();
+        s.service.send(chat, "go on").await.unwrap();
+        idle(&s, chat, ChatStatus::NeedsYou).await;
+        if second {
+            s.service.send(chat, "second").await.unwrap();
+        }
+        // As that turn leaves it.
+        s.store
+            .write(move |ctx| {
+                aitvaras_store::chats::set_status(ctx, chat, ChatStatus::Failed, None)
+            })
+            .await
+            .unwrap();
+        if second {
+            cancel_brings_second(&s, chat).await;
+            continue;
+        }
+        s.service
+            .answer_handover(chat, HandoverAnswer::Cancel)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(s.chat(chat).status, ChatStatus::Failed);
+    }
+}
+
 /// #489: a summary that couldn't even start gives the queue back as it was.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_summary_that_cant_start_leaves_the_queue_as_it_was() {
