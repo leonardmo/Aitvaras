@@ -150,7 +150,7 @@ class DictationScreenTest {
         shadowOf(context).grantPermissions("android.permission.ACCESS_LOCAL_NETWORK", "android.permission.NEARBY_WIFI_DEVICES", Manifest.permission.RECORD_AUDIO)
         phone.remotes["mac"] = mac
         val session = Session(
-            phone, PhoneNotifier(context), SharedFiles(context), CoroutineScope(Dispatchers.Main.immediate), foldedStatus = { _, _ -> null }, cardDesk = { desk }, microphone = microphone,
+            phone, PhoneNotifier(context), SharedFiles(context), CoroutineScope(Dispatchers.Main.immediate), foldedStatus = { _, _ -> null }, nextStart = { _, _ -> null }, cardDesk = { desk }, microphone = microphone,
         )
         val connecting = CoroutineScope(Dispatchers.Main.immediate).async { session.connect(NoKeys, File("peers"), "Phone", "0") }
         compose.waitUntil { connecting.isCompleted }

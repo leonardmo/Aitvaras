@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
@@ -50,6 +51,7 @@ import app.aitvaras.android.ui.chat.doing
 import app.aitvaras.android.ui.chat.fileDetail
 import app.aitvaras.android.ui.chat.plainText
 import app.aitvaras.tokens.AitvarasTokens as T
+import java.time.Duration
 import java.time.Instant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -218,6 +220,16 @@ class ChatGapsTest {
         val line = text.getLineForVerticalPosition(rect.center.y)
         assertTrue("${rect.top} ${text.getLineTop(line)}", rect.top >= text.getLineTop(line) - 1)
         assertTrue("${rect.bottom} ${text.getLineBottom(line)}", rect.bottom <= text.getLineBottom(line) + 1)
+    }
+
+    /** composer.md, "Usage capsule": a screen reader says it, nothing shows it. */
+    @Test
+    fun thePaceIsOnlyRead() {
+        val now = Instant.parse("2027-01-06T12:00:00Z")
+        val ahead = UsageReading("5 hours", 80, now.plusSeconds(9_000), Duration.ofHours(5))
+        compose.setContent { AitvarasTheme(dark = false) { Column { UsageBody(listOf(ahead), null, now) } } }
+        compose.onNodeWithText("Ahead of pace", substring = true).assertDoesNotExist()
+        compose.onNode(hasContentDescription("Ahead of pace", substring = true), useUnmergedTree = true).assertExists()
     }
 
     @Test

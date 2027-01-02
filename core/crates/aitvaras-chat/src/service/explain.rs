@@ -9,6 +9,7 @@
 use std::collections::VecDeque;
 
 use aitvaras_agents::models::ModelInfo;
+use aitvaras_model::SERVER_TOOL;
 use aitvaras_model::settings::{HELPER_DEFAULT, HELPER_OFF, id};
 use aitvaras_review::agent::OneShot;
 use aitvaras_review::explain;
@@ -46,6 +47,9 @@ enum Folder {
     /// Claude Code's shell keeps its folder from call to call, so an earlier
     /// command may have left the chat's.
     Kept,
+    /// It runs on one of the user's servers, in the folder a sign-in there
+    /// starts in.
+    Elsewhere,
 }
 
 /// Runs at once, so a screen full of buttons can't start a CLI each.
@@ -108,10 +112,17 @@ fn command_in(tool: &str, input: &Value) -> Option<(String, Folder)> {
             .as_str()
             .map_or(Folder::Chats, |cwd| Folder::Named(cwd.to_owned())),
         "Bash" | "Monitor" | "claude.Bash" | "claude.Monitor" => Folder::Kept,
+        _ if on_server(tool) => Folder::Elsewhere,
         _ => Folder::Chats,
     };
     let command = command.trim();
     (!command.is_empty()).then(|| (command.to_owned(), folder))
+}
+
+/// Whether `tool`, as an agent or the policy names it, runs its command on
+/// one of the user's servers.
+fn on_server(tool: &str) -> bool {
+    tool.rsplit("__").next() == Some(SERVER_TOOL) && crate::bridge::runs_command(tool)
 }
 
 fn command_of(row: &Row) -> Option<(String, Folder)> {
@@ -134,6 +145,9 @@ fn reads_as(summary: &str, name: &str, input: &Value) -> bool {
     }
     // The gateway's own tools say more than the agent's call does.
     let ours = name.starts_with("mcp__") && crate::bridge::runs_command(name);
+    if on_server(name) {
+        return crate::servers::reads_as(summary, input);
+    }
     ours && input["command"].as_str().is_some_and(|command| {
         let end = format!(": `{}`", outside::shown(command));
         summary.ends_with(&end)
@@ -377,6 +391,7 @@ impl ChatService {
                 }
                 None => None,
             },
+            Folder::Elsewhere => None,
         }
         .map(|folder| folder.to_string_lossy().into_owned());
         let cell = self.explained.cell(Key {
@@ -477,6 +492,18 @@ mod tests {
         assert!(reads_as(ports, "mcp__aitvaras__run_with_ports", &input));
         assert!(!reads_as(hosts, "Bash", &input));
         assert!(!reads_as(hosts, "mcp__other__run_with_hosts", &input));
+        // One on a server, by its name there as well.
+        let there = json!({ "server": "home", "command": "df -h\n/srv" });
+        let server = "mcp__aitvaras__aitvaras_server";
+        assert!(reads_as("Look at home: df -h /srv", server, &there));
+        assert!(reads_as("Work on home: df -h /srv", server, &there));
+        assert!(!reads_as("Look at backup: df -h /srv", server, &there));
+        assert!(!reads_as("Look at home: df -h /srv", "Bash", &there));
+        assert!(!reads_as(
+            "Look at home: ",
+            server,
+            &json!({ "server": "home" })
+        ));
         let other = json!({ "command": "curl -O https://a.example.org/y" });
         assert!(!reads_as(hosts, "mcp__aitvaras__run_with_hosts", &other));
     }
@@ -498,6 +525,8 @@ mod tests {
             ("mcp__aitvaras__run_with_hosts", Folder::Chats),
             ("mcp__aitvaras__run_with_ports", Folder::Chats),
             ("network.port", Folder::Chats),
+            ("aitvaras_server", Folder::Elsewhere),
+            ("mcp__aitvaras__aitvaras_server", Folder::Elsewhere),
             // A host can end like a tool.
             ("network.host.x.shell", Folder::Chats),
         ] {
@@ -509,6 +538,8 @@ mod tests {
         }
         assert_eq!(command_in("Write", &input), None);
         assert_eq!(command_in("mcp__other__run_outside_sandbox", &input), None);
+        assert_eq!(command_in("mcp__other__aitvaras_server", &input), None);
+        assert_eq!(command_in("aitvaras_ask_server", &input), None);
         assert_eq!(command_in("Bash", &json!({ "command": " " })), None);
         let args = json!({ "command": ["bash", "-lc", "rm -rf a b"] });
         assert_eq!(

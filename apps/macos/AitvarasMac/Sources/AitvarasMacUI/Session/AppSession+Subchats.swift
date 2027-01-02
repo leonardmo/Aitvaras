@@ -75,6 +75,19 @@ extension AppSession {
         }
     }
 
+    /// Whether the chat may start without the user (composer.md, "Starts by
+    /// itself"). Off is what Stop does to a chat that runs no turn.
+    func setStartsByItself(_ on: Bool, chat: String, on place: Place) {
+        guard let target = target(place) else { return }
+        Task {
+            do {
+                if on { try await target.turn(chat: chat, action: .resume) } else { try await target.stop(chat: chat) }
+            } catch {
+                lastError = Self.describe(error)
+            }
+        }
+    }
+
     static func notStopped(_ devices: [String]) -> String? {
         guard !devices.isEmpty else { return nil }
         return "Couldn't reach \(devices.formatted(.list(type: .and).locale(Locale(identifier: "en_US")))). "

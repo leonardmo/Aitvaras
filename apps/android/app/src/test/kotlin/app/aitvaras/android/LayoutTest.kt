@@ -618,7 +618,7 @@ class LayoutTest {
         }
         compose.onNodeWithText("∞", useUnmergedTree = true).assertExists()
         compose.onNodeWithText("No time limit").assertExists()
-        compose.onNodeWithText("End Now").performScrollTo().performClick()
+        compose.onNodeWithText("End Full access").performScrollTo().performClick()
         assertEquals(1, ended)
     }
 

@@ -31,14 +31,20 @@ class Draft(val place: DraftPlace, val attachments: Attachments) {
     var text: String
         get() = written
         set(value) {
-            if (value == written) return
-            corrected = corrected.following(written, value)
-            written = value
+            if (value != written) {
+                corrected = corrected.following(written, value)
+                written = value
+            }
+            chat?.holdLocal()
         }
 
     /** The dictated words in it that were written as terms of the chat. */
     var corrected by mutableStateOf(emptyList<CorrectedTerm>())
         private set
+
+    init {
+        attachments.changed = { chat?.holdLocal() }
+    }
 
     /** The new chat it is written for, with everything chosen there. */
     var chat by mutableStateOf<NewChat?>(null)

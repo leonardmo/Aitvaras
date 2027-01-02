@@ -42,8 +42,7 @@ struct ApprovalCardBox: View {
         var content = CardContent(
             request: request, place: Self.place(project: view.projectName, device: card.deviceName),
             buttons: buttons(always: request.always), count: count)
-        // The core doesn't explain commands on a server.
-        content.explain = request.command == nil || view.server != nil ? nil : session.explanation(of: card)
+        content.explain = request.command == nil ? nil : session.explanation(of: card)
         return AskCard(content: content, inputs: inputs)
     }
 

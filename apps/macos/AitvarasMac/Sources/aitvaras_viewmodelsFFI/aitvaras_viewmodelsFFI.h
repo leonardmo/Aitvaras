@@ -1265,6 +1265,11 @@ RustBuffer uniffi_aitvaras_viewmodels_fn_func_dictation_notices(RustCallStatus *
 RustBuffer uniffi_aitvaras_viewmodels_fn_func_local_model(RustBuffer choice, RustBuffer servers, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FUNC_NEXT_START
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FUNC_NEXT_START
+RustBuffer uniffi_aitvaras_viewmodels_fn_func_next_start(RustBuffer live, RustBuffer subchats, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FUNC_CAPSULE_LIMITS
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FUNC_CAPSULE_LIMITS
 RustBuffer uniffi_aitvaras_viewmodels_fn_func_capsule_limits(RustBuffer limits, RustBuffer model, RustCallStatus *_Nonnull out_status
@@ -1575,6 +1580,12 @@ uint16_t uniffi_aitvaras_viewmodels_checksum_func_dictation_notices(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_FUNC_LOCAL_MODEL
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_FUNC_LOCAL_MODEL
 uint16_t uniffi_aitvaras_viewmodels_checksum_func_local_model(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_FUNC_NEXT_START
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_FUNC_NEXT_START
+uint16_t uniffi_aitvaras_viewmodels_checksum_func_next_start(void
     
 );
 #endif

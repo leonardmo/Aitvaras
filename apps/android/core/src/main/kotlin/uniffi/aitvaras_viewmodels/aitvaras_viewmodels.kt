@@ -1347,6 +1347,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_viewmodels_checksum_func_local_model(
     ): Int
+    external fun uniffi_aitvaras_viewmodels_checksum_func_next_start(
+    ): Int
     external fun uniffi_aitvaras_viewmodels_checksum_func_capsule_limits(
     ): Int
     external fun uniffi_aitvaras_viewmodels_checksum_func_search_service_choices(
@@ -1687,6 +1689,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_aitvaras_viewmodels_fn_func_local_model(`choice`: RustBuffer.ByValue,`servers`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_aitvaras_viewmodels_fn_func_next_start(`live`: RustBuffer.ByValue,`subchats`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_aitvaras_viewmodels_fn_func_capsule_limits(`limits`: RustBuffer.ByValue,`model`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_aitvaras_viewmodels_fn_func_search_service_choices(uniffi_out_err: Pointer, 
@@ -1829,6 +1833,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_viewmodels_checksum_func_local_model() and 0xFFFF) != 61845) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_viewmodels_checksum_func_next_start() and 0xFFFF) != 27689) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_viewmodels_checksum_func_capsule_limits() and 0xFFFF) != 39451) {
@@ -13188,6 +13195,18 @@ data class ChatSummary (
      * older peer sends none.
      */
     var `servers`: List<ChatServer> = listOf() 
+    , 
+    /**
+     * The chat doesn't start by itself until the user resumes it or sends a
+     * message. An older peer sends none.
+     */
+    var `automationPaused`: kotlin.Boolean = false 
+    , 
+    /**
+     * A subchat whose running turn wakes its parent when it ends; not one the
+     * user started there. An older peer sends none.
+     */
+    var `wakesParent`: kotlin.Boolean = false 
     
 ){
     
@@ -13234,6 +13253,8 @@ public object FfiConverterTypeChatSummary: FfiConverterRustBuffer<ChatSummary> {
             FfiConverterOptionalTypeChatMode.read(buf),
             FfiConverterOptionalTypeNewerModel.read(buf),
             FfiConverterSequenceTypeChatServer.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -13267,7 +13288,9 @@ public object FfiConverterTypeChatSummary: FfiConverterRustBuffer<ChatSummary> {
             FfiConverterOptionalString.allocationSize(value.`parent`) +
             FfiConverterOptionalTypeChatMode.allocationSize(value.`modeLimit`) +
             FfiConverterOptionalTypeNewerModel.allocationSize(value.`newerModel`) +
-            FfiConverterSequenceTypeChatServer.allocationSize(value.`servers`)
+            FfiConverterSequenceTypeChatServer.allocationSize(value.`servers`) +
+            FfiConverterBoolean.allocationSize(value.`automationPaused`) +
+            FfiConverterBoolean.allocationSize(value.`wakesParent`)
     )
 
     override fun write(value: ChatSummary, buf: ByteBuffer) {
@@ -13301,6 +13324,8 @@ public object FfiConverterTypeChatSummary: FfiConverterRustBuffer<ChatSummary> {
             FfiConverterOptionalTypeChatMode.write(value.`modeLimit`, buf)
             FfiConverterOptionalTypeNewerModel.write(value.`newerModel`, buf)
             FfiConverterSequenceTypeChatServer.write(value.`servers`, buf)
+            FfiConverterBoolean.write(value.`automationPaused`, buf)
+            FfiConverterBoolean.write(value.`wakesParent`, buf)
     }
 }
 
@@ -26098,6 +26123,112 @@ public object FfiConverterTypeNewProjectFolder : FfiConverterRustBuffer<NewProje
 
 
 
+sealed class NextStart {
+    
+    /**
+     * A wake-up its agent set (Unix ms). Once it is due it waits for the chat.
+     */
+    data class WakeUp(
+        val `dueMs`: kotlin.ULong) : NextStart()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * That many subchats work on something whose end wakes the chat.
+     */
+    data class Subchats(
+        val `count`: kotlin.UInt) : NextStart()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * Nothing does until the user resumes the chat or sends a message.
+     */
+    object Never : NextStart()
+    
+    
+
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNextStart : FfiConverterRustBuffer<NextStart>{
+    override fun read(buf: ByteBuffer): NextStart {
+        return when(buf.getInt()) {
+            1 -> NextStart.WakeUp(
+                FfiConverterULong.read(buf),
+                )
+            2 -> NextStart.Subchats(
+                FfiConverterUInt.read(buf),
+                )
+            3 -> NextStart.Never
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: NextStart): ULong = when(value) {
+        is NextStart.WakeUp -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterULong.allocationSize(value.`dueMs`)
+            )
+        }
+        is NextStart.Subchats -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterUInt.allocationSize(value.`count`)
+            )
+        }
+        is NextStart.Never -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+    }
+
+    override fun write(value: NextStart, buf: ByteBuffer) {
+        when(value) {
+            is NextStart.WakeUp -> {
+                buf.putInt(1)
+                FfiConverterULong.write(value.`dueMs`, buf)
+                Unit
+            }
+            is NextStart.Subchats -> {
+                buf.putInt(2)
+                FfiConverterUInt.write(value.`count`, buf)
+                Unit
+            }
+            is NextStart.Never -> {
+                buf.putInt(3)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
 
 
 /**
@@ -32130,6 +32261,38 @@ public object FfiConverterOptionalTypeNewChatsRunOn: FfiConverterRustBuffer<NewC
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeNextStart: FfiConverterRustBuffer<NextStart?> {
+    override fun read(buf: ByteBuffer): NextStart? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeNextStart.read(buf)
+    }
+
+    override fun allocationSize(value: NextStart?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeNextStart.allocationSize(value)
+        }
+    }
+
+    override fun write(value: NextStart?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeNextStart.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalTypeProjectMirrors: FfiConverterRustBuffer<ProjectMirrors?> {
     override fun read(buf: ByteBuffer): ProjectMirrors? {
         if (buf.get().toInt() == 0) {
@@ -35096,6 +35259,22 @@ public object FfiConverterSequenceSequenceSequenceTypeMdSpan: FfiConverterRustBu
         
         FfiConverterString.lower(`choice`),
         FfiConverterOptionalSequenceTypeModelServerRow.lower(`servers`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * `None`: nothing is planned, or a turn runs. `subchats`: the chat's, from
+         * every device in reach.
+         */ fun `nextStart`(`live`: TranscriptLive, `subchats`: List<ChatSummary>): NextStart? {
+            return FfiConverterOptionalTypeNextStart.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_aitvaras_viewmodels_fn_func_next_start(
+    
+        
+        FfiConverterTypeTranscriptLive.lower(`live`),
+        FfiConverterSequenceTypeChatSummary.lower(`subchats`),_status)
 }
     )
     }

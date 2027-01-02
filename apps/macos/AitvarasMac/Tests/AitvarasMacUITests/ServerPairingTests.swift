@@ -198,7 +198,7 @@ final class ServerPairingTests: XCTestCase {
         XCTAssertTrue(row.canAllow, "no other device has a screen")
         await session.setAccess(row, allowed: true, on: place)
         XCTAssertNil(session.lastError)
-        try await until("the device page") { server.takesChats && server.details?.clis.count == 3 }
+        try await until("the device page") { server.takesChats && server.details?.clis.count == 4 }
         XCTAssertEqual(session.blockedDevices.map(\.id), [])
 
         // Projects sync: one made on the Mac shows on the server.

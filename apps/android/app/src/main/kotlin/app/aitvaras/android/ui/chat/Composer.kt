@@ -46,6 +46,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.intl.Locale as TextLocale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.coerceAtLeast
@@ -57,6 +58,7 @@ import app.aitvaras.android.session.Attachments
 import app.aitvaras.android.session.ChatSet
 import app.aitvaras.android.session.Draft
 import app.aitvaras.android.session.NewChat
+import app.aitvaras.android.session.text
 import app.aitvaras.android.session.OpenChat
 import app.aitvaras.android.session.MoveRequest
 import app.aitvaras.android.session.PairedDevice
@@ -99,6 +101,7 @@ import uniffi.aitvaras_viewmodels.ChatState
 import uniffi.aitvaras_viewmodels.ChatSummary
 import uniffi.aitvaras_viewmodels.DeviceLink
 import uniffi.aitvaras_viewmodels.HandoverCardView
+import uniffi.aitvaras_viewmodels.NextStart
 import uniffi.aitvaras_viewmodels.QueuedMessage
 import uniffi.aitvaras_viewmodels.ServerView
 import uniffi.aitvaras_viewmodels.StopActions
@@ -143,6 +146,11 @@ fun Composer(session: Session, chat: OpenChat) {
         // Before its first rows, the screen says it.
         if (chat.id in device.row.unreadChats && chat.transcript.hasLoaded) UnreadNote()
         Notes(session, chat, device)
+        live?.let { now ->
+            val rows = chat.subchats.rows
+            val start = remember(now, rows) { session.nextStart(now, rows.map { it.row.chat }) } ?: return@let
+            StartsByItself(start, { session.setStartsByItself(device, chat.id, true) }) { session.setStartsByItself(device, chat.id, false) }
+        }
         DictationLines(session.dictation, chat.written.place)
         val subchats = chat.subchats.rows
         val opened = rememberChatSet(ChatSet.OPEN_STRIP)
@@ -152,10 +160,11 @@ fun Composer(session: Session, chat: OpenChat) {
         ) { session.stopAll(device, chat.id) }
         Writer(
             chat.draft, { chat.draft = it }, if (chat.working) "Message for after this turn" else "Message", chat.attachments, { AttachButton(session, chat.attachments) },
-            { settings?.let { ModelChip(it) { choosing = true } } }, rememberVoice(session.dictation, chat.written, !chat.sending),
-        ) {
+            { settings?.let { ModelChip(it, withMode = true) { choosing = true } } }, rememberVoice(session.dictation, chat.written, !chat.sending),
+        ) { writes ->
             UsagePill(remember(device.details?.usage, summary?.agent, summary?.account, summary?.model) { Usage.of(device, summary?.agent, summary?.account, summary?.model.orEmpty()) }, live?.context, summary?.agent == ChatAgent.PI, { chat.compact() }.takeIf { summary?.state != ChatState.MOVING })
-            settings?.let { ModeChip(it) { choosing = true } }
+            // While the user writes it is part of the model's button, which opens the same sheet.
+            if (!writes) settings?.let { ModeChip(it) { choosing = true } }
         }
     }
     if (choosing && settings != null) SettingsSheet(settings, { choosing = false })
@@ -187,7 +196,7 @@ private const val TOOLS = 4
 @Composable
 internal fun Writer(
     text: String, change: (String) -> Unit, hint: String, files: Attachments, attach: @Composable () -> Unit, model: @Composable () -> Unit,
-    voice: Voice? = null, tools: @Composable RowScope.() -> Unit,
+    voice: Voice? = null, tools: @Composable RowScope.(writes: Boolean) -> Unit,
 ) {
     val speaks = voice?.takesField == true
     var focused by remember { mutableStateOf(false) }
@@ -206,7 +215,7 @@ internal fun Writer(
             Box { attach() }
             Box(Modifier.graphicsLayer { alpha = seen }) { if (writes || seen > 0f) model() }
             Row(horizontalArrangement = Arrangement.spacedBy(T.Space.sm), verticalAlignment = Alignment.CenterVertically) {
-                tools()
+                tools(writes)
                 if (voice != null) MicButton(voice)
             }
         },
@@ -338,17 +347,24 @@ private fun Notes(session: Session, chat: OpenChat, device: PairedDevice) {
 @Composable
 internal fun NoteLines(live: TranscriptLive, turn: (TurnAction) -> Unit, limits: LimitWays = LimitWays(), queue: @Composable (TranscriptLive) -> Unit) {
     val handover = live.handover?.takeIf { it.card == null }
-    if (live.reviewing.isEmpty() && live.servers.isEmpty() && live.queue.isEmpty() && live.stop == null && !live.automationPaused && handover == null) return
+    if (live.reviewing.isEmpty() && live.servers.isEmpty() && live.queue.isEmpty() && live.stop == null && handover == null) return
     Column(Modifier.fillMaxWidth().padding(start = T.Space.lg, end = T.Space.sm, top = T.Space.md), verticalArrangement = Arrangement.spacedBy(T.Space.xs)) {
         for (one in live.reviewing) QuietLine(R.drawable.sym_visibility, reviewText("Reviewing ${one.title}", one.reviewing))
         for (one in live.servers) ServerLine(one) { turn(TurnAction.StopServer(one.id)) }
         if (live.queue.isNotEmpty()) queue(live)
         live.stop?.let { StopRow(it, limits, turn) }
-        if (live.automationPaused) Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Automation paused until you resume or send a message.", Modifier.weight(1f), color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
-            LineButton("Resume") { turn(TurnAction.Resume) }
-        }
         handover?.let { QuietLine(R.drawable.sym_swap_horiz, HandoverWords.line(it), wraps = true) }
+    }
+}
+
+/** What starts the chat by itself next, or that nothing does. */
+@Composable
+internal fun StartsByItself(start: NextStart, resume: () -> Unit, stop: () -> Unit) {
+    val now = Instant.ofEpochMilli(secondsNow(start is NextStart.WakeUp))
+    val locale = TextLocale.current.platformLocale
+    Row(Modifier.fillMaxWidth().padding(start = T.Space.lg, end = T.Space.sm, top = T.Space.sm), horizontalArrangement = Arrangement.spacedBy(T.Space.sm), verticalAlignment = Alignment.CenterVertically) {
+        Text(start.text(now, ZoneId.systemDefault(), locale), Modifier.weight(1f), color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
+        if (start == NextStart.Never) LineButton("Resume", onClick = resume) else LineButton("Don't Continue", onClick = stop)
     }
 }
 
