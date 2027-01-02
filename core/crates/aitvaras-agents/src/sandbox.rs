@@ -25,6 +25,7 @@ pub use aitvaras_sandbox::proxy::HostList;
 
 use crate::agent::{AgentKind, PermissionPolicy};
 use crate::launch::LaunchSpec;
+pub use crate::registries::REGISTRY_HOSTS;
 
 /// Paths below the home folder no sandboxed process may read.
 pub const DENIED: &[&str] = &[
@@ -522,29 +523,6 @@ pub fn provider_hosts(kind: AgentKind) -> &'static [&'static str] {
 /// What the modes that may write add to the provider: GitHub, for `git`
 /// and `gh` (as the Swift app's Auto did).
 pub const MODE_HOSTS: &[&str] = &["github.com", "api.github.com"];
-
-/// The package registries the same modes reach (D31), so installs and
-/// builds work inside the sandbox: npm, PyPI, crates.io, Go's module proxy,
-/// RubyGems, Maven Central and Homebrew's bottles. Publishing needs a
-/// token, and those can't be read ([`DENIED`]).
-pub const REGISTRY_HOSTS: &[&str] = &[
-    "registry.npmjs.org",
-    "registry.yarnpkg.com",
-    "pypi.org",
-    "files.pythonhosted.org",
-    "crates.io",
-    "index.crates.io",
-    "static.crates.io",
-    "proxy.golang.org",
-    "sum.golang.org",
-    "rubygems.org",
-    "index.rubygems.org",
-    "repo.maven.apache.org",
-    "repo1.maven.org",
-    "formulae.brew.sh",
-    "ghcr.io",
-    "pkg-containers.githubusercontent.com",
-];
 
 /// Where each package manager keeps what it downloads, inside the
 /// project's own cache folder ([`Host::caches`]).

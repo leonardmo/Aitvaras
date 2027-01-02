@@ -13,8 +13,8 @@ settings page, with the title and search in the header.
   "Yesterday", "Monday, December 14"; they change at midnight, also while the page
   is open): outcome tile, what, below it which chat,
   project and **why it was allowed** ("without asking (Full access)", "after you
-  allowed it once"), and the time at the end. Answered on another device, it adds
-  which: "after you allowed it once on Phone", "You denied it on Phone". A card for
+  allowed it once"), and the time at the end. For a card answered on another device it
+  adds which: "after you allowed it once on Phone", "You denied it on Phone". A card for
   the user's servers says what each got: "after you chose on Phone: “home” look and
   change, “backup” not allowed". Whose server it is reads "after you confirmed it".
   The core words it. What has no room on the line is whole in its details.

@@ -38,6 +38,8 @@ Look for, in priority order:
    - an edited or renumbered existing migration
    - an API-key or cloud-LLM fallback
    - secrets outside the OS secret store
+   - a feature, rule or list for one program, service or command instead of a
+     general solution (`dangers.md`, "General, never one program's case")
 3. **Missing tests**, especially the failure path of a new pipeline.
 4. **Private or installation-specific data** in code, tests, fixtures, demo data, docs or messages (see "Public repository hygiene" in `AGENTS.md`; places, institutions and the maintainer's own projects count).
 

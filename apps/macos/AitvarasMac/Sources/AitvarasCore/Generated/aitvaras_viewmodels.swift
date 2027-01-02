@@ -11359,6 +11359,10 @@ public struct McpServerRow: Equatable, Hashable {
     public var unencrypted: Bool
     public var runsLocallyOnly: Bool
     /**
+     * Only the device that shows it has it; no other one knows it.
+     */
+    public var onlyHere: Bool
+    /**
      * On in projects that don't switch it off.
      */
     public var allProjects: Bool
@@ -11372,10 +11376,10 @@ public struct McpServerRow: Equatable, Hashable {
      */
     public var secretSettings: [String]
     /**
-     * The user's marks, by tool name. Tools without a mark use the one
-     * their annotations give.
+     * The tools the user marked, by name. Those without a mark use the one
+     * their annotations give; only a device that connects knows them.
      */
-    public var marks: [ToolMarkView]
+    public var marks: [McpToolRow]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -11388,6 +11392,9 @@ public struct McpServerRow: Equatable, Hashable {
          * Plain HTTP on this device or the home network.
          */unencrypted: Bool, runsLocallyOnly: Bool, 
         /**
+         * Only the device that shows it has it; no other one knows it.
+         */onlyHere: Bool, 
+        /**
          * On in projects that don't switch it off.
          */allProjects: Bool, 
         /**
@@ -11398,15 +11405,16 @@ public struct McpServerRow: Equatable, Hashable {
          * the secret store.
          */secretSettings: [String], 
         /**
-         * The user's marks, by tool name. Tools without a mark use the one
-         * their annotations give.
-         */marks: [ToolMarkView]) {
+         * The tools the user marked, by name. Those without a mark use the one
+         * their annotations give; only a device that connects knows them.
+         */marks: [McpToolRow]) {
         self.id = id
         self.name = name
         self.kind = kind
         self.target = target
         self.unencrypted = unencrypted
         self.runsLocallyOnly = runsLocallyOnly
+        self.onlyHere = onlyHere
         self.allProjects = allProjects
         self.projects = projects
         self.secretSettings = secretSettings
@@ -11435,10 +11443,11 @@ public struct FfiConverterTypeMcpServerRow: FfiConverterRustBuffer {
                 target: FfiConverterString.read(from: &buf), 
                 unencrypted: FfiConverterBool.read(from: &buf), 
                 runsLocallyOnly: FfiConverterBool.read(from: &buf), 
+                onlyHere: FfiConverterBool.read(from: &buf), 
                 allProjects: FfiConverterBool.read(from: &buf), 
                 projects: FfiConverterSequenceTypeMcpProjectSwitch.read(from: &buf), 
                 secretSettings: FfiConverterSequenceString.read(from: &buf), 
-                marks: FfiConverterSequenceTypeToolMarkView.read(from: &buf)
+                marks: FfiConverterSequenceTypeMcpToolRow.read(from: &buf)
         )
     }
 
@@ -11449,10 +11458,11 @@ public struct FfiConverterTypeMcpServerRow: FfiConverterRustBuffer {
         FfiConverterString.write(value.target, into: &buf)
         FfiConverterBool.write(value.unencrypted, into: &buf)
         FfiConverterBool.write(value.runsLocallyOnly, into: &buf)
+        FfiConverterBool.write(value.onlyHere, into: &buf)
         FfiConverterBool.write(value.allProjects, into: &buf)
         FfiConverterSequenceTypeMcpProjectSwitch.write(value.projects, into: &buf)
         FfiConverterSequenceString.write(value.secretSettings, into: &buf)
-        FfiConverterSequenceTypeToolMarkView.write(value.marks, into: &buf)
+        FfiConverterSequenceTypeMcpToolRow.write(value.marks, into: &buf)
     }
 }
 
@@ -11607,6 +11617,89 @@ public func FfiConverterTypeMcpSignIn_lift(_ buf: RustBuffer) throws -> McpSignI
 #endif
 @Sendable public func FfiConverterTypeMcpSignIn_lower(_ value: McpSignIn) -> RustBuffer {
     return FfiConverterTypeMcpSignIn.lower(value)
+}
+
+
+/**
+ * One tool on a server's page.
+ */
+public struct McpToolRow: Equatable, Hashable {
+    public var tool: String
+    /**
+     * What applies now.
+     */
+    public var mark: ToolMarkKind
+    /**
+     * The server changed the tool since the user marked it.
+     */
+    public var changed: Bool
+    /**
+     * Which version of the tool this is. A new mark counts for it only.
+     */
+    public var definition: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(tool: String, 
+        /**
+         * What applies now.
+         */mark: ToolMarkKind, 
+        /**
+         * The server changed the tool since the user marked it.
+         */changed: Bool, 
+        /**
+         * Which version of the tool this is. A new mark counts for it only.
+         */definition: String) {
+        self.tool = tool
+        self.mark = mark
+        self.changed = changed
+        self.definition = definition
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension McpToolRow: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMcpToolRow: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> McpToolRow {
+        return
+            try McpToolRow(
+                tool: FfiConverterString.read(from: &buf), 
+                mark: FfiConverterTypeToolMarkKind.read(from: &buf), 
+                changed: FfiConverterBool.read(from: &buf), 
+                definition: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: McpToolRow, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.tool, into: &buf)
+        FfiConverterTypeToolMarkKind.write(value.mark, into: &buf)
+        FfiConverterBool.write(value.changed, into: &buf)
+        FfiConverterString.write(value.definition, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMcpToolRow_lift(_ buf: RustBuffer) throws -> McpToolRow {
+    return try FfiConverterTypeMcpToolRow.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeMcpToolRow_lower(_ value: McpToolRow) -> RustBuffer {
+    return FfiConverterTypeMcpToolRow.lower(value)
 }
 
 
@@ -22351,7 +22444,7 @@ public func FfiConverterTypeMarkerTone_lift(_ buf: RustBuffer) throws -> MarkerT
 
 public enum McpConnection: Equatable, Hashable {
     
-    case connected(tools: UInt32
+    case connected(tools: [McpToolRow]
     )
     /**
      * Its page is ready to open: see `subscribe_mcp_sign_ins`.
@@ -22389,7 +22482,7 @@ public struct FfiConverterTypeMcpConnection: FfiConverterRustBuffer {
         let variant: Int32 = try readInt(&buf)
         switch variant {
         
-        case 1: return .connected(tools: try FfiConverterUInt32.read(from: &buf)
+        case 1: return .connected(tools: try FfiConverterSequenceTypeMcpToolRow.read(from: &buf)
         )
         
         case 2: return .signIn
@@ -22410,7 +22503,7 @@ public struct FfiConverterTypeMcpConnection: FfiConverterRustBuffer {
         
         case let .connected(tools):
             writeInt(&buf, Int32(1))
-            FfiConverterUInt32.write(tools, into: &buf)
+            FfiConverterSequenceTypeMcpToolRow.write(tools, into: &buf)
             
         
         case .signIn:
@@ -31083,6 +31176,31 @@ fileprivate struct FfiConverterSequenceTypeMcpSignIn: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeMcpSignIn.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeMcpToolRow: FfiConverterRustBuffer {
+    typealias SwiftType = [McpToolRow]
+
+    public static func write(_ value: [McpToolRow], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeMcpToolRow.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [McpToolRow] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [McpToolRow]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeMcpToolRow.read(from: &buf))
         }
         return seq
     }

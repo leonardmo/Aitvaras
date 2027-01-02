@@ -40,6 +40,10 @@ Notable changes per release. The format follows
   opens the chat.
 - **Search on the Mac** finds chats by their title and shows the text around a match.
 - A project can be renamed from its menu on the Mac.
+- **A page for each MCP server** in Settings, on the Mac and the phone: change its
+  address and keep its key, give any of your devices its key, a Linux server too, and set
+  each tool to Reads, Changes or Critical. A server that moves to another host never gets
+  the old key, sign-in or Always allow.
 
 ### Changed
 
@@ -48,12 +52,20 @@ Notable changes per release. The format follows
 - An answered plan is one line; Show opens its text.
 - Devices in the Mac's Settings show their state and how many chats run.
 - The dialog that deletes a memory for good says which one.
+- A tool you marked Critical stays Critical when its server changes it.
+- **Always allow for an MCP tool is for that one server.** Those you gave before this
+  version ask once more. Removing an MCP server also removes its entries, and adding, removing and
+  switching one is in Activity.
 
 ### Fixed
 
 - **Aitvaras on the Mac no longer quits at midnight.** It ended when the day changed,
   once its activity list had been opened. On the phone, "Today" in an open Activity page
   now becomes "Yesterday" at midnight, too.
+- A card that nobody answered before its agent crashed no longer turns into "Answered"
+  when the agent asks again.
+- On the phone, a pressed notification that waited for its device no longer takes you
+  away from the page you went to meanwhile.
 - **A subchat runs on its parent's account.** Until now it took the oldest account of
   its agent, also when the chat ran on another one. Where the parent's account isn't
   available, the card says which one is used instead.

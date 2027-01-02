@@ -8,8 +8,8 @@
 use std::collections::BTreeMap;
 
 use aitvaras_model::{
-    ChatId, DefinitionHash, Grant, McpServerDefinition, McpTransport, ProjectId, Setting,
-    SettingValue, StoredMark,
+    ChatId, DefinitionHash, Grant, McpServerDefinition, McpTransport, ProjectId, Risk, Setting,
+    SettingValue, StoredMark, same_host,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
@@ -168,6 +168,122 @@ impl WriteCtx<'_> {
         save(HEADER)
     }
 
+    /// Gives a web server the address the user typed, and says under which
+    /// ID it goes on. With the same host it stays the server it is, with its
+    /// key and sign-in on every device. Another host never gets the old
+    /// one's, nor what the user always allowed: there it is a new server, on
+    /// where the old one was, and what the user made stricter stays so.
+    pub fn set_mcp_address(&mut self, id: Uuid, address: &str) -> Result<Uuid, StoreError> {
+        let record = get_mcp_server(self.conn(), id)?.ok_or(StoreError::NotFound("MCP server"))?;
+        if record.pending_review {
+            return Err(StoreError::Refused(
+                "Finish connecting this server on its card in the chat.",
+            ));
+        }
+        let mut definition = record.definition.clone();
+        let McpTransport::Http { url, headers } = &mut definition.transport else {
+            return Err(StoreError::Refused("Only a web server has an address."));
+        };
+        let has_key = headers.iter().any(|h| h.value == SettingValue::Secret);
+        let old = std::mem::replace(url, address.trim().to_owned());
+        let stays = same_host(&old, url);
+        validate_definition(self.conn(), Some(id), &definition)?;
+        if definition == record.definition {
+            return Ok(id);
+        }
+        if has_key && definition.is_unencrypted() {
+            return Err(StoreError::Refused(
+                "A server with credentials needs HTTPS.",
+            ));
+        }
+        if record.runs_on_device.is_some() {
+            if !stays {
+                return Err(StoreError::Refused(
+                    "This server is only on this device, and its key belongs to the old address. \
+                     Remove it and add the new one.",
+                ));
+            }
+            self.conn().execute(
+                "UPDATE local_mcp_definition SET definition = ?2 WHERE server = ?1 AND deleted = 0",
+                params![
+                    id.as_bytes().as_slice(),
+                    serde_json::to_string(&definition)?
+                ],
+            )?;
+            self.changed(Change::McpServers);
+            return Ok(id);
+        }
+        if stays {
+            self.publish_mcp_definition(id, &definition, record.all_projects)?;
+            return Ok(id);
+        }
+        let new = self.ids().new_uuid();
+        // The definition comes last, so that a partial sync shows no server
+        // that is on where the user switched it off, or asks too little.
+        for project in crate::ops::list_projects(self.conn())? {
+            let on = servers_in_project(self.conn(), project.id)?
+                .iter()
+                .any(|server| server.id == id);
+            if on != record.all_projects {
+                self.set_mcp_server_enabled(new, project.id, on)?;
+            }
+        }
+        for (tool, mut mark) in tool_marks(self.conn(), id)? {
+            match mark.risk {
+                Risk::Read => continue,
+                // A mark for no known version only makes a tool stricter:
+                // one that says it reads asks like a change, and one that
+                // is critical by itself stays so.
+                Risk::ReversibleWrite => mark.definition_hash = DefinitionHash(String::new()),
+                Risk::Confirmable => {}
+            }
+            self.set_tool_mark(new, &tool, &mark)?;
+        }
+        if record.reviewed_definition {
+            // From a proposal: a tool the user hasn't marked is critical.
+            self.local_op(
+                EntityKind::McpServer,
+                new,
+                "pendingReview",
+                Value::Bool(false),
+            )?;
+        }
+        self.publish_mcp_definition(new, &definition, record.all_projects)?;
+        self.delete_mcp_server(id)?;
+        Ok(new)
+    }
+
+    /// Replaces the value of one of a server's secrets on this device.
+    /// `save` puts it into the secret store.
+    pub fn replace_mcp_secret(
+        &mut self,
+        id: Uuid,
+        setting: &str,
+        save: impl FnOnce(&McpServerDefinition) -> Result<(), StoreError>,
+    ) -> Result<(), StoreError> {
+        let record = get_mcp_server(self.conn(), id)?.ok_or(StoreError::NotFound("MCP server"))?;
+        if record.pending_review {
+            return Err(StoreError::Refused(
+                "Finish connecting this server on its card in the chat.",
+            ));
+        }
+        if !secret_names(&record.definition)
+            .iter()
+            .any(|name| name == setting)
+        {
+            return Err(StoreError::NotFound("setting"));
+        }
+        if record.definition.is_unencrypted() {
+            return Err(StoreError::Refused(
+                "A server with credentials needs HTTPS.",
+            ));
+        }
+        save(&record.definition)?;
+        // A connection that failed with the old value is tried again.
+        self.changed(Change::McpServers);
+        Ok(())
+    }
+
     /// Changes a definition that nothing uses yet.
     pub(crate) fn redefine_reserved(
         &mut self,
@@ -227,7 +343,16 @@ impl WriteCtx<'_> {
         Ok(())
     }
 
+    /// Its "Always allow" entries go with it: they name the server, not its
+    /// ID, so the next one with this name would have them.
     pub fn delete_mcp_server(&mut self, id: Uuid) -> Result<(), StoreError> {
+        let record = get_mcp_server(self.conn(), id)?.ok_or(StoreError::NotFound("MCP server"))?;
+        let tools = format!("{}__", record.definition.name);
+        for grant in crate::ops::active_grants(self.conn())? {
+            if grant.tool.starts_with(&tools) {
+                self.set_grant(&grant, false)?;
+            }
+        }
         let local = self.conn().execute(
             "UPDATE local_mcp_definition SET deleted = 1 WHERE server = ?1 AND deleted = 0",
             [id.as_bytes().as_slice()],
@@ -235,9 +360,6 @@ impl WriteCtx<'_> {
         if local > 0 {
             self.changed(Change::McpServers);
             return Ok(());
-        }
-        if get_mcp_server(self.conn(), id)?.is_none() {
-            return Err(StoreError::NotFound("MCP server"));
         }
         self.local_op(EntityKind::McpServer, id, field::DELETED, Value::Bool(true))?;
         Ok(())
