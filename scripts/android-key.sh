@@ -21,6 +21,12 @@ set -euo pipefail
 keystore=${AITVARAS_ANDROID_KEYSTORE:-$HOME/.aitvaras-signing/android.p12}
 environment=release
 die() { echo "✗ $*" >&2; exit 1; }
+# Hides what is typed from before the password is announced until this ends:
+# keytool, apksigner, openssl and gh hide it only from their own prompt on, and
+# somebody may paste it a moment earlier.
+hide() { [ ! -t 0 ] || stty -echo; }
+show() { [ ! -t 0 ] || stty echo; }
+trap show EXIT
 say() { printf '\n== %s\n' "$*"; }
 case $keystore in /*) ;; *) die "AITVARAS_ANDROID_KEYSTORE must be an absolute path: $keystore" ;; esac
 [ ! -t 0 ] || [ -t 1 ] || die "Run this without a pipe or a file behind it: the password would be shown while you type."
@@ -62,7 +68,8 @@ create() {
     umask 077
     mkdir -p "$(dirname "$keystore")"
     # Short of a complete key, nothing stays.
-    trap 'rm -f "$keystore" "$keystore.sha256"' EXIT
+    trap 'rm -f "$keystore" "$keystore.sha256"; show' EXIT
+    hide
     trap 'exit 130' INT TERM HUP
     say "A new key: choose its password (let your password manager make a long one and keep it)"
     # Fifty years: an app can't be updated with another certificate once this one has run out.
@@ -74,7 +81,7 @@ create() {
     local found
     certificate "$keystore" || die "The password doesn't open the key; nothing was kept."
     printf '%s\n' "$found" > "$keystore.sha256"
-    trap - EXIT
+    trap show EXIT
     echo "✓ $keystore"
     echo "  certificate $found"
     echo "  Next: scripts/android-key.sh backup <folder on a drive that isn't always connected>, twice."
@@ -89,6 +96,7 @@ backup() {
     if [ -e "$copy" ] && ! cmp -s "$keystore" "$copy"; then die "$copy is another key. It wasn't touched."; fi
     (umask 077 && cp "$keystore" "$copy" && cp "$keystore.sha256" "$copy.sha256")
     cmp "$keystore" "$copy" || die "the copy differs"
+    hide
     say "The key's password, to check the copy"
     certificate "$copy" || die "the copy doesn't open with that password"
     [ "$found" = "$expected" ] || die "the copy holds another certificate"
@@ -112,6 +120,7 @@ github() {
     # The limit first: no secret is there before it holds.
     "$(dirname "$0")/release-environment.sh" create || die "No secret was set."
     base64 < "$keystore" | tr -d '\n' | gh secret set ANDROID_SIGNING_P12 --env "$environment"
+    hide
     say "The key's password, for the release workflow"
     gh secret set ANDROID_SIGNING_P12_PASSWORD --env "$environment"
     # Last: the workflow fails on a key that is only partly set up.

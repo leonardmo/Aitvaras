@@ -33,6 +33,11 @@ build_dir=${AITVARAS_INSTALL_ANDROID_DIR:-$HOME/Library/Caches/Aitvaras/install-
 # Gradle has no default of its own.
 export ANDROID_HOME=${ANDROID_HOME:-$HOME/Library/Android/sdk}
 adb=${ADB:-$ANDROID_HOME/platform-tools/adb}
+# Hides what is typed from before the password is announced until this ends:
+# keytool, apksigner, openssl and gh hide it only from their own prompt on, and
+# somebody may paste it a moment earlier.
+hide() { [ ! -t 0 ] || stty -echo; }
+show() { [ ! -t 0 ] || stty echo; }
 say() { printf '\n== %s\n' "$*"; }
 die() { echo "✗ $*" >&2; exit 1; }
 
@@ -75,11 +80,13 @@ else
     built="$build_dir/gradle/app/outputs/apk/release/app-release-unsigned.apk"
 fi
 
-say "Signing: the release key's password"
 signed="$build_dir/Aitvaras-$version-$code.apk"
-trap 'rm -f "$signed"' EXIT
+trap 'rm -f "$signed"; show' EXIT
+hide
+say "Signing: the release key's password"
 printf '\a'
 scripts/android-sign.sh "$built" "$signed" "$keystore"
+show
 say "Checking it as a release"
 scripts/android-check.sh "$signed" "$version" "$code" "$certificate" "$key"
 

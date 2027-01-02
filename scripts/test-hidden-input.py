@@ -5,7 +5,9 @@ stopped showing what is typed. Fails when a prompt never hides it.
 
     TYPED=throwaway scripts/test-hidden-input.py <prompts> <command>...
 
-<prompts> is how many there must be.
+<prompts> is how many there must be. With $EARLY the password is typed once more,
+without waiting, when the output matches it: somebody who pastes it too soon.
+Then the prompt after it isn't answered again.
 """
 import os
 import pty
@@ -20,8 +22,9 @@ child, terminal = pty.fork()
 if child == 0:
     os.execvp(command[0], command)
 
+early = os.environ.get("EARLY")
 seen, answered, end = "", 0, time.time() + 120
-problem = None
+problem, skip = None, False
 while time.time() < end:
     if select.select([terminal], [], [], 0.2)[0]:
         try:
@@ -31,6 +34,16 @@ while time.time() < end:
         if not data:
             break
         seen += data.decode(errors="replace")
+    if early and re.search(early, seen):
+        os.write(terminal, (typed + "\n").encode())
+        answered += 1
+        early = None
+        skip = True
+        continue
+    if skip and re.search(r"(?i)password[^\n:]*: *$", seen.replace("\r", "")):
+        skip = False
+        seen += " <typed before>\n"
+        continue
     if re.search(r"(?i)password[^\n:]*: *$", seen.replace("\r", "")):
         # The prompt comes a moment before the terminal hides what is typed.
         hidden = time.time() + 10

@@ -31,6 +31,12 @@ limited() {
 }
 in_repository() { gh secret list --json name --jq '.[].name'; }
 in_environment() { gh secret list --env "$environment" --json name --jq '.[].name'; }
+# Hides what is typed from before the password is announced until this ends:
+# keytool, apksigner, openssl and gh hide it only from their own prompt on, and
+# somebody may paste it a moment earlier.
+hide() { [ ! -t 0 ] || stty -echo; }
+show() { [ ! -t 0 ] || stty echo; }
+trap show EXIT
 signing_only() { grep -E "$signing" || true; }
 agreed() {
     printf '%s [y/N] ' "$1"
@@ -70,6 +76,7 @@ mac() { # <p12>
     local openssl certificate pinned found
     openssl=$("$scripts/update-key.sh" openssl)
     pinned=$(gh variable get MAC_SIGNING_CERT_SHA1 | tr -d ': ' | tr 'a-f' 'A-F')
+    hide
     echo "The .p12's password, to check which certificate it holds:"
     certificate=$("$openssl" pkcs12 -legacy -in "$1" -clcerts -nokeys) || die "The password doesn't open $1. Nothing was changed."
     found=$("$openssl" x509 -noout -fingerprint -sha1 <<< "$certificate" | sed 's/.*=//; s/://g')
