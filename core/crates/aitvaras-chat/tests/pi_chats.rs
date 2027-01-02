@@ -874,6 +874,12 @@ async fn a_chat_keeps_its_model_while_the_server_is_away_and_stops_once_it_is_go
     let mut pi = agent(&s, &fake, 1).await;
     let choice = model_choice(added.id, "small:4b");
     assert_eq!(s.chat(chat).model, choice, "the one that runs");
+    // A chat moved here from another device brings no local model along,
+    // also one that has the same name here.
+    assert_eq!(
+        s.service.moved_model("pi", &choice, "", "").await,
+        Default::default()
+    );
     let state = || s.service.model_state(chat);
 
     // Away in the middle of the turn, and for the next message too.

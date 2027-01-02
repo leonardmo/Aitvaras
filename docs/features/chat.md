@@ -68,7 +68,9 @@ issues from that app that are still wanted.
       while it fits in 75 % of a known window), and **Cancel** (the message
       goes back into the editor, with its attachments; from a card on
       another device only the text does, and the app says that the files
-      stayed there). A slash command
+      stayed there; what waits behind it goes on, also after a summary
+      that failed, whose CLI ended or didn't start, but not after the
+      user's Stop). A slash command
       sent alone (`/compact`, not a message that starts with a path) never
       raises it: it runs on the agent the chat still runs on, and the
       switch waits for the next message.

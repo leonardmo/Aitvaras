@@ -495,6 +495,8 @@ async fn cancel_after_a_stopped_summary_returns_the_message() {
         .unwrap()
         .unwrap();
     assert_eq!(returned.text, "go on");
+    // The queue stays as the user's Stop left it.
+    assert!(queue_paused(&s, chat));
 }
 
 /// As if another device had deleted the chat's project meanwhile.
@@ -552,6 +554,61 @@ async fn cancel_after_a_failed_summary_lets_the_queue_go_on() {
         .unwrap();
     assert_eq!(waits.len(), 1);
     assert_eq!(waits[0].text, "second");
+}
+
+/// Cancels the card and waits until "second", queued behind it, has one.
+async fn cancel_brings_second(s: &Setup, chat: ChatId) {
+    let returned = s
+        .service
+        .answer_handover(chat, HandoverAnswer::Cancel)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(returned.text, "go on");
+    s.wait_until("the next card", |s| {
+        let second = s.queue(chat).first()?.text == "second";
+        (second && s.chat(chat).status == ChatStatus::NeedsYou && card(s, chat).is_some())
+            .then_some(())
+    })
+    .await;
+    assert!(!queue_paused(s, chat));
+}
+
+/// As above, but the CLI ends during the summary, which fails the chat.
+#[tokio::test(flavor = "multi_thread")]
+async fn cancel_after_the_cli_ended_during_the_summary_lets_the_queue_go_on() {
+    let (s, fake) = with_models().await;
+    let chat = long_chat(&s, &fake).await;
+    s.service.set_agent(chat, CODEX, "m-1", "").await.unwrap();
+    s.service.send(chat, "go on").await.unwrap();
+    s.service.send(chat, "second").await.unwrap();
+    s.service
+        .answer_handover(chat, HandoverAnswer::Send(Choice::Summarize))
+        .await
+        .unwrap();
+    let (claude, _) = got(&fake, |text| text.contains("structured handover")).await;
+    claude.emit(AgentEvent::Exited { failure: None });
+    idle(&s, chat, ChatStatus::Failed).await;
+    cancel_brings_second(&s, chat).await;
+}
+
+/// The CLI doesn't start for the summary, and the user sends one more
+/// message before the answer: the card forgets its summary with it.
+#[tokio::test(flavor = "multi_thread")]
+async fn cancel_after_a_summary_without_a_cli_and_a_newer_message_lets_the_queue_go_on() {
+    let (s, fake) = with_models().await;
+    let chat = long_chat(&s, &fake).await;
+    s.service.set_agent(chat, CODEX, "m-1", "").await.unwrap();
+    s.service.send(chat, "go on").await.unwrap();
+    fake.missing.lock().unwrap().push(CLAUDE);
+    let _ = s
+        .service
+        .answer_handover(chat, HandoverAnswer::Send(Choice::Summarize))
+        .await;
+    s.wait_until("the failed summary", |s| card(s, chat)?.failed.map(|_| ()))
+        .await;
+    s.service.send(chat, "second").await.unwrap();
+    cancel_brings_second(&s, chat).await;
 }
 
 /// #489: a summary that couldn't even start gives the queue back as it was.

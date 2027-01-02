@@ -1222,6 +1222,22 @@ mod tests {
         }
     }
 
+    /// A Move into a repository that an earlier Move made takes back only
+    /// its own ref when it fails.
+    #[tokio::test]
+    async fn a_failed_move_leaves_what_another_move_made() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path().join("at");
+        sh(dir.path(), &["init", "-q", "at"]);
+        let [earlier, failed] = [7, 8].map(uuid::Uuid::from_u128);
+        mark_made(&at, &earlier).await.unwrap();
+        assert!(made(&at, &earlier).await && !made(&at, &failed).await);
+        drop_received(&at, &failed).await;
+        assert!(at.join(".git").exists());
+        drop_received(&at, &earlier).await;
+        assert!(!at.join(".git").exists());
+    }
+
     /// A branch name comes from another device's mirror head: nothing in
     /// it may act as an option, a revision expression or a pattern.
     #[tokio::test]

@@ -642,6 +642,7 @@ impl ChatService {
         let delivery = start.delivery;
         let from_user = start.from_user;
         let mut wait = wait.unwrap_or_default();
+        let summarized = wait.choice == Some(Choice::Summarize);
         wait.choice = None;
         wait.summarizing_from = None;
         let id = self
@@ -652,6 +653,11 @@ impl ChatService {
                 let record = chats::get(ctx.conn(), chat)?.ok_or(StoreError::NotFound("chat"))?;
                 if !aitvaras_store::ops::project_is_live(ctx.conn(), record.project)? {
                     return Err(StoreError::NotFound("project"));
+                }
+                // The card forgets its summary here, so the pause that came
+                // with one ends here too: no later answer knows of it.
+                if summarized {
+                    end_summary_pause(ctx, chat)?;
                 }
                 // A newer message while one already waits for the card (a
                 // stopped chat): it queues behind that one, which keeps
@@ -932,6 +938,13 @@ impl ChatService {
                         backends::release(ctx, chat)?;
                         if summarized {
                             end_summary_pause(ctx, chat)?;
+                            // Its CLI ended or didn't start: that failure is
+                            // answered, and must not stop what waits behind.
+                            if chats::get(ctx.conn(), chat)?
+                                .is_some_and(|r| r.status == ChatStatus::Failed)
+                            {
+                                chats::set_status(ctx, chat, ChatStatus::Idle, None)?;
+                            }
                         }
                         Ok(item)
                     })
