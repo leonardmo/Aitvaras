@@ -875,6 +875,9 @@ async fn a_failure_during_our_own_restart_isnt_reported() {
     p.agent.hangs_interrupt.store(true, SeqCst);
     network.outage().await;
     poll("our stop", || p.agent.interrupted.load(SeqCst)).await;
+    // The turn that goes on is silent, too, and a slow device must not take
+    // it for lost before the test ends it.
+    p.s.service.set_reconnect_after(Duration::from_secs(600));
     p.agent.emit(turn_ended(offline()));
     went_on(&mut p, 3).await;
     p.ends(TurnOutcome::Completed).await;

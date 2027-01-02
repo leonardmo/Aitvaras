@@ -177,6 +177,7 @@ mod tests {
     use aitvaras_store::{Store, StoreConfig};
     use aitvaras_testkit::{ManualClock, RecordingNotifier, SequentialIds};
 
+    use super::super::pulse::Stopping;
     use super::*;
     use crate::{LaunchError, LaunchMode, Launcher};
 
@@ -198,39 +199,42 @@ mod tests {
         }
     }
 
-    /// A start that notices the quit before `shutdown` came to its chat is no
-    /// failed turn: the chat stays as it is, for the next start to say that
-    /// Aitvaras quit.
-    #[tokio::test]
-    async fn a_start_that_ends_as_the_app_quits_fails_no_turn() {
-        let dir = tempfile::tempdir().unwrap();
+    fn service(dir: &std::path::Path, launcher: Arc<Starting>) -> Arc<ChatService> {
         let store = Store::open(StoreConfig {
-            path: dir.path().join("t.sqlite"),
+            path: dir.join("t.sqlite"),
             clock: ManualClock::new(),
             ids: SequentialIds::new(),
             readers: 2,
         })
         .unwrap();
         let engine = Engine::new(store.clone(), ToolRegistry::new(), RecordingNotifier::new());
-        let launcher = Arc::new(Starting::default());
-        let service = ChatService::new(
-            store.clone(),
-            engine,
-            launcher.clone(),
-            dir.path().join("workspace"),
-            SequentialIds::new(),
-        );
+        let workspace = dir.join("workspace");
+        ChatService::new(store, engine, launcher, workspace, SequentialIds::new())
+    }
+
+    async fn starting(service: &Arc<ChatService>, launcher: &Starting) -> Arc<Session> {
         service.recover().await.unwrap();
-        let chat = (service.start_chat(ProjectId::GENERAL, AgentKind::Claude, "work"))
-            .await
-            .unwrap();
+        let started = service.start_chat(ProjectId::GENERAL, AgentKind::Claude, "work");
+        let chat = started.await.unwrap();
         launcher.0.notified().await;
+        lock(&service.sessions)[&chat].clone()
+    }
+
+    /// A start that notices the quit before `shutdown` came to its chat is no
+    /// failed turn: the chat stays as it is, for the next start to say that
+    /// Aitvaras quit.
+    #[tokio::test]
+    async fn a_start_that_ends_as_the_app_quits_fails_no_turn() {
+        let dir = tempfile::tempdir().unwrap();
+        let launcher = Arc::new(Starting::default());
+        let service = service(dir.path(), launcher.clone());
+        let session = starting(&service, &launcher).await;
+        let chat = session.chat;
         let before = service.record(chat).await.unwrap();
         assert_eq!(before.status, ChatStatus::Running);
 
         // The first step of `shutdown`. The start is through with it once it
         // gives up its lock.
-        let session = lock(&service.sessions)[&chat].clone();
         service.closing.cancel();
         drop(session.launching.lock().await);
         let after = service.record(chat).await.unwrap();
@@ -238,5 +242,22 @@ mod tests {
         service.shutdown().await;
         let after = service.record(chat).await.unwrap();
         assert_eq!(after.status, ChatStatus::Running);
+    }
+    /// Two restarts of a chat at once stop each other's turn, and one reports
+    /// the other's stop as the end.
+    #[tokio::test]
+    async fn a_refused_restart_doesnt_free_the_chat_for_another() {
+        let dir = tempfile::tempdir().unwrap();
+        let launcher = Arc::new(Starting::default());
+        let service = service(dir.path(), launcher.clone());
+        let session = starting(&service, &launcher).await;
+        let first = Stopping::begin(&session);
+        assert!(first.is_some());
+        for _ in 0..3 {
+            assert!(Stopping::begin(&session).is_none());
+        }
+        drop(first);
+        assert!(Stopping::begin(&session).is_some());
+        service.shutdown().await;
     }
 }
