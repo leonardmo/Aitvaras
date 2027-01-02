@@ -97,7 +97,7 @@ extension FileRow {
 
 /// The group Files on a device's page (devices-and-sign-in.md, "Files between
 /// devices"). The words are the core's.
-struct FilesGroup: View {
+struct DeviceFilesGroup: View {
     let session: AppSession
     let place: Place
     /// Receive files, if the page has the device's settings.

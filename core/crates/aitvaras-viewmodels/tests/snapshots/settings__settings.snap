@@ -360,6 +360,20 @@ expression: rows
     "isDefault": true
   },
   {
+    "id": "device.files.receive",
+    "name": "Receive files",
+    "hint": "From your other devices. Nothing opens or runs by itself.",
+    "page": "device",
+    "group": "Files",
+    "scope": "thisDevice",
+    "sensitivity": "userOnly",
+    "control": {
+      "type": "toggle"
+    },
+    "valueJson": "true",
+    "isDefault": true
+  },
+  {
     "id": "device.activity.clear",
     "name": "Clear entries older than",
     "hint": "On this device, for good.",

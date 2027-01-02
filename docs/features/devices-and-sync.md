@@ -291,8 +291,8 @@ Within D51. Any file, from any of the user's devices to any other one.
   The sender tries again each time it reaches that device, a resting phone included:
   a file is something the phone tells the user about (D9). A phone with "Stay
   connected" off gets it when Aitvaras is opened.
-- **When it can't arrive:** the device doesn't take files, hasn't enough space, or runs a
-  version that doesn't know this. The row then says so and isn't tried again by itself,
+- **When it can't arrive:** the device doesn't take files, hasn't enough space, runs a
+  version that doesn't know this, or the sender's own copy changed or is gone. The row then says so and isn't tried again by itself,
   except when that device was the one to update: then once each time it is reached. The user can try again or delete it.
 - **Limits,** so a hacked device can't fill another: one file at a time from each
   device, at least 1 GB stays free, and at most 50 files of one device wait to be

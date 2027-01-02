@@ -352,7 +352,7 @@ fn copy(mut from: impl Read, to: &Path) -> Result<PartInfo, CoreError> {
     Ok(info)
 }
 
-fn hash_to(from: &mut impl Read, to: &mut impl Write) -> Result<PartInfo, CoreError> {
+pub(crate) fn hash_to(from: &mut impl Read, to: &mut impl Write) -> Result<PartInfo, CoreError> {
     let (mut hash, mut bytes, mut buffer) = (Sha256::new(), 0u64, vec![0; 1 << 18]);
     loop {
         let read = from.read(&mut buffer).map_err(file_error)?;

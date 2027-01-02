@@ -381,6 +381,8 @@ async fn an_offer_from_a_hostile_device_never_leaves_its_place() {
         !phone.log("device.file.receive").is_empty()
     })
     .await;
+    // The Mac finds that its copy changed, and doesn't send it again and again.
+    eventually(async || mac.here().await[0].state == FileState::Stuck).await;
     let reply = mac.raw(phone, offer(id, "b.txt", b"good")).await;
     assert_ne!(reply["type"], "done", "{reply}");
     assert!(phone.here().await.is_empty());
@@ -496,6 +498,148 @@ async fn a_servers_files_show_and_go_only_where_the_user_allowed_it() {
         .await;
     there.delete_file(&row.device, &row.id).await.unwrap();
     screen.deliveries.until(|| screen.rows().is_empty()).await;
+}
+
+/// A paired device that answers a message with what `answer` says.
+async fn stand_in(
+    net: &MemoryNetwork,
+    to: &Peer,
+    answer: impl Fn(Value) -> Option<Response> + Send + 'static,
+) -> MemoryMesh {
+    let id = aitvaras_mesh::DeviceId::from_hex(&"09".repeat(32)).unwrap();
+    let (mesh, mut inbox) = net.join(id);
+    let link = to.mesh.open_pairing().encode();
+    let link = aitvaras_mesh::PairingLink::parse(&link).unwrap();
+    mesh.pair(&link).await.unwrap();
+    approving::accept(&to.core, to.mesh.trust(), id).await;
+    tokio::spawn(async move {
+        while let Some(incoming) = inbox.recv().await {
+            if let Some(hello) = approving::hello(&incoming.body) {
+                incoming.reply(hello);
+                continue;
+            }
+            let request: Envelope<Request> = serde_json::from_slice(&incoming.body).unwrap();
+            let Request::App { body } = request.body else {
+                continue;
+            };
+            // Unanswered, it holds the one who asked.
+            match answer(body) {
+                Some(reply) => incoming.reply(Envelope::new(reply).encode()),
+                None => std::mem::forget(incoming),
+            }
+        }
+    });
+    mesh
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_older_device_gets_the_file_after_its_update() {
+    let net = MemoryNetwork::new();
+    let server = peer(&net, 1, "Server").await;
+    let updated = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let now = updated.clone();
+    let older = stand_in(&net, &server, move |body| {
+        Some(
+            if body["type"] != "offerFile" || now.load(std::sync::atomic::Ordering::SeqCst) {
+                Response::App {
+                    body: json!({"type": "done"}),
+                }
+            } else {
+                Response::Error {
+                    message: "malformed app message".into(),
+                }
+            },
+        )
+    })
+    .await;
+    let file = server.write("a.txt", b"hi");
+    let device = older.local_id().to_hex();
+    let sent = server
+        .core
+        .send_file(&device, file.to_str().unwrap())
+        .await
+        .unwrap();
+    assert!(
+        !sent.arrived && sent.line.starts_with("Update Aitvaras on"),
+        "{sent:?}"
+    );
+    assert_eq!(server.here().await[0].state, FileState::Stuck);
+    updated.store(true, std::sync::atomic::Ordering::SeqCst);
+    // Whatever reaches it next takes what waits along.
+    let file = server.write("b.txt", b"hello");
+    server
+        .core
+        .send_file(&device, file.to_str().unwrap())
+        .await
+        .unwrap();
+    eventually(async || server.here().await.is_empty()).await;
+}
+
+/// Attack: a device that offers many files at once and never sends them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_file_at_a_time_from_each_device() {
+    let net = MemoryNetwork::new();
+    let server = peer(&net, 1, "Server").await;
+    let asked = Arc::new(tokio::sync::Notify::new());
+    let heard = asked.clone();
+    let slow = stand_in(&net, &server, move |body| {
+        if body["type"] != "fileChunk" {
+            return Some(Response::App {
+                body: json!({"type": "done"}),
+            });
+        }
+        heard.notify_one();
+        None
+    })
+    .await;
+    let send = |id: u128| {
+        let body = offer(uuid::Uuid::from_u128(id), "a.txt", b"hi");
+        let request = Envelope::new(Request::App { body }).encode();
+        let (mesh, to) = (slow.clone(), server.mesh.local_id());
+        async move { mesh.request(to, request, Duration::from_secs(10)).await }
+    };
+    let first = tokio::spawn(send(1));
+    asked.notified().await;
+    let second = String::from_utf8(send(2).await.unwrap()).unwrap();
+    assert!(second.contains("on its way"), "{second}");
+    first.abort();
+    assert!(server.here().await.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_restart_keeps_what_is_known_and_clears_the_rest() {
+    let net = MemoryNetwork::new();
+    let peers = group(&net, &["Mac", "Phone"]).await;
+    let [mac, phone] = peers.as_slice() else {
+        panic!()
+    };
+    phone.send(mac, "in.txt", b"arrived").await;
+    net.set_online(phone.mesh.local_id(), false);
+    mac.send(phone, "out.txt", b"waits").await;
+    let before = mac.core.files_here().await.unwrap();
+    assert_eq!(before.len(), 2);
+    let files = mac.dir.path().join("state/files");
+    // What a crash in the middle leaves.
+    for left in ["sent/left", "received/left", "arriving/left"] {
+        std::fs::create_dir_all(files.join(left)).unwrap();
+        std::fs::write(files.join(left).join("x"), b"half").unwrap();
+    }
+    mac.core.shutdown().await;
+    let mut config = CoreConfig::new(mac.dir.path().join("state/core.sqlite"));
+    config.home = Some(mac.dir.path().join("home"));
+    config.agents = AgentSource::Custom {
+        launcher: Arc::new(FakeLauncher::default()),
+        input_ids: SequentialIds::with_prefix(200),
+    };
+    let again = Core::open(config, RecordingNotifier::new()).await.unwrap();
+    for left in ["sent/left", "received/left", "arriving/left"] {
+        assert!(!files.join(left).exists(), "{left}");
+    }
+    assert_eq!(again.files_here().await.unwrap().len(), 2);
+    assert_eq!((mac.on_disk("sent"), mac.on_disk("received")), (1, 1));
+    let arrived = before.into_iter().find_map(|file| file.path).unwrap();
+    assert_eq!(std::fs::read(arrived).unwrap(), b"arrived");
+    again.shutdown().await;
 }
 
 // MARK: The agent's tool

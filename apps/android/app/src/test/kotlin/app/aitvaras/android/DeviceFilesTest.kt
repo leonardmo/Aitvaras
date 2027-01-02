@@ -5,7 +5,11 @@ import android.app.NotificationManager
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
+import android.webkit.MimeTypeMap
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -89,7 +93,8 @@ class DeviceFilesTest {
     @Test
     fun anAppPackageWaitsForTheUser() = runBlocking {
         val kept = File(app.filesDir, "garden.apk").apply { writeText("package") }
-        @Suppress("UnstableApiUsage")
+        // As a phone knows it; the simulated one knows no types.
+        shadowOf(MimeTypeMap.getSingleton()).addExtensionMimeTypeMapping("apk", "application/vnd.android.package-archive")
         session.fileActions.show(kept.path, "garden.apk", "From Server")
         assertNull("nothing may start by itself", shadowOf(app).nextStartedActivity)
         assertNotNull(session.fileActions.question)
@@ -117,7 +122,7 @@ class DeviceFilesTest {
     @Test
     fun theDialogSaysWhatItIsAndAsksForThePermissionFirst() {
         var steps = listOf<String>()
-        var allowed by androidx.compose.runtime.mutableStateOf(false)
+        var allowed by mutableStateOf(false)
         val question = PackageQuestion(File("garden.apk"), "garden.apk", "From Home server, chat “Garden” · 2.1 MB", AppPackage("Garden", "1.4", "app.example.garden"))
         compose.setContent { AitvarasTheme { InstallDialog(question, allowed, {}, { steps += "settings" }, { steps += "install" }) } }
         compose.onNodeWithText("Install “Garden”?").assertIsDisplayed()

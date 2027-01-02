@@ -22,7 +22,9 @@ use serde_json::json;
 use uuid::Uuid;
 
 use crate::core::Core;
-use crate::device_files::{MAX_BYTES, RECEIVE_TOOL, file_name, notice, private_folder, words};
+use crate::device_files::{
+    MAX_BYTES, RECEIVE_TOOL, file_name, hash_to, notice, private_folder, words,
+};
 use crate::error::CoreError;
 use crate::remote::attachments::{
     Audited, Scratch, audited, download_file, file_chunk, file_error, on_disk, peer_allowed,
@@ -410,7 +412,8 @@ impl RemoteClient {
             return Offered::Later;
         };
         let (of, id) = (device.to_hex(), offer.id);
-        let (folder, bytes) = (core.files.clone(), offer.info.bytes);
+        let (folder, info) = (core.files.clone(), offer.info.clone());
+        let bytes = info.bytes;
         drop(core);
         // A copy that is gone or cut off can never arrive whole.
         let store = self.store().clone();
@@ -418,17 +421,19 @@ impl RemoteClient {
             let file = store.read(|conn| device_files::sent_one(conn, id))?;
             let file = file.filter(|file| file.file.device == of);
             Ok(file.map(|file| {
-                std::fs::metadata(folder.sent_file(&file.file))
-                    .is_ok_and(|meta| meta.is_file() && meta.len() == bytes)
+                let path = folder.sent_file(&file.file);
+                let whole = std::fs::metadata(&path)
+                    .is_ok_and(|meta| meta.is_file() && meta.len() == bytes);
+                (path, whole)
             }))
         })
         .await;
-        match whole {
-            Ok(Some(true)) => {}
-            Ok(Some(false)) => return Offered::Problem(FileProblem::Broken),
+        let copy = match whole {
+            Ok(Some((path, true))) => path,
+            Ok(Some((_, false))) => return Offered::Problem(FileProblem::Broken),
             // Deleted meanwhile.
             _ => return Offered::Later,
-        }
+        };
         let Ok(body) = serde_json::to_value(AppMessage::OfferFile { offer }) else {
             return Offered::Later;
         };
@@ -439,6 +444,19 @@ impl RemoteClient {
             Ok(reply) => match serde_json::from_value(reply) {
                 Ok(Reply::Done) => Offered::Arrived,
                 Ok(Reply::FileRefused { problem }) => Offered::Problem(problem),
+                // It may be this device's copy that changed: then each try
+                // would send all of it for nothing.
+                Ok(Reply::Failed { .. }) => {
+                    let now = on_disk(move || {
+                        let mut file = std::fs::File::open(copy).map_err(file_error)?;
+                        hash_to(&mut file, &mut std::io::sink())
+                    })
+                    .await;
+                    match now {
+                        Ok(now) if now != info => Offered::Problem(FileProblem::Broken),
+                        _ => Offered::Later,
+                    }
+                }
                 _ => Offered::Later,
             },
             Err(ProtocolError::Remote(said)) if said.ends_with(super::UNKNOWN_MESSAGE) => {

@@ -142,7 +142,7 @@ struct ThisMacPage: View {
             WebSearchGroup(session: session, place: .mac)
             DictationGroup(dictation: session.dictation)
             AccessGroup(session: session, place: .mac, rows: access) { Task { await reload() } }
-            FilesGroup(
+            DeviceFilesGroup(
                 session: session, place: .mac, receive: rows.first { $0.id == SettingIds.receiveFiles },
                 highlighted: session.settings.highlighted == SettingIds.receiveFiles
             ) { session.settings.set($0, $1) }
@@ -393,7 +393,7 @@ struct DevicePage: View {
                 }
                 AccessGroup(session: session, place: .device(device.id), rows: details.access)
             }
-            FilesGroup(
+            DeviceFilesGroup(
                 session: session, place: .device(device.id),
                 receive: device.settings.rows.first { $0.id == SettingIds.receiveFiles },
                 disabled: !device.isOnline, change: change)

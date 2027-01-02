@@ -91,7 +91,6 @@ import app.aitvaras.android.ui.drawable
 import app.aitvaras.android.ui.fadedEnd
 import app.aitvaras.android.ui.horizontal
 import app.aitvaras.android.ui.memory.MemorySheet
-import app.aitvaras.android.ui.projects.FileWords
 import app.aitvaras.android.ui.runningFlow
 import app.aitvaras.android.ui.surface
 import app.aitvaras.android.ui.systemTop
@@ -495,7 +494,7 @@ internal class Actions(private val session: Session, private val chat: String, p
         ) { path ->
             // The core names the copy, always like a picture.
             val name = path.substringAfterLast('/')
-            session.act { if (!session.files.open(path, name, FileWords.type(name))) session.lastError = "No app on this phone opens $name." }
+            session.act { if (!session.files.open(path, name, session.files.type(name))) session.lastError = "No app on this phone opens $name." }
         }
     }
 
