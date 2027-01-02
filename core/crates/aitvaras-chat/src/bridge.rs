@@ -791,6 +791,17 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// A stop that came first stays one: an answer after it allowed nothing.
+    #[test]
+    fn a_stopped_request_was_never_allowed() {
+        let gate = ApprovalGate::default();
+        assert!(gate.cancel());
+        assert!(!gate.allow() && !gate.allowed());
+        let gate = ApprovalGate::default();
+        assert!(gate.allow() && gate.allowed());
+        assert!(!gate.cancel());
+    }
+
     #[test]
     fn summaries_show_the_command_or_path() {
         assert_eq!(

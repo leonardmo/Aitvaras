@@ -1004,6 +1004,16 @@ pub enum Action {
         proposal: String,
         server: String,
     },
+    /// A new value for one of an MCP server's secrets on the device that
+    /// gets this. `server` in it is the server's ID.
+    ReplaceMcpSecret {
+        secret: crate::proposals::ProposalCredential,
+    },
+    /// The first key of a web server nobody gave one yet, for the device that
+    /// gets this. It has no name, so `field` in it is empty.
+    AddMcpKey {
+        secret: crate::proposals::ProposalCredential,
+    },
 }
 
 impl Action {

@@ -294,3 +294,249 @@ fn reads_are_counted_per_turn_and_tool_and_dropped_with_the_chat() {
     assert_eq!(dropped, 3);
     assert!(peer.store.read(|c| reads(c, chat)).unwrap().is_empty());
 }
+
+fn address(
+    id: uuid::Uuid,
+    to: &'static str,
+    peer: &common::Peer,
+) -> Result<uuid::Uuid, StoreError> {
+    peer.store
+        .write_blocking(move |ctx| ctx.set_mcp_address(id, to))
+}
+
+fn allowed(tool: &str) -> Grant {
+    Grant {
+        project: ProjectId::GENERAL,
+        tool: tool.into(),
+        definition_hash: DefinitionHash("h".into()),
+    }
+}
+
+/// A removed server's Always allow doesn't wait for the next one with its
+/// name.
+#[test]
+fn always_allow_goes_with_its_server() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = open(dir.path(), 1);
+    peer.store
+        .write_blocking(|ctx| {
+            ctx.ensure_general()?;
+            let id = ctx.put_mcp_server(None, &server("tracker"), true)?;
+            ctx.set_grant(&allowed("tracker__close"), true)?;
+            ctx.delete_mcp_server(id)
+        })
+        .unwrap();
+    assert_eq!(peer.store.read(active_grants).unwrap(), []);
+}
+
+/// Another path keeps the server, and with it the key each device has.
+/// Attack: another host never gets that key. It is a new server on every
+/// device, where the old one's name of the key leads to nothing, and what
+/// the user made critical or switched off stays so.
+#[test]
+fn another_host_is_another_server_on_every_device() {
+    let (a_dir, b_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (a, b) = (open(a_dir.path(), 1), open(b_dir.path(), 2));
+    let (id, garden) = a
+        .store
+        .write_blocking(move |ctx| {
+            ctx.ensure_general()?;
+            let garden = ctx.create_project("Garden")?.id;
+            let id = ctx.put_mcp_server(None, &server("tracker"), true)?;
+            ctx.set_mcp_server_enabled(id, garden, false)?;
+            ctx.set_tool_mark(id, "close", &mark(Risk::Confirmable, "h"))?;
+            ctx.set_tool_mark(id, "find", &mark(Risk::Read, "h"))?;
+            ctx.set_tool_mark(id, "edit", &mark(Risk::ReversibleWrite, "h"))?;
+            for tool in ["tracker__close", "trackers__close"] {
+                ctx.set_grant(&allowed(tool), true)?;
+            }
+            Ok((id, garden))
+        })
+        .unwrap();
+    let sync = || {
+        let ops = a.store.read(all_ops).unwrap();
+        b.store
+            .write_blocking(move |ctx| ctx.merge_remote(&ops))
+            .unwrap();
+    };
+    sync();
+    assert_eq!(address(id, " https://mcp.example.com/v2 ", &a).unwrap(), id);
+    assert_eq!(a.store.read(|c| tool_marks(c, id)).unwrap().len(), 3);
+    assert_eq!(a.store.read(active_grants).unwrap().len(), 2);
+
+    a.clock.advance_ms(10);
+    let new = address(id, "https://mcp.example.net/v2", &a).unwrap();
+    assert_ne!(new, id);
+    sync();
+    for peer in [&a, &b] {
+        let servers = peer.store.read(list_mcp_servers).unwrap();
+        assert_eq!(servers.iter().map(|s| s.id).collect::<Vec<_>>(), [new]);
+        let McpTransport::Http { url, headers } = &servers[0].definition.transport else {
+            panic!("a web server");
+        };
+        assert_eq!(url, "https://mcp.example.net/v2");
+        assert_eq!(
+            headers[0].value,
+            SettingValue::Secret,
+            "it wants a key of its own"
+        );
+        assert_eq!(
+            peer.store
+                .read(aitvaras_store::mcp::deleted_mcp_servers)
+                .unwrap(),
+            [(id, vec!["Authorization".to_owned()])],
+            "its key goes"
+        );
+        let on = |project| {
+            !peer
+                .store
+                .read(|c| servers_in_project(c, project))
+                .unwrap()
+                .is_empty()
+        };
+        assert!(on(ProjectId::GENERAL) && !on(garden));
+        let marks = peer.store.read(|c| tool_marks(c, new)).unwrap();
+        assert_eq!(marks["close"].risk, Risk::Confirmable);
+        assert_eq!(marks["edit"].risk, Risk::ReversibleWrite);
+        assert_ne!(
+            marks["edit"].definition_hash,
+            DefinitionHash("h".into()),
+            "it only makes a tool stricter there"
+        );
+        assert!(!marks.contains_key("find"));
+        assert_eq!(
+            peer.store.read(active_grants).unwrap(),
+            [allowed("trackers__close")],
+            "what the user always allowed was for the old host"
+        );
+    }
+}
+
+#[test]
+fn an_address_that_cant_be_is_refused_and_changes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = open(dir.path(), 1);
+    let (id, command) = peer
+        .store
+        .write_blocking(|ctx| {
+            let command = McpServerDefinition {
+                name: "command".into(),
+                transport: McpTransport::Stdio {
+                    command: "tool".into(),
+                    args: Vec::new(),
+                    env: Vec::new(),
+                },
+                runs_locally_only: false,
+            };
+            Ok((
+                ctx.put_mcp_server(None, &server("tracker"), true)?,
+                ctx.put_mcp_server(None, &command, true)?,
+            ))
+        })
+        .unwrap();
+    let before = peer.store.read(registers_digest).unwrap();
+    // Not one, without encryption in the open, and a key without encryption.
+    for bad in [
+        "",
+        "mcp.example.com",
+        "http://mcp.example.com/mcp",
+        "http://127.0.0.1/mcp",
+    ] {
+        assert!(address(id, bad, &peer).is_err(), "{bad}");
+    }
+    assert!(address(command, "https://mcp.example.com/mcp", &peer).is_err());
+    assert!(address(uuid::Uuid::nil(), "https://mcp.example.com/mcp", &peer).is_err());
+    assert_eq!(
+        address(id, "https://mcp.example.com/mcp", &peer).unwrap(),
+        id
+    );
+    assert_eq!(peer.store.read(registers_digest).unwrap(), before);
+}
+
+#[test]
+fn only_a_secret_the_server_has_is_replaced() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = open(dir.path(), 1);
+    let id = peer
+        .store
+        .write_blocking(|ctx| ctx.put_mcp_server(None, &server("tracker"), true))
+        .unwrap();
+    let replace = |setting: &'static str| {
+        let saved = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let asked = saved.clone();
+        let result = peer.store.write_blocking(move |ctx| {
+            ctx.replace_mcp_secret(id, setting, |_| {
+                asked.store(true, std::sync::atomic::Ordering::SeqCst);
+                Ok(())
+            })
+        });
+        (
+            result.is_ok(),
+            saved.load(std::sync::atomic::Ordering::SeqCst),
+        )
+    };
+    assert_eq!(replace("Authorization"), (true, true));
+    assert_eq!(replace("X-Other"), (false, false));
+}
+
+/// Attack: a key never goes to a server without encryption, also one that
+/// another device described so.
+#[test]
+fn no_new_key_for_a_server_without_encryption() {
+    let (a_dir, b_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (a, b) = (open(a_dir.path(), 1), open(b_dir.path(), 2));
+    let id = a
+        .store
+        .write_blocking(|ctx| ctx.put_mcp_server(None, &server("tracker"), true))
+        .unwrap();
+    let mut ops = a.store.read(all_ops).unwrap();
+    for op in &mut ops {
+        if op.entity == id && op.field == "definition" {
+            let mut plain = server("tracker");
+            if let McpTransport::Http { url, .. } = &mut plain.transport {
+                *url = "http://127.0.0.1/mcp".into();
+            }
+            op.value = serde_json::to_value(plain).unwrap();
+        }
+    }
+    b.store
+        .write_blocking(move |ctx| ctx.merge_remote(&ops))
+        .unwrap();
+    let kept = b.store.write_blocking(move |ctx| {
+        ctx.replace_mcp_secret(id, "Authorization", |_| panic!("it got the key"))
+    });
+    assert!(matches!(kept, Err(StoreError::Refused(_))), "{kept:?}");
+}
+
+/// Attack: a server from an agent's proposal asks for every tool the user
+/// hasn't seen. Moving it to another host, whose tools nobody has seen,
+/// must not end that.
+#[test]
+fn a_reviewed_server_stays_strict_on_another_host() {
+    let (a_dir, b_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (a, b) = (open(a_dir.path(), 1), open(b_dir.path(), 2));
+    let id = a
+        .store
+        .write_blocking(|ctx| ctx.put_mcp_server(None, &server("tracker"), true))
+        .unwrap();
+    let mut ops = a.store.read(all_ops).unwrap();
+    let mut reviewed = ops[0].clone();
+    reviewed.id = uuid::Uuid::from_u128(99);
+    reviewed.kind = EntityKind::McpServer;
+    reviewed.entity = id;
+    reviewed.field = "pendingReview".into();
+    reviewed.value = serde_json::Value::Bool(false);
+    ops.push(reviewed);
+    b.store
+        .write_blocking(move |ctx| ctx.merge_remote(&ops))
+        .unwrap();
+    for (to, moves) in [
+        ("https://mcp.example.com/v2", false),
+        ("https://mcp.example.net/v2", true),
+    ] {
+        let now = address(id, to, &b).unwrap();
+        assert_eq!(now != id, moves);
+        let server = b.store.read(|c| get_mcp_server(c, now)).unwrap().unwrap();
+        assert!(server.reviewed_definition && !server.pending_review, "{to}");
+    }
+}

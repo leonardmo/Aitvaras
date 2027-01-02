@@ -8,7 +8,7 @@ enum HostedState: Equatable {
     case untried
     case busy
     case signedIn
-    case connected(tools: UInt32)
+    case connected(tools: Int)
     /// Something the user has to do: the same steps as on a chat's card.
     case step(ConnectStep)
 
@@ -25,7 +25,7 @@ enum HostedState: Equatable {
         } else if let signIn, signIn.status != .signedIn {
             self = .step(ConnectStep(signIn))
         } else if case .connected(let tools) = connection {
-            self = .connected(tools: tools)
+            self = .connected(tools: tools.count)
         } else {
             self = signIn == nil ? .untried : .signedIn
         }
@@ -104,6 +104,8 @@ struct HostedServerRow: View {
 struct AddServerSheet: View {
     let model: SettingsModel
     let projects: [ProjectRow]
+    /// Its page shows what the connection still wants.
+    let added: (String) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
     @State private var address = ""
@@ -160,7 +162,7 @@ struct AddServerSheet: View {
         Task {
             defer { adding = false }
             do {
-                try await model.addServer(name: trimmed(name), address: trimmed(address), project: project)
+                added(try await model.addServer(name: trimmed(name), address: trimmed(address), project: project))
                 dismiss()
             } catch {
                 self.error = AppSession.describe(error)
