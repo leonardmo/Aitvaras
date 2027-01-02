@@ -32,6 +32,7 @@ pub mod code;
 pub mod commands;
 mod core;
 pub mod demo;
+pub mod device_files;
 mod diff;
 mod error;
 pub mod files;
@@ -127,6 +128,7 @@ pub use commands::{
 };
 pub use core::mcp_connect::McpConnection;
 pub use demo::DemoAction;
+pub use device_files::{FileRow, FileSent, FileState, FilesListener, FilesPatch};
 pub use error::CoreError;
 pub use files::{ProjectFile, ProjectFiles};
 pub use folders::{FolderEntry, FolderListing};

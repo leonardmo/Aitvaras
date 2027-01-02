@@ -248,6 +248,39 @@ Deny, Allow once. A server's identity is always a card of its own. Its two label
 core. None of these cards has an explanation by a small model yet.
 The cases are in `design/turns.json`, "servers".
 
+### What a chat may do
+
+*D49, designed and not built. Behavior and pictures: `docs/features/chat-permissions.md`.*
+
+| Card | Actions |
+|---|---|
+| Things to use: "Let this chat use these?", then one well each: glyph, name, what becomes possible, and a checkbox; a server has its menu instead. Then the agent's reason, and a line that says how long Once and For this chat last | Don't allow (secondary), Once (secondary), For this chat (primary); the last two greyed while nothing is picked |
+| A program, or a port of this device, which have the user's rights; and whatever the reviewer stopped and the agent found no other way for. Risk color | For this chat (plain), Deny (secondary), Once (primary); as one row among several it has the risk strip, and Once is the card's primary. A program in a folder the agent can write has no For this chat |
+| An approval that has Always allow today | For this chat (plain; the line above it says for what), Deny (secondary), Once (primary) |
+
+- **A card says the goal and the effect, never the steps.** Title: what the user says yes to, a verb first, at most 9 words, "Turn off the server's firewall?". One sentence on what is different afterwards and what
+  can't be undone. "Why you're asked:" and one sentence. "Written by a model." No path, option or name from the code. The command is folded under "Show command".
+- What is listed under "Ask every time" below keeps Deny and its one yes, and never gets For this chat, except a program outside the sandbox and what the reviewer stopped, which the table has. Allow once is
+  called Once then; a yes with words of its own, such as Allow in this chat for sensitive memories, keeps them.
+- **Files a command may run** stand under "Show command", one row each: name and lines, to open. After a review the card says "Not checked: installed packages, files Git ignores and files
+  outside the project."; without one "May run 3 files this chat changed. Nobody has checked them.", or "May run files in ~/Notes that aren't shown here. Nobody has checked them." If one changed while the
+  card waited, the card comes again with "convert.py changed since you were asked".
+- **A stop without a card** is a row: "Stopped: would delete your photos. The agent found another way." It opens to the reason and the command, with **Allow next time** (plain).
+- **A command that changed the project** has **Undo** (plain) on its row, and so has the turn.
+- **After For this chat:** one quiet line in the transcript, "This chat may now use …", with **Undo** (plain).
+  Once undone or ended it says "Ended" and has no button.
+- **The view "This chat may also …"** is the lower part of the Mode chip's menu, on the phone of the sheet with the chat's
+  settings. Nothing else opens it, except in a copy whose device is away: there the chip "May also use 2 things" stands under the title, where
+  "Outside the sandbox" does, and opens the list alone as a popover (phone: a sheet). On a chat of another device its title names that device. Two groups: what this chat got, and "All chats of Website may". The
+  menu shows five rows and then scrolls. A row has glyph, what it may do, when it was last used, and **End** (plain). A program and a port
+  of this device are in `risk.text`. What was stopped is the last group. Below: Settings… (plain) and **End All** (secondary). Ending asks nothing.
+- **The dot** on the Mode chip's glyph, 6 pt in the chip's text color, says that there is something. Its room is always kept, and a screen reader hears "Auto,
+  may also use 4 things". Dot and title are the same in every mode, Full access included.
+- An ended row keeps its place and says "Ended" until the menu closes. A row that is ending says "Ending"; one on a device that doesn't answer says "Ends when Home server answers", and a public host
+  "Ends with the next message". In a chat that became restricted the rows say "Paused" and keep End.
+- The words come from the core, so every device says the same. `design/turns.json` gets a case for each card, the line and the
+  ended line before an app draws them.
+
 **Ask every time** (no Always allow): outside the sandbox, a comment or review, push, opening a pull
 request, deleting a chat, anything the Auto reviewer stopped, sensitive memories
 in a chat with web access, and every other call whose next one would ask again

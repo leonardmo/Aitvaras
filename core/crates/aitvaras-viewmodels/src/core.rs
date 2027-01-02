@@ -351,6 +351,9 @@ pub struct Core {
     trusting: tokio::sync::Mutex<()>,
     /// Where Moves keep what they send and receive.
     moves_dir: PathBuf,
+    /// The files the devices send each other (D51).
+    pub(crate) files: crate::device_files::Folder,
+    pub(crate) arriving: Arc<crate::remote::files::Arriving>,
     move_timeout: Duration,
     move_retry: Duration,
     pub(crate) keeper: Arc<crate::code::Keeper>,
@@ -617,6 +620,9 @@ impl Core {
             .db_path
             .parent()
             .map_or_else(|| PathBuf::from("moves"), |dir| dir.join("moves"));
+        let files = crate::device_files::Folder::new(
+            (config.db_path.parent()).unwrap_or(std::path::Path::new(".")),
+        );
         let caches_dir = config.db_path.with_file_name("caches");
         let old_caches = caches_dir.clone();
         tokio::task::spawn_blocking(move || {
@@ -958,6 +964,8 @@ impl Core {
             trusting: tokio::sync::Mutex::new(()),
             home,
             moves_dir,
+            files,
+            arriving: Arc::default(),
             move_timeout,
             move_retry,
             attachment_reads: Default::default(),
@@ -1013,6 +1021,7 @@ impl Core {
             }
             gateway.add_tool(Arc::new(conversation::MessageTool::new(&core)));
             gateway.add_tool(Arc::new(presence::ProjectChats::new(&core)));
+            gateway.add_tool(Arc::new(crate::device_files::SendFileTool::new(&core)));
             for tool in history::HistoryTool::all(&core) {
                 gateway.add_tool(Arc::new(tool));
             }
@@ -1026,6 +1035,7 @@ impl Core {
         }
         core.register_tool(Arc::new(conversation::Cancel::new(core.store.clone())));
         core.finish_sign_ins();
+        core.start_files().await;
         core.start_mail();
         core.start_workers();
         core.start_subchats();
@@ -3926,6 +3936,26 @@ async move {
         }
     }
 
+    /// A screen without a window.
+    pub(crate) fn small_screen<S: crate::subscription::Screen<Request = ()>>(
+        &self,
+        screen: S,
+    ) -> Subscription {
+        let (_keep, request) = watch::channel(());
+        spawn(
+            &self.runtime,
+            screen,
+            self.store.clone(),
+            request,
+            self.frame,
+            self.metrics.clone(),
+        )
+    }
+
+    pub(crate) fn remote_client(&self) -> Result<&Arc<RemoteClient>, CoreError> {
+        Ok(&self.mesh_link()?.client)
+    }
+
     pub fn subscribe_approvals(&self, listener: Arc<dyn ApprovalsListener>) -> Subscription {
         let (_keep, request) = watch::channel(());
         spawn(
@@ -5941,7 +5971,12 @@ impl RemoteDevice {
         self.device.to_hex()
     }
 
-    fn plain<P, L>(&self, spec: ScreenSpec, listener: Arc<L>, call: fn(&L, Vec<P>)) -> Subscription
+    pub(crate) fn plain<P, L>(
+        &self,
+        spec: ScreenSpec,
+        listener: Arc<L>,
+        call: fn(&L, Vec<P>),
+    ) -> Subscription
     where
         P: serde::de::DeserializeOwned + Send + 'static,
         L: ?Sized + Send + Sync + 'static,

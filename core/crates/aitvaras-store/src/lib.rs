@@ -41,6 +41,7 @@ pub mod backends;
 pub mod backup;
 pub mod chats;
 pub mod conversation;
+pub mod device_files;
 pub mod devices;
 pub mod drafts;
 mod error;
