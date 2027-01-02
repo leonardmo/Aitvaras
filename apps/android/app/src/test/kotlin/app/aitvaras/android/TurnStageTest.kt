@@ -139,6 +139,41 @@ class TurnStageTest {
         assertEquals(180_000L, TurnStage(turn(call(1, ToolRowState.SUCCEEDED), call(2, ToolRowState.SUCCEEDED)), memory) { time }.idleSince)
     }
 
+    /** Its view landed while it waited for the user; once allowed it runs in one again, and keeps its one bubble. */
+    @Test
+    fun anApprovedCallGetsItsViewAgain() {
+        val memory = PanelMemory()
+        val stage = TurnStage(turn(), memory) { time }
+        stage.update(turn(call(1)))
+        stage.run(1_000)
+        stage.update(turn(call(1, ToolRowState.WAITING_FOR_APPROVAL)))
+        stage.run(3_000)
+        assertNull(stage.live)
+        assertEquals(1, stage.bubbles.size)
+        time += 60_000
+        stage.update(turn(call(1)))
+        stage.run(1_000)
+        assertEquals(1uL, stage.live?.id)
+        time += 180_000
+        stage.update(turn(call(1, ToolRowState.FAILED)))
+        stage.step()
+        assertNull(stage.live)
+        val ended = time
+        assertEquals("thinking starts after it", ended, stage.idleSince)
+        assertEquals(listOf(1 to true), stage.bubbles.map { it.count to it.failed })
+        time += 5_000
+        assertEquals(ended, TurnStage(turn(call(1, ToolRowState.FAILED)), memory) { time }.idleSince)
+    }
+
+    @Test
+    fun aRefusedCallEndsWithTheAnswer() {
+        val stage = stage(turn(call(1, ToolRowState.SUCCEEDED), call(2, ToolRowState.WAITING_FOR_APPROVAL)))
+        time = 60_000
+        stage.update(turn(call(1, ToolRowState.SUCCEEDED), call(2, ToolRowState.FAILED)))
+        assertEquals(60_000L, stage.idleSince)
+        assertFalse("nothing to show", stage.step())
+    }
+
     /** Too short for a live view, but thinking starts after it all the same. */
     @Test
     fun thinkingStartsAfterAQuickCall() {

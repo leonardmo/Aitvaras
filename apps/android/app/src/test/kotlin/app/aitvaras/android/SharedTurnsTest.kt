@@ -280,6 +280,9 @@ class SharedTurnsTest {
             assertEquals(name, title to place.ifEmpty { null }, content.title to content.reason)
             assertEquals(name, command, content.command)
             assertEquals(name, null, content.detail)
+            // A command there is explained like any other (D30); a question about a server isn't.
+            assertEquals(name, command != null, RequestContent.runsCommand("mcp__aitvaras__${case.getString("tool")}"))
+            assertEquals(name, if (command == null) title else "Lists files.", content.head(Explained.Done("Lists files.")).headline)
             assertEquals(name, lines.map { it.second } + listOfNotNull(reason, keys.joinToString("\n").ifEmpty { null }), content.texts.map { it.second })
             assertEquals(name, warnings.isNotEmpty() || warns, content.risky)
             // Each button does what it says.

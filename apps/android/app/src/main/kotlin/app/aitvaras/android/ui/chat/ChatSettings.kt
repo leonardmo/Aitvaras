@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
@@ -444,13 +445,14 @@ fun agentTitle(device: PairedDevice?, choice: AgentChoice): String =
 
 /** What answers, beside the text while the user writes. */
 @Composable
-fun ModelChip(settings: RunSettings, open: () -> Unit) {
+fun ModelChip(settings: RunSettings, withMode: Boolean = false, open: () -> Unit) {
     val words = modelWords(settings)
     // In full, whatever there is room for.
     val agent = settings.accounts.account?.title ?: settings.agent?.title
     val spoken = listOfNotNull(
         agent, words.model.takeIf { it != agent }, words.effort, if (settings.pending && !words.gone) "from the next message" else null,
         if (words.gone && !settings.leavesToDevice) "Send waits until you pick another" else null,
+        if (withMode) modeWords(settings) else null,
     ).joinToString(", ")
     Box(
         Modifier.clip(CircleShape).clickable(onClickLabel = "Change the chat's settings", role = Role.Button, onClick = open).heightIn(min = T.Control.touch)
@@ -460,7 +462,7 @@ fun ModelChip(settings: RunSettings, open: () -> Unit) {
                 settings.local?.let { stateDescription = LocalModels.stands(it) }
             },
         contentAlignment = Alignment.Center,
-    ) { ModelFace(settings, words) }
+    ) { ModelFace(settings, words, withMode) }
 }
 
 /** How many of the account's name and the effort, in this order, have room after the whole model. */
@@ -472,9 +474,9 @@ internal fun partsShown(room: Int, model: Int, account: Int, effort: Int) = when
 
 /** The effort goes first when there is no room, then the account's name; the model is shortened last. */
 @Composable
-private fun ModelFace(settings: RunSettings, words: ModelWords) {
+private fun ModelFace(settings: RunSettings, words: ModelWords, withMode: Boolean) {
     Row(
-        Modifier.background(T.Color.Fill.secondary(), CircleShape).heightIn(min = T.Control.heightLg).padding(horizontal = T.Space.md),
+        Modifier.clip(CircleShape).background(T.Color.Fill.secondary()).heightIn(min = T.Control.heightLg).height(IntrinsicSize.Min).padding(start = T.Space.md, end = if (withMode) 0.dp else T.Space.md),
         horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         val symbol = when {
@@ -491,7 +493,7 @@ private fun ModelFace(settings: RunSettings, words: ModelWords) {
             Text(words.model, color = T.Color.Text.primary(), maxLines = 1, overflow = TextOverflow.Ellipsis, style = style)
             Text(words.account?.let { " · $it" }.orEmpty(), Modifier.widthIn(max = T.Composer.accountMax), color = T.Color.Text.secondary(), maxLines = 1, overflow = TextOverflow.Ellipsis, style = style)
             Text(effort?.let { ", $it" }.orEmpty(), color = T.Color.Text.secondary(), maxLines = 1, style = style)
-        }) { parts, room ->
+        }, Modifier.weight(1f, fill = false)) { parts, room ->
             val (account, level) = parts.drop(1).map { it.measure(Constraints()) }
             val whole = parts[0].maxIntrinsicWidth(Constraints.Infinity)
             val shown = listOf(account, level).take(partsShown(room.maxWidth, whole, account.width, level.width))
@@ -504,16 +506,19 @@ private fun ModelFace(settings: RunSettings, words: ModelWords) {
                 }
             }
         }
+        if (withMode) ModeFace(settings, Modifier.fillMaxHeight().then(if (settings.mode == ChatMode.FULL_ACCESS) Modifier.background(T.Color.Risk.fill()) else Modifier).padding(start = T.Space.s, end = T.Space.md))
     }
 }
 
-/** What it may do, as an icon; in Full access in red with the minutes left, or ∞. */
+@Composable
+private fun modeWords(settings: RunSettings) = listOfNotNull(
+    if (settings.readsOnly) "Read only" else "Permissions: ${settings.mode.title}", if (settings.mode == ChatMode.FULL_ACCESS && settings.fullAccess.open) "no time limit" else null, minutesLeft(settings)?.let { "$it minutes left" },
+).joinToString(", ")
+
+/** What it may do, as an icon; in Full access in red with the minutes left, or ∞. Its button while nobody writes: then it is in the model's. */
 @Composable
 fun ModeChip(settings: RunSettings, open: () -> Unit) {
-    val risky = settings.mode == ChatMode.FULL_ACCESS
-    val left = minutesLeft(settings)
-    val unlimited = risky && settings.fullAccess.open
-    val name = listOfNotNull("Permissions: ${settings.mode.title}", if (unlimited) "no time limit" else null, left?.let { "$it minutes left" }).joinToString(", ")
+    val name = modeWords(settings)
     Box(
         Modifier.clip(CircleShape).clickable(onClickLabel = "Change the chat's settings", role = Role.Button, onClick = open).heightIn(min = T.Control.touch)
             .clearAndSetSemantics {
@@ -521,15 +526,19 @@ fun ModeChip(settings: RunSettings, open: () -> Unit) {
                 role = Role.Button
             },
         contentAlignment = Alignment.Center,
-    ) {
-        val ink = if (risky) T.Color.Risk.text() else T.Color.Text.secondary()
-        Row(
-            Modifier.background(if (risky) T.Color.Risk.fill() else T.Color.Fill.secondary(), CircleShape).heightIn(min = T.Control.heightLg).padding(horizontal = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Symbol(settings.mode.symbol, tint = ink, size = 17.dp)
-            if (unlimited || left != null) Text(if (unlimited) "∞" else "${left}m", color = ink, maxLines = 1, style = TypeRole.Footnote.style(T.FontWeight.medium).copy(fontFeatureSettings = "tnum"))
-        }
+    ) { ModeFace(settings, Modifier.background(if (settings.mode == ChatMode.FULL_ACCESS) T.Color.Risk.fill() else T.Color.Fill.secondary(), CircleShape).heightIn(min = T.Control.heightLg).padding(horizontal = T.Space.sm)) }
+}
+
+/** The icon has room for a dot at its top right, also without one (composer.md, "Anatomy"). */
+@Composable
+private fun ModeFace(settings: RunSettings, modifier: Modifier) {
+    val risky = settings.mode == ChatMode.FULL_ACCESS
+    val left = minutesLeft(settings)
+    val unlimited = risky && settings.fullAccess.open
+    val ink = if (risky) T.Color.Risk.text() else T.Color.Text.secondary()
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(T.Space.xs), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.width(T.Icon.frameMd), contentAlignment = Alignment.Center) { Symbol(if (settings.readsOnly) R.drawable.sym_visibility else settings.mode.symbol, tint = ink, size = 17.dp) }
+        if (unlimited || left != null) Text(if (unlimited) "∞" else "${left}m", color = ink, maxLines = 1, style = TypeRole.Footnote.style(T.FontWeight.medium).copy(fontFeatureSettings = "tnum"))
     }
 }
 
@@ -606,6 +615,7 @@ internal fun SettingsBody(settings: RunSettings) {
     val local = settings.agent == ChatAgent.PI
     var asking by remember(settings.mode, local) { mutableStateOf<LocalModelWarnings.Question?>(null) }
     asking?.let { WarningQuestion(it, settings) { asking = null } }
+    if (settings.mode == ChatMode.FULL_ACCESS) OptionTile("End Full access", "", false, Modifier.fillMaxWidth().padding(bottom = 6.dp), R.drawable.sym_close) { full.end() }
     OptionList(
         ChatMode.entries.map {
             val line = if (local) LocalModelWarnings.line(it, full.outside) else null
@@ -636,7 +646,7 @@ internal fun SettingsBody(settings: RunSettings) {
     if (full.open || left == null) {
         SheetLine {
             Text(if (full.open) "No time limit" else full.length, Modifier.weight(1f), color = T.Color.Text.primary(), style = TypeRole.Body.style())
-            if (full.open) AitvarasButton("End Now") { full.end() } else AitvarasButton("No Time Limit") { full.start(true) }
+            if (!full.open) AitvarasButton("No Time Limit") { full.start(true) }
         }
     } else {
         SheetLine {

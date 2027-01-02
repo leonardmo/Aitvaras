@@ -199,8 +199,8 @@ private fun RunningTurn(
             // Takes every touch while it is open: the pill still lies behind it.
             Box(Modifier.pointerInput(Unit) {}) { if (activity.panel && (open || panelSeen > 0f || part.value > 0f)) Box(Modifier.graphicsLayer { alpha = contentSeen }) { PanelBody(stage, detailsOpen, toggleDetails, stop) { want(false) } } }
         },
-        modifier.then(if (panelSeen > 0f) Modifier.softShadow(T.Shadow.floating, radius) { panelSeen } else Modifier).clip(RoundedCornerShape(radius))
-            .then(if (panelSeen > 0f) Modifier.background(T.Color.Surface.card().copy(alpha = panelSeen)) else Modifier),
+        modifier.softShadow(T.Shadow.card, radius).clip(RoundedCornerShape(radius))
+            .background(T.Color.Surface.card()),
     ) { (pill, panel), constraints ->
         val small = pill.measure(Constraints(minWidth = constraints.maxWidth, maxWidth = constraints.maxWidth))
         val large = panel.measure(Constraints(minWidth = constraints.maxWidth, maxWidth = constraints.maxWidth))
@@ -318,7 +318,10 @@ private fun PanelBody(stage: TurnStage, detailsOpen: Boolean, toggleDetails: () 
             }
             stage.landing?.let { shown ->
                 val lands = remember(shown.id) { stage.lands }
-                if (!lands) SideEffect { stage.landing = null } else key(shown.id) { Landing(shown.dark, stage.bubbles.lastOrNull()?.dark ?: shown.dark, stage.bubbles.size) { stage.landing = null } }
+                if (!lands) SideEffect { stage.landing = null } else key(shown.id) {
+                    val home = stage.homeOf(shown)
+                    Landing(shown.dark, stage.bubbles.getOrNull(home)?.dark ?: shown.dark, home + 1) { stage.landing = null }
+                }
             }
         }
         Row(Modifier.padding(start = T.Space.md, end = T.Space.s, top = T.Space.sm, bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(T.Space.sm), verticalAlignment = Alignment.CenterVertically) {

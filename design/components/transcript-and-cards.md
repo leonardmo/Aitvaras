@@ -67,7 +67,8 @@ agent says in one sentence what the command does, for people who don't read shel
 From top to bottom, the head has:
 
 1. in `text.footnote` medium, what Aitvaras knows: "Run a command" or "Run a
-   command outside the sandbox" (in the risk color), and the place;
+   command outside the sandbox" (in the risk color), and the place; for a command on
+   one of the user's servers "Run this on “home”?" and where that is;
 2. the explanation as the headline, without quotation marks, and below it in
    secondary text "Explained by a small model, which can be wrong";
 3. the agent's own reason in `text.body`, in quotation marks, after "The agent
@@ -389,8 +390,8 @@ A chat that needs the user can be answered without leaving the open one (#700).
   (`control.heightMd`, `radius.full`), centered at the top of the open chat, below
   its header, with the needs-you dot and the needs-you tint (`state.needsYouCard` to
   `state.needsYouCardEnd`, no flashes). It floats over the transcript, so nothing
-  moves when it comes or goes. It shows in a chat, a new chat and a copy; other
-  pages have the sidebar's count.
+  moves when it comes or goes. It shows in a chat, its Changes view, a new chat and a
+  copy; other pages have the sidebar's count.
 - **It counts chats** on every device this one may use, with an approval, a plan, a
   question or a proposal. Not the open chat and its subchats: they show their
   own cards. A card that only its chat can show (a subchat to start, a handover over

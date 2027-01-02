@@ -56,6 +56,6 @@ pub use service::{
     STOPS_WITHIN, SendTiming, SensitiveQuestion, Sent, Sibling, StartOptions, Stuck, StuckKind,
     ToolReview, TurnContext, Under, WorktreeRemoval, backend_sessions, files_changed,
     general_folder, handover_state, model_state, newer, newer_for, ordered_files, parse_agent,
-    parse_backend, pin_choice, pin_default, reviewer_of, short_id,
+    parse_backend, pin_choice, pin_default, reviewer_of, short_id, wakes_parent,
 };
 pub use title::placeholder_title;

@@ -25,6 +25,36 @@ final class TurnPanelTests: XCTestCase {
         model.step()
     }
 
+    // MARK: The box
+
+    /// Its lines ended the app when a late report left fewer facts than were drawn.
+    func testTheBoxStaysWhileItsFactsGetFewer() async {
+        func done(_ files: Int) -> TurnActivity {
+            var activity = GallerySample.activity(.finished, steps: 4, entries: [call(1, .succeeded)], narration: nil)
+            activity.files = UInt32(files)
+            activity.changes = (0..<files).map { FileChange(path: "file\($0).rs", added: 1, removed: 0) }
+            return activity
+        }
+        let model = model(done(4))
+        let host = NSHostingView(rootView: TurnSummary(model: model).frame(width: 600))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderFrontRegardless()
+        defer { window.close() }
+        var heights: [CGFloat] = []
+        for files in [4, 3, 1, 0, 4, 0] {
+            model.update(done(files))
+            try? await Task.sleep(for: .milliseconds(50))
+            host.layoutSubtreeIfNeeded()
+            heights.append(host.fittingSize.height)
+        }
+        XCTAssertEqual(heights[0], heights[4])
+        XCTAssertEqual(heights[3], heights[5])
+        XCTAssertEqual(heights[..<4].sorted(by: >), Array(heights[..<4]))
+        XCTAssertEqual(Set(heights).count, 4, "every list shows all its lines")
+    }
+
     // MARK: The stage
 
     func testACallShowsAndThenLandsAsABubble() {
@@ -131,6 +161,44 @@ final class TurnPanelTests: XCTestCase {
         time.addTimeInterval(180)
         let back = TurnPanelModel(turn(.succeeded), memory: memory, clock: { self.time }, automatic: false)
         XCTAssertEqual(back.idleSince, time)
+    }
+
+    /// Its view landed while it waited for the user; once allowed it runs in
+    /// one again, and keeps its one bubble.
+    func testAnApprovedCallGetsItsViewAgain() {
+        let memory = PanelMemory()
+        func turn(_ state: ToolRowState) -> TurnActivity { working([call(1, state)]) }
+        let model = TurnPanelModel(working([]), memory: memory, clock: { self.time }, automatic: false)
+        model.update(turn(.running))
+        after(0.5, model)
+        model.update(turn(.waitingForApproval))
+        after(3, model)
+        XCTAssertNil(model.live)
+        XCTAssertEqual(model.bubbles.count, 1)
+        after(60, model)
+        model.update(turn(.running))
+        after(0.5, model)
+        XCTAssertEqual(model.live?.calls.map(\.seq), [1])
+        time.addTimeInterval(180)
+        model.update(turn(.failed))
+        after(0, model)
+        XCTAssertNil(model.live)
+        XCTAssertEqual(model.idleSince, time, "thinking starts after it")
+        XCTAssertEqual(model.bubbles.map(\.count), [1])
+        XCTAssertEqual(model.bubbles.map(\.failed), [true])
+        let ended = time
+        time.addTimeInterval(5)
+        XCTAssertEqual(
+            TurnPanelModel(turn(.failed), memory: memory, clock: { self.time }, automatic: false).idleSince, ended)
+    }
+
+    func testARefusedCallEndsWithTheAnswer() {
+        let model = model(working([call(1, .succeeded), call(2, .waitingForApproval)]))
+        time.addTimeInterval(60)
+        model.update(working([call(1, .succeeded), call(2, .failed)]))
+        XCTAssertNil(model.live)
+        XCTAssertEqual(model.idleSince, time)
+        XCTAssertFalse(model.step(), "nothing to show")
     }
 
     func testAChatOpenedAgainKeepsItsPanelClosed() throws {

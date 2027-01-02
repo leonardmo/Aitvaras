@@ -76,7 +76,9 @@ extension RequestContent {
     /// Whether `tool` runs a command, as an agent calls it.
     static func runsCommand(_ tool: String) -> Bool {
         shells.contains(tool.lowercased()) || outside.contains(tool)
-            || ["mcp__aitvaras__run_with_hosts", "mcp__aitvaras__run_with_ports"].contains(tool)
+            || [
+                "mcp__aitvaras__run_with_hosts", "mcp__aitvaras__run_with_ports", "mcp__aitvaras__aitvaras_server",
+            ].contains(tool)
     }
 
     /// `state` is nil where nothing explains this request.

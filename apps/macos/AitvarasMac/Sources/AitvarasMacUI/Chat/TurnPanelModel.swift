@@ -69,6 +69,8 @@ final class TurnPanelModel {
     @ObservationIgnored let clock: () -> Date
     @ObservationIgnored private let automatic: Bool
     @ObservationIgnored private var seen: Set<UInt64> = []
+    /// The bubble of each call that has landed.
+    @ObservationIgnored private var bubbleOf: [UInt64: UInt64] = [:]
     /// Calls not shown yet, with when they arrived.
     @ObservationIgnored private var waiting: [(entry: ActivityEntry, arrived: TimeInterval)] = []
     @ObservationIgnored private var runner: Task<Void, Never>?
@@ -118,6 +120,7 @@ final class TurnPanelModel {
     func update(_ next: TurnActivity) {
         let before = activity.phase.isActive ? height : nil
         let wasPanel = activity.panel
+        let held = Set(activity.entries.filter { $0.state == .waitingForApproval && bubbleOf[$0.seq] != nil }.map(\.seq))
         activity = next
         summaryHeight = nil
         if next.panel, !wasPanel, next.phase.isActive { isOpen = true }
@@ -126,14 +129,20 @@ final class TurnPanelModel {
             seen.insert(entry.seq)
             waiting.append((entry, now))
         }
+        // One the user allowed after its view had landed gets a view again.
+        for entry in next.entries where held.contains(entry.seq) && live?.calls.contains(where: { $0.seq == entry.seq }) != true {
+            if entry.state == .running {
+                waiting.append((entry, now))
+            } else if entry.state != .waitingForApproval {
+                idleSince = clock()
+            }
+        }
         waiting = waiting.map { (byRow[$0.entry.seq] ?? $0.entry, $0.arrived) }
         if var shown = live {
             shown.calls = shown.calls.map { byRow[$0.seq] ?? $0 }
             live = shown
         }
-        for index in bubbles.indices where byRow[bubbles[index].id]?.state?.isBad == true {
-            bubbles[index].failed = true
-        }
+        markFailed(next.entries)
         if !next.phase.isActive { finish() }
         remember()
         run()
@@ -197,7 +206,8 @@ final class TurnPanelModel {
         idleSince = clock()
         remember()
         guard isOpen, automatic, Motion.allowsMovement else { return }
-        let flight = Landing(id: shown.id, dark: shown.dark, ontoDark: bubbles.last?.dark ?? shown.dark)
+        let home = bubbles.first { $0.id == bubbleOf[shown.id] }
+        let flight = Landing(id: home?.id ?? shown.id, dark: shown.dark, ontoDark: home?.dark ?? shown.dark)
         landing = flight
         Task { [weak self] in
             let last = AitvarasMotion.Activity.LiveToToolbar.liveOpacity
@@ -216,18 +226,29 @@ final class TurnPanelModel {
     /// One bubble per tool of a batch, with its count.
     private func add(_ calls: [ActivityEntry], arrived: TimeInterval?) {
         var added: [Bubble] = []
-        for call in calls {
+        markFailed(calls)
+        // One that waited for approval has its bubble already.
+        for call in calls where bubbleOf[call.seq] == nil {
             let symbol = call.symbol
             if let index = added.firstIndex(where: { $0.symbol == symbol }) {
+                bubbleOf[call.seq] = added[index].id
                 added[index].count += 1
                 added[index].failed = added[index].failed || call.state?.isBad == true
             } else {
+                bubbleOf[call.seq] = call.seq
                 added.append(Bubble(
                     id: call.seq, symbol: symbol, label: call.title, dark: call.kind == .terminal,
                     failed: call.state?.isBad == true, arrived: arrived))
             }
         }
         bubbles += added
+    }
+
+    private func markFailed(_ calls: [ActivityEntry]) {
+        let bad = Set(calls.filter { $0.state?.isBad == true }.compactMap { bubbleOf[$0.seq] })
+        for index in bubbles.indices where bad.contains(bubbles[index].id) && !bubbles[index].failed {
+            bubbles[index].failed = true
+        }
     }
 
     /// Whether something that arrived then still animates in. What came

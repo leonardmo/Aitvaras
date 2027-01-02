@@ -606,6 +606,14 @@ class LayoutTest {
     @Test
     fun theEffortGoesBeforeTheAccount() = assertEquals(listOf(2, 1, 1, 0), listOf(100, 99, 80, 79).map { partsShown(it, 50, 30, 20) })
 
+    /** While the user writes, the mode is in the model's button: a review's says that it only reads. */
+    @Test
+    fun aReviewReadsOnlyWhileTheUserWrites() {
+        show(1f) { ModelChip(RunSettings(null, emptyList(), ChatAgent.CODEX, "", "", ChatMode.AUTO, {}, {}, {}, {}, {}, readsOnly = true), withMode = true) {} }
+        compose.onNodeWithContentDescription("Read only", substring = true).assertExists()
+        compose.onNodeWithContentDescription("Permissions", substring = true).assertDoesNotExist()
+    }
+
     @Test
     fun fullAccessWithoutALimitEndsWithOneTap() {
         var ended = 0
@@ -618,7 +626,7 @@ class LayoutTest {
         }
         compose.onNodeWithText("∞", useUnmergedTree = true).assertExists()
         compose.onNodeWithText("No time limit").assertExists()
-        compose.onNodeWithText("End Now").performScrollTo().performClick()
+        compose.onNodeWithText("End Full access").performScrollTo().performClick()
         assertEquals(1, ended)
     }
 

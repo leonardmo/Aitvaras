@@ -52,6 +52,7 @@ import app.aitvaras.android.ui.chat.place
 import app.aitvaras.android.ui.chats.Reach
 import app.aitvaras.tokens.AitvarasTokens as T
 import kotlin.random.Random
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
@@ -249,6 +250,22 @@ class CommandsTest {
         assertEquals("Run Again", commands.title(suggested))
         commands.close("c")
         assertEquals(listOf("r1"), remote.forgotten)
+    }
+
+    @Test
+    fun aDoubleTapSendsTheOutputOnce() {
+        commands.show(listOf(row()))
+        time += 9_000
+        remote.outputWaits = CompletableDeferred()
+        var sent = 0
+        repeat(2) { commands.send(row()) { sent++ } }
+        assertEquals(listOf("r1"), remote.outputs)
+        remote.outputWaits!!.completeExceptionally(CoreException.NotFound("Gone."))
+        assertEquals("it didn't get there", 0, sent)
+        // So the button sends again.
+        remote.outputWaits = null
+        commands.send(row()) { sent++ }
+        assertEquals(listOf("r1", "r1") to 1, remote.outputs to sent)
     }
 
     @Test

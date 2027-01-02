@@ -2880,7 +2880,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_edit_memory() and 0xFFFF) != 41384) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_end_full_access() and 0xFFFF) != 54311) {
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_end_full_access() and 0xFFFF) != 43161) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_end_server() and 0xFFFF) != 9748) {
@@ -3441,7 +3441,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_discard_changes() and 0xFFFF) != 29836) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_end_full_access() and 0xFFFF) != 26968) {
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_end_full_access() and 0xFFFF) != 62419) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_remotecore_end_server() and 0xFFFF) != 20789) {
@@ -4809,7 +4809,7 @@ public interface AitvarasCoreInterface {
     suspend fun `editMemory`(`memoryId`: kotlin.String, `input`: MemoryEditInput)
     
     /**
-     * End Now: the chat goes back to the mode it had before Full access.
+     * End Full access: the chat goes back to the mode it had before Full access.
      */
     suspend fun `endFullAccess`(`chatId`: kotlin.String)
     
@@ -7024,7 +7024,7 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
 
     
     /**
-     * End Now: the chat goes back to the mode it had before Full access.
+     * End Full access: the chat goes back to the mode it had before Full access.
      */
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
@@ -13123,7 +13123,7 @@ public interface RemoteCoreInterface {
     suspend fun `discardChanges`(`chatId`: kotlin.String, `paths`: List<kotlin.String>)
     
     /**
-     * End Now, on the device that runs the chat.
+     * End Full access, on the device that runs the chat.
      */
     suspend fun `endFullAccess`(`chatId`: kotlin.String)
     
@@ -14378,7 +14378,7 @@ open class RemoteCore: Disposable, AutoCloseable, RemoteCoreInterface
 
     
     /**
-     * End Now, on the device that runs the chat.
+     * End Full access, on the device that runs the chat.
      */
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")

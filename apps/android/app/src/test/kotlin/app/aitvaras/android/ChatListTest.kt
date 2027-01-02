@@ -1,5 +1,6 @@
 package app.aitvaras.android
 
+import org.junit.Assert.assertFalse
 import uniffi.aitvaras_viewmodels.MirrorsPatch
 import uniffi.aitvaras_viewmodels.MirroredChat
 import uniffi.aitvaras_viewmodels.TranscriptPatch
@@ -95,7 +96,7 @@ class ChatListTest {
         shadowOf(context).grantPermissions("android.permission.ACCESS_LOCAL_NETWORK", "android.permission.NEARBY_WIFI_DEVICES")
         for (id in listOf("mac", "server")) phone.remotes[id] = SilentRemote()
         val session = Session(
-            phone, PhoneNotifier(context), SharedFiles(context), CoroutineScope(Dispatchers.Unconfined), foldedStatus = { _, _ -> null }, projectStatus = status, cardDesk = { NoCards },
+            phone, PhoneNotifier(context), SharedFiles(context), CoroutineScope(Dispatchers.Unconfined), foldedStatus = { _, _ -> null }, nextStart = { _, _ -> null }, projectStatus = status, cardDesk = { NoCards },
         )
         runBlocking { session.connect(NoKeys, java.io.File("peers"), "Phone", "0") }
         devices("mac" to DeviceLink.ONLINE, "server" to DeviceLink.ONLINE)
@@ -152,8 +153,8 @@ class ChatListTest {
     fun theMenuGreysWhatTheChatCantDoNow() {
         val session = session(chat("a", ChatState.RUNNING).copy(restricted = true))
         compose.setContent { AitvarasTheme(dark = false) { ChatMenu(session, session.devices.first(), session.devices.first().chat("a")!!) {} } }
-        for (off in listOf("Allow cloud models…", "Archive", "Review this")) compose.onNodeWithText(off).assertIsNotEnabled()
-        compose.onAllNodes(hasText("Once this turn has ended")).assertCountEquals(3)
+        for (off in listOf("Allow cloud models…", "Don't start by itself", "Archive", "Review this")) compose.onNodeWithText(off).assertIsNotEnabled()
+        compose.onAllNodes(hasText("Once this turn has ended")).assertCountEquals(4)
         for (on in listOf("Rename", "Choose glyph", "Move to…", "New subchat", "Delete…")) compose.onNodeWithText(on).assertIsEnabled()
         // Its device goes away while the menu is open.
         compose.runOnIdle { devices("mac" to DeviceLink.OFFLINE, "server" to DeviceLink.ONLINE) }
@@ -186,13 +187,19 @@ class ChatListTest {
 
     @Test
     fun whatTheDeleteDialogSays() {
-        fun deletion(state: ChatState = ChatState.SEEN, away: String? = null, subchats: Boolean = false) = ChatDeletion("Plans", state, "Home server", away, subchats)
+        fun deletion(state: ChatState = ChatState.SEEN, away: String? = null, subchats: Boolean = false, command: Boolean = false) =
+            ChatDeletion("Plans", state, "Home server", away, subchats, command)
         assertEquals(listOf("Delete", null, true, false), deletion().run { listOf(action, note, possible, stops) })
         assertTrue(deletion(subchats = true).lost.endsWith("every copy with them. Its subchats stay."))
         for (state in listOf(ChatState.RUNNING, ChatState.NEEDS_YOU))
             assertEquals(listOf("Stop and Delete", "It is still working and is stopped first.", true, true), deletion(state).run { listOf(action, note, possible, stops) })
         assertEquals(listOf("Delete", false), deletion(ChatState.RUNNING, away = "Home server is offline").run { listOf(action, possible) })
         assertEquals(false, deletion(ChatState.MOVING).possible)
+        // A command the user started ends with its chat.
+        val command = "The command that still runs in it is stopped too."
+        assertEquals(listOf("Delete", command, false), deletion(command = true).run { listOf(action, note, stops) })
+        assertEquals("It is still working and is stopped first. $command", deletion(ChatState.RUNNING, command = true).note)
+        assertFalse(deletion(away = "Home server is offline", command = true).note!!.contains(command))
     }
 
     @Test

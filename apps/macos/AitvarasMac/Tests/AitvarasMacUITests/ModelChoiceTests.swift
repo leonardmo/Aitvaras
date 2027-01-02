@@ -72,13 +72,13 @@ final class ModelChoiceTests: XCTestCase {
     /// Auto and Full access, none at Ask and none with another agent.
     @MainActor func testTheModePanelWarnsOnALocalModel() {
         func notes(_ state: ModeState) -> [String?] { panel(state).options.map(\.note) }
-        XCTAssertEqual(notes(ModeState(mode: .fullAccess)), [nil, nil, nil])
+        XCTAssertEqual(notes(ModeState(mode: .fullAccess)), [nil, nil, nil, nil], "the first is its end")
         let inside = notes(ModeState(mode: .auto, local: true))
         XCTAssertNil(inside[0])
         XCTAssertTrue(inside[1]!.hasPrefix("Asks more here"))
         XCTAssertTrue(inside[2]!.hasPrefix("Only the sandbox limits it."))
         let outside = notes(ModeState(mode: .fullAccess, local: true, sandbox: SandboxChoice(outside: true)))
-        XCTAssertTrue(outside[2]!.hasPrefix("No sandbox limits it."))
+        XCTAssertTrue(outside[3]!.hasPrefix("No sandbox limits it."))
     }
 
     /// Full access on a local model asks first and changes nothing itself;

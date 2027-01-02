@@ -162,6 +162,9 @@ async fn a_reviewer_gets_the_request_and_the_files_but_not_the_answer() {
     assert!(record.reads_only && !record.user_started && !record.title_pending);
     assert_eq!(record.parent.map(|parent| parent.chat), Some(w.chat));
     assert!(record.title.starts_with("Review: "));
+    // The chat doesn't say that it waits for a subchat.
+    let wakes = |conn: &_| aitvaras_chat::wakes_parent(conn, &record);
+    assert!(!w.s.store.read(wakes).unwrap());
     let mode = *w.fake.modes.lock().unwrap().last().unwrap();
     assert!(mode.reads_only && mode.sandboxed() && !mode.web && !mode.suggests);
     assert_eq!(mode.mode, Mode::Ask);

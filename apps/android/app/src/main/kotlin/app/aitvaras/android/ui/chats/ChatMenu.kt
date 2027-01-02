@@ -90,18 +90,18 @@ fun RenameChat(session: Session, device: PairedDevice, chat: ChatSummary, close:
     }
 
 /** What the menu changes on the chat's device. */
-enum class ChatChange { Subchat, Review, Rename, Glyph, Move, CloudModels, Archive, Delete }
+enum class ChatChange { Subchat, Review, Rename, Glyph, Move, CloudModels, StartsByItself, Archive, Delete }
 
 /** When [change] can be done again, or null when it can be now. The device refuses the same ones (devices-and-sync.md, "Moving a chat"). */
 fun ChatSummary.waitsWith(change: ChatChange): String? = when (state) {
     ChatState.MOVING -> "Once it has moved"
     ChatState.NEEDS_YOU -> when (change) {
         ChatChange.Move -> "Once its card is answered"
-        ChatChange.CloudModels, ChatChange.Archive, ChatChange.Review -> TURN_ENDED
+        ChatChange.CloudModels, ChatChange.StartsByItself, ChatChange.Archive, ChatChange.Review -> TURN_ENDED
         else -> null
     }
     // A move waits for the turn by itself.
-    ChatState.RUNNING -> TURN_ENDED.takeIf { change == ChatChange.CloudModels || change == ChatChange.Archive || change == ChatChange.Review }
+    ChatState.RUNNING -> TURN_ENDED.takeIf { change == ChatChange.CloudModels || change == ChatChange.StartsByItself || change == ChatChange.Archive || change == ChatChange.Review }
     else -> null
 }
 
@@ -110,10 +110,10 @@ private const val TURN_ENDED = "Once this turn has ended"
 @Composable
 private fun Menu(session: Session, device: PairedDevice, chat: ChatSummary, close: () -> Unit, ask: (Asking) -> Unit) {
     @Composable
-    fun Entry(text: String, @DrawableRes symbol: Int, change: ChatChange, danger: Boolean = false, press: () -> Unit) {
+    fun Entry(text: String, @DrawableRes symbol: Int, change: ChatChange, danger: Boolean = false, on: Boolean? = null, press: () -> Unit) {
         val waits = chat.waitsWith(change)
         // The title says why nothing can be done on a device that is away.
-        MenuRow(text, symbol, danger, enabled = device.isCurrent && waits == null, hint = waits.takeIf { device.isCurrent }, onClick = press)
+        MenuRow(text, symbol, danger, enabled = device.isCurrent && waits == null, hint = waits.takeIf { device.isCurrent }, on = on, onClick = press)
     }
     if (chat.parent == null && !chat.archived) {
         Entry("New subchat", R.drawable.sym_edit_square, ChatChange.Subchat) {
@@ -135,6 +135,10 @@ private fun Menu(session: Session, device: PairedDevice, chat: ChatSummary, clos
     Entry("Choose glyph", R.drawable.sym_auto_awesome, ChatChange.Glyph) { ask(Asking.Glyph) }
     if (!chat.archived && session.moveTargets(device).isNotEmpty()) Entry("Move to…", R.drawable.sym_swap_horiz, ChatChange.Move) { ask(Asking.Move) }
     if (chat.restricted) Entry("Allow cloud models…", R.drawable.sym_lock, ChatChange.CloudModels) { ask(Asking.CloudModels) }
+    if (!chat.archived) Entry("Don't start by itself", R.drawable.sym_pause, ChatChange.StartsByItself, on = chat.automationPaused) {
+        close()
+        session.setStartsByItself(device, chat.id, chat.automationPaused)
+    }
     Entry(if (chat.archived) "Unarchive" else "Archive", R.drawable.sym_archive, ChatChange.Archive) {
         close()
         session.act { device.core.setChatArchived(chat.id, !chat.archived) }
@@ -145,7 +149,7 @@ private fun Menu(session: Session, device: PairedDevice, chat: ChatSummary, clos
 }
 
 /** What the dialog says before a chat is deleted, as the chat and its device are now (launch-and-notices.md, "Before something can't be undone"). [away]: why its device can't be reached. */
-class ChatDeletion(name: String, state: ChatState, device: String, away: String?, subchats: Boolean) {
+class ChatDeletion(name: String, state: ChatState, device: String, away: String?, subchats: Boolean, command: Boolean = false) {
     val title = "Delete “$name”?"
     val lost = "Its messages and attached files are deleted on $device, and every copy with them." + if (subchats) " Its subchats stay." else ""
 
@@ -158,8 +162,9 @@ class ChatDeletion(name: String, state: ChatState, device: String, away: String?
     val note = when {
         away != null -> "$away, so the chat can't be deleted now."
         state == ChatState.MOVING -> "It is moving to another device. You can delete it once it has moved."
-        stops -> "It is still working and is stopped first."
-        else -> null
+        else -> listOfNotNull(
+            if (stops) "It is still working and is stopped first." else null, if (command) "The command that still runs in it is stopped too." else null,
+        ).joinToString(" ").ifEmpty { null }
     }
 }
 
@@ -170,7 +175,7 @@ private fun DeleteChat(session: Session, device: PairedDevice, chat: ChatSummary
         copy -> "${device.row.name} is offline"
         else -> null
     }
-    val deletion = ChatDeletion(chat.title, chat.state, device.row.name, away, session.allChats.any { it.chat.parent == chat.id })
+    val deletion = ChatDeletion(chat.title, chat.state, device.row.name, away, session.allChats.any { it.chat.parent == chat.id }, device.commands.running(chat.id) != null)
     Ask(
         deletion.title, close,
         confirm = {

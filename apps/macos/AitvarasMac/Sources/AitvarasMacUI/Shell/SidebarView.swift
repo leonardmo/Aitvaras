@@ -89,6 +89,7 @@ struct SidebarView: View {
             newSubchat: { appearance.endPeek(); session.newSubchat(of: $0) },
             review: { appearance.endPeek(); session.review($0) },
             stopAll: { session.stopAll($0.chat.id, on: $0.place) },
+            setStartsByItself: { session.setStartsByItself($1, chat: $0.chat.id, on: $0.place) },
             continueHere: { mirror in Task { await session.continueHere(mirror) } },
             openCommand: { chat in
                 appearance.endPeek()
@@ -300,6 +301,8 @@ struct SidebarActions {
     /// Stops the chat and all of its subchats.
     var review: (PlacedChat) -> Void = { _ in }
     var stopAll: (PlacedChat) -> Void = { _ in }
+    /// Whether the chat may start without the user.
+    var setStartsByItself: (PlacedChat, Bool) -> Void = { _, _ in }
     var continueHere: (MirroredChat) -> Void = { _ in }
     /// Opens the terminal of a command that runs in the chat.
     var openCommand: (PlacedChat) -> Void = { _ in }
@@ -476,7 +479,7 @@ struct SidebarContent<ProjectMenuItems: View>: View {
         }
         .buttonStyle(SidebarRowStyle(
             selected: model.selection == .newChat(project: row.id) || model.selection == .project(row.id),
-            trailing: hovering ? 52 : AitvarasTokens.Space.sm))
+            trailing: hovering ? 76 : AitvarasTokens.Space.sm))
         .overlay(alignment: .trailing) {
             // Always there for the keyboard and VoiceOver, seen on hover.
             HStack(spacing: 0) {
@@ -485,6 +488,9 @@ struct SidebarContent<ProjectMenuItems: View>: View {
                     .menuIndicator(.hidden)
                     .help("Project options")
                     .accessibilityLabel("Options for \(row.name)")
+                Button { actions.select(.project(row.id)) } label: { Image(systemName: AitvarasGlyph.gear.sfSymbol) }
+                    .help("Project settings")
+                    .accessibilityLabel("Settings of \(row.name)")
                 Button { actions.select(.newChat(project: row.id)) } label: { Image(systemName: "square.and.pencil") }
                     .help("New chat in \(row.name)")
                     .accessibilityLabel("New chat in \(row.name)")
@@ -672,6 +678,11 @@ struct SidebarContent<ProjectMenuItems: View>: View {
             if chat.restricted {
                 Button("Allow Cloud Models…", systemImage: "lock.open") { lifting = placed.id }
                     .disabled(!RestrictedChat.canLift(chat))
+            }
+            if !chat.archived {
+                Toggle("Don't Start by Itself", systemImage: "pause.circle", isOn: Binding(
+                    get: { chat.automationPaused }, set: { actions.setStartsByItself(placed, !$0) }))
+                    .disabled(busy)
             }
             Button(chat.archived ? "Unarchive" : "Archive", systemImage: chat.archived ? "tray.and.arrow.up" : "archivebox") {
                 actions.archive(placed, !chat.archived)

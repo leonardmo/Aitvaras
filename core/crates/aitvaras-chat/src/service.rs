@@ -143,6 +143,7 @@ mod subchats;
 mod switch;
 pub use explain::Explains;
 pub use models::{ModelState, model_state, newer, newer_for, pin_choice, pin_default};
+pub use subchats::wakes_parent;
 pub use switch::{
     BackendSession, HandoverAnswer, HandoverCard, HandoverState, Returned, backend_sessions,
     handover_state,

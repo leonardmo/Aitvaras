@@ -5,6 +5,7 @@
 use aitvaras_agents::{FailureKind, Question};
 use aitvaras_model::conversation::Outcome;
 use aitvaras_store::subchats::{self, AskKind, Post, cut};
+use rusqlite::Connection;
 
 use super::*;
 use crate::bridge::edited_paths;
@@ -202,6 +203,36 @@ fn whose_turn(
         report.opening && chats::get(ctx.conn(), chat)?.is_some_and(|record| !record.user_started);
     let own = (!report.goes_on).then_some(brief || !report.by_user);
     subchats::parents_turn(ctx, chat, own)
+}
+
+/// Whether the turn that runs in `chat` now wakes its parent when it ends, by
+/// the same rule as [`whose_turn`]. False for any other chat, and for a
+/// review, which wakes nobody.
+pub fn wakes_parent(conn: &Connection, chat: &ChatRecord) -> Result<bool, StoreError> {
+    if chat.parent.is_none() || chat.reads_only || !chat.status.is_active() {
+        return Ok(false);
+    }
+    let Some(json) = chats::edit_audit(conn, chat.id)? else {
+        return Ok(false);
+    };
+    let Ok(audit) = serde_json::from_str::<crate::edit_audit::EditAudit>(&json) else {
+        return Ok(false);
+    };
+    if audit.goes_on {
+        return subchats::last_was_parents(conn, chat.id);
+    }
+    if audit.first_seq == 1 && !chat.user_started {
+        return Ok(true);
+    }
+    // Its first row that says so, never the whole turn.
+    for row in chats::range(conn, chat.id, audit.first_seq, audit.first_seq + 20)? {
+        match serde_json::from_str::<Row>(&row.json) {
+            Ok(Row::User { .. } | Row::Marker(Marker::Notice(_))) => return Ok(false),
+            Ok(Row::Marker(Marker::Autonomous(_))) => return Ok(true),
+            _ => {}
+        }
+    }
+    Ok(true)
 }
 
 /// The end of a turn as its chat's parent and its own subchats need it. In

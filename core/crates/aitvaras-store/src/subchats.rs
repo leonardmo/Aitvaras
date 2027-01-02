@@ -626,6 +626,16 @@ pub fn parents_turn(
     Ok(theirs.optional()?.unwrap_or(false))
 }
 
+/// Whether the last turn of `child` that ended was its parent's
+/// ([`parents_turn`]).
+pub fn last_was_parents(conn: &Connection, child: ChatId) -> Result<bool, StoreError> {
+    Ok(conn
+        .prepare_cached("SELECT parents_turn FROM chats WHERE id = ?1")?
+        .query_row([key(&child)], |row| row.get(0))
+        .optional()?
+        .unwrap_or(false))
+}
+
 /// [`report`] for a turn that is about to go on by itself. Until then the
 /// parent hears nothing: the turn that follows reports for both.
 pub fn hold_report(

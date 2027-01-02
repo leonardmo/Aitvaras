@@ -30,6 +30,13 @@ struct Chip: View {
     /// The text is a name that may be long: in the composer's row it's cut
     /// before anything folds. The chip's tooltip has it in full.
     var shortens = false
+    /// The symbol alone; the tooltip and VoiceOver have the text.
+    var iconOnly = false
+    /// Room for a dot at the symbol's top right, also without one, so the
+    /// chip keeps its width (composer.md, "Anatomy").
+    var hasDotRoom = false
+    /// What VoiceOver says instead of the text and its detail.
+    var spoken: String?
     @Environment(\.chipNamesShorten) private var namesShorten
     @Environment(\.chipEffortHidden) private var effortHidden
     @Environment(\.chipAccountHidden) private var accountHidden
@@ -45,7 +52,7 @@ struct Chip: View {
                 .frame(width: AitvarasTokens.Control.heightMd, height: AitvarasTokens.Control.heightMd)
                 .contentShape(.rect)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel([text, account, detail].compactMap { $0 }.joined(separator: ", "))
+                .accessibilityLabel(spoken ?? [text, account, detail].compactMap { $0 }.joined(separator: ", "))
         } else {
             capsule
         }
@@ -58,9 +65,10 @@ struct Chip: View {
             if let symbol {
                 Image(systemName: symbol)
                     .foregroundStyle(dim)
+                    .frame(width: hasDotRoom ? AitvarasTokens.Icon.frameMd : nil)
                     .accessibilityHidden(true)
             }
-            if symbol == nil || !labelHidden {
+            if symbol == nil || !(labelHidden || iconOnly) {
                 if shortens, namesShorten {
                     ShortenedName { Text(text) }
                 } else {
@@ -100,7 +108,7 @@ struct Chip: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel([text, account, detail].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityLabel(spoken ?? [text, account, detail].compactMap { $0 }.joined(separator: ", "))
     }
 
     private var label: Color {
