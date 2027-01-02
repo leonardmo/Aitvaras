@@ -171,19 +171,34 @@ impl ChatService {
 
 #[cfg(test)]
 mod tests {
-    use aitvaras_agents::{AgentKind, SessionStart};
+    use aitvaras_agents::{AgentEvent, AgentKind, SessionStart};
     use aitvaras_model::ProjectId;
     use aitvaras_policy::{Engine, ToolRegistry};
     use aitvaras_store::{Store, StoreConfig};
+    use aitvaras_testkit::agent::FakeAgent;
     use aitvaras_testkit::{ManualClock, RecordingNotifier, SequentialIds};
 
     use super::super::pulse::Stopping;
     use super::*;
     use crate::{LaunchError, LaunchMode, Launcher};
 
-    /// Its agents start forever.
+    /// Its agents start forever, or it is this one.
     #[derive(Debug, Default)]
-    struct Starting(tokio::sync::Notify);
+    struct Starting(tokio::sync::Notify, Option<Arc<FakeAgent>>);
+
+    /// The first step of `shutdown` comes while a turn's facts are read.
+    struct Quits(tokio_util::sync::CancellationToken);
+
+    #[async_trait::async_trait]
+    impl crate::TurnContext for Quits {
+        fn device(&self) -> Option<String> {
+            None
+        }
+        fn facts(&self, _folder: &std::path::Path) -> Option<String> {
+            self.0.cancel();
+            None
+        }
+    }
 
     #[async_trait::async_trait]
     impl Launcher for Starting {
@@ -195,7 +210,10 @@ mod tests {
             _mode: LaunchMode,
         ) -> Result<Arc<dyn Agent>, LaunchError> {
             self.0.notify_one();
-            std::future::pending().await
+            match &self.1 {
+                Some(agent) => Ok(agent.clone()),
+                None => std::future::pending().await,
+            }
         }
     }
 
@@ -243,6 +261,49 @@ mod tests {
         let after = service.record(chat).await.unwrap();
         assert_eq!(after.status, ChatStatus::Running);
     }
+
+    /// An agent that started as the app quit gets no message any more.
+    #[tokio::test]
+    async fn a_message_isnt_handed_over_as_the_app_quits() {
+        let dir = tempfile::tempdir().unwrap();
+        let agent = FakeAgent::new();
+        let launcher = Arc::new(Starting(Default::default(), Some(agent.clone())));
+        let service = service(dir.path(), launcher.clone());
+        service.set_context(Arc::new(Quits(service.closing.clone())));
+        let session = starting(&service, &launcher).await;
+        service.closing.cancelled().await;
+        // Time enough for the message to go out.
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert!(agent.sent().is_empty());
+        service.shutdown().await;
+        let after = service.record(session.chat).await.unwrap();
+        assert_eq!(after.status, ChatStatus::Running);
+    }
+
+    /// The system may end the agents at the same time as the app.
+    #[tokio::test]
+    async fn an_agent_that_ends_as_the_app_quits_fails_no_turn() {
+        let dir = tempfile::tempdir().unwrap();
+        let agent = FakeAgent::new();
+        let launcher = Arc::new(Starting(Default::default(), Some(agent.clone())));
+        let service = service(dir.path(), launcher.clone());
+        let session = starting(&service, &launcher).await;
+        tokio::time::timeout(std::time::Duration::from_secs(20), async {
+            while agent.sent().is_empty() {
+                tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+            }
+        })
+        .await
+        .unwrap();
+        let events = lock(&session.events).take().unwrap();
+        service.closing.cancel();
+        agent.emit(AgentEvent::Exited { failure: None });
+        events.await.unwrap();
+        let after = service.record(session.chat).await.unwrap();
+        assert_eq!(after.status, ChatStatus::Running);
+        service.shutdown().await;
+    }
+
     /// Two restarts of a chat at once stop each other's turn, and one reports
     /// the other's stop as the end.
     #[tokio::test]

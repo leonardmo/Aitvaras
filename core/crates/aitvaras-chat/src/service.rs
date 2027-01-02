@@ -3609,10 +3609,13 @@ impl ChatService {
                 drop(lock(&session.tools).take());
             }
         }
-        if self
-            .record(session.chat)
-            .await
-            .is_ok_and(|r| r.status.is_active())
+        // While the app quits, the system may have ended the process, too. The
+        // next start says what happened.
+        if !self.closing.is_cancelled()
+            && self
+                .record(session.chat)
+                .await
+                .is_ok_and(|r| r.status.is_active())
         {
             let failure = failure.unwrap_or(FailureKind::Crashed);
             self.end_turn(
