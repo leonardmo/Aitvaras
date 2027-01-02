@@ -73,6 +73,8 @@ expect fail "another update key" "isn't the key" run update-key "$tmp/other.pem"
 expect fail "another Mac certificate" "not the release certificate" run mac "$tmp/other.p12"
 expect fail "a wrong password" "doesn't open" env P12=wrong OPENSSL="$tmp/bin/openssl" PATH="$tmp/bin:$PATH" "$root/scripts/release-environment.sh" mac "$tmp/good.p12"
 is "none of them was sent" "$(held env)" ""
+expect fail "no password with a pipe behind it, which could show it" "without a pipe" env TYPED=throwaway OPENSSL="$tmp/bin/openssl" PATH="$tmp/bin:$PATH" \
+    "$root/scripts/test-hidden-input.py" 0 bash -c "'$root/scripts/release-environment.sh' mac '$tmp/good.p12' | cat; exit \${PIPESTATUS[0]}"
 expect pass "the update key" "✓" run update-key "$tmp/good.pem"
 cmp -s "$tmp/good.pem" "$GH/env/UPDATE_SIGNING_KEY" && ok "as it is in the file" || wrong "as it is in the file"
 expect fail "no deleting while one is missing" "Not in the environment yet: MAC_SIGNING_P12" yes_run finish

@@ -61,6 +61,12 @@ Notable changes per release. The format follows
 
 - **Aitvaras on the Mac no longer quits at midnight.** On the phone, "Today" in an open
   Activity page now becomes "Yesterday" at midnight, too.
+- **Going on after the right usage limit:** when Codex doesn't say which limit it
+  reached, the chat now waits for the one that is nearly or fully used, not for the
+  weekly one. It corrects itself when newer numbers arrive, and the Mac and the phone
+  say which limit it is and when it resets, with the day when that isn't today.
+- **Steps keep up with the work:** in long tasks the agent is reminded to update its
+  list of steps, without an extra request and without a line in the chat.
 - A card that nobody answered before its agent crashed no longer turns into "Answered"
   when the agent asks again.
 - On the phone, a pressed notification that waited for its device no longer takes you
@@ -86,6 +92,11 @@ Notable changes per release. The format follows
 - **A chat from a newer version of Aitvaras says so.** An app that can't read what
   another device sends asked for it again without end and showed nothing. It now tells
   you to update this device.
+- **Agents know the chat's mode:** every message says which one it is and whether
+  commands run in the sandbox. After a change to Full access an agent looked for the
+  tool to leave the sandbox, which was gone, and kept to limits that no longer held.
+- **The first start after an update no longer waits for the search.** On a device with
+  many chats it could take over a minute. The index is now made while the app runs.
 - **Pairing and unpairing leave nothing half done.** A pairing that fails no longer
   shows the device as removed, a device you unpair while it lets this one in isn't
   removed for all your devices, and when Stop Waiting can't be stored, the device says
@@ -100,6 +111,9 @@ Notable changes per release. The format follows
   agents won't run (`deploy/README.md`, "After updating").
 - **An agent in the sandbox can't read `adb`'s key.** Work on a connected phone goes
   through a command you approve outside the sandbox, as before.
+- **An agent in the sandbox can't read the password files of Postgres and MySQL** in your
+  home folder. A command that needs them goes through one you approve outside the
+  sandbox.
 - **An agent that proposes an MCP server leaves more fields for you to fill in:** every
   one whose name sounds like a credential, such as `APIKEY` or `PGPASSWORD`, and an
   address with a login in it.

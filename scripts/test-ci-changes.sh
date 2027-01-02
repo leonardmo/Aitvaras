@@ -33,7 +33,7 @@ expect "core" scripts/ci-core-select.py
 expect "mac" scripts/mac-sign.sh
 expect "mac" scripts/mac-pi-check.sh
 expect "core mac" scripts/pi-bundle.sh
-expect "android" scripts/core-android.sh scripts/android-check.sh scripts/install-android.sh scripts/test-android-release.sh
+expect "android" scripts/core-android.sh scripts/android-check.sh scripts/install-android.sh scripts/test-android-release.sh scripts/test-hidden-input.py
 expect "mac android" scripts/update-key.sh scripts/mac-version.sh
 expect "core design mac android" Makefile
 expect "core design mac android" scripts/something-new.sh

@@ -409,8 +409,11 @@ Attached to the panel's top, under the grip, so it is where the user acts next:
   while no turn runs: a server glyph, "Server on port 3000", its command (cut
   first when there is no room) and the time it runs ("4:12"), then **Stop** as a
   plain text button. The line goes when the server ends.
-- **Usage limit:** when it resets, Move to another device, Continue with another
-  agent, a switch to continue then, a switch to keep this Mac awake.
+- **Usage limit:** which limit it is and when it resets, with the day when that
+  isn't today ("Weekly limit reached. It resets on Friday, 8 January at
+  15:01."), or "It isn't known when it resets." Then Move to another device,
+  Continue with another agent, a switch to continue then, a switch to keep this
+  Mac awake. The cases are in `design/turns.json`, "limits".
 - **First local model:** one quiet line with **Got It**, from the first time the
   composer stands on a local model until the user clicks it: "Models can follow
   instructions hidden in web pages, mails and files, and weaker ones do it more

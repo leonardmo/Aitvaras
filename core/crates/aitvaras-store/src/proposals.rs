@@ -940,6 +940,196 @@ fn holds_a_login(value: &str) -> bool {
     })
 }
 
+/// Whether an address carries a login, or a credential in its query.
+fn address_holds_a_secret(address: &str) -> bool {
+    holds_a_login(address)
+        || url::Url::parse(address).is_ok_and(|url| {
+            let fragment = url.fragment().unwrap_or_default().as_bytes();
+            !url.username().is_empty()
+                || url.password().is_some()
+                || url
+                    .query_pairs()
+                    .chain(url::form_urlencoded::parse(fragment))
+                    .any(|(name, value)| credential_field(&name) && !value.is_empty())
+        })
+}
+
+/// Whether a command line holds a credential: behind a flag or a name that
+/// says so, in a header, or in an address. The card and the database keep
+/// the line in full, and every process of the user can read it.
+fn line_holds_a_secret<'a>(line: impl Iterator<Item = &'a str>) -> bool {
+    let line: Vec<&str> = line.collect();
+    // A script in one argument is a line of its own.
+    let plain = line
+        .iter()
+        .flat_map(|part| part.split(|c: char| c.is_whitespace() || "\"'`;".contains(c)))
+        .map(str::to_owned);
+    // `--header=Accept:json,X-Api-Key:…`. An address may hold a comma.
+    let listed = line
+        .iter()
+        .flat_map(|part| part.split(|c: char| c.is_whitespace() || "\"'`;,".contains(c)))
+        .map(str::to_owned);
+    words_hold_a_secret(plain)
+        || words_hold_a_secret(listed)
+        || line.iter().any(|part| data_holds_a_secret(part))
+}
+
+/// The same for JSON in one argument, such as `--config={"apiKey":"…"}`.
+fn data_holds_a_secret(part: &str) -> bool {
+    let Some(data) = part.find(['{', '[']).map(|at| &part[at..]) else {
+        return false;
+    };
+    let parsed = serde_json::from_str::<Value>(data)
+        .or_else(|_| serde_json::from_str(&data.replace('\'', "\"")));
+    if let Ok(data) = parsed {
+        return json_holds_a_secret(&data, false);
+    }
+    // Something like it: `{apiKey: "…"}` reads as `apiKey:…`.
+    let words = data.replace("${", "$").replace(['"', '\'', '\\'], "");
+    let words = words.replace(" :", ":");
+    let words = words.replace(['{', '}', '[', ']', ',', ';'], " ");
+    words_hold_a_secret(words.split_whitespace().map(str::to_owned))
+}
+
+/// `named`: what `data` is part of has the name of a credential.
+fn json_holds_a_secret(data: &Value, named: bool) -> bool {
+    match data {
+        Value::Object(fields) => {
+            // `{"name":"API_KEY","value":"…"}`
+            let value_named = ["name", "key"]
+                .iter()
+                .filter_map(|field| fields.get(*field)?.as_str())
+                .any(credential_field);
+            fields.iter().any(|(name, data)| {
+                let counts = name.to_ascii_lowercase().ends_with("tokens") && data.is_number();
+                let named = named || credential_field(name) || (value_named && name == "value");
+                !counts && json_holds_a_secret(data, named)
+            })
+        }
+        Value::Array(all) => all.iter().any(|data| json_holds_a_secret(data, named)),
+        Value::String(text) => {
+            (named && text.split_whitespace().any(is_a_value))
+                || line_holds_a_secret(std::iter::once(text.as_str()))
+        }
+        Value::Number(_) => named,
+        Value::Bool(_) | Value::Null => false,
+    }
+}
+
+fn words_hold_a_secret(words: impl Iterator<Item = String>) -> bool {
+    let words: Vec<String> = words.filter(|word| !word.is_empty()).collect();
+    words.iter().enumerate().any(|(at, word)| {
+        let next = words.get(at + 1).map(String::as_str);
+        // `Bearer …`, also in `--env=NAME=Bearer …`.
+        let scheme = word.rsplit(['=', ':']).next().unwrap_or_default();
+        let header = word.contains(':') || (at > 0 && words[at - 1].ends_with(':'));
+        if is_scheme(scheme)
+            && next.is_some_and(|next| (header || !next.starts_with('-')) && is_a_value(next))
+        {
+            return true;
+        }
+        if let Some(scheme) = word.find("://") {
+            // Also `--url=https://…` and `--env=SERVER_URL=https://…`.
+            let start = word[..scheme]
+                .rfind(|c: char| !c.is_ascii_alphanumeric() && !"+-.".contains(c))
+                .map_or(0, |at| word.ceil_char_boundary(at + 1));
+            return address_holds_a_secret(&word[start..])
+                || (start > 0 && names_a_secret(word, next));
+        }
+        names_a_secret(word, next)
+    })
+}
+
+fn one_of(text: &str, of: &[&str]) -> bool {
+    of.iter().any(|one| text.eq_ignore_ascii_case(one))
+}
+
+/// What follows one of these has the value.
+fn is_scheme(text: &str) -> bool {
+    one_of(text, &["bearer", "basic"])
+}
+
+/// Whether `text` can be a credential itself: not when it points to one, or
+/// says that there is none.
+fn is_a_value(text: &str) -> bool {
+    let nothing = ["none", "null", "no", "off", "false", "true"];
+    !text.is_empty()
+        && !points_to_a_file(text)
+        && !names_a_variable(text)
+        && !is_scheme(text)
+        && !one_of(text, &nothing)
+}
+
+/// Whether `word` names a credential, and it or the word after it has the
+/// value.
+fn names_a_secret(word: &str, next: Option<&str>) -> bool {
+    let value = is_a_value;
+    let (name, own) = match word.split_once(['=', ':']) {
+        Some((name, rest)) => (name, Some(rest)),
+        None => (word, None),
+    };
+    let plain = name
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.');
+    if !plain {
+        return false;
+    }
+    // `--max-tokens 4096` counts them, and `--no-auth` takes no value.
+    let number = |text: &str| !text.is_empty() && text.chars().all(|c| c.is_ascii_digit());
+    let last = name.rsplit(['-', '_']).next().unwrap_or_default();
+    if last.eq_ignore_ascii_case("tokens") && own.or(next).is_some_and(number)
+        || (name.starts_with("--no-") && own.is_none())
+    {
+        return false;
+    }
+    if !credential_field(name) {
+        // `--env=NAME=value`, `--header=Name: value`.
+        return own.is_some_and(|rest| names_a_secret(rest, next));
+    }
+    match own {
+        // `Authorization: …` and `TOKEN='…'`, in two words.
+        Some("") => next.is_some_and(|next| !next.starts_with('-') && value(next)),
+        // An image and its tag: `keycloak:25.0`.
+        Some(tag) if word.contains(':') && !word.contains('=') => {
+            let version = tag.trim_start_matches('v');
+            let tagged = tag == "latest"
+                || (version.contains('.')
+                    && version.chars().all(|c| c.is_ascii_digit() || c == '.'));
+            value(tag) && !tagged
+        }
+        Some(own) => value(own),
+        None => {
+            name.starts_with('-') && next.is_some_and(|next| !next.starts_with('-') && value(next))
+        }
+    }
+}
+
+/// `$API_KEY`, `${API_KEY}` or `API_KEY`: the value comes from a field of its
+/// own.
+fn names_a_variable(text: &str) -> bool {
+    let is_name = |name: &str, digits: bool| {
+        name.starts_with(|c: char| c.is_ascii_uppercase() || c == '_')
+            && name
+                .chars()
+                .all(|c| c.is_ascii_uppercase() || c == '_' || (digits && c.is_ascii_digit()))
+    };
+    match text.strip_prefix('$') {
+        Some(name) => {
+            let inner = name.strip_prefix('{').and_then(|n| n.strip_suffix('}'));
+            is_name(inner.unwrap_or(name), true)
+        }
+        // A key may be in capitals too, but not in words without a digit.
+        None => text.contains('_') && is_name(text, false),
+    }
+}
+
+/// `/home/user/key.json`, `~/key.json`, `./key.json`.
+fn points_to_a_file(text: &str) -> bool {
+    text.starts_with("~/")
+        || text.starts_with("./")
+        || (text.starts_with('/') && text.matches('/').count() > 1)
+}
+
 /// What a proposed server may contain: secrets only as fields the user fills
 /// in, and nothing that hides on the card. Writes a web address the way it
 /// will be reached.
@@ -974,7 +1164,21 @@ pub fn check_server(name: &str, transport: &mut Transport) -> Result<(), StoreEr
             "Use plain text without hidden characters for the server.",
         ));
     }
-    transport.show_real_address()
+    transport.show_real_address()?;
+    let secret = match &*transport {
+        Transport::Stdio { command, args, .. } => {
+            let args = args.iter().map(String::as_str);
+            line_holds_a_secret(std::iter::once(command.as_str()).chain(args))
+        }
+        Transport::Http { url, .. } => address_holds_a_secret(url),
+    };
+    if secret {
+        return Err(StoreError::Refused(
+            "Don't put a key, a password or a login into the server's arguments or address. \
+             Name it as a field of its own: the user enters the value on the card.",
+        ));
+    }
+    Ok(())
 }
 
 /// A card for each server the user asked to see from their project's own
