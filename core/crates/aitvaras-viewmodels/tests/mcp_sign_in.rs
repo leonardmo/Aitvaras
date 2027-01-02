@@ -128,7 +128,7 @@ async fn a_tap_gets_the_page_and_the_answer_signs_in() {
         .read(|conn| activity::range(conn, 1, 100))
         .unwrap();
     let tools: Vec<&str> = log.iter().map(|entry| entry.tool.as_str()).collect();
-    assert_eq!(tools, ["mcp.sign_in", "mcp.sign_out"]);
+    assert_eq!(tools, ["mcp.add", "mcp.sign_in", "mcp.sign_out"]);
     let log = serde_json::to_string(&log).unwrap();
     assert!(!log.contains("state=") && !log.contains("token-1"), "{log}");
 }

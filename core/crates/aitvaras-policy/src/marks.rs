@@ -3,7 +3,7 @@
 //! decides what each mark means for one call ([`crate::decide`]).
 
 pub use aitvaras_model::StoredMark;
-use aitvaras_model::{Risk, ToolDefinition};
+use aitvaras_model::{DefinitionHash, Risk, ToolDefinition};
 use serde_json::Value;
 
 /// The starting mark from a server's annotations. Only an explicit `true`
@@ -29,11 +29,18 @@ pub fn starting_mark(annotations: Option<&Value>) -> Risk {
 /// - Otherwise the starting mark. When the server changed a tool the user
 ///   had marked, a starting mark of "read" becomes "change" until the user
 ///   confirms it again: annotations are the server's data (D19), and a
-///   changed tool mustn't quietly start running unasked.
+///   changed tool mustn't quietly start running unasked. One the user made
+///   critical stays critical.
 pub fn effective_mark(definition: &ToolDefinition, stored: Option<&StoredMark>) -> Risk {
     let starting = starting_mark(definition.annotations.as_ref());
+    current_mark(starting, &definition.hash(), stored)
+}
+
+/// The same for a tool whose starting mark and definition are known.
+pub fn current_mark(starting: Risk, hash: &DefinitionHash, stored: Option<&StoredMark>) -> Risk {
     match stored {
-        Some(mark) if mark.definition_hash == definition.hash() => mark.risk,
+        Some(mark) if mark.definition_hash == *hash => mark.risk,
+        Some(mark) if mark.risk == Risk::Confirmable => Risk::Confirmable,
         Some(_) if starting == Risk::Read => Risk::ReversibleWrite,
         _ => starting,
     }
@@ -92,11 +99,19 @@ mod tests {
         };
         assert_eq!(effective_mark(&read_only, Some(&mark)), Risk::Confirmable);
 
-        // The server changed the tool: the user's mark no longer applies,
-        // and "read" from the annotations isn't trusted until confirmed.
+        // The server changed the tool: "critical" stays, any other mark no
+        // longer applies, and "read" from the annotations isn't trusted
+        // until confirmed.
         let mut changed = read_only.clone();
         changed.description.push_str(" And closes them.");
-        assert_eq!(effective_mark(&changed, Some(&mark)), Risk::ReversibleWrite);
+        assert_eq!(effective_mark(&changed, Some(&mark)), Risk::Confirmable);
+        for risk in [Risk::Read, Risk::ReversibleWrite] {
+            let mark = StoredMark {
+                risk,
+                ..mark.clone()
+            };
+            assert_eq!(effective_mark(&changed, Some(&mark)), Risk::ReversibleWrite);
+        }
         let destructive = tool(json!({ "destructiveHint": true }));
         assert_eq!(effective_mark(&destructive, Some(&mark)), Risk::Confirmable);
     }

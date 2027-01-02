@@ -14,20 +14,23 @@ use std::time::Duration;
 use aitvaras_chat::ChatError;
 use aitvaras_mesh::DeviceId;
 use aitvaras_model::{
-    ChatId, ConnectProblem, McpTransport, ProjectId, Tool, ToolDefinition, ToolError, ToolOutput,
-    Trigger,
+    ChatId, ConnectProblem, DefinitionHash, McpTransport, ProjectId, StoredMark, Tool,
+    ToolDefinition, ToolError, ToolOutput, Trigger,
 };
-use aitvaras_store::mcp::{McpServerRecord, get_mcp_server, list_mcp_servers, servers_in_project};
+use aitvaras_store::mcp::{
+    McpServerRecord, get_mcp_server, list_mcp_servers, servers_in_project, tool_marks,
+};
 use aitvaras_store::proposals::{self, Asks, Proposal, ServerCheck};
-use aitvaras_store::{Change, Store, StoreError, chats};
-use aitvaras_tools::{Gateway, McpSecrets, SignInError, SignInState};
+use aitvaras_store::{Change, Store, StoreError, WriteCtx, chats};
+use aitvaras_tools::{Gateway, McpSecrets, SignInError, SignInOffer, SignInState};
 use serde_json::Value;
 use tokio::sync::broadcast;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use super::{Core, CoreError};
-use crate::mcp_sign_in::{run_for_user, user_action};
+use crate::mcp_servers::{McpToolRow, ToolMarkKind, listed_tools};
+use crate::mcp_sign_in::{run_for_user, run_for_user_on, user_action};
 use crate::proposals::{
     ProposalCredential, ServerStep, header_value, is_credential, key_count, problem_logged,
     review_server, save_credential,
@@ -39,7 +42,7 @@ use crate::repo_servers::Listed;
 #[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
 pub enum McpConnection {
     Connected {
-        tools: u32,
+        tools: Vec<McpToolRow>,
     },
     /// Its page is ready to open: see `subscribe_mcp_sign_ins`.
     SignIn,
@@ -96,6 +99,9 @@ struct Offer {
     servers: Vec<Listed>,
 }
 
+/// A server's tools by name, each with its starting mark.
+type ToolsFound = Vec<(String, StoredMark)>;
+
 /// Reaching a server and changing its key pass the policy as the user's own
 /// action and are in the activity log (D14).
 struct ConnectAction {
@@ -104,7 +110,7 @@ struct ConnectAction {
     server: McpServerRecord,
     folder: PathBuf,
     /// What the log's one line can't say.
-    result: Mutex<Option<Result<usize, ConnectProblem>>>,
+    result: Mutex<Option<Result<ToolsFound, ConnectProblem>>>,
 }
 
 impl fmt::Debug for ConnectAction {
@@ -134,7 +140,7 @@ impl Tool for ConnectAction {
         };
         {
             let mut slot = lock(&self.result);
-            *slot = Some(result.map(|tools| tools.len()));
+            *slot = Some(result);
         }
         output
     }
@@ -144,14 +150,34 @@ struct KeyAction {
     definition: ToolDefinition,
     store: Store,
     secrets: Arc<dyn McpSecrets>,
-    server: Uuid,
+    server: McpServerRecord,
     key: Zeroizing<String>,
+    /// For its first key: asks the server whether it takes one at all. Once a
+    /// server names a key, no device signs in to it any more.
+    ask: Option<Ask>,
+}
+
+/// The question whether a server has a sign-in.
+struct Ask {
+    gateway: Arc<Gateway>,
+    folder: PathBuf,
+    /// Tests: the answer.
+    answer: Option<SignInOffer>,
+}
+
+impl Ask {
+    async fn offer(&self, server: &McpServerRecord) -> SignInOffer {
+        match self.answer {
+            Some(answer) => answer,
+            None => self.gateway.sign_in_offer(server, &self.folder).await,
+        }
+    }
 }
 
 impl fmt::Debug for KeyAction {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("KeyAction")
-            .field("server", &self.server)
+            .field("server", &self.server.id)
             .finish_non_exhaustive()
     }
 }
@@ -167,7 +193,22 @@ impl Tool for KeyAction {
     }
 
     async fn run(&self, _input: Value) -> Result<ToolOutput, ToolError> {
-        let (server, key, secrets) = (self.server, self.key.clone(), self.secrets.clone());
+        if let Some(ask) = &self.ask {
+            let why = match ask.offer(&self.server).await {
+                SignInOffer::No => None,
+                SignInOffer::Yes => {
+                    Some("This server has a sign-in in the browser, so it takes no key.")
+                }
+                SignInOffer::Unknown => Some(
+                    "Aitvaras couldn't find out whether this server has a sign-in in the \
+                     browser. Try again when it can be reached.",
+                ),
+            };
+            if let Some(why) = why {
+                return Err(ToolError::Failed(why.into()));
+            }
+        }
+        let (server, key, secrets) = (self.server.id, self.key.clone(), self.secrets.clone());
         self.store
             .write(move |ctx| {
                 ctx.add_mcp_key(server, |header| {
@@ -178,6 +219,42 @@ impl Tool for KeyAction {
                     save_credential(secrets.as_ref(), server, header, &key)
                 })
             })
+            .await
+            .map_err(|error| ToolError::Failed(error.to_string()))?;
+        Ok(done(&self.definition))
+    }
+}
+
+/// A change to a server that the user makes on its page.
+struct EditAction {
+    definition: ToolDefinition,
+    store: Store,
+    change: Mutex<Option<Edit>>,
+}
+
+type Edit = Box<dyn FnOnce(&mut WriteCtx<'_>) -> Result<(), StoreError> + Send>;
+
+impl fmt::Debug for EditAction {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("EditAction").finish_non_exhaustive()
+    }
+}
+
+#[async_trait::async_trait]
+impl Tool for EditAction {
+    fn definition(&self) -> &ToolDefinition {
+        &self.definition
+    }
+
+    fn describe(&self, _input: &Value) -> String {
+        self.definition.title.clone()
+    }
+
+    async fn run(&self, _input: Value) -> Result<ToolOutput, ToolError> {
+        let change = lock(&self.change).take();
+        let change = change.ok_or_else(|| ToolError::Failed("It ran already.".into()))?;
+        self.store
+            .write(change)
             .await
             .map_err(|error| ToolError::Failed(error.to_string()))?;
         Ok(done(&self.definition))
@@ -451,9 +528,14 @@ impl Core {
             Some(SignInState::Needed { .. })
         );
         match result {
-            Ok(tools) if !refused => Ok(McpConnection::Connected {
-                tools: tools as u32,
-            }),
+            Ok(tools) if !refused => {
+                let marks = self
+                    .read_blocking(move |conn| tool_marks(conn, server))
+                    .await?;
+                Ok(McpConnection::Connected {
+                    tools: listed_tools(&action.server, tools, &marks),
+                })
+            }
             Ok(_) | Err(ConnectProblem::SignInNeeded) => {
                 let started = crate::mcp_sign_in::run(self, gateway.clone(), server, false).await;
                 match gateway.sign_ins().borrow().get(&server) {
@@ -467,27 +549,175 @@ impl Core {
         }
     }
 
-    /// Settings: the key of a server without a browser sign-in.
+    /// Settings: the key of a server without a browser sign-in, on this
+    /// device.
     pub async fn set_mcp_server_key(&self, server: &str, key: String) -> Result<(), CoreError> {
+        self.set_mcp_server_key_for(server, key, None).await
+    }
+
+    pub(crate) async fn set_mcp_server_key_for(
+        &self,
+        server: &str,
+        key: String,
+        requested_by: Option<&DeviceId>,
+    ) -> Result<(), CoreError> {
         let record = self.hosted_server(super::mcp_server_id(server)?).await?;
         let title = format!("Save the key of {}", record.definition.name);
+        // The store refuses one that waits on its card, and one whose key has
+        // a name already has no sign-in.
+        let first = key_count(&record) == 0 && !record.pending_review;
+        let ask = if first {
+            let folder = self.chats.folder(ProjectId::GENERAL).await;
+            let folder = folder.map_err(|message| CoreError::Invalid { message })?;
+            Some(Ask {
+                gateway: self.running_gateway()?,
+                folder,
+                answer: self.mcp_offer,
+            })
+        } else {
+            None
+        };
         let action = Arc::new(KeyAction {
             definition: user_action("mcp.set_key", &title),
             store: self.store.clone(),
             secrets: self.mcp_secrets.clone(),
-            server: record.id,
+            server: record,
             key: Zeroizing::new(key),
+            ask,
         });
-        run_for_user(self, action).await
+        run_for_user_on(self, action, requested_by).await
+    }
+
+    /// A server's page: the address the user typed. Returns the server's ID,
+    /// a new one for another host ([`WriteCtx::set_mcp_address`]).
+    pub async fn set_mcp_server_address(
+        &self,
+        server: &str,
+        address: String,
+    ) -> Result<String, CoreError> {
+        let record = self.hosted_server(super::mcp_server_id(server)?).await?;
+        let id = Arc::new(Mutex::new(record.id));
+        let title = format!("Change the address of {}", record.definition.name);
+        self.edit_server("mcp.set_address", &title, {
+            let id = id.clone();
+            move |ctx| {
+                let now = ctx.set_mcp_address(record.id, &address)?;
+                *lock(&id) = now;
+                Ok(())
+            }
+        })
+        .await?;
+        let id = *lock(&id);
+        Ok(id.to_string())
+    }
+
+    /// A server's page: a new value for one of its secrets, on this device.
+    pub async fn replace_mcp_secret(
+        &self,
+        server: &str,
+        setting: &str,
+        value: String,
+    ) -> Result<(), CoreError> {
+        self.replace_mcp_secret_for(server, setting, value, None)
+            .await
+    }
+
+    pub(crate) async fn replace_mcp_secret_for(
+        &self,
+        server: &str,
+        setting: &str,
+        value: String,
+        requested_by: Option<&DeviceId>,
+    ) -> Result<(), CoreError> {
+        let record = self.any_server(super::mcp_server_id(server)?).await?;
+        let title = format!("Replace {setting} of {}", record.definition.name);
+        let (secrets, setting) = (self.mcp_secrets.clone(), setting.to_owned());
+        let value = Zeroizing::new(value);
+        self.edit_server_for("mcp.set_key", &title, requested_by, move |ctx| {
+            ctx.replace_mcp_secret(record.id, &setting, |definition| {
+                let value = match definition.transport {
+                    McpTransport::Http { .. } => header_value(&setting, value.to_string()),
+                    McpTransport::Stdio { .. } => value.clone(),
+                };
+                if !is_credential(&value) {
+                    return Err(StoreError::Refused("Enter the new value."));
+                }
+                save_credential(secrets.as_ref(), record.id, &setting, &value)
+            })
+        })
+        .await
+    }
+
+    /// A server's page: what one of its tools counts as from now on, for the
+    /// version of it the user saw.
+    pub async fn set_mcp_tool_mark(
+        &self,
+        server: &str,
+        tool: &str,
+        mark: ToolMarkKind,
+        definition: String,
+    ) -> Result<(), CoreError> {
+        let record = self.any_server(super::mcp_server_id(server)?).await?;
+        let word = match mark {
+            ToolMarkKind::Read => "Reads",
+            ToolMarkKind::Change => "Changes",
+            ToolMarkKind::Critical => "Critical",
+        };
+        let title = format!("Mark {tool} of {} as {word}", record.definition.name);
+        let tool = tool.to_owned();
+        self.edit_server("mcp.set_mark", &title, move |ctx| {
+            let server = get_mcp_server(ctx.conn(), record.id)?;
+            if server
+                .ok_or(StoreError::NotFound("MCP server"))?
+                .pending_review
+            {
+                return Err(StoreError::Refused(
+                    "Finish connecting this server on its card in the chat.",
+                ));
+            }
+            let mark = StoredMark {
+                risk: mark.into(),
+                definition_hash: DefinitionHash(definition),
+            };
+            ctx.set_tool_mark(record.id, &tool, &mark)
+        })
+        .await
+    }
+
+    pub(super) async fn edit_server(
+        &self,
+        name: &str,
+        title: &str,
+        change: impl FnOnce(&mut WriteCtx<'_>) -> Result<(), StoreError> + Send + 'static,
+    ) -> Result<(), CoreError> {
+        self.edit_server_for(name, title, None, change).await
+    }
+
+    async fn edit_server_for(
+        &self,
+        name: &str,
+        title: &str,
+        requested_by: Option<&DeviceId>,
+        change: impl FnOnce(&mut WriteCtx<'_>) -> Result<(), StoreError> + Send + 'static,
+    ) -> Result<(), CoreError> {
+        let action = Arc::new(EditAction {
+            definition: user_action(name, title),
+            store: self.store.clone(),
+            change: Mutex::new(Some(Box::new(change))),
+        });
+        run_for_user_on(self, action, requested_by).await
+    }
+
+    pub(super) async fn any_server(&self, server: Uuid) -> Result<McpServerRecord, CoreError> {
+        self.read_blocking(move |conn| get_mcp_server(conn, server))
+            .await?
+            .ok_or_else(|| CoreError::not_found("MCP server"))
     }
 
     /// Settings connects and gives keys to web servers only: a command runs
     /// after its own card.
     async fn hosted_server(&self, server: Uuid) -> Result<McpServerRecord, CoreError> {
-        let record = self
-            .read_blocking(move |conn| get_mcp_server(conn, server))
-            .await?
-            .ok_or_else(|| CoreError::not_found("MCP server"))?;
+        let record = self.any_server(server).await?;
         match record.definition.transport {
             McpTransport::Http { .. } => Ok(record),
             McpTransport::Stdio { .. } => Err(CoreError::Invalid {
