@@ -1,6 +1,7 @@
 package app.aitvaras.android
 
 import androidx.compose.ui.graphics.Color
+import app.aitvaras.android.ui.Today
 import app.aitvaras.android.ui.activity.ActivityWords
 import app.aitvaras.android.ui.chats.QuickHits
 import app.aitvaras.android.ui.chats.around
@@ -10,6 +11,7 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.util.Locale
@@ -73,7 +75,7 @@ class QuickHitsTest {
     fun activityIsGroupedByTheDayOfThePhone() {
         val zone = ZoneId.of("Europe/Berlin")
         fun ms(month: Int, day: Int, hour: Int, year: Int = 2026) = LocalDateTime.of(year, month, day, hour, 0).atZone(zone).toInstant().toEpochMilli()
-        fun day(at: Long) = ActivityWords.day(at, ms(12, 22, 0), zone, Locale.US)
+        fun day(at: Long) = ActivityWords.day(at, Today(LocalDate.of(2026, 12, 22), zone), Locale.US)
         assertEquals("Today", day(ms(12, 22, 0)))
         assertEquals("Yesterday", day(ms(12, 21, 23)))
         assertEquals("Sunday, December 20", day(ms(12, 20, 12)))

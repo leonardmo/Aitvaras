@@ -1,7 +1,6 @@
 package app.aitvaras.android.ui.activity
 
 import android.text.format.DateFormat
-import android.text.format.DateUtils
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -58,6 +57,7 @@ import app.aitvaras.android.ui.PageSearch
 import app.aitvaras.android.ui.PlacePage
 import app.aitvaras.android.ui.Sheet
 import app.aitvaras.android.ui.Symbol
+import app.aitvaras.android.ui.Today
 import app.aitvaras.android.ui.TypeRole
 import app.aitvaras.android.ui.age
 import app.aitvaras.android.ui.chat.ExplainBlock
@@ -69,10 +69,10 @@ import app.aitvaras.android.ui.chat.title
 import app.aitvaras.android.ui.diagonal
 import app.aitvaras.android.ui.drawable
 import app.aitvaras.android.ui.group
+import app.aitvaras.android.ui.rememberToday
 import app.aitvaras.android.ui.settings.symbol
 import app.aitvaras.tokens.AitvarasTokens as T
 import java.time.Instant
-import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Date
 import java.util.Locale
@@ -103,7 +103,7 @@ fun WaitingCardView(session: Session, device: PairedDevice, card: ApprovalCardVi
  * answered on the device that asks.
  */
 @Composable
-fun ActivityScreen(session: Session) {
+fun ActivityScreen(session: Session, clock: () -> Long = System::currentTimeMillis) {
     val others = session.devices.filter { it.hasLog }
     /** The other device whose log is chosen; null is this phone. */
     var chosen by remember { mutableStateOf<String?>(null) }
@@ -151,8 +151,8 @@ fun ActivityScreen(session: Session) {
     }
 
     var searching by rememberSaveable { mutableStateOf(false) }
-    val now = System.currentTimeMillis()
-    val days = remember(rows, now / DateUtils.DAY_IN_MILLIS) { rows.groupBy { ActivityWords.day(it.createdMs.toLong(), now) } }
+    val today = rememberToday(clock)
+    val days = remember(rows, today) { rows.groupBy { ActivityWords.day(it.createdMs.toLong(), today) } }
     PlacePage("Activity", {
         IconAction(R.drawable.sym_search, "Search activity", size = 22.dp) {
             if (searching) query = ""
@@ -283,9 +283,9 @@ object ActivityWords {
     }
 
     /** "Today", "Yesterday", "Monday, December 14". */
-    fun day(ms: Long, now: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String {
-        val day = Instant.ofEpochMilli(ms).atZone(zone).toLocalDate()
-        val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+    fun day(ms: Long, now: Today, locale: Locale = Locale.getDefault()): String {
+        val day = Instant.ofEpochMilli(ms).atZone(now.zone).toLocalDate()
+        val today = now.day
         return when (day) {
             today -> "Today"
             today.minusDays(1) -> "Yesterday"
