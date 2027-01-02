@@ -33,7 +33,10 @@ Groups, top to bottom, each only where it applies:
    is reachable.
 7. **Files:** what waits for that device, what it got, and its switch: see
    "Files between devices".
-8. **Activity:** how long entries are kept, Clear….
+8. **Activity:** Clear entries older than, Clear…. On every device that keeps a
+   log and that this one may use. It asks first, in the words of that device's card.
+   The question waits while the page is closed. A yes that doesn't arrive leaves it
+   and says why; a Cancel closes it either way.
 9. **Unpair…** (destructive, asks first); not on this Mac.
 
 Offline: a bar says since when, and its settings are greyed.

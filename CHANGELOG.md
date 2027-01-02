@@ -68,6 +68,9 @@ Notable changes per release. The format follows
 - **Commands on your servers are explained** in one sentence too, like any other command.
 - **A project's settings in one click:** a cogwheel beside the project in the Mac's
   sidebar and at the top of an open chat, on the phone too.
+- **Clear the log of another device:** a server's page, or another Mac's, now has Clear
+  entries older than, on the Mac and on the phone. That device asks first and logs who
+  asked.
 
 ### Changed
 
@@ -104,6 +107,14 @@ Notable changes per release. The format follows
   is on the screen.
 - **A memory saved after an answer** no longer makes the chat say that the turn ended
   without one (#683).
+- **After a failed update of the database,** trying again can no longer delete the only
+  good backup. When a server can't restore it, its journal now says every step to get the
+  data back.
+- **`aitvarasd` commands that reach no server** name the folder they looked in, instead of
+  advising to restart a service that may be fine.
+- **Activity says more:** Review and Not Now for the MCP servers a project lists are in the
+  log, with the device the answer came from, and a long detail of another device says that
+  it was cut.
 - **Aitvaras on the Mac no longer quits at midnight.** On the phone, "Today" in an open
   Activity page now becomes "Yesterday" at midnight, too.
 - **Going on after the right usage limit:** when Codex doesn't say which limit it

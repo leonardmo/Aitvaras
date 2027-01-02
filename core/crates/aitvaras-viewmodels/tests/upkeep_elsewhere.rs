@@ -88,7 +88,60 @@ fn requests() -> Vec<Value> {
         action(json!({ "type": "projectCacheSize", "project": project })),
         action(json!({ "type": "clearProjectCaches", "project": project })),
         action(json!({ "type": "allowCommand", "project": project, "command": "npm test" })),
+        action(clearing(Uuid::new_v4())),
     ]
+}
+
+fn clearing(id: Uuid) -> Value {
+    json!({ "type": "clearLog", "action": { "type": "start", "id": id, "days": 1 } })
+}
+
+/// The cards that wait on `peer`.
+fn waiting(peer: &Peer) -> Vec<aitvaras_model::CardId> {
+    let cards = peer.core.store().read(aitvaras_store::approvals::pending);
+    cards.unwrap().into_iter().map(|card| card.id).collect()
+}
+
+/// Adds "long ago" to the log of `peer`, as from ten days ago. An entry can't
+/// be changed later.
+async fn log_long_ago(peer: &Peer) {
+    log(peer, vec![short("now")]).await;
+    peer.core
+        .store()
+        .write(|ctx| {
+            ctx.conn().execute(
+                "INSERT INTO activity (id, invocation, tool, risk, summary, outcome, provenance,
+                     created_ms, warnings)
+                 SELECT randomblob(16), randomblob(16), tool, risk, 'long ago', outcome, provenance,
+                     created_ms - 864000000, warnings
+                 FROM activity ORDER BY seq DESC LIMIT 1",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+/// Clears entries of the server's log older than `days` from the Mac.
+/// Returns the card and what comes of it.
+async fn clear(
+    remote: RemoteDevice,
+    days: u32,
+) -> (
+    (String, String),
+    tokio::task::JoinHandle<Result<Option<u64>, CoreError>>,
+) {
+    let (shown, card) = tokio::sync::oneshot::channel();
+    let clear = tokio::spawn(async move {
+        remote
+            .clear_activity(days, |card, summary| {
+                let _ = shown.send((card, summary));
+            })
+            .await
+    });
+    let card = tokio::time::timeout(Duration::from_secs(20), card).await;
+    (card.unwrap().unwrap(), clear)
 }
 
 fn fill_caches(peer: &Peer) -> std::path::PathBuf {
@@ -204,7 +257,10 @@ async fn a_long_log_arrives_whole_with_long_texts_cut() {
     assert!(window.seqs().is_sorted());
     for row in &window.rows {
         let detail = row.detail.as_deref().unwrap();
-        assert!(detail.len() < 5_000 && detail.ends_with('…'), "cut");
+        assert!(
+            detail.len() < 5_000 && detail.contains("…\n(Cut here."),
+            "cut"
+        );
     }
     // Going back, each part goes before the one that came first.
     let first = window.rows[0].seq;
@@ -231,6 +287,114 @@ async fn the_servers_build_caches_are_measured_and_cleared_from_the_mac() {
     let mac = d.mac.id.to_hex();
     assert_eq!(by.unwrap(), format!("request from device {}", &mac[..12]));
     assert!(d.remote().clear_project_caches("../x").await.is_err());
+}
+
+/// The server asks first, and its card names it. Only its log is cleared,
+/// and that says which device asked.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_servers_log_is_cleared_from_the_mac_after_a_yes() {
+    let d = devices(&[]).await;
+    for peer in [&d.server, &d.mac] {
+        log_long_ago(peer).await;
+    }
+    log(&d.server, vec![short("just now")]).await;
+    let has = |peer: &Peer, summary: &str| {
+        let all = peer
+            .core
+            .store()
+            .read(|conn| activity::range(conn, 1, 10_000));
+        all.unwrap().iter().any(|entry| entry.summary == summary)
+    };
+
+    // No, then yes.
+    let ((card, summary), no) = clear(d.remote(), 7).await;
+    assert!(
+        summary.contains("more than 7 days") && !summary.contains("this device"),
+        "{summary}"
+    );
+    assert!(has(&d.server, "long ago"), "nothing goes before the yes");
+    d.remote().deny(&card, None).await.unwrap();
+    assert_eq!(no.await.unwrap().unwrap(), None);
+    assert!(has(&d.server, "long ago"));
+
+    let ((card, _), yes) = clear(d.remote(), 7).await;
+    d.remote().approve(&card, false).await.unwrap();
+    assert_eq!(yes.await.unwrap().unwrap(), Some(1));
+    assert!(!has(&d.server, "long ago") && has(&d.server, "just now"));
+    assert!(has(&d.mac, "long ago"), "the Mac's own log stays");
+    let mac = format!("request from device {}", &d.mac.id.to_hex()[..12]);
+    let by = asked(&d.server, "activity.clear");
+    assert!(!by.is_empty() && by.iter().all(|by| by.as_deref() == Some(&*mac)));
+
+    let none = d.remote().clear_activity(0, |_, _| panic!("no card")).await;
+    assert!(matches!(none, Err(CoreError::Invalid { .. })), "{none:?}");
+}
+
+/// The card waits on while the connection is gone, and one request makes one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn clearing_survives_a_lost_connection_and_asks_once() {
+    let d = devices(&[]).await;
+    log_long_ago(&d.server).await;
+    let id = Uuid::new_v4();
+    for _ in 0..3 {
+        let answer = raw(&d.mac, &d.server, action(clearing(id))).await.unwrap();
+        assert!(answer.to_string().contains("asks"), "{answer}");
+    }
+    assert_eq!(waiting(&d.server).len(), 1);
+    let card = waiting(&d.server)[0].to_string();
+    d.server.core.deny(&card, None).await.unwrap();
+
+    let ((card, _), clear) = clear(d.remote(), 7).await;
+    d.net.set_online(d.server.id, false);
+    // The user says yes on the server meanwhile.
+    d.server.core.approve(&card, false).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    d.net.set_online(d.server.id, true);
+    assert_eq!(clear.await.unwrap().unwrap(), Some(1));
+}
+
+/// One device can't fill the other's screen with cards.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn only_so_many_questions_wait_at_once() {
+    let d = devices(&[]).await;
+    for _ in 0..8 {
+        let request = action(clearing(Uuid::new_v4()));
+        let answer = raw(&d.mac, &d.server, request).await.unwrap();
+        assert!(answer.to_string().contains("asks"), "{answer}");
+    }
+    let request = action(clearing(Uuid::new_v4()));
+    let answer = raw(&d.mac, &d.server, request).await.unwrap();
+    assert!(
+        answer.to_string().contains("Answer the cards that wait"),
+        "{answer}"
+    );
+    assert_eq!(waiting(&d.server).len(), 8);
+}
+
+/// A device can't fetch what another one's request came to.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_result_goes_only_to_the_device_that_asked() {
+    let d = devices(&[]).await;
+    let id = Uuid::new_v4();
+    let started = raw(&d.mac, &d.server, action(clearing(id))).await.unwrap();
+    assert!(started.to_string().contains("asks"), "{started}");
+    let result = action(json!({ "type": "clearLog", "action": { "type": "result", "id": id } }));
+    let stranger = peer(&d.net, 3, DeviceRole::Screen).await;
+    assert_eq!(raw(&stranger, &d.server, result.clone()).await, None);
+    // Nor one that may use the server as well.
+    let phone = peer(&d.net, 4, DeviceRole::Screen).await;
+    let link = d.server.mesh.open_pairing().encode();
+    phone.core.pair(&link).await.unwrap();
+    approving::let_in(&d.mac.core, &phone.core).await;
+    d.allow(&phone, true).await;
+    let answer = raw(&phone, &d.server, result.clone()).await.unwrap();
+    assert_eq!(answer["type"], "failed", "{answer}");
+    assert!(answer["error"]["kind"] != "notAllowed", "{answer}");
+    d.allow(&d.mac, false).await;
+    for request in [result, action(clearing(id))] {
+        let answer = raw(&d.mac, &d.server, request).await.unwrap();
+        assert_eq!(answer["error"]["kind"], "notAllowed", "{answer}");
+    }
 }
 
 /// The project has a folder on the server only: the command counts there,
@@ -273,6 +437,10 @@ async fn nothing_happened(d: &Devices, caches: &std::path::Path) {
     assert!(caches.exists(), "the caches stay");
     assert!(grants(&d.server).is_empty(), "no command is allowed");
     assert!(asked(&d.server, "project.clear_caches").is_empty());
+    assert!(
+        waiting(&d.server).is_empty(),
+        "nothing asks to clear the log"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -310,6 +478,7 @@ async fn a_device_without_a_screen_reads_no_log_and_allows_nothing() {
         assert!(!answer.to_string().contains("secret"));
     }
     assert!(grants(&d.mac).is_empty() && caches.exists());
+    assert!(waiting(&d.mac).is_empty(), "nothing asks to clear the log");
 }
 
 /// Both ways to take the permission back end the log that is open, and a
@@ -345,6 +514,8 @@ async fn a_revoked_device_sees_and_changes_nothing_more() {
         let answer = send_again(&d.mac, &d.server, sent).await;
         assert!(answer.is_none_or(|answer| answer["type"] == "failed"));
         assert!(d.remote().search_activity("after".into(), 5).await.is_err());
+        let clear = d.remote().clear_activity(1, |_, _| panic!("no card")).await;
+        assert!(clear.is_err() && waiting(&d.server).is_empty());
         assert!(
             d.remote()
                 .allow_command(&project, "npm test")
@@ -367,6 +538,7 @@ async fn an_older_or_offline_server_says_why() {
         "clearProjectCaches",
         "allowCommand",
         "searchActivity",
+        "clearLog",
     ];
     let remote = d.remote();
     let every = async || {
@@ -375,6 +547,7 @@ async fn an_older_or_offline_server_says_why() {
             remote.clear_project_caches(&project).await,
             remote.allow_command(&project, "npm test").await,
             remote.search_activity("x".into(), 5).await.map(drop),
+            remote.clear_activity(7, |_, _| ()).await.map(drop),
         ]
     };
     for answer in every().await {
@@ -392,5 +565,5 @@ async fn an_older_or_offline_server_says_why() {
         assert!(message.ends_with("is offline."), "{message}");
     }
     d.net.set_online(d.server.id, true);
-    assert!(grants(&d.server).is_empty());
+    assert!(grants(&d.server).is_empty() && waiting(&d.server).is_empty());
 }

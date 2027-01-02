@@ -9,9 +9,13 @@
 use std::sync::{Arc, Mutex};
 
 use aitvaras_contain::lock;
+use aitvaras_mesh::DeviceId;
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
+use uuid::Uuid;
 
+use super::commands::needs_screen;
+use super::jobs::{Jobs, Progress};
 use super::wire::{Action, Reply, ScreenSpec};
 use crate::activity::{
     ActivityListener, ActivityPatch, ActivityRow, ActivitySearch, WindowRequest,
@@ -23,6 +27,8 @@ use crate::subscription::WindowSubscription;
 /// The longest detail, and the longest other text of an entry, in bytes.
 const MAX_DETAIL: usize = 4 * 1024;
 const MAX_TEXT: usize = 2 * 1024;
+/// Ends a detail that was cut: the app shows it as it is.
+const REST: &str = "\n(Cut here. The rest is only in the log on that device.)";
 /// How much of the log one message has.
 const PIECE: usize = 256 * 1024;
 /// Parts that may belong together; the other device queues no more.
@@ -33,6 +39,76 @@ const MAX_PARTS: usize = 128;
 pub struct LogPart {
     pub patches: Vec<ActivityPatch>,
     pub last: bool,
+}
+
+/// Clearing old entries of a device's log from another one. It waits for the
+/// user's answer on a card of that device, so it is a job ([`super::jobs`]).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum ClearLog {
+    /// The same `id` again starts nothing new.
+    Start {
+        id: Uuid,
+        days: u32,
+    },
+    Result {
+        id: Uuid,
+    },
+}
+
+/// The answer to a [`ClearLog`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum LogCleared {
+    Runs,
+    /// It waits for this card.
+    Asks {
+        card: String,
+        summary: String,
+    },
+    /// How many entries; `None` when the user said no.
+    Done {
+        removed: Option<u64>,
+    },
+}
+
+/// What other devices clear here; each comes to how many entries.
+pub(super) type ClearJobs = Jobs<Option<u64>>;
+
+pub(super) const LOOK_AGAIN: &str = "Look at the log again.";
+
+/// For another device: only one with a screen, where a user looks and clicks.
+pub(super) async fn clear(
+    jobs: &ClearJobs,
+    core: &Arc<Core>,
+    from: DeviceId,
+    action: ClearLog,
+) -> Result<LogCleared, CoreError> {
+    needs_screen(core, from).await?;
+    let progress = match action {
+        ClearLog::Start { id, days } => {
+            let core = core.clone();
+            jobs.start(from, id, |card| async move {
+                core.clear_activity_for(days, &from, |id, summary| card.show(id, summary))
+                    .await
+            })?;
+            jobs.card(from, id).await?
+        }
+        ClearLog::Result { id } => jobs.result(from, id).await?,
+    };
+    Ok(match progress {
+        Progress::Runs => LogCleared::Runs,
+        Progress::Asks { card, summary } => LogCleared::Asks { card, summary },
+        Progress::Done(removed) => LogCleared::Done { removed: removed? },
+    })
 }
 
 /// Takes the parts to the other device.
@@ -62,8 +138,9 @@ fn shortened(mut row: ActivityRow) -> ActivityRow {
     for text in [&mut row.tool, &mut row.summary, &mut row.outcome_text] {
         cut(text, MAX_TEXT);
     }
-    if let Some(detail) = &mut row.detail {
+    if let Some(detail) = row.detail.as_mut().filter(|text| text.len() > MAX_DETAIL) {
         cut(detail, MAX_DETAIL);
+        detail.push_str(REST);
     }
     row
 }
@@ -182,6 +259,35 @@ impl RemoteDevice {
             },
         );
         WindowSubscription::new(subscription, sender)
+    }
+
+    /// [`Core::clear_activity`] there. `on_approval` gets the card of that
+    /// device, which [`RemoteDevice::approve`] and [`RemoteDevice::deny`]
+    /// answer.
+    pub async fn clear_activity(
+        &self,
+        days: u32,
+        on_approval: impl FnOnce(String, String) + Send + 'static,
+    ) -> Result<Option<u64>, CoreError> {
+        let id = Uuid::new_v4();
+        let action = |action| Action::ClearLog { action };
+        let start = action(ClearLog::Start { id, days });
+        let again = action(ClearLog::Result { id });
+        let mut on_approval = Some(on_approval);
+        self.job(start, again, "Look at its log", move |reply| match reply {
+            Reply::LogCleared { state } => Ok(match state {
+                LogCleared::Runs => None,
+                LogCleared::Asks { card, summary } => {
+                    if let Some(ask) = on_approval.take() {
+                        ask(card, summary);
+                    }
+                    None
+                }
+                LogCleared::Done { removed } => Some(removed),
+            }),
+            _ => Err(unexpected()),
+        })
+        .await
     }
 
     /// Searches that device's log, as [`Core::search_activity`].

@@ -221,6 +221,19 @@ fn may_log(metadata: &tracing::Metadata<'_>) -> bool {
         .all(|source| *source != "rmcp" && !source.starts_with("rmcp::"))
 }
 
+/// How long the service waits after a failed migration. Debug builds
+/// (tests) may make it shorter.
+fn migrate_again() -> Duration {
+    #[cfg(debug_assertions)]
+    if let Some(ms) = std::env::var("AITVARASD_TEST_MIGRATE_AGAIN_MS")
+        .ok()
+        .and_then(|ms| ms.parse().ok())
+    {
+        return Duration::from_millis(ms);
+    }
+    aitvarasd::daemon::MIGRATE_AGAIN
+}
+
 /// Update key and feed. Release builds use only the key built in and
 /// GitHub Releases. Debug builds (tests) may point both elsewhere.
 fn update_source() -> (Option<UpdateKey>, Feed) {
@@ -244,9 +257,15 @@ fn update_source() -> (Option<UpdateKey>, Feed) {
 
 fn connect(state_dir: &Path) -> Result<UnixStream, String> {
     let state = StateDir::open(state_dir).map_err(|e| e.to_string())?;
+    // Not "restart it": with another folder than the service's, that would
+    // stop a healthy server.
     UnixStream::connect(state.control_socket()).map_err(|_| {
-        "aitvarasd isn't running for this user (start it with: systemctl --user restart aitvarasd; see why with: journalctl --user -u aitvarasd)"
-            .to_owned()
+        format!(
+            "No aitvarasd answers in {}. If the service uses another folder, name it with --state-dir. \
+             Otherwise see whether it is running, and why not, with: systemctl --user status aitvarasd; \
+             journalctl --user -u aitvarasd",
+            state_dir.display()
+        )
     })
 }
 
@@ -458,6 +477,7 @@ fn main() -> ExitCode {
                 exe,
                 key,
                 feed,
+                migrate_again: migrate_again(),
                 check_updates: true,
             };
             let runtime = match tokio::runtime::Builder::new_multi_thread()

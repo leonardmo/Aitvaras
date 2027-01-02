@@ -328,4 +328,5 @@ another app for Android. The release is installed beside it and starts empty:
   install the release archive or image once.
 
 Both apps back up their database before every migration (the last three
-are kept) and restore it if a migration fails.
+are kept) and restore it if a migration fails. Should that fail as well, the
+backup it needed stays for longer, so trying again can't lose it.

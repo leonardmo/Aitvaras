@@ -18,6 +18,7 @@ pub mod devices;
 pub mod files;
 pub mod group;
 pub mod host;
+pub(crate) mod jobs;
 pub mod join;
 pub mod keys;
 pub(crate) mod models;

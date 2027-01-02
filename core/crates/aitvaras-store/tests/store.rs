@@ -325,7 +325,7 @@ fn activity_retention_keeps_the_cutoff_and_newer_rows_and_repairs_search() {
                 ctx,
                 1,
                 InvocationId::new(ctx.ids()),
-                device
+                by(device)
             ))
             .unwrap(),
         2
@@ -361,7 +361,7 @@ fn activity_retention_keeps_the_cutoff_and_newer_rows_and_repairs_search() {
                 ctx,
                 1,
                 InvocationId::new(ctx.ids()),
-                device
+                by(device)
             ))
             .unwrap(),
         3
@@ -396,7 +396,7 @@ fn failed_activity_retention_rolls_back_deletion_gate_and_audit_marker() {
     let error = peer
         .store
         .write_blocking(move |ctx| {
-            activity::clear_older_than(ctx, 1, InvocationId::new(ctx.ids()), device)
+            activity::clear_older_than(ctx, 1, InvocationId::new(ctx.ids()), by(device))
         })
         .unwrap_err();
     assert!(error.to_string().contains("forced failure"));
@@ -407,7 +407,7 @@ fn failed_activity_retention_rolls_back_deletion_gate_and_audit_marker() {
                 ctx,
                 0,
                 InvocationId::new(ctx.ids()),
-                device
+                by(device)
             )),
         Err(StoreError::Invalid(_))
     ));
@@ -795,4 +795,12 @@ fn a_projects_chosen_icon_beats_a_later_pick_on_another_device() {
         .unwrap();
     sync(&mac, &phone);
     assert_eq!(glyphs(&phone), (None, Some("code".to_owned())));
+}
+
+/// An entry that `device` made itself.
+fn by(device: String) -> aitvaras_model::Provenance {
+    aitvaras_model::Provenance {
+        device: Some(device),
+        ..Default::default()
+    }
 }

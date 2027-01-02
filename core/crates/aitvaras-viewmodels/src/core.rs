@@ -5585,9 +5585,35 @@ async move {
         days: u32,
         on_approval: impl FnOnce(String, String) + Send + 'static,
     ) -> Result<Option<u64>, CoreError> {
+        self.clear_activity_in("this device", days, None, on_approval)
+            .await
+    }
+
+    /// The same for another device, whose card names this one.
+    pub(crate) async fn clear_activity_for(
+        &self,
+        days: u32,
+        from: &DeviceId,
+        on_approval: impl FnOnce(String, String) + Send + 'static,
+    ) -> Result<Option<u64>, CoreError> {
+        let name = match self.link.get() {
+            Some(link) => link.joiner.own_name().await,
+            None => "this device".to_owned(),
+        };
+        self.clear_activity_in(&name, days, Some(asked_by(from)), on_approval)
+            .await
+    }
+
+    async fn clear_activity_in(
+        &self,
+        place: &str,
+        days: u32,
+        asked: Option<String>,
+        on_approval: impl FnOnce(String, String) + Send + 'static,
+    ) -> Result<Option<u64>, CoreError> {
         Ok(self
             .engine
-            .clear_activity(days, move |card, summary| {
+            .clear_activity(days, place, asked, move |card, summary| {
                 on_approval(card.to_string(), summary);
             })
             .await?)

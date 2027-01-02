@@ -82,7 +82,7 @@ pub fn clear_older_than(
     ctx: &mut WriteCtx<'_>,
     days: u32,
     invocation: InvocationId,
-    device: String,
+    provenance: Provenance,
 ) -> Result<u64, StoreError> {
     if days == 0 {
         return Err(StoreError::Invalid(
@@ -115,10 +115,7 @@ pub fn clear_older_than(
                     scope: ApprovalScope::Once,
                 },
             },
-            provenance: Provenance {
-                device: Some(device),
-                ..Provenance::default()
-            },
+            provenance,
         },
     )?;
     if removed != 0 {

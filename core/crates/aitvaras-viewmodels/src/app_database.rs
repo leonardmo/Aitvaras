@@ -107,6 +107,25 @@ fn brief(error: &StoreError) -> String {
     }
 }
 
+/// What to say of the data: `whole`, unless backups of `earlier` tries that
+/// couldn't restore it may have more than `backup`, the newest.
+fn of_the_data(whole: &str, earlier: &[PathBuf], backup: &Path) -> String {
+    if earlier.is_empty() {
+        return whole.to_owned();
+    }
+    let names: Vec<_> = earlier
+        .iter()
+        .map(PathBuf::as_path)
+        .chain([backup])
+        .map(|backup| backup.file_name().unwrap_or_default().to_string_lossy())
+        .collect();
+    format!(
+        "An earlier try couldn't restore it. If changes are missing, they may be in an older \
+         backup; keep a copy of all of them: {}.",
+        names.join(", ")
+    )
+}
+
 fn describe(error: MigrateError, backups: &Path) -> OpenError {
     let update_failed = |message: String| OpenError::UpdateFailed {
         message,
@@ -136,15 +155,29 @@ fn describe(error: MigrateError, backups: &Path) -> OpenError {
                 brief(&error)
             ),
         },
-        MigrateError::Restored { error, .. } => update_failed(format!(
+        MigrateError::Restored {
+            error,
+            earlier,
+            backup,
+        } => update_failed(format!(
             "Your data couldn't be updated for this version, so it was restored from the \
-             backup. Nothing was lost.\n\n{}",
+             backup. {}\n\n{}",
+            of_the_data("Nothing was lost.", &earlier, &backup),
             brief(&error)
         )),
-        MigrateError::NotRestored { error, restore, .. } => update_failed(format!(
+        MigrateError::NotRestored {
+            error,
+            restore,
+            earlier,
+            backup,
+        } => update_failed(format!(
             "Your data couldn't be updated for this version, and restoring it failed too. \
-             The backup from before the update is safe; keep a copy of \
-             it.\n\n{}\n{restore}",
+             {}\n\n{}\n{restore}",
+            of_the_data(
+                "The backup from before the update is safe; keep a copy of it.",
+                &earlier,
+                &backup
+            ),
             brief(&error)
         )),
     }
@@ -168,6 +201,25 @@ mod tests {
             .unwrap()
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap()
+    }
+
+    /// "Nothing was lost" only when that is so (#591).
+    #[test]
+    fn an_older_backup_is_named_when_changes_may_be_missing() {
+        let said = |earlier: &[&str]| {
+            let error = MigrateError::Restored {
+                error: StoreError::Invalid("broken".into()),
+                backup: "new.bak".into(),
+                earlier: earlier.iter().map(PathBuf::from).collect(),
+            };
+            describe(error, Path::new("backups")).to_string()
+        };
+        assert!(said(&[]).contains("Nothing was lost."));
+        let missing = said(&["backups/a.bak", "backups/b.bak"]);
+        assert!(
+            missing.contains("a.bak, b.bak, new.bak.") && !missing.contains("Nothing was lost"),
+            "{missing}"
+        );
     }
 
     #[test]

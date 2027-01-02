@@ -159,6 +159,8 @@ pub struct ScreenHost {
     starting: Mutex<HashMap<ChatId, Weak<tokio::sync::Mutex<()>>>>,
     /// What other devices started in the Changes view.
     git: super::changes::GitJobs,
+    /// And what they clear of the activity log.
+    clears: super::activity::ClearJobs,
 }
 
 impl std::fmt::Debug for ScreenHost {
@@ -477,7 +479,8 @@ impl ScreenHost {
             generation: AtomicU64::new(0),
             notifier: Mutex::new(None),
             starting: Mutex::default(),
-            git: super::changes::GitJobs::default(),
+            git: super::changes::GitJobs::new(super::changes::LOOK_AGAIN),
+            clears: super::activity::ClearJobs::new(super::activity::LOOK_AGAIN),
         });
         let task = tokio::spawn(supervised({
             let (host, store) = (Arc::downgrade(&host), core.store().clone());
@@ -1196,7 +1199,8 @@ impl ScreenHost {
             }
             Action::AnswerListedServers { chat, review } => {
                 super::commands::needs_screen(&core, from).await?;
-                core.answer_listed_servers(&chat, review).await?;
+                core.answer_listed_servers_for(&chat, review, Some(&from))
+                    .await?;
                 Reply::Done
             }
             Action::ProjectCacheSize { project } => {
@@ -1216,6 +1220,9 @@ impl ScreenHost {
                     .await?;
                 Reply::Done
             }
+            Action::ClearLog { action } => Reply::LogCleared {
+                state: super::activity::clear(&self.clears, &core, from, action).await?,
+            },
             Action::SearchActivity { query, limit } => {
                 super::commands::needs_screen(&core, from).await?;
                 Reply::ActivityHits {

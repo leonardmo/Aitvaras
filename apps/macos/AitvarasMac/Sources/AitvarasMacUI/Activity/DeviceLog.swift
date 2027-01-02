@@ -41,6 +41,9 @@ extension PairedDevice {
     /// could be reached from here.
     var needsUpdateForUpkeep: Bool { details?.showsActivity == false }
 
+    /// Its page has "Clear entries older than", also while it is away.
+    var logCanBeCleared: Bool { details?.mayUse == true && details?.showsActivity == true }
+
     /// Its log, build caches and allowed commands can be reached now.
     var takesUpkeep: Bool { takesChats && details?.showsActivity == true }
 }
@@ -100,8 +103,24 @@ extension AppSession {
         }
     }
 
+    func clearing(on place: Place) -> ActivityClearing {
+        if let known = clearings[place] { return known }
+        let new = ActivityClearing(session: self, place: place)
+        clearings[place] = new
+        return new
+    }
+
+    func answerClearing(_ card: String, on place: Place, approved: Bool) async throws {
+        switch (place, approved) {
+        case (.mac, true): try await core.approve(cardId: card, forProject: false)
+        case (.mac, false): try await core.deny(cardId: card, reason: nil)
+        case (.device(let id), true): try await reached(id).remote.approve(cardId: card, forProject: false)
+        case (.device(let id), false): try await reached(id).remote.deny(cardId: card, reason: nil)
+        }
+    }
+
     /// It may have been unpaired since the user chose it.
-    private func reached(_ id: String) throws -> PairedDevice {
+    func reached(_ id: String) throws -> PairedDevice {
         guard let device = device(id) else {
             throw CoreError.NotFound(message: "That device is no longer paired.")
         }

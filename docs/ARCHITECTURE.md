@@ -138,7 +138,8 @@ release workflow (or a manual run), with pinned CLI versions.
   often. When an update of the database fails, the next try comes after an
   hour, because each one copies all of it. If the database couldn't be
   restored either, there is none (exit code 78): a person has to look, and the
-  journal names the backup.
+  journal names the backup and says how to put it in place. A later try never
+  deletes that backup.
 - **Setup.** Pairing by QR code or link (D9; the server prints both). The
   user installs the agent CLIs with their official installers; the server
   checks for them and shows the install command when one is missing.

@@ -155,7 +155,7 @@ struct ThisMacPage: View {
                     session.settings.set(id, json)
                 }
             }
-            ActivityRetention(session: session, highlighted: session.settings.highlighted == SettingIds.activityClear)
+            ActivityRetention(session: session, place: .mac, name: "this Mac", highlighted: session.settings.highlighted == SettingIds.activityClear)
         }
         // Not on the Web search group: it is empty until this has answered,
         // and SwiftUI doesn't call onAppear on an empty view.
@@ -176,26 +176,23 @@ struct ThisMacPage: View {
 
 /// Clear entries older than 7, 30, 90 or 365 days, after a confirmation
 /// card (settings-and-proposals.md, "Activity retention").
-private struct ActivityRetention: View {
+struct ActivityRetention: View {
     let session: AppSession
-    let highlighted: Bool
+    let place: Place
+    /// The device whose log it is, in a sentence.
+    let name: String
+    var highlighted = false
+    /// A question that waits can be closed without it, too.
+    var online = true
 
     @State private var days: UInt32 = 30
-    @State private var confirmation: Confirmation?
-    @State private var answering = false
-    @State private var clearing = false
-    @State private var feedback: String?
-
-    private struct Confirmation {
-        let cardId: String
-        let summary: String
-    }
 
     var body: some View {
+        let clearing = session.clearing(on: place)
         SettingsGroup(title: "Activity") {
             SettingsRow(
                 label: "Clear entries older than",
-                hint: "Removes them from this Mac's activity log and search for good.",
+                hint: "Removes them from the activity log and search of \(name) for good.",
                 highlighted: highlighted
             ) {
                 HStack(spacing: AitvarasTokens.Space.sm) {
@@ -206,78 +203,22 @@ private struct ActivityRetention: View {
                     }
                     .labelsHidden()
                     .fixedSize()
-                    Button("Clear…", role: .destructive) { requestClear() }
+                    Button("Clear…", role: .destructive) { Task { await clearing.start(days: days) } }
                 }
-                .disabled(clearing)
+                .disabled(clearing.busy || !online)
             }
-            if let card = confirmation {
-                SettingsRow(label: card.summary) {
+            if let question = clearing.question {
+                SettingsRow(label: question.summary) {
                     HStack {
-                        Button("Cancel") { answer(card, approved: false) }
-                        Button("Clear Entries", role: .destructive) { answer(card, approved: true) }
+                        Button("Cancel") { Task { await clearing.answer(clear: false) } }
+                        Button("Clear Entries", role: .destructive) { Task { await clearing.answer(clear: true) } }
                     }
-                    .disabled(answering)
                 }
             }
-            if let feedback {
-                SettingsRow(label: feedback) { EmptyView() }
+            if let result = clearing.result {
+                SettingsRow(label: result) { EmptyView() }
             }
         }
-    }
-
-    private func requestClear() {
-        clearing = true
-        feedback = nil
-        let listener = ActivityClearDialog { cardId, summary in
-            confirmation = Confirmation(cardId: cardId, summary: summary)
-        }
-        Task {
-            defer {
-                clearing = false
-                confirmation = nil
-            }
-            do {
-                guard let removed = try await session.clearActivity(days: days, listener: listener)
-                else { return }
-                switch removed {
-                case 0: feedback = "No entries were old enough to clear."
-                case 1: feedback = "Cleared 1 entry."
-                default: feedback = "Cleared \(removed.formatted()) entries."
-                }
-            } catch {
-                feedback = AppSession.describe(error)
-            }
-        }
-    }
-
-    private func answer(_ card: Confirmation, approved: Bool) {
-        answering = true
-        feedback = nil
-        Task {
-            defer { answering = false }
-            do {
-                if approved {
-                    try await session.core.approve(cardId: card.cardId, forProject: false)
-                } else {
-                    try await session.core.deny(cardId: card.cardId, reason: nil)
-                }
-                confirmation = nil
-            } catch {
-                feedback = AppSession.describe(error)
-            }
-        }
-    }
-}
-
-private final class ActivityClearDialog: ActivityClearListener {
-    let present: @MainActor @Sendable (String, String) -> Void
-
-    init(present: @escaping @MainActor @Sendable (String, String) -> Void) {
-        self.present = present
-    }
-
-    func confirm(cardId: String, summary: String) {
-        Task { @MainActor in present(cardId, summary) }
     }
 }
 
@@ -413,6 +354,12 @@ struct DevicePage: View {
                     NetworkGroup(network: network, rows: rows, change: change)
                         .disabled(!device.isOnline)
                 }
+            }
+            if device.logCanBeCleared {
+                ActivityRetention(
+                    session: session, place: .device(device.id), name: device.name, online: device.isOnline
+                )
+                .id(device.id)
             }
         }
         .confirmationDialog(

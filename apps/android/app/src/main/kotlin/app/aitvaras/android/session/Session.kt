@@ -861,6 +861,10 @@ class PairedDevice(
     private var signIns: SignIns? = null
     fun signIns(session: Session) = signIns ?: SignIns(session, this).also { signIns = it }
 
+    /** Kept while its page is closed: the question may come later. */
+    private var activityClearing: ActivityClearing? = null
+    fun activityClearing(session: Session) = activityClearing ?: ActivityClearing(session, this).also { activityClearing = it }
+
     val isOnline get() = row.link == DeviceLink.ONLINE
 
     /** Nothing there can run a chat: no agent is set up, and no local model may run. Not said before the device told. */
