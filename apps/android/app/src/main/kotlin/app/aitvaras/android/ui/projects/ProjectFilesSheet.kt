@@ -22,8 +22,8 @@ import app.aitvaras.android.ui.Sheet
 import app.aitvaras.android.ui.SheetGroupTitle
 import app.aitvaras.android.ui.SwitchRow
 import app.aitvaras.android.ui.TextRow
+import app.aitvaras.android.ui.settings.SendToDevice
 import app.aitvaras.tokens.AitvarasTokens as T
-import java.net.URLConnection
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
@@ -48,9 +48,6 @@ object FileWords {
     /** Size and date; a folder has neither. */
     fun detail(file: ProjectFile, date: (Date) -> String = { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(it) }): String =
         if (file.isFolder) "" else "${size(file.bytes)}, ${date(Date(file.modifiedMs.toLong()))}"
-
-    /** What the phone's apps are asked to open. */
-    fun type(name: String): String = URLConnection.guessContentTypeFromName(name) ?: "*/*"
 }
 
 /** A project's files on the device it lives on, to look at; a file opens as a copy in the phone's app for it (android.md, "Projects"). */
@@ -61,6 +58,11 @@ fun ProjectFilesSheet(session: Session, device: PairedDevice, project: String, n
     var files by remember { mutableStateOf<ProjectFiles?>(null) }
     var problem by remember { mutableStateOf<String?>(null) }
     var opening by remember { mutableStateOf<String?>(null) }
+    var sending by remember { mutableStateOf<ProjectFile?>(null) }
+    sending?.let { file ->
+        // It comes here first: this phone is what sends it on.
+        SendToDevice(session, { sending = null }) { to -> session.fileActions.send(to) { device.core.openProjectFile(project, file.path) } }
+    }
     LaunchedEffect(path, hidden) {
         try {
             files = device.core.listProjectFiles(project, path, hidden)
@@ -90,17 +92,18 @@ fun ProjectFilesSheet(session: Session, device: PairedDevice, project: String, n
                     session.act {
                         try {
                             val copy = device.core.openProjectFile(project, file.path)
-                            if (!session.files.open(copy, file.name, FileWords.type(file.name))) session.lastError = "No app on this phone opens ${file.name}."
+                            session.fileActions.show(copy, file.name, "From ${device.row.name}, project “$name”")
                         } finally {
                             opening = null
                         }
                     }
                 }
-            }) {
+            }, onLongClick = { sending = file }) {
                 if (opening == file.path) CircularProgressIndicator(Modifier.size(T.Space.xl), T.Color.Text.secondary(), strokeWidth = T.Space.xxs)
             }
         }
         if (shown?.truncated == true) TextRow("Only the first files are shown.")
+        session.fileActions.said?.let { TextRow(it) }
         SwitchRow("Show hidden files", "", hidden) { hidden = it }
     }
 }

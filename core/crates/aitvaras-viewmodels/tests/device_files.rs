@@ -1,0 +1,618 @@
+//! Files between the user's devices (D51) over the in-memory mesh: what
+//! arrives, what waits, what can't, and the attacks on that path.
+#![allow(clippy::unwrap_used)]
+
+mod approving;
+mod common;
+
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use aitvaras_agents::PermissionPolicy;
+use aitvaras_agents::launch::{LaunchSpec, Profile};
+use aitvaras_mesh::{DeviceIdentity, MemoryMesh, MemoryNetwork, MemorySecretStore, Mesh};
+use aitvaras_model::{ChatId, ProjectId, Risk, Tool, ToolOutput};
+use aitvaras_peer::protocol::{Envelope, Request, Response};
+use aitvaras_peer::{PeerHost, StatusReport};
+use aitvaras_store::{activity, device_files};
+use aitvaras_testkit::{ManualClock, RecordingNotifier, SequentialIds};
+use aitvaras_tools::{AitvarasTool, LaunchContext};
+use aitvaras_viewmodels::device_files::{
+    FileRow, FileState, FilesListener, FilesPatch, SendFileTool,
+};
+use aitvaras_viewmodels::{AgentSource, Core, CoreConfig, DeviceRole, MeshSetup};
+use common::Deliveries;
+use common::chat::FakeLauncher;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+#[derive(Debug)]
+struct Info(&'static str);
+
+impl PeerHost for Info {
+    fn app_version(&self) -> String {
+        "1.0.0".into()
+    }
+    fn status(&self) -> StatusReport {
+        StatusReport {
+            name: self.0.into(),
+            ..StatusReport::default()
+        }
+    }
+}
+
+struct Peer {
+    core: Arc<Core>,
+    mesh: MemoryMesh,
+    notices: Arc<RecordingNotifier>,
+    dir: tempfile::TempDir,
+}
+
+struct Files {
+    now: Mutex<Vec<FileRow>>,
+    deliveries: Deliveries,
+}
+
+impl FilesListener for Files {
+    fn on_patches(&self, patches: Vec<FilesPatch>) {
+        for FilesPatch::Reset { files, .. } in patches {
+            *self.now.lock().unwrap() = files;
+        }
+        self.deliveries.bump();
+    }
+}
+
+impl Files {
+    fn new() -> Arc<Self> {
+        Arc::new(Files {
+            now: Mutex::default(),
+            deliveries: Deliveries::new(),
+        })
+    }
+    fn rows(&self) -> Vec<FileRow> {
+        self.now.lock().unwrap().clone()
+    }
+}
+
+impl Peer {
+    fn id(&self) -> String {
+        self.mesh.local_id().to_hex()
+    }
+
+    fn write(&self, name: &str, content: &[u8]) -> PathBuf {
+        let path = self.dir.path().canonicalize().unwrap().join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, content).unwrap();
+        path
+    }
+
+    async fn send(&self, to: &Peer, name: &str, content: &[u8]) -> String {
+        let file = self.write(name, content);
+        let sent = self.core.send_file(&to.id(), file.to_str().unwrap()).await;
+        sent.unwrap().line
+    }
+
+    async fn here(&self) -> Vec<FileRow> {
+        let files = self.core.files_here().await.unwrap();
+        files.into_iter().map(|file| file.row).collect()
+    }
+
+    fn log(&self, tool: &str) -> Vec<String> {
+        let entries = self.core.store().read(|c| activity::range(c, 1, 1000));
+        (entries.unwrap().into_iter())
+            .filter(|entry| entry.tool == tool)
+            .map(|entry| format!("{entry:?}"))
+            .collect()
+    }
+
+    /// How many files and folders are left of what was sent or arrived.
+    fn on_disk(&self, kind: &str) -> usize {
+        std::fs::read_dir(self.dir.path().join("state/files").join(kind))
+            .map_or(0, |entries| entries.count())
+    }
+
+    async fn raw(&self, to: &Peer, body: Value) -> Value {
+        let request = Envelope::new(Request::App { body }).encode();
+        let wait = Duration::from_secs(10);
+        let reply = self.mesh.request(to.mesh.local_id(), request, wait);
+        let reply: Envelope<Response> = serde_json::from_slice(&reply.await.unwrap()).unwrap();
+        match reply.body {
+            Response::App { body } => body,
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+/// A phone serves no screens and lets no device use it, like the real one.
+async fn peer(net: &MemoryNetwork, n: u8, name: &'static str) -> Peer {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("state")).unwrap();
+    let mut config = CoreConfig::new(dir.path().join("state/core.sqlite"));
+    config.frame = Duration::from_millis(1);
+    config.clock = Some(ManualClock::new());
+    config.ids = Some(SequentialIds::with_prefix(u64::from(n)));
+    config.agents = AgentSource::Custom {
+        launcher: Arc::new(FakeLauncher::default()),
+        input_ids: SequentialIds::with_prefix(100 + u64::from(n)),
+    };
+    config.home = Some(dir.path().join("home"));
+    let notices = RecordingNotifier::new();
+    let core = Core::open(config, notices.clone()).await.unwrap();
+    let key = MemorySecretStore::default();
+    let (mesh, inbox) = net.join_identity(DeviceIdentity::load_or_create(&key).unwrap());
+    core.attach_mesh(MeshSetup {
+        network: Arc::new(mesh.clone()),
+        inbox,
+        peers_file: dir.path().join("peers.json"),
+        info: Arc::new(Info(name)),
+        role: if name == "Server" {
+            DeviceRole::Server
+        } else {
+            DeviceRole::Screen
+        },
+        serve_screens: name != "Phone",
+    })
+    .unwrap();
+    Peer {
+        core,
+        mesh,
+        notices,
+        dir,
+    }
+}
+
+/// The devices in one group. None may use another (D35).
+async fn group(net: &MemoryNetwork, names: &[&'static str]) -> Vec<Peer> {
+    let mut peers: Vec<Peer> = Vec::new();
+    for (n, name) in names.iter().enumerate() {
+        let new = peer(net, n as u8 + 1, name).await;
+        if let Some(first) = peers.first() {
+            let link = first.mesh.open_pairing().encode();
+            new.core.pair(&link).await.unwrap();
+            let others: Vec<&Arc<Core>> = peers.iter().map(|peer| &peer.core).collect();
+            approving::let_in_by_any(&others, &new.core).await;
+        }
+        peers.push(new);
+    }
+    peers
+}
+
+async fn eventually(mut done: impl AsyncFnMut() -> bool) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    while !done().await {
+        assert!(tokio::time::Instant::now() < deadline, "timed out");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+fn sha(content: &[u8]) -> String {
+    let hash = Sha256::digest(content);
+    hash.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn offer(id: uuid::Uuid, name: &str, content: &[u8]) -> Value {
+    json!({"type": "offerFile", "offer": {
+        "id": id,
+        "name": name,
+        "info": {"bytes": content.len(), "sha256": sha(content)},
+    }})
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_file_reaches_a_phone_that_nobody_may_use() {
+    let net = MemoryNetwork::new();
+    let peers = group(&net, &["Mac", "Phone"]).await;
+    let [mac, phone] = peers.as_slice() else {
+        panic!()
+    };
+    // Larger than one piece, and not a multiple of it.
+    let content: Vec<u8> = (0..1_300_001u32).map(|n| (n % 251) as u8).collect();
+    let screen = Files::new();
+    let _open = phone.core.subscribe_files(screen.clone());
+
+    assert_eq!(
+        mac.send(phone, "out/Report.pdf", &content).await,
+        "Sent to Phone."
+    );
+    screen.deliveries.until(|| screen.rows().len() == 1).await;
+    let row = screen.rows().remove(0);
+    assert_eq!(
+        (row.name.as_str(), row.state),
+        ("Report.pdf", FileState::New)
+    );
+    assert_eq!(row.line, "From Mac · 1.2 MB");
+
+    // Nothing is left on the Mac.
+    assert!(mac.here().await.is_empty());
+    eventually(async || mac.on_disk("sent") == 0).await;
+
+    // The user hears of it once.
+    let said = phone.notices.posted();
+    let said: Vec<_> = said.iter().filter(|n| n.id.starts_with("file-")).collect();
+    assert_eq!(said.len(), 1);
+    assert_eq!(said[0].title, "“Report.pdf” from Mac");
+
+    // Both logs know of it.
+    assert_eq!(mac.log("device.file.send").len(), 1);
+    let received = phone.log("device.file.receive");
+    assert!(
+        received.len() == 1 && received[0].contains("Mac"),
+        "{received:?}"
+    );
+
+    // Whole, for the user only, and nothing that runs.
+    let path = phone.core.open_received_file(&row.device, &row.id).await;
+    let path = PathBuf::from(path.unwrap());
+    assert_eq!(std::fs::read(&path).unwrap(), content);
+    let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+    #[cfg(target_os = "macos")]
+    {
+        let mark = std::process::Command::new("/usr/bin/xattr")
+            .args(["-p", "com.apple.quarantine"])
+            .arg(&path)
+            .output()
+            .unwrap();
+        let mark = String::from_utf8(mark.stdout).unwrap();
+        assert!(mark.contains("Aitvaras"), "{mark:?}");
+    }
+    screen
+        .deliveries
+        .until(|| screen.rows()[0].state == FileState::Opened)
+        .await;
+
+    phone.core.delete_file(&row.device, &row.id).await.unwrap();
+    assert!(!path.exists());
+    assert!(phone.here().await.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_file_for_a_device_that_is_away_arrives_when_it_is_back() {
+    let net = MemoryNetwork::new();
+    let peers = group(&net, &["Server", "Mac", "Phone"]).await;
+    let [server, mac, phone] = peers.as_slice() else {
+        panic!()
+    };
+    net.set_online(phone.mesh.local_id(), false);
+    assert_eq!(
+        server.send(phone, "a.txt", b"first").await,
+        "Phone gets it when it is reachable."
+    );
+    let waiting = server.here().await;
+    assert_eq!(waiting[0].line, "Waits for Phone · 5 bytes");
+    assert_eq!(waiting[0].state, FileState::Waiting);
+
+    // Only the device it is for gets a piece of it.
+    let chunk = json!({"type": "fileChunk", "id": waiting[0].id, "offset": 0});
+    let reply = mac.raw(server, chunk.clone()).await;
+    assert_eq!(reply["type"], "failed", "{reply}");
+
+    net.bring_back(phone.mesh.local_id());
+    eventually(async || {
+        // Any contact sees it back.
+        phone.core.look_for_devices().await;
+        !phone.here().await.is_empty()
+    })
+    .await;
+    eventually(async || server.here().await.is_empty()).await;
+    // And nothing more once it arrived.
+    let reply = phone.raw(server, chunk).await;
+    assert_eq!(reply["type"], "failed", "{reply}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_device_that_takes_no_files_gets_none_until_the_user_tries_again() {
+    let net = MemoryNetwork::new();
+    let peers = group(&net, &["Mac", "Phone"]).await;
+    let [mac, phone] = peers.as_slice() else {
+        panic!()
+    };
+    let switch = async |on: &str| {
+        phone
+            .core
+            .set_setting("device.files.receive", None, Some(on), None)
+            .await
+            .unwrap();
+    };
+    switch("false").await;
+    assert_eq!(
+        mac.send(phone, "a.txt", b"hi").await,
+        "Phone doesn't take files."
+    );
+    assert!(phone.here().await.is_empty());
+    assert_eq!(phone.on_disk("received") + phone.on_disk("arriving"), 0);
+    assert!(
+        phone
+            .notices
+            .posted()
+            .iter()
+            .all(|n| !n.id.starts_with("file-"))
+    );
+    // The user can see there what was turned down.
+    assert!(phone.log("device.file.receive")[0].contains("Failed"));
+
+    let row = mac.here().await.remove(0);
+    assert_eq!(row.state, FileState::Stuck);
+    switch("true").await;
+    mac.core.retry_file(&row.id).await.unwrap();
+    eventually(async || phone.here().await.len() == 1).await;
+}
+
+/// What a hacked device of the user's could try.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_offer_from_a_hostile_device_never_leaves_its_place() {
+    let net = MemoryNetwork::new();
+    let peers = group(&net, &["Mac", "Phone"]).await;
+    let [mac, phone] = peers.as_slice() else {
+        panic!()
+    };
+    let nothing = |phone: &Peer| phone.on_disk("received") + phone.on_disk("arriving");
+
+    // A file it can't give: no piece ever comes.
+    let id = uuid::Uuid::from_u128(1);
+    let reply = mac.raw(phone, offer(id, "a.txt", b"hi")).await;
+    assert_eq!(reply["type"], "failed", "{reply}");
+    eventually(async || nothing(phone) == 0).await;
+
+    // Too large, or with a hash that is no hash.
+    for info in [
+        json!({"bytes": 400u64 * 1024 * 1024 + 1, "sha256": sha(b"")}),
+        json!({"bytes": 1, "sha256": "../../x"}),
+        json!({"bytes": u64::MAX, "sha256": sha(b"")}),
+    ] {
+        let mut bad = offer(uuid::Uuid::from_u128(2), "a", b"");
+        bad["offer"]["info"] = info;
+        let reply = mac.raw(phone, bad).await;
+        assert_eq!(reply["type"], "failed", "{reply}");
+    }
+
+    // Other bytes than it offered: what waits on the sender is exchanged.
+    net.set_online(phone.mesh.local_id(), false);
+    mac.send(phone, "b.txt", b"good").await;
+    let row = mac.here().await.remove(0);
+    let copy = mac.dir.path().join("state/files/sent").join(&row.id);
+    std::fs::write(copy.join("b.txt"), b"evil").unwrap();
+    net.bring_back(phone.mesh.local_id());
+    let id: uuid::Uuid = row.id.parse().unwrap();
+    eventually(async || {
+        phone.core.look_for_devices().await;
+        !phone.log("device.file.receive").is_empty()
+    })
+    .await;
+    let reply = mac.raw(phone, offer(id, "b.txt", b"good")).await;
+    assert_ne!(reply["type"], "done", "{reply}");
+    assert!(phone.here().await.is_empty());
+
+    // A name that points elsewhere, or hides what it is.
+    std::fs::write(copy.join("b.txt"), b"good").unwrap();
+    let name = "../../../home/.zshrc\u{202e}fdp.exe";
+    eventually(async || {
+        // Another try of the Mac itself may be on its way.
+        mac.raw(phone, offer(id, name, b"good")).await["type"] == "done"
+    })
+    .await;
+    let here = phone.core.files_here().await.unwrap().remove(0);
+    assert!(!here.row.name.contains(['/', '\u{202e}']), "{here:?}");
+    let root = phone.dir.path().canonicalize().unwrap();
+    let path = PathBuf::from(here.path.unwrap()).canonicalize().unwrap();
+    assert!(path.starts_with(root.join("state/files/received")));
+    assert!(!phone.dir.path().join("home/.zshrc").exists());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_lost_answer_stores_a_file_once_and_never_brings_it_back() {
+    let net = MemoryNetwork::new();
+    let peers = group(&net, &["Mac", "Phone"]).await;
+    let [mac, phone] = peers.as_slice() else {
+        panic!()
+    };
+    mac.send(phone, "a.txt", b"hi").await;
+    let row = phone.here().await.remove(0);
+    let again = offer(row.id.parse().unwrap(), "a.txt", b"hi");
+    assert_eq!(mac.raw(phone, again.clone()).await["type"], "done");
+    assert_eq!(phone.here().await.len(), 1);
+    phone.core.delete_file(&row.device, &row.id).await.unwrap();
+    assert_eq!(mac.raw(phone, again).await["type"], "done");
+    assert!(phone.here().await.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_removed_device_sends_and_gets_nothing() {
+    let net = MemoryNetwork::new();
+    let peers = group(&net, &["Server", "Mac", "Phone"]).await;
+    let [server, mac, phone] = peers.as_slice() else {
+        panic!()
+    };
+    net.set_online(phone.mesh.local_id(), false);
+    mac.send(phone, "a.txt", b"for the phone").await;
+    server.send(phone, "b.txt", b"too").await;
+    assert_eq!(mac.on_disk("sent"), 1);
+    // Also on a device that only hears of the removal.
+    mac.core.unpair(&phone.id()).await.unwrap();
+    eventually(async || mac.here().await.is_empty() && mac.on_disk("sent") == 0).await;
+    eventually(async || server.here().await.is_empty() && server.on_disk("sent") == 0).await;
+    let file = mac.write("c.txt", b"no");
+    let phone = phone.id();
+    let sent = mac.core.send_file(&phone, file.to_str().unwrap()).await;
+    assert!(sent.is_err());
+    assert_eq!(mac.on_disk("sent"), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_device_cannot_pile_up_files_on_another() {
+    let net = MemoryNetwork::new();
+    let peers = group(&net, &["Mac", "Phone"]).await;
+    let [mac, phone] = peers.as_slice() else {
+        panic!()
+    };
+    let from = mac.id();
+    phone
+        .core
+        .store()
+        .write(move |ctx| {
+            for n in 0..50 {
+                let file = device_files::FileFacts {
+                    id: uuid::Uuid::from_u128(n),
+                    device: from.clone(),
+                    name: "a".into(),
+                    bytes: 1,
+                    note: None,
+                    chat_title: None,
+                    agent: None,
+                };
+                assert!(device_files::add_received(ctx, &file, "Mac")?);
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        mac.send(phone, "a.txt", b"hi").await,
+        "Too many files wait on Phone. Open or delete some there first."
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_servers_files_show_and_go_only_where_the_user_allowed_it() {
+    let net = MemoryNetwork::new();
+    let peers = group(&net, &["Server", "Mac"]).await;
+    let [server, mac] = peers.as_slice() else {
+        panic!()
+    };
+    mac.send(server, "a.txt", b"hi").await;
+    let row = server.here().await.remove(0);
+    let there = mac.core.on(&server.id()).unwrap();
+    assert!(there.delete_file(&row.device, &row.id).await.is_err());
+    assert_eq!(server.here().await.len(), 1);
+
+    approving::may_use_each_other(&[&server.core, &mac.core]).await;
+    let screen = Files::new();
+    let _open = there.subscribe_files(screen.clone());
+    screen
+        .deliveries
+        .until(|| screen.rows() == [row.clone()])
+        .await;
+    there.delete_file(&row.device, &row.id).await.unwrap();
+    screen.deliveries.until(|| screen.rows().is_empty()).await;
+}
+
+// MARK: The agent's tool
+
+fn launch(peer: &Peer, policy: PermissionPolicy, one_shot: bool) -> LaunchContext {
+    let cwd = peer.dir.path().canonicalize().unwrap().join("work");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let (_, state) = tokio::sync::watch::channel(aitvaras_tools::CallState {
+        mode: aitvaras_model::Mode::Auto,
+        turn: None,
+    });
+    let spec = LaunchSpec {
+        policy,
+        one_shot,
+        ..LaunchSpec::new(cwd, Profile::default_home("default"))
+    };
+    let chat = ChatId(uuid::Uuid::from_u128(7));
+    LaunchContext::new(&spec, "claude", Some(chat), Some(ProjectId::GENERAL), state)
+}
+
+/// As the policy calls it: everything looked up first, then the yes.
+async fn call(tool: &Arc<dyn Tool>, input: Value) -> Result<(Value, String, ToolOutput), String> {
+    let fixed = tool.fixed(&input).await.map_err(|e| e.to_string())?;
+    let fixed = fixed.unwrap();
+    let words = fixed.tool.describe(&fixed.input);
+    let output = fixed.tool.run(fixed.input.clone()).await;
+    output
+        .map(|output| (fixed.input, words, output))
+        .map_err(|e| e.to_string())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_agent_sends_only_what_its_chats_folder_has() {
+    let net = MemoryNetwork::new();
+    let peers = group(&net, &["Server", "Phone"]).await;
+    let [server, phone] = peers.as_slice() else {
+        panic!()
+    };
+    let factory = SendFileTool::new(&server.core);
+    let context = launch(server, PermissionPolicy::Auto, false);
+    let tool = factory.for_launch(&context).expect("offered in a chat");
+    assert_eq!(tool.definition().risk, Risk::ReversibleWrite);
+
+    server.write("work/build/app.bin", b"a build");
+    let input = json!({"path": "build/app.bin", "device": "phone", "note": "The\nnew one"});
+    let (shown, words, output) = call(&tool, input).await.unwrap();
+    assert_eq!(
+        shown,
+        json!({"file": "build/app.bin", "size": "7 bytes", "device": "Phone", "note": "The new one"})
+    );
+    assert_eq!(words, "Send “app.bin” (7 bytes) to Phone");
+    assert_eq!(output.summary, "Sent to Phone.");
+    let row = phone.here().await.remove(0);
+    assert_eq!(row.note.as_deref(), Some("The new one"));
+    assert!(phone.log("device.file.receive")[0].contains("claude"));
+
+    // Nothing from outside, through no link, no second name and not git's.
+    server.write("secret.txt", b"no");
+    server.write("work/.git/config", b"a login");
+    server.write("state/key", b"no");
+    let work = context.cwd.clone();
+    std::os::unix::fs::symlink(work.join("../secret.txt"), work.join("link")).unwrap();
+    std::os::unix::fs::symlink(work.join(".."), work.join("up")).unwrap();
+    std::fs::hard_link(work.join("../secret.txt"), work.join("second")).unwrap();
+    let outside = work.join("../secret.txt").display().to_string();
+    for path in [
+        "../secret.txt",
+        outside.as_str(),
+        "link",
+        "up/secret.txt",
+        "up/state/key",
+        "second",
+        ".git/config",
+        "build/../.git/config",
+        "build",
+        "missing",
+        "",
+    ] {
+        let sent = call(&tool, json!({"path": path, "device": "Phone"})).await;
+        assert!(sent.is_err(), "{path}: {sent:?}");
+    }
+    for device in ["Server", "Tablet", ""] {
+        let sent = call(&tool, json!({"path": "build/app.bin", "device": device})).await;
+        assert!(sent.is_err(), "{device}: {sent:?}");
+    }
+    assert_eq!(phone.here().await.len(), 1);
+    assert!(server.here().await.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_file_that_changes_while_its_card_waits_is_not_sent() {
+    let net = MemoryNetwork::new();
+    let peers = group(&net, &["Server", "Phone"]).await;
+    let [server, phone] = peers.as_slice() else {
+        panic!()
+    };
+    let context = launch(server, PermissionPolicy::Auto, false);
+    let tool = SendFileTool::new(&server.core)
+        .for_launch(&context)
+        .unwrap();
+    server.write("work/a.txt", b"shown");
+    let input = json!({"path": "a.txt", "device": "Phone"});
+    let fixed = tool.fixed(&input).await.unwrap().unwrap();
+    server.write("work/a.txt", b"other");
+    let error = fixed.tool.run(fixed.input).await.unwrap_err().to_string();
+    assert!(error.contains("changed"), "{error}");
+    assert!(server.here().await.is_empty() && phone.here().await.is_empty());
+    assert_eq!(server.on_disk("sent"), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn lockdown_and_background_jobs_never_get_the_tool() {
+    let net = MemoryNetwork::new();
+    let peers = group(&net, &["Server"]).await;
+    let factory = SendFileTool::new(&peers[0].core);
+    let locked = launch(&peers[0], PermissionPolicy::Lockdown, false);
+    assert!(factory.for_launch(&locked).is_none());
+    let job = launch(&peers[0], PermissionPolicy::Auto, true);
+    assert!(factory.for_launch(&job).is_none());
+}

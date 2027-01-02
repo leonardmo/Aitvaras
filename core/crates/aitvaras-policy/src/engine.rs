@@ -264,6 +264,10 @@ impl Engine {
         self.notifier.notify(notification);
     }
 
+    pub fn withdraw(&self, id: &str) {
+        self.notifier.withdraw(id);
+    }
+
     pub fn new(store: Store, tools: ToolRegistry, notifier: Arc<dyn Notifier>) -> Arc<Self> {
         Arc::new(Self {
             store,

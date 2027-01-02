@@ -176,9 +176,10 @@ core's, the same in both apps.
   "From your other devices. Nothing opens or runs by itself."
 - **What arrived,** newest first, one row each: the file's icon and name; below it
   who sent it, its size and when: "From Home server, chat “Garden” · 2.1 MB ·
-  14:05". One that wasn't opened has the blue dot of an unread chat. The note of the
+  14:05". One that wasn't opened has a blue dot. The note of the
   sender is a second line in quotation marks.
-  - **Open** is the row's button, on the phone a tap on the row. Menu (•••), on the phone a sheet: **Show in
+  - **Open** is the row's button, on the phone a tap on the row. Menu (•••), on the phone a
+    long press with a sheet, which a tap opens too where there is nothing to open: **Show in
     Finder** (Mac), **Save…** or **Share…** (phone), **Delete**, which asks first.
   - On another device's page the rows have only Delete: the file is there.
 - **What waits for that device** is above it, on the page of the receiving device: "Waits
@@ -193,16 +194,18 @@ core's, the same in both apps.
   starts a program from a click in Aitvaras.
 - **Open on the phone** hands a copy to the app the user has for it. Without one: "No app
   on this phone opens this file." with Save….
-- **Send to Device…** is in the menu of a file (chat files, project files, attachments).
-  It opens a menu with the user's other devices, on the phone a sheet. A device that isn't
+- **Send File…** is the second row on another device's page. It picks a file of this device.
+- **Send to Device…** is in the menu of a file in a project's files (on the phone a long
+  press). It opens a menu with the user's other devices, on the phone a sheet. A device that isn't
   reachable can be picked too: "Away, gets it later". Afterwards the notice says
   "Sent to Phone." or "Phone gets it when it is reachable."
 
 **An app package on the phone.** Open shows a dialog before Android's own:
 
 - **Title:** "Install “Garden”?" with the app's name from the package.
-- **Below it:** "Version 1.4, app.example.garden. Sent from Home server, chat “Garden”."
-  and one of: "New on this phone." or "Replaces version 1.3."
+- **Below it:** "Version 1.4, app.example.garden.", then "From Home server, chat “Garden” ·
+  2.1 MB.", then "Aitvaras hasn't checked what this app does. Android asks you once more."
+  Android itself says whether it replaces an app.
 - **When it can't be read as an app:** "This file isn't an app that Android can read." and
   only Close.
 - **Without Android's permission** one more sentence, "Android first asks whether Aitvaras

@@ -326,6 +326,11 @@ impl crate::SubchatsListener for ForwardWaiting {
         self.to.push_as(patches, news);
     }
 }
+impl crate::device_files::FilesListener for Forward {
+    fn on_patches(&self, patches: Vec<crate::device_files::FilesPatch>) {
+        self.push(patches);
+    }
+}
 impl crate::settings::SettingsListener for Forward {
     fn on_patches(&self, patches: Vec<crate::settings::SettingsPatch>) {
         self.push(patches);
@@ -685,6 +690,7 @@ impl ScreenHost {
                 Ok(screen) => Handle::Plain(screen),
                 Err(error) => return failed(error),
             },
+            ScreenSpec::Files => Handle::Plain(core.subscribe_files(forward)),
             ScreenSpec::Settings => Handle::Plain(core.subscribe_device_settings(forward)),
             ScreenSpec::Activity { window } => Handle::Window(
                 core.subscribe_activity(window, Arc::new(super::activity::ForwardLog(forward))),
@@ -1289,6 +1295,14 @@ impl ScreenHost {
             },
             Action::LiftRestriction { chat } => {
                 core.lift_restriction_for(&chat, Some(&from)).await?;
+                Reply::Done
+            }
+            Action::DeleteFile { device, id } => {
+                core.delete_file_for(&device, &id, Some(from)).await?;
+                Reply::Done
+            }
+            Action::RetryFile { id } => {
+                core.retry_file(&id).await?;
                 Reply::Done
             }
             Action::DeleteChat {

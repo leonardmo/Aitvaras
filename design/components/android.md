@@ -506,8 +506,8 @@ own: beside the chat there is no room.
   Settings, where a waiting device's card is, and a line above the chats leads
   there.
 - **Files** (`devices-and-sign-in.md`, "Files between devices") is a group on This phone
-  and on each device's page. A tap on a row opens the file, its ••• the sheet with the
-  rest.
+  and on each device's page. A tap on a row opens the file, a long press the sheet with
+  the rest.
 - **This phone** starts with its name; empty, it is the phone's name in Android's
   settings. Then **Version**, as on the Mac's page (`devices-and-sign-in.md`).
 

@@ -265,8 +265,8 @@ Within D51. Any file, from any of the user's devices to any other one.
 
 - **Who sends.** An agent, with the tool `aitvaras_send_file`: a path in its chat's
   folder, the device as `aitvaras_devices` names it, and a short note if it likes.
-  Or the user, with **Send to Device…** on a file of a chat or a project and on an
-  attachment.
+  Or the user, with **Send File…** on the page of the device that gets it, or **Send to
+  Device…** on a file in a project's files. A server has no button; its agents send.
 - **The tool** is offered in chats that work in a folder, subchats included, and not
   in the Aitvaras chat or to background jobs. Its card says "Send “Report.pdf”
   (2.1 MB) to “Phone”". The device is fixed when the card shows; two devices with the
@@ -293,11 +293,11 @@ Within D51. Any file, from any of the user's devices to any other one.
   connected" off gets it when Aitvaras is opened.
 - **When it can't arrive:** the device doesn't take files, hasn't enough space, or runs a
   version that doesn't know this. The row then says so and isn't tried again by itself,
-  except after an update of that device. The user can try again or delete it.
+  except when that device was the one to update: then once each time it is reached. The user can try again or delete it.
 - **Limits,** so a hacked device can't fill another: one file at a time from each
   device, at least 1 GB stays free, and at most 50 files of one device wait to be
   opened; more are refused until the user opened or deleted some.
-- **What the receiver keeps.** The file in `received/` in its state folder, readable by the
+- **What the receiver keeps.** The file in `files/` in its state folder, readable by the
   user only and never by agents, until the user deletes it. The name is the sender's
   word: its last part only, without control characters and those that turn the reading
   direction, so "fdp.exe" can't look like "exe.pdf". On a Mac the file is marked as
@@ -307,10 +307,11 @@ Within D51. Any file, from any of the user's devices to any other one.
   file is on this one. On a locked phone it says only "A file arrived".
 - **Opening** is the user's click: Quick Look on the Mac, the app the user has for it on
   the phone. A server shows nothing: `aitvarasd files` lists what it got with the
-  path, and `aitvarasd files delete <id>` deletes one.
+  path, and `aitvarasd files --delete <id>` deletes one.
 - **An app package on the phone** goes to Android's installer. Aitvaras first says what
-  it is: the app's name, its package name, the version, whether it replaces an installed
-  one, and who sent it. Android then asks once more, and refuses a package that is
+  it is: the app's name, its package name, the version and who sent it. Android then asks
+  once more, says whether it replaces an installed one (only Android knows, without a
+  permission to list every app), and refuses a package that is
   signed differently from the installed one. Each build of an own app must therefore be signed
   with the same key.
   - **The permission.** Android lets an app hand over packages only after the user
@@ -319,8 +320,9 @@ Within D51. Any file, from any of the user's devices to any other one.
     file arrived. It is the same permission its own updates need. Android may close
     Aitvaras when the answer changes; the file is still there afterwards.
 - **Unpaired:** files that wait for that device are deleted. What came from it stays.
-- **The log.** On the sender `device.file.send`, on the receiver `device.file.receive`,
-  each with file name, size, the other device, chat and agent; a refused one too.
+- **The log.** On the sender `device.file.send` for the user's and the tool's own entry for
+  an agent's, on the receiver `device.file.receive` with file name, size, the other
+  device, chat and agent; a refused one too.
 
 ## Updates
 

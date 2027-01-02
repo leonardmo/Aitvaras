@@ -13,6 +13,8 @@ struct DevicesSection: View {
             GallerySample.accessRows(.canAsk)
             GallerySample.accessRows(.waits(askedMs: 1))
             GallerySample.accessCard()
+            GallerySample.files(GallerySample.arrivedFiles)
+            GallerySample.files(GallerySample.waitingFiles)
         }
     }
 
@@ -46,5 +48,29 @@ extension GallerySample {
             ask: .waits(askedMs: 1))
         return AccessAskCardView(
             card: accessAskCard(row: row, thisDevice: "Mac", host: "Home server"), inputs: CardInputs(), answer: { _ in })
+    }
+}
+
+/// "Files between devices", in the core's words.
+extension GallerySample {
+    static let arrivedFiles = [
+        file("Report.pdf", "From Home server, chat “Garden” · 2.1 MB", .new, note: "The version with the new chart"),
+        file("plan.png", "From Phone · 840 KB", .opened),
+    ]
+    static let waitingFiles = [
+        file("garden.apk", "Waits for Phone · 12 MB", .waiting),
+        file("data.csv", "Home server doesn't have enough space. · 310 MB", .stuck),
+    ]
+
+    private static func file(_ name: String, _ line: String, _ state: FileState, note: String? = nil) -> PlacedFile {
+        PlacedFile(
+            row: FileRow(id: name, device: "a", name: name, line: line, note: note, atMs: 1_798_700_000_000, state: state),
+            here: true)
+    }
+
+    static func files(_ files: [PlacedFile]) -> some View {
+        SettingsGroup(title: "Files") {
+            ForEach(files) { FileRowView(file: $0, open: {}, retry: {}, delete: {}, reveal: {}) }
+        }
     }
 }

@@ -30,6 +30,7 @@ class PhoneNotifier(private val context: Context) : NotificationSink {
             listOf(
                 NotificationChannel(NEEDS_YOU, "Needs you", NotificationManager.IMPORTANCE_HIGH).apply { setShowBadge(false) },
                 NotificationChannel(CHATS, "Chats", NotificationManager.IMPORTANCE_DEFAULT).apply { setShowBadge(false) },
+                NotificationChannel(FILES, "Files", NotificationManager.IMPORTANCE_DEFAULT).apply { setShowBadge(false) },
                 NotificationChannel(NUMBER, "Number on the icon", NotificationManager.IMPORTANCE_LOW),
             ),
         )
@@ -38,8 +39,15 @@ class PhoneNotifier(private val context: Context) : NotificationSink {
     }
 
     /** What this phone's own core says, such as a device that waits to join. */
-    override fun post(notification: NotificationRequest) =
+    override fun post(notification: NotificationRequest) {
+        // A file that arrived: pressing it opens the file (D51).
+        val file = FileNotice.of(notification.id)
+        if (file != null) return show(
+            notification.id, FILES, notification.title, notification.body,
+            Intent(context, MainActivity::class.java).putExtra(DEVICE, file.device).putExtra(FILE, file.id), locked = "A file from your devices",
+        )
         show(notification.id, if (notification.needsYou) NEEDS_YOU else CHATS, notification.title, notification.body, open = null, locked = "News from your devices")
+    }
 
     override fun takeDown(id: String) = manager.cancel(id, 0)
 
@@ -75,6 +83,15 @@ class PhoneNotifier(private val context: Context) : NotificationSink {
         val awake = context.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "aitvaras:notify")
         awake.acquire(AWAKE_MS)
         return { if (awake.isHeld) awake.release() }
+    }
+
+    /** While a file is on its way here: a phone that sleeps would stop in the middle. */
+    private val fileLock by lazy {
+        context.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "aitvaras:file").apply { setReferenceCounted(false) }
+    }
+
+    fun fileArrives(arriving: Boolean) {
+        if (arriving) fileLock.acquire(FILE_MS) else if (fileLock.isHeld) fileLock.release()
     }
 
     /**
@@ -115,9 +132,14 @@ class PhoneNotifier(private val context: Context) : NotificationSink {
     companion object {
         const val DEVICE = "device"
         const val CHAT = "chat"
+        const val FILE = "file"
         private const val NEEDS_YOU = "needs-you-2"
         private const val CHATS = "chats-2"
+        private const val FILES = "files"
         private const val NUMBER = "number"
+
+        /** As long as the core tries to get one file. */
+        private const val FILE_MS = 30 * 60 * 1000L
 
         /** A bit longer than the core lets a notification wait. */
         private const val AWAKE_MS = 130_000L
@@ -134,5 +156,15 @@ class PhoneNotifier(private val context: Context) : NotificationSink {
         }
 
         private fun id(device: String, chat: String) = "chat-$device-$chat"
+    }
+}
+
+/** The notification about a file that arrived: the core's ID for it names the file. */
+data class FileNotice(val device: String, val id: String) {
+    companion object {
+        fun of(notification: String): FileNotice? {
+            val parts = notification.split("-", limit = 3)
+            return if (parts.size == 3 && parts[0] == "file") FileNotice(parts[1], parts[2]) else null
+        }
     }
 }
