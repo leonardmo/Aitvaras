@@ -17,7 +17,10 @@ struct AgentsGroup: View {
     private var accounts: [AgentAccount] { session.accounts(on: place) ?? [] }
     private var needsAgent: Bool { session.needsAgent(on: place) }
     private var logins: [LoginRow] { session.logins(on: place) }
-    private var gitHub: CliRow? { session.clis(on: place).first { $0.cli == .gitHub } }
+    /// The code servers' CLIs that are there: GitHub's and GitLab's.
+    private var forges: [CliRow] {
+        session.clis(on: place).filter { $0.cli.agent == nil && $0.state != .missing }
+    }
 
     var body: some View {
         Group {
@@ -55,10 +58,11 @@ struct AgentsGroup: View {
                         .buttonStyle(.aitvaras(needsAgent ? .primary : .secondary, size: .sm))
                 }
             }
-            if let gitHub, gitHub.state != .missing {
-                SettingsGroup(title: "GitHub") {
-                    row(gitHub.title, "For pull requests and private repositories.", .gitHub, nil, gitHub.state,
-                        gitHub.problem) {}
+            if !forges.isEmpty {
+                SettingsGroup(title: "Code servers") {
+                    ForEach(forges, id: \.cli) { forge in
+                        row(forge.title, forge.cli.forgeHint, forge.cli, nil, forge.state, forge.problem) {}
+                    }
                 }
             }
         }

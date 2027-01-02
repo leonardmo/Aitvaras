@@ -117,7 +117,7 @@ mod tests {
     fn missing_clis_come_with_their_install_command() {
         let empty = tempfile::tempdir().expect("dir");
         let probes = probe(Some(empty.path().as_os_str()), None);
-        assert_eq!(probes.len(), 3);
+        assert_eq!(probes.len(), LoginCli::ALL.len());
         assert!(probes.iter().all(|p| !p.found));
         let claude = probes.iter().find(|p| p.name == "claude").expect("claude");
         assert!(
@@ -149,7 +149,15 @@ mod tests {
 
         let probes = probe(Some(bin.path().as_os_str()), Some(home.path()));
         let found: Vec<(&str, bool)> = probes.iter().map(|p| (p.name.as_str(), p.found)).collect();
-        assert_eq!(found, [("claude", true), ("codex", true), ("gh", false)]);
+        assert_eq!(
+            found,
+            [
+                ("claude", true),
+                ("codex", true),
+                ("gh", false),
+                ("glab", false)
+            ]
+        );
         assert!(probes[0].install.is_none());
     }
 }

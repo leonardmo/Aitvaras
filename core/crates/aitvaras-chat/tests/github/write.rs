@@ -19,7 +19,7 @@ const REVIEWS: &str = "repos/alex/site/pulls/7/reviews";
 const PAGE: &str = "https://github.com/Alex/Site/pull/7#c1";
 
 #[derive(Debug)]
-struct Reviews {
+pub struct Reviews {
     verdict: ReviewVerdict,
     asked: Mutex<Vec<Value>>,
 }
@@ -31,7 +31,7 @@ impl CallReview for Reviews {
     }
 }
 
-fn allowing() -> Arc<Reviews> {
+pub fn allowing() -> Arc<Reviews> {
     let (verdict, asked) = (ReviewVerdict::Allow, Mutex::default());
     Arc::new(Reviews { verdict, asked })
 }
@@ -43,16 +43,16 @@ fn blocking() -> Arc<Reviews> {
 }
 
 /// An agent connected to the gateway, as a CLI is.
-struct Agent {
+pub struct Agent {
     client: RunningService<RoleClient, ()>,
     launch: Option<aitvaras_tools::LaunchRegistration>,
     _gateway: Gateway,
 }
 
-type Pending = tokio::task::JoinHandle<Result<String, String>>;
+pub type Pending = tokio::task::JoinHandle<Result<String, String>>;
 
 impl Agent {
-    fn call(&self, name: &'static str, input: Value) -> Pending {
+    pub fn call(&self, name: &'static str, input: Value) -> Pending {
         let peer = self.client.peer().clone();
         let params =
             CallToolRequestParams::new(name).with_arguments(input.as_object().unwrap().clone());
@@ -72,17 +72,17 @@ impl Agent {
         })
     }
 
-    async fn post(&self, input: Value) -> Result<String, String> {
+    pub async fn post(&self, input: Value) -> Result<String, String> {
         self.call(GITHUB_POST_TOOL, input).await.unwrap()
     }
 
-    async fn push(&self) -> Result<String, String> {
+    pub async fn push(&self) -> Result<String, String> {
         self.call(GIT_PUSH_TOOL, json!({})).await.unwrap()
     }
 }
 
 impl World {
-    async fn agent(&self, mode: Mode, reviews: Option<&Arc<Reviews>>) -> Agent {
+    pub async fn agent(&self, mode: Mode, reviews: Option<&Arc<Reviews>>) -> Agent {
         use tokio::io::AsyncWriteExt;
         self.set_mode(mode);
         let secrets = Arc::new(MemorySecrets::new());
@@ -92,7 +92,7 @@ impl World {
             self.root.join("fake").display().to_string(),
         )];
         let tools = GitHubTools::new(self.store.clone(), self.engine.clone(), Git::new())
-            .with_gh(Gh::at(self.root.join("gh"), env));
+            .with_gh(Gh::at(self.root.join("gh"), env).with_glab(self.root.join("glab")));
         for tool in tools.all() {
             gateway.add_tool(tool);
         }
@@ -126,11 +126,11 @@ impl World {
         }
     }
 
-    fn cards(&self) -> Vec<aitvaras_model::ApprovalCard> {
+    pub fn cards(&self) -> Vec<aitvaras_model::ApprovalCard> {
         self.store.read(approvals::pending).unwrap()
     }
 
-    async fn card(&self) -> aitvaras_model::ApprovalCard {
+    pub async fn card(&self) -> aitvaras_model::ApprovalCard {
         for _ in 0..1500 {
             if let Some(card) = self.cards().pop() {
                 return card;
@@ -140,7 +140,7 @@ impl World {
         panic!("no card came");
     }
 
-    async fn approve(&self) -> aitvaras_model::ApprovalCard {
+    pub async fn approve(&self) -> aitvaras_model::ApprovalCard {
         let card = self.card().await;
         self.engine
             .approve(card.id, ApprovalScope::Once)
@@ -150,11 +150,11 @@ impl World {
     }
 
     /// The addresses something was sent to.
-    fn sent(&self) -> Vec<String> {
+    pub fn sent(&self) -> Vec<String> {
         self.noted("sent").lines().map(str::to_owned).collect()
     }
 
-    fn body(&self) -> Value {
+    pub fn body(&self) -> Value {
         serde_json::from_str(&self.noted("body")).unwrap()
     }
 
@@ -533,6 +533,11 @@ async fn an_ended_launch_posts_and_pushes_nothing() {
 /// The project's repository as a clone of a local server's, on branch
 /// `topic` with one commit of its own.
 async fn cloned(w: &World) -> (Remote, Daemon) {
+    // By its name a GitHub server, so the stand-in `gh` is asked about it.
+    cloned_from(w, "github.localhost").await
+}
+
+pub async fn cloned_from(w: &World, host: &str) -> (Remote, Daemon) {
     let (mut remote, daemon) = remote(w);
     let srv = w.root.join("srv");
     std::fs::create_dir(srv.join("alex")).unwrap();
@@ -540,9 +545,8 @@ async fn cloned(w: &World) -> (Remote, Daemon) {
     let bare = srv.join("alex/site.git");
     let bare = bare.to_str().unwrap();
     sh(&remote.work, &["remote", "set-url", "origin", bare]);
-    // By its name a GitHub server, so the stand-in `gh` is asked about it.
     let address = (remote.address.to_string())
-        .replace("127.0.0.1", "github.localhost")
+        .replace("127.0.0.1", host)
         .replace("/site.git", "/alex/site.git");
     remote.address = RepoAddress::parse(&address).unwrap();
     remote.commit("main", "one");
@@ -576,7 +580,7 @@ async fn cloned(w: &World) -> (Remote, Daemon) {
 
 impl World {
     /// Commits a file of this name in the project's repository.
-    fn commit(&self, name: &str) -> String {
+    pub fn commit(&self, name: &str) -> String {
         let file = self.repo.join(name);
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(file, name).unwrap();
@@ -585,7 +589,7 @@ impl World {
         sh(&self.repo, &["rev-parse", "HEAD"])
     }
 
-    fn there(&self, name: &str) -> String {
+    pub fn there(&self, name: &str) -> String {
         let bare = self.root.join("srv/alex/site.git");
         let format = "--format=%(objectname)";
         sh(

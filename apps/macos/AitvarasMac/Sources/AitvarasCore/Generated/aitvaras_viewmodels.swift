@@ -7755,7 +7755,7 @@ public struct ApprovalCardView: Equatable, Hashable {
      */
     public var command: Bool
     /**
-     * For a post on GitHub or a push: shown in place of `detail`, with
+     * For a post on GitHub or GitLab, or a push: shown in place of `detail`, with
      * `title` saying what happens ("Comment on pull request 12").
      */
     public var publish: PublishView?
@@ -7817,7 +7817,7 @@ public struct ApprovalCardView: Equatable, Hashable {
          * shows and explains it as one (D30). From the policy's name, too.
          */command: Bool = false, 
         /**
-         * For a post on GitHub or a push: shown in place of `detail`, with
+         * For a post on GitHub or GitLab, or a push: shown in place of `detail`, with
          * `title` saying what happens ("Comment on pull request 12").
          */publish: PublishView? = nil, 
         /**
@@ -15231,7 +15231,7 @@ public func FfiConverterTypePublishText_lift(_ buf: RustBuffer) throws -> Publis
 
 
 /**
- * A post on GitHub or a push (#686), to be shown whole: what stands here is
+ * A post on GitHub or GitLab, or a push (#686), to be shown whole: what stands here is
  * what is sent.
  */
 public struct PublishView: Equatable, Hashable {
@@ -26876,6 +26876,7 @@ public enum SignInCli: Equatable, Hashable {
     case claudeCode
     case codex
     case gitHub
+    case gitLab
 
 
 
@@ -26903,6 +26904,8 @@ public struct FfiConverterTypeSignInCli: FfiConverterRustBuffer {
         
         case 3: return .gitHub
         
+        case 4: return .gitLab
+        
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -26921,6 +26924,10 @@ public struct FfiConverterTypeSignInCli: FfiConverterRustBuffer {
         
         case .gitHub:
             writeInt(&buf, Int32(3))
+        
+        
+        case .gitLab:
+            writeInt(&buf, Int32(4))
         
         }
     }
