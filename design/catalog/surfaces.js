@@ -111,6 +111,14 @@ const modelServers = () => group('Model servers',
   row('Another server', 'Ollama, LM Studio, llama.cpp or another one with an OpenAI-compatible address', btn('Add Server…')));
 const webSearch = () => group('Web search',
   row('Brave Search', 'With your key', btn('•••', 'plain'), { lead: tile('globe') }));
+// Files between devices (devices-and-sign-in.md): what waits for the device, then what arrived.
+const receiveFiles = () => row('Receive files', 'From your other devices. Nothing opens or runs by itself.', sw(true));
+const files = () => group('Files', receiveFiles(),
+  row('Report.pdf <i class="s-new" title="Not opened yet"></i>', 'From Home server, chat “Garden” · 2.1 MB · 14:05<br>“The version with the new chart”', btn('Open') + btn(ic('ellipsis', 14), 'plain'), { lead: tile('doc') }),
+  row('plan.png', 'From Phone · 840 KB · Dec 28, 2026, 9:12', btn('Open') + btn(ic('ellipsis', 14), 'plain'), { lead: tile('doc') }));
+const serverFiles = () => group('Files', receiveFiles(), row('Send a file to Home server', '', btn('Send File…')),
+  row('data.csv', '<span class="s-late">Home server doesn’t have enough space · 310 MB · 13:20</span>', btn('Try Again') + btn(ic('ellipsis', 14), 'plain'), { lead: tile('doc') }));
+
 const settingsPages = {
   chats: () => `<h3>Chats</h3>
     ${group('New chats start with', row('Model', 'A project you’ve used before starts with its last choice', popup('Claude, Opus, Medium')), row('Mode', '', popup('Auto')))}
@@ -139,6 +147,7 @@ const settingsPages = {
     ${versions()}
     ${modelServers()}
     ${webSearch()}
+    ${files()}
     ${group('Notifications', row('When a chat needs you', '', sw(true)))}
     ${group('May use this Mac', row('Phone', 'Can sync and read chat copies, but can’t run anything.', seg(['Always', 'Never'], 1)))}
     ${group('Network', row('Reachable on', '', popup('All networks')))}
@@ -154,6 +163,7 @@ const settingsPages = {
     ${versions(row('Codex', 'Version 0.9.0. Aitvaras’s own copy. The update didn’t work. Not enough space on the disk.', btn('Try Again'), { lead: tile('cloud') }))}
     ${modelServers()}
     ${webSearch()}
+    ${serverFiles()}
     ${group('May use Home server', row('This Mac', 'Can sync and read chat copies, but can’t run anything.', seg(['Always', 'Never'], 1), { off: true }), `<div class="s-pad"><p>Allow this Mac on Phone: Settings → Home server. So a new or hacked device can’t give itself access.</p>${btn('Ask on Phone', 'primary')}</div>`, row('Phone', 'Can run chats, change settings and answer questions there.', seg(['Always', 'Never'], 0)))}
     ${group('Network', row('Reachable on', '', popup('Chosen addresses')), row('Port', '', field('4242', '', 'short')))}
     ${group('Activity', row('Clear entries older than', '', popup('90 days') + btn('Clear…')))}

@@ -49,6 +49,8 @@ struct ProjectFilesSheet: View {
     @State private var hidden = false
     /// The file being fetched.
     @State private var opening: String?
+    /// What came of sending one on.
+    @State private var sent: String?
     @State private var preview: URL?
 
     var body: some View {
@@ -94,6 +96,9 @@ struct ProjectFilesSheet: View {
                     .onTapGesture { file.isFolder ? open(file.path) : view(file) }
                     .accessibilityElement(children: .combine)
                     .accessibilityAddTraits(.isButton)
+                    .contextMenu {
+                        if !file.isFolder { SendToDeviceMenu(session: session) { send(file, to: $0) } }
+                    }
                 }
             }
             .listStyle(.bordered)
@@ -116,7 +121,10 @@ struct ProjectFilesSheet: View {
                     .toggleStyle(.aitvaras)
                     .onChange(of: hidden) { open(path) }
                 Spacer()
-                if files?.truncated == true {
+                if let sent {
+                    Text(verbatim: sent)
+                        .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                } else if files?.truncated == true {
                     Text("Only the first files are shown.")
                         .foregroundStyle(AitvarasTokens.Color.Text.secondary)
                 }
@@ -144,6 +152,21 @@ struct ProjectFilesSheet: View {
             } catch {
                 (path, files, problem) = (folder, ProjectFiles(entries: [], truncated: false), AppSession.describe(error))
             }
+        }
+    }
+
+    /// It comes here first: this Mac is what sends it on.
+    private func send(_ file: ProjectFile, to device: PairedDevice) {
+        guard opening == nil else { return }
+        opening = file.path
+        Task {
+            do {
+                let copy = try await request.device.remote.openProjectFile(projectId: request.project, path: file.path)
+                sent = await session.send(URL(fileURLWithPath: copy), to: device)
+            } catch {
+                session.lastError = AppSession.describe(error)
+            }
+            opening = nil
         }
     }
 

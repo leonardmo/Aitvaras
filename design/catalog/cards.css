@@ -47,6 +47,14 @@
 .ask-sent > div { padding: 8px 12px; border-radius: var(--radius-sm); background: var(--color-surface-card-well); }
 .ask-sent span { font-size: var(--text-footnote); color: var(--color-text-secondary); }
 .ask-sent p { margin: 0; overflow-wrap: anywhere; }
+.ask-only { font-size: var(--text-footnote); line-height: 16px; color: var(--color-text-secondary); }
+.ask-mail .ask-files { display: flex; align-items: center; gap: 4px; }
+.ask-foot .ask-first { margin-right: auto; }
+.ask-mails { max-height: 290px; overflow-y: auto; }
+.ask-mail input { flex: none; width: 16px; height: 16px; margin: 0; }
+.ask-mail .grow { min-width: 0; }
+.ask-mail b { font-weight: var(--font-weight-semibold); }
+.ask-mail .grow > span, .ask-mail time { font-size: var(--text-footnote); color: var(--color-text-secondary); }
 .ask-thing { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-radius: var(--radius-sm); background: var(--color-surface-card-well); }
 .ask-thing .svc-icon { flex: none; }
 .ask-thing .ask-title b { font-size: var(--text-body); line-height: 18px; }

@@ -220,8 +220,16 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../migrations/0055_trigger_limit.sql"),
     ),
     (
-        "0057_undelivered_why",
-        include_str!("../migrations/0057_undelivered_why.sql"),
+        "0056_device_files",
+        include_str!("../migrations/0056_device_files.sql"),
+    ),
+    (
+        "0057_chat_meters",
+        include_str!("../migrations/0057_chat_meters.sql"),
+    ),
+    (
+        "0058_undelivered_why",
+        include_str!("../migrations/0058_undelivered_why.sql"),
     ),
 ];
 

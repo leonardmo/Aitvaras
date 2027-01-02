@@ -325,7 +325,7 @@ async fn server_process_pairs_syncs_and_updates_only_with_approval() {
     a.take_in(&to_server, &link).await;
 
     let status = to_server.status().await.expect("status");
-    assert_eq!(status.tools.len(), 3);
+    assert_eq!(status.tools.len(), 4);
     for tool in &status.tools {
         assert!(!tool.found, "{tool:?}");
         assert!(tool.install.is_some() || tool.docs.starts_with("https://"));

@@ -222,7 +222,8 @@ Confirmed by the #108 spike (`core/crates/aitvaras-mesh`).
   device checks, about every two minutes (a sleeping phone's own timers
   stand still), and it sends only what can become a notification, and at
   once what changes about the user's devices: one waits for a yes, asks to
-  use another one (D35), was let in or removed, or is reached elsewhere. The rest waits until the phone is
+  use another one (D35), was let in or removed, or is reached elsewhere. A file for
+  the phone (D51) comes too. The rest waits until the phone is
   in use again or asks by itself, about every 15 minutes. A device can say
   this only of itself, over its own connection. It opens nothing and keeps
   nothing open: removing a resting device cuts it off at once. A device on
@@ -582,6 +583,8 @@ format (UUIDv7) and ownership and version fields from the start.
   herself.
 
 ### D30: Commands are explained in plain language ✅
+*D49 (not built) replaces the warnings by program and the fixed list with effects.*
+
 People who can't read shell commands still get approval cards, so each
 command comes with something they can judge.
 - **Warnings** come from fixed local rules: deletes files, runs something
@@ -1136,9 +1139,10 @@ reviewer judges intent, and a short fixed list (D30) always asks.
 - **What it sees:** the user's messages in this chat, the project's
   description, folders and git remotes from Aitvaras's project settings,
   and the call itself (for a command, with its warnings, D30). It never
-  sees the agent's own text, tool results or files in the project: those
+  sees the agent's own text or tool results: those
   can carry injected text (D19). It judges what the user asked for, not
-  what the agent argues.
+  what the agent argues. Files: not today; with D49 (not built) it gets the scripts a
+  command runs, judges only what leaves the sandbox, and a stop goes to the agent first.
 - **What it looks for:** actions the user didn't ask for that destroy work
   or data, send data out, run downloaded code, weaken security or
   settings, or leave something behind that runs later (git hooks, startup
@@ -1602,7 +1606,8 @@ background process, or a job that runs on a schedule or a trigger.
   default is Never. A device nobody may use is a client: it controls others
   and can't be used itself.
 - **Servers and Macs can be used, phones never.** A phone refuses every use,
-  also a chat moved to it, whatever its list says.
+  also a chat moved to it, whatever its list says. A file the user gets there
+  (D51) is no use.
 - **It opens the device.** A Mac with such a yes listens for connections, also
   when the user has a server (D9), on the addresses chosen in "Reachable on".
   Only paired devices get past the handshake. Beside a server and without any
@@ -1695,12 +1700,12 @@ and server and updates them itself.
   asks every time. A CLI's own updates are off whenever Aitvaras runs it.
   → [features/agents.md](features/agents.md), "Aitvaras's own copies of the CLIs"
 
-### D38: Agents read and write GitHub with the user's own login ✅
+### D38: Agents read and write GitHub and GitLab with the user's own login ✅
 Inside the sandbox `gh` finds no login, so agents asked to leave it for every
 look at a pull request. Aitvaras reads GitHub for them instead, and fetches from
 the project's remote (D31, "Git that needs more than the sandbox").
-- **Through the user's own `gh` and git login (D13).** Neither Aitvaras nor the
-  agent sees the token. Without `gh` or a sign-in the agent gets a plain message;
+- **Through the user's own `gh` or `glab` and git login (D13).** Neither Aitvaras nor the
+  agent sees the token. Without the CLI or a sign-in the agent gets a plain message;
   there is no other way in.
 - **The project's own repository needs no card.** Both tools only read (D14).
   Aitvaras notes the project's remote before the first agent runs there. If the
@@ -1712,20 +1717,24 @@ the project's remote (D31, "Git that needs more than the sandbox").
   isn't logged.
 - **Another repository asks once per chat.**
 - **All of it is outside text (D19),** also what the user wrote on GitHub.
-- **GitHub only for now.** Other forges come through the same tools later.
+- **GitHub and GitLab, through the same tools** (GitLab since January 2027, #687, #688).
+  Which one it is, the host's name says, so a company's own server needs a name with
+  `github` or `gitlab` in it. Other forges come through the same tools later.
 - **They also comment, review, push the chat's own branch and bring it up to date
   with the main branch.** Ask shows a card; in Auto the reviewer decides by the
   user's own messages (D33), and without one the user does; Full access asks
   nothing. What was shown is what is sent, or nothing.
 - **These ask in every mode:** another repository, also one allowed for reading; a
   text that may give a bot an order, such as `/merge`; a push that changes what
-  GitHub Actions runs; a push to a branch whose protection Aitvaras can't check.
+  GitHub Actions or GitLab CI runs; a push to a branch whose protection Aitvaras can't check.
   This covers only Aitvaras's own GitHub tools. A `gh` or `git push` that an agent
   runs itself is a command like any other (D14, D30, D31). Inside the sandbox it finds
   no login, and leaving the sandbox for one command asks in every mode. Where Full
   access has turned the sandbox off (D31), it asks nothing.
 - **A chat whose task an agent wrote asks below Full access,** since that task has
   none of the user's words for the reviewer to go by (D19).
+- **On GitLab, a line it would carry out itself is never posted,** such as `/merge`: with a
+  bot it may be an order, here it is one.
 - **Left out:** approving, requesting changes, merging, closing, deleting, releases,
   repository settings, secrets and starting workflows. There is no tool for them.
   Never a force push, nor one to the default or a protected branch.
@@ -1833,6 +1842,7 @@ access. A card should be rare, worth denying and understandable. So the user app
   created again, temporary files. What the fixed rules can't read to the end, the reviewer reads whole.
 - **Every step is a line in the chat and in the activity log,** also one that only looks.
 - `run_outside_sandbox` (D31) doesn't change.
+- D49 (not built) replaces the fixed list with effects.
 - Changing it is security-relevant (AGENTS.md).
   → [features/areas.md](features/areas.md)
 
@@ -1912,3 +1922,95 @@ subchat's text, so it is never chosen without a word.
   agent's oldest account, and the card says that it can't name it.
 - Changing this is security-relevant (AGENTS.md).
   → [features/chat.md](features/chat.md), "Subchats"
+
+### D49: Each chat says what it may do ✅
+"Always allow" doesn't say what is allowed from then on, a card for every command outside the sandbox is clicked away, and lists of commands
+differ between programs and systems and grow old. So approvals rest on limits, a way back and effects, and a chat gets things it may use, in plain words.
+*Designed and tested, not built: until then D14, D30, D31, D33 and D42 hold as written. The maintainer approved it on 2027-01-02, after seeing the comparison.*
+- **No special cases.** Nothing that decides what runs names a command, program, service, image or port. Four kinds cover everything: a folder, a network address, a server (D42), a program.
+  There is none for databases, containers or phones.
+- **In the sandbox everything runs at once,** with a snapshot of the project before it. What a command breaks there can be undone, so nobody is asked and nothing waits. Replaces D33's review and D14's list of reads there.
+  The snapshot covers Git's own data and ignored files too, and never what no agent may read, any agent's home or sign-in (D13), the chat's own included, the keychain or Aitvaras's own state. **Not covered, and accepted:** an ignored file or folder over 1,000 files or 200 MB, such as installed packages, and the home of the chat's own agent, which its commands can write.
+  **Not accepted, to be closed first:** a command that can write in the system's keychain folder, with all of the user's saved passwords. On a Mac that is every command of Claude Code, which renews its sign-in there, and every command in a project that holds the folder, such as the
+  home folder. Wherever the sandbox allows it, commands are judged as today (D30, D33) and don't run at once, until the sandbox keeps them out.
+- **Ask and "Only look" need no list either.** The reviewer answers one more question: does it change anything? In Ask a command that doesn't runs, where it can write nothing and reach nothing; every other one is a card. On a server
+  with "Only look" the question comes on top of the effects, and a change is refused for good. Full access outside the sandbox asks nothing there, as today.
+- **Full access that stays in the sandbox** (D31: local models, subchats, chats an agent started) still gets a card for everything that is opened, servers included.
+- **What uses something opened is judged by its effect** (D33's reviewer, one question for any program): loss, leak, secrets, access, something that runs later, foreign code,
+  harm to others, something unseen. This replaces D30's fixed list and its warnings by program, and D42's list.
+- **A stop goes to the agent first,** with the reason, as in Claude Code. A card comes when it finds no other way, or after three stops in a row or twenty in a chat. Changes D33's "A block is a card". Every stop
+  shows on its row and in the chat's list.
+- **A program is opened by a stand-in:** the command stays in the sandbox, and only that one program runs outside, with the user's rights. It can do what it is made for, and the card says so. The yes opens the way;
+  the reviewer still judges each call. Changes D31's "always asks".
+- **The reviewer reads the scripts a command runs,** the ones these name, and what the chat changed in the project, as data. Changes D33's "never files". What can't be shown is named.
+- **What was checked is what runs.** Aitvaras pauses all other sandboxed programs that can write these files, puts the list of files together again, starts the command, lets the others go on after a second, and, where the sandbox doesn't hold
+  the command, stops it when one of the scripts changes later. In tests comparing or watching alone let swapped scripts through; this didn't.
+- **Cards say the goal and the effect, never the steps,** in everyday words, written by a model from what really runs. Once or For this chat; nothing is allowed for the whole project from a card. Changes D14's three choices and D42's checkbox.
+  Stored permissions stay as they are.
+- **Local models have no usable reviewer** (D33). In the sandbox their commands run and can be undone; opening something is a card that says that nobody checks what it does there.
+  A yes given while a reviewer checked doesn't count once there is none.
+- **A connected phone with debugging on is a risk the user accepts** by turning debugging on, also that an agent could tap the answers to its own cards if Aitvaras is on that phone. Aitvaras has no rule about it. For later: an agent that runs on the phone itself must not be able to answer its own cards.
+- **One view, "This chat may also …",** in the Mode chip's menu and the phone's settings sheet, with End for each and for all.
+- **Mac, Android and Linux get it together.** Each launch's own network on Linux (D31) comes first or in the same change. The server's container image has none and offers no network addresses.
+- **The device that runs the chat** holds and enforces it. Devices that may use it (D35) show it and can end it.
+- **The old rules go in the same change** that puts this in, never before, and none is added until then.
+- Changing it is security-relevant (AGENTS.md).
+  → [features/chat-permissions.md](features/chat-permissions.md), [the comparison](research/2027-01-02-approvals-compared.md)
+
+### D50: An agent gets only the mail the user allowed ✅
+*Designed, not built (#757). The maintainer approved it on 2027-01-02, after seeing the cards.*
+- **The search runs where the mail is.** Before the user's yes an agent learns nothing of what
+  was found: no subject, no sender, no number. It does learn whether there is anything, since only then a card
+  comes; five empty searches in a row are the limit.
+- **Two ways, and the user picks.** Selected emails: one card, exactly those. Free search: the agent searches and
+  reads by itself in the accounts and the period the user allowed, for this chat, until they end it or don't use it
+  for a day. The agent may propose either. Free search turns web access off in the chat, with Aitvaras's GitHub and server
+  tools, unless the user keeps it.
+- **A cloud model needs a second yes for free search.** It names the company and says that it can't be undone.
+- **It asks in every mode,** Full access included, and nothing allows it for good (D14).
+  This is about project chats. The Aitvaras chat can't get mail this way yet, and what D2 says about it stays.
+- **Who may see it stays known.** A chat that read mail remembers its receivers, and the core checks them before any model,
+  helper models included, gets its text. A new receiver asks, also from one company to another.
+  This widens the mark of restricted chats (D20) and doesn't add a second one. A yes for mail never opens a chat with sensitive memories.
+- **Otherwise emails are an ordinary result,** like a file the agent read: no new start, no other sandbox. What the agent writes into
+  the project isn't held back; the mail card says so.
+- **The limit is in the core** of the device that has the mail, for every source and every
+  asking device (D7).
+- **Mail text isn't kept** in the history, its copies or the activity log, except what the agent itself writes, its search words included.
+- **Only a device with a screen answers** a mail card, never a server (as in D43).
+- **Attachments belong to their email:** no card of their own.
+- **Apple Mail is read from its files.** Scripting is only the backup for the day Apple changes the files: it needs Mail
+  open, can't search texts in useful time, and its permission would also allow sending and deleting.
+  → [features/accounts.md](features/accounts.md), "Mail in a chat"
+
+### D51: Any file can go to one of the user's own devices 🔍
+"Send the PDF to my phone", "put the new build on my phone": one way for every
+kind of file, sent by the user or by an agent.
+- **A file is delivered, not pushed in.** The sending device offers it. The
+  receiving device decides, fetches it, checks its size and SHA-256 and keeps it
+  in a folder of its own. It never opens, runs, unpacks or installs a file by
+  itself, and no agent there is told about it (D19). The user opens it.
+- **Phones take files too.** That is no use of the device (D35): nothing runs, no
+  chat starts, nothing of the phone's is read. So it needs no "May use this device",
+  only that both devices belong to the user's devices. It is the one
+  thing a phone accepts that another device starts.
+- **The receiving device's policy decides** (D14). Each device has a switch,
+  **Receive files**, on by default, and only the user can change it, at the device or
+  on one that may use it. What arrives, and what is turned down, is in that device's
+  activity log with the sending device, chat and agent.
+- **Sending is a change** (`reversibleWrite`): Ask shows a card with the file, its
+  size and the device; Auto asks the reviewer. A yes is for one file;
+  the card offers nothing that lasts. The sending device copies the file when it is
+  approved, so what arrives is what was approved. An agent can send only files its
+  chat may read, out of the chat's folder.
+- **A device that is away gets it later.** The sending device keeps the copy until it
+  is delivered, or until the user deletes it. Unpairing deletes it.
+- **Apps go to the system's own installer.** On Android, Open on an app package hands
+  it to Android, which asks the user. That is the only place where the kind of a file
+  decides something. Aitvaras needs Android's permission to install apps for it,
+  which it already has for its own updates (D32), and asks for it only when the user
+  opens such a file.
+- **Not done:** sending a folder (the agent packs it), sending to somebody else's
+  device, an agent that reads what arrived.
+- Changing it is security-relevant (AGENTS.md).
+  → [features/devices-and-sync.md](features/devices-and-sync.md), "Sending a file to a device"

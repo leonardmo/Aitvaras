@@ -9,6 +9,16 @@ Notable changes per release. The format follows
 
 ### Added
 
+- **Agents work with GitLab as with GitHub:** they read issues, merge requests, pipelines
+  and job logs of the project's own repository, fetch from it, and comment, review and
+  push the chat's own branch with your login (`glab`), by the same rules. The sign-in is
+  in Settings beside GitHub's, and `aitvarasd login glab` on a server.
+- **Files between your devices:** an agent or you can send any file to another of your
+  devices: a PDF, a picture, an app build. It arrives with a notification that opens it,
+  also later when the device was away. Nothing opens or installs by itself: an app
+  package on the phone goes to Android's own installer after you confirmed it. Each
+  device has a switch, **Receive files**, and a server lists its files with
+  `aitvarasd files`.
 - **The Android app is part of the releases** as a signed APK, and updates itself:
   Settings, This phone, Version. Android asks once more before it installs. Coming from a
   debug build, it is a new app that has to be paired again; `docs/INSTALL.md` has the
@@ -60,6 +70,9 @@ Notable changes per release. The format follows
 
 ### Changed
 
+- **Context and speed of a local model** are there from the start of a chat and change
+  after every step, not only when the whole answer is done. They also last through a
+  restart.
 - **The whole answer first, then a short box:** an answer is no longer cut in two. What
   the agent did in short, the changed files and the checks stand in a box below it,
   which is amber when something is still open. Its links, lists and code are formatted,
@@ -90,6 +103,8 @@ Notable changes per release. The format follows
   when the agent asks again.
 - On the phone, a pressed notification that waited for its device no longer takes you
   away from the page you went to meanwhile.
+- **No false alarm for a slow local model:** a chat no longer says "No sign of life"
+  while the model loads or reads, as long as its server answers.
 - **A subchat runs on its parent's account.** Until now it took the oldest account of
   its agent, also when the chat ran on another one. Where the parent's account isn't
   available, the card says which one is used instead.

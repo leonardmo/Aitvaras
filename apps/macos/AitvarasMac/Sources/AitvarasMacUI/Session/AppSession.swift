@@ -101,6 +101,10 @@ public final class AppSession {
     /// when the CLI changed.
     @ObservationIgnored private var modelsLoaded = false
     var attachmentPreview: URL?
+    /// A file from another device in Quick Look, over any page.
+    var filePreview: URL?
+    /// This Mac's files from and for the other devices.
+    public let files = DeviceFiles()
     /// The paired devices, in the Devices list's order.
     public private(set) var devices: [PairedDevice] = []
     /// This Mac's device id once it's connected to other devices.
@@ -239,6 +243,9 @@ public final class AppSession {
         }))
         subscriptions.append(core.subscribeUndelivered(listener: UndeliveredFeed { [weak self] in
             self?.undelivered = $0
+        }))
+        subscriptions.append(core.subscribeFiles(listener: PatchFeed<FilesPatch> { [weak self] in
+            self?.files.apply($0)
         }))
         subscriptions.append(core.subscribeApprovals(listener: PatchFeed<ApprovalsPatch> { [weak self] in
             guard let self else { return }

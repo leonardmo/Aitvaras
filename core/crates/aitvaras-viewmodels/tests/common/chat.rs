@@ -79,6 +79,7 @@ impl Launcher for FakeLauncher {
             told_tools: true,
             local: kind == AgentKind::Pi
                 && self.counts_local.load(std::sync::atomic::Ordering::SeqCst),
+            window: None,
         })
     }
 

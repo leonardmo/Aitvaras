@@ -489,7 +489,18 @@ class Session(
 
     private val subscriptions = mutableListOf<ScreenSubscription>()
 
+    /** This phone's files from and for the other devices. */
+    val ownFiles = DeviceFiles({ work -> deliver { work() } }, notifier::fileArrives)
+    val fileActions = FileActions(this, files)
+
+    fun showThisPhone() {
+        leaveNewChat()
+        show(Place.Settings)
+        settingsPage = PHONE_PAGE
+    }
+
     init {
+        subscriptions += core.subscribeFiles(ownFiles)
         subscriptions += core.subscribeSettings(null, object : SettingsListener {
             override fun onPatches(patches: List<SettingsPatch>) = deliver { settings.apply(patches.map { it.edit() }) }
         })
@@ -741,6 +752,9 @@ class Session(
     }
 
     companion object {
+        /** Settings > This phone. */
+        const val PHONE_PAGE = "phone"
+
         private const val AWAY_MS = 4_000L
         private const val HERE_EVERY_MS = 5_000L
         /** Not a setting: the page opens with "Add an agent" on it. */
@@ -887,7 +901,11 @@ class PairedDevice(
     /** Its waiting cards, as far as this phone may see them. */
     val waitingCards: List<ApprovalCardView> get() = Reach.waiting(approvals.rows, row.mayUse ?: details?.mayUse)
 
+    /** What waits there and what arrived there, if this phone may use it. */
+    val files = DeviceFiles({ work -> main.launch { work() } })
+
     private val subscriptions = listOf(
+        core.subscribeFiles(files),
         core.subscribeDevice(object : DeviceListener {
             override fun onPatches(patches: List<DevicePatch>) {
                 main.launch {

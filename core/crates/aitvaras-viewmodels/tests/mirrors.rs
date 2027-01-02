@@ -4340,6 +4340,9 @@ async fn tool_rows_name_their_files_only_where_the_files_are() {
         .unwrap();
     eventually(|| copy.window().seqs() == [1, 2, 3]).await;
     assert_eq!(files(&copy), (Vec::new(), Vec::new()), "a copy");
+    let gauge = |screen: &common::chat::TranscriptMirror| screen.window().live.unwrap().context;
+    assert!(gauge(&own).is_some());
+    assert_eq!(gauge(&copy), None, "nobody here knows it");
 
     let served = common::chat::TranscriptMirror::new();
     let remote = mac.core.on(&server.id()).unwrap();

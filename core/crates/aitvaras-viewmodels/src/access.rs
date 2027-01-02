@@ -87,7 +87,7 @@ pub enum AccessAsk {
 pub(crate) fn allows(message: &AppMessage) -> bool {
     match message {
         // Its own page here, where the switch is.
-        AppMessage::Subscribe { screen, .. } => matches!(screen, ScreenSpec::Device),
+        AppMessage::Subscribe { screen, .. } => matches!(screen, ScreenSpec::Device { .. }),
         AppMessage::Unsubscribe { .. } | AppMessage::Keep { .. } => true,
         AppMessage::Action { action } => {
             matches!(action, Action::SetAccess { .. } | Action::AskAccess)
@@ -104,6 +104,10 @@ pub(crate) fn allows(message: &AppMessage) -> bool {
         | AppMessage::MoveOutcome { .. }
         | AppMessage::ClaimWorker { .. }
         | AppMessage::FetchMail { .. } => true,
+        // A file is only kept, for the user to open (D51): nothing runs. The
+        // receiving device checks its own switch. A piece goes only to the
+        // device the file is for.
+        AppMessage::OfferFile { .. } | AppMessage::FileChunk { .. } => true,
         // Only for a project the user put on that device; checked there.
         AppMessage::CodeWanted { .. } | AppMessage::FilesWanted { .. } => true,
         // Sync and read-only copies.

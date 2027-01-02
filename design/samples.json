@@ -67,5 +67,12 @@
       "card": "The card where the user says yes",
       "same-name": "Another device has the same name"
     }
+  },
+  "files": {
+    "title": "Files between devices", "catalog": ["settings", "phone-devices"], "spec": "devices-and-sign-in.md",
+    "states": {
+      "arrived": "One that is new, with a note, and one that was opened",
+      "waiting": "One that waits for its device, and one that can’t arrive"
+    }
   }
 }

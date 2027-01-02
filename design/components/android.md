@@ -329,6 +329,9 @@ The one entry for everything the user wants done.
   (`transcript-and-cards.md`, "While a chat loads").
 - **While it moves** the line "Moving to another device…" takes the composer's
   place (`moving-and-folders.md`), without a button.
+- **Mail cards** (designed, not built) are the Mac's, with the same words. The list opens inside the card, rows are at least 48 dp high with the
+  checkbox at the start and the date at the end. Setting up Apple Mail is only on the Mac, on purpose: the mail and the
+  permission are there. The phone's settings say where mail comes from and can turn it off.
 
 ## Terminal
 
@@ -448,6 +451,17 @@ own: beside the chat there is no room.
   as a copy. The phone runs no chats, so every picture comes from another device
   (`transcript-and-cards.md`, "Code and pictures").
 
+### What a chat may do
+
+*D49, designed and not built: `transcript-and-cards.md`, "What a chat may do".*
+
+- **The card** has its three answers in one row, the main one at the right; they stack when a label doesn't
+  fit. Where Once is the main one, For this chat is a quiet row below. "Show command" opens the command and its files in place. An area's whole row is the target of its checkbox.
+- **"This chat may also …"** stands in the one sheet for the chat's settings, below the permissions. Three rows show; "2 more" opens the rest
+  in place. In a copy whose device is away, the chip "May also use 2 things" under the title opens that part alone.
+- End is a button of its own, never a swipe. End All stands at the bottom right.
+- A notification opens the chat and allows nothing ("Notifications").
+
 ## Projects
 
 - The project page is a screen with the Mac's groups, one row per setting. A
@@ -505,6 +519,9 @@ own: beside the chat there is no room.
   `devices-and-sign-in.md`, "May use this device"; the card is on top of
   Settings, where a waiting device's card is, and a line above the chats leads
   there.
+- **Files** (`devices-and-sign-in.md`, "Files between devices") is a group on This phone
+  and on each device's page. A tap on a row opens the file, a long press the sheet with
+  the rest.
 - **This phone** starts with its name; empty, it is the phone's name in Android's
   settings. Then **Version**, as on the Mac's page (`devices-and-sign-in.md`).
 
@@ -585,8 +602,10 @@ As in [launch-and-notices.md](launch-and-notices.md), except for this:
 
 ## Notifications
 
-- Two channels: **Needs you** (approvals, questions, plans, waiting devices)
-  and **Chats** (finished, failed, stopped).
+- Three channels: **Needs you** (approvals, questions, plans, waiting devices),
+  **Chats** (finished, failed, stopped) and **Files** (one that arrived from another
+  device). Pressing one about a file opens the file; an app package shows its dialog
+  first.
 - **The number on the icon** (`launch-and-notices.md`) shows where the launcher
   supports it; others show a dot. Launchers take it from a notification, so while
   anything waits a silent one, "2 answers needed", is in the list, in a channel of its

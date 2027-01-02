@@ -98,6 +98,8 @@ pub struct Launched {
     /// Its model counted as local when it started. Only then does the model's
     /// address stop answering once that changes.
     pub local: bool,
+    /// The context its model runs with, where the launch already knows it.
+    pub window: Option<u64>,
 }
 
 impl std::fmt::Debug for Launched {
@@ -136,6 +138,7 @@ pub trait Launcher: Send + Sync + std::fmt::Debug {
             missing_tools: None,
             told_tools: false,
             local: false,
+            window: None,
         })
     }
 
@@ -1178,6 +1181,7 @@ impl CliLauncher {
         }
         self.add_memories(&mut spec, chat, resumed_codex).await;
         let local = spec.model_access.as_ref().is_some_and(|m| m.local);
+        let window = spec.model_access.as_ref().map(|m| m.context_tokens);
         // Nothing of a restricted chat is started on a cloud model.
         if let Some(chat) = chat {
             restricted::may_run(chat.mark, local)
@@ -1311,6 +1315,7 @@ impl CliLauncher {
             missing_tools,
             told_tools: tools,
             local,
+            window,
         })
     }
 }
@@ -1455,12 +1460,12 @@ pub(crate) fn mode_note(mode: Mode, sandboxed: bool) -> String {
     )
 }
 
-/// `gh` finds no login inside the sandbox, so agents asked to leave it for
-/// every look at GitHub (#686). Like [`PAGES`] at every launch.
+/// `gh` and `glab` find no login inside the sandbox, so agents asked to leave
+/// it for every look at GitHub (#686). Like [`PAGES`] at every launch.
 pub const GITHUB: &str = "\n\n\
-Inside your commands, gh and git have no login. Where the aitvaras MCP server has them, use \
-aitvaras_github to read pull requests, issues, checks and Actions logs, and aitvaras_git_fetch \
-to update origin's branches. When the user asks for it, aitvaras_github_post comments or reviews \
+Inside your commands, gh, glab and git have no login. Where the aitvaras MCP server has them, \
+use aitvaras_github to read pull or merge requests, issues, checks and CI logs on GitHub and \
+GitLab, and aitvaras_git_fetch to update origin's branches. When the user asks for it, aitvaras_github_post comments or reviews \
 there in their name, and aitvaras_git_push pushes this chat's branch.";
 
 /// One yes per server instead of a card for every `ssh` that leaves the

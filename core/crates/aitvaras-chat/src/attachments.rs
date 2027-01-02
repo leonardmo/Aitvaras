@@ -27,7 +27,7 @@
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-use aitvaras_agents::sandbox::{Host, open_for_attaching};
+use aitvaras_agents::sandbox::{Host, open_for_attaching, open_inside};
 use aitvaras_agents::{Attachment, AttachmentRef, SentCopy};
 use aitvaras_model::ChatId;
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, imageops::FilterType};
@@ -123,6 +123,16 @@ impl Attachments {
     /// sandbox does.
     pub fn guarded(root: PathBuf, guard: Host) -> Self {
         Self { root, guard }
+    }
+
+    /// Opens a file of a chat's `folder` for another device (D51). The error
+    /// is the reason.
+    pub fn open_inside(
+        &self,
+        folder: &Path,
+        path: &Path,
+    ) -> Result<(std::fs::File, std::fs::Metadata), String> {
+        open_inside(&self.guard, folder, path)
     }
 
     pub fn root(&self) -> &Path {

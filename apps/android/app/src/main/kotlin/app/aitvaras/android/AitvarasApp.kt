@@ -149,6 +149,7 @@ class AitvarasApp : Application() {
         saved?.let(opened::restore)
         wanted?.let { (device, chat) -> opened.openWhenKnown(device, chat) }
         if (wantsActivity) opened.openActivity()
+        wantedFile?.let { (device, id) -> opened.fileActions.open(device, id) }
         main.launch { connect(opened) }
     }
 
@@ -215,6 +216,14 @@ class AitvarasApp : Application() {
 
     private var wanted: Pair<String, String>? = null
     private var wantsActivity = false
+
+    /** The same for a file that arrived. */
+    fun openFile(device: String, id: String) {
+        val session = session
+        if (session == null) wantedFile = device to id else session.fileActions.open(device, id)
+    }
+
+    private var wantedFile: Pair<String, String>? = null
 
     /** Only for a new process: else the session still has it all. */
     fun restore(place: SavedPlace) {
