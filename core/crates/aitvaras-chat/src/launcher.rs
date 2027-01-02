@@ -92,6 +92,9 @@ pub struct Launched {
     /// Why the agent runs without Aitvaras's tools, in words for the chat,
     /// when it should have them.
     pub missing_tools: Option<String>,
+    /// The agent hears of Aitvaras's tools. Not with a model that can't call
+    /// any.
+    pub told_tools: bool,
     /// Its model counted as local when it started. Only then does the model's
     /// address stop answering once that changes.
     pub local: bool,
@@ -131,6 +134,7 @@ pub trait Launcher: Send + Sync + std::fmt::Debug {
             agent: self.launch(kind, cwd, start, mode).await?,
             connection: None,
             missing_tools: None,
+            told_tools: false,
             local: false,
         })
     }
@@ -1234,14 +1238,17 @@ impl CliLauncher {
             }
             _ => (None, None),
         };
+        // A model that can't call tools hears of none.
+        let tools =
+            connection.is_some() && spec.model_access.as_ref().is_none_or(|model| model.tools);
         if let Some(chat) = chat {
-            let setup = match connection {
-                Some(_) if chat.proposes => SETUP,
-                Some(_) => SETUP_WITHOUT_PROPOSALS,
-                None => SETUP_WITHOUT_TOOLS,
+            let setup = match tools {
+                true if chat.proposes => SETUP,
+                true => SETUP_WITHOUT_PROPOSALS,
+                false => SETUP_WITHOUT_TOOLS,
             };
             add_setup(&mut spec, setup);
-            if connection.is_some() && opens_hosts {
+            if tools && opens_hosts {
                 let pages = spec.web && spec.gateway_decides();
                 for text in [&mut spec.instructions, &mut spec.first_turn_context]
                     .into_iter()
@@ -1264,17 +1271,21 @@ impl CliLauncher {
                     }
                 }
             }
-            if connection.is_some() && opens_hosts {
+            if tools && opens_hosts {
                 spec.instructions.get_or_insert_default().push_str(GITHUB);
             }
-            if connection.is_some() && opens_hosts {
+            if tools && opens_hosts {
                 spec.instructions.get_or_insert_default().push_str(SERVERS);
             }
-            if connection.is_some() && spec.offers_steps(kind) {
+            if tools && spec.offers_steps(kind) {
                 spec.instructions.get_or_insert_default().push_str(STEPS);
             }
-            if kind != AgentKind::Codex && spec.web && spec.gateway_decides() {
-                spec.instructions.get_or_insert_default().push_str(PAGES);
+            if tools && kind != AgentKind::Codex && spec.web && spec.gateway_decides() {
+                let text = spec.instructions.get_or_insert_default();
+                text.push_str(PAGES);
+                if !spec.unsandboxed {
+                    text.push_str(PAGES_NOT_CURL);
+                }
             }
         }
         let agent = self.spawn(
@@ -1298,6 +1309,7 @@ impl CliLauncher {
             agent,
             connection,
             missing_tools,
+            told_tools: tools,
             local,
         })
     }
@@ -1359,16 +1371,21 @@ concrete file, command, test or page>, <then why, or what you just found>. \
 Example: \"Running the sync test 20 times to check the fix holds on slow runners.\"
 
 When a task takes several steps and you have a tool for a plan or a to-do list, keep one: \
-short steps, updated as each one starts and ends. A task of one or two actions needs none.
+short steps, updated as each one starts and ends. Before your final reply, check it once: mark \
+what you did as done, and leave open only what isn't, such as a step that waits for the user. A \
+task of one or two actions needs none.
 
-When you are done, start your reply with one last entry, in a paragraph of its own, that \
-starts with \"Finished:\". In at most three short sentences it says what you did, what came \
-of it, and what is still open or needs the user. The app adds the changed files, the tests \
-and the time, so don't list them there, and don't repeat the paragraph in the answer after it.
+When you are done, write your whole answer as usual, and then end the reply with one last \
+entry, in a paragraph of its own, that starts with \"In short:\". In at most three short \
+sentences it says what you did and what came of it. If something is still open or needs the \
+user, start it with \"Still open:\" instead and say what. The app shows this paragraph in a \
+box below the answer, with the changed files, the tests and the time, so don't list those \
+there. Nothing comes after it. Leave it out when the answer itself is only a sentence or two.
 
-Entries are plain text only: no Markdown, no emoji, no lists, no filler such as \"Let me\" or \
-\"I'll now\". Use the user's language. Keep names exact. Narration is a progress \
-report, not the answer: the answer still goes into your normal reply.";
+Entries may use `code`, **bold** and links, but no headings, tables or pictures, no emoji and no \
+filler such as \"Let me\" or \"I'll now\". Use the user's language, but write \"In short:\" \
+and \"Still open:\" exactly like this. Keep names exact. Narration is a progress report, not \
+the answer: the answer still goes into your normal reply.";
 
 /// Where servers, settings and permissions are changed, for a chat that has
 /// Aitvaras's tools (settings-and-proposals.md). The CLIs' own prompts name
@@ -1413,7 +1430,30 @@ files for it.";
 /// either. Codex has its provider's.
 pub const PAGES: &str = "\n\n\
 To read a web page, call the aitvaras MCP server's tool aitvaras_open_page. It opens any public \
-page; curl and other commands reach only a few hosts.";
+page.";
+
+/// Follows [`PAGES`] inside the sandbox.
+const PAGES_NOT_CURL: &str = " curl and other commands reach only a few hosts.";
+
+/// The chat's mode, in the line every turn starts with (agents.md, "Where
+/// the agent runs"). A resumed agent remembers what held in another mode, and
+/// its instructions may still be the ones it started with.
+pub(crate) fn mode_note(mode: Mode, sandboxed: bool) -> String {
+    let name = match mode {
+        Mode::Ask => "Ask",
+        Mode::Auto => "Auto",
+        Mode::FullAccess => "Full access",
+    };
+    if sandboxed {
+        return format!("The chat's mode now: {name}, inside Aitvaras's sandbox.");
+    }
+    format!(
+        "The chat's mode now: {name}, outside Aitvaras's sandbox. Your own commands have the \
+         user's files and network, so run them yourself; what you were told about the sandbox's \
+         limits, and the tools run_outside_sandbox, run_with_hosts and run_with_ports, isn't \
+         needed now."
+    )
+}
 
 /// `gh` finds no login inside the sandbox, so agents asked to leave it for
 /// every look at GitHub (#686). Like [`PAGES`] at every launch.
@@ -1434,8 +1474,8 @@ ask once with aitvaras_ask_server and then run each command there with aitvaras_
 pub const STEPS: &str = "\n\n\
 Your tool for the step list is aitvaras_set_steps of the aitvaras MCP server. For a task of three \
 or more steps, call it before the first step with the whole list, and again when a step starts or \
-ends, in the same message as your next tool calls. Before your final reply, send it once more with \
-what is done. Never call it for a shorter task, and don't mention it to the user.";
+ends, in the same message as your next tool calls. Before your final reply, check it once: send it \
+with everything you did marked as done, and leave open only what isn't. Never call it for a shorter task, and don't mention it to the user.";
 
 /// Which hosts commands reach, and how to reach another (D31), for both
 /// CLIs: a refused `curl` alone says only "403".
@@ -2095,6 +2135,33 @@ done
             let steps = args.contains(STEPS.trim());
             assert_eq!(steps, kind == claude && has_tools, "{args}");
         }
+        // A local model that can't call tools hears of none (#684).
+        script(
+            &bin.join("pi"),
+            format!(
+                "#!/bin/sh\nwhile [ \"$1\" != --agent-dir ]; do shift; done\n\
+                 cat \"$2/APPEND_SYSTEM.md\" > '{}/told'\n",
+                project.display()
+            ),
+        );
+        let mut launcher = CliLauncher::from_environment()
+            .with_gateway(gateway(bin.join("helper")))
+            .with_pi(bin.join("pi"), Arc::new(super::mode_tests::Models));
+        launcher.home = Some(home.clone());
+        launcher.parent_env = vec![("PATH".into(), "/usr/bin:/bin".into())];
+        for (model, note) in [("small:1b", SETUP), ("plain:1b", SETUP_WITHOUT_TOOLS)] {
+            let chat = ChatLaunch {
+                model: model.into(),
+                ..chat.clone()
+            };
+            let mode = LaunchMode::default();
+            let start =
+                launcher.launch_chat(AgentKind::Pi, &project, SessionStart::New, mode, &chat);
+            assert!(start.await.is_err(), "the script never answers");
+            let told = std::fs::read_to_string(project.join("told")).unwrap();
+            assert!(told.contains(note), "{model}: {told}");
+            assert_eq!(told.contains("aitvaras_"), note == SETUP, "{told}");
+        }
     }
 
     /// The remote counts as it was before the first agent ran, also when
@@ -2290,7 +2357,8 @@ mod mode_tests {
             "relative/path.png",
             "not loaded",
             "one sentence, at most 20 words",
-            "\"Finished:\"",
+            "\"In short:\"",
+            "\"Still open:\"",
         ] {
             assert!(instructions.contains(needle), "{needle}");
         }
@@ -2611,7 +2679,7 @@ mod mode_tests {
 
     /// Where the tests' local models are.
     #[derive(Debug)]
-    struct Models;
+    pub(super) struct Models;
 
     #[async_trait]
     impl LocalModels for Models {
@@ -2628,7 +2696,7 @@ mod mode_tests {
         }
 
         async fn access(&self, model: &str) -> Result<(ModelAccess, LaunchModel), String> {
-            if model != "small:1b" {
+            if !["small:1b", "plain:1b"].contains(&model) {
                 return Err(format!("There is no model {model:?}."));
             }
             let access = ModelAccess {
@@ -2636,7 +2704,7 @@ mod mode_tests {
                 model: model.to_owned(),
                 context_tokens: 32_768,
                 images: false,
-                tools: true,
+                tools: model != "plain:1b",
                 local: false,
             };
             Ok((access, LaunchModel(Arc::new(Self))))

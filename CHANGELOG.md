@@ -9,6 +9,10 @@ Notable changes per release. The format follows
 
 ### Added
 
+- **The Android app is part of the releases** as a signed APK, and updates itself:
+  Settings, This phone, Version. Android asks once more before it installs. Coming from a
+  debug build, it is a new app that has to be paired again; `docs/INSTALL.md` has the
+  steps.
 - **Choose the account a subchat runs on:** the start card has a row for each of your
   accounts and names the one it will use. Agents see each account by your name for it,
   with its own limits, and can propose one.
@@ -31,22 +35,56 @@ Notable changes per release. The format follows
   downloaded on each device, with Clear, on the Mac and on the phone.
 - **Allow Command for a server's folder:** a command for chats on Pi can be allowed for
   a project whose folder is only on another device, now also from the phone.
+- **A new chat on another device from the Mac** can start with files and in its own
+  worktree, as from the phone.
+- **Changes of chats on other devices:** the Changes view with diff, Commit, Discard,
+  Push and pull requests now works for chats on a server or another Mac, and on the
+  phone, which also shows the branch of a chat's own worktree.
+- **A project's own MCP servers on other devices:** the offer to review the servers in
+  a project's `.mcp.json` now also comes in chats on a server or another Mac, on the
+  Mac and on the phone.
 - **Activity names the chat** an action happened in.
 - **Notifications on the Mac** also come for chats on your other devices, and a click
   opens the chat.
 - **Search on the Mac** finds chats by their title and shows the text around a match.
 - A project can be renamed from its menu on the Mac.
+- **A page for each MCP server** in Settings, on the Mac and the phone: change its
+  address and keep its key, give any of your devices its key, a Linux server too, and set
+  each tool to Reads, Changes or Critical. A server that moves to another host never gets
+  the old key, sign-in or Always allow.
 
 ### Changed
 
+- **The whole answer first, then a short box:** an answer is no longer cut in two. What
+  the agent did in short, the changed files and the checks stand in a box below it,
+  which is amber when something is still open. Its links, lists and code are formatted,
+  and each link names the site it goes to.
 - **Activity on the Mac** starts with the newest, grouped by day, as on the phone. A
   denied action no longer looks like a failed one.
 - An answered plan is one line; Show opens its text.
 - Devices in the Mac's Settings show their state and how many chats run.
 - The dialog that deletes a memory for good says which one.
+- A tool you marked Critical stays Critical when its server changes it.
+- **Always allow for an MCP tool is for that one server.** Those you gave before this
+  version ask once more. Removing an MCP server also removes its entries, and adding, removing and
+  switching one is in Activity.
 
 ### Fixed
 
+- **A memory saved after an answer** no longer makes the chat say that the turn ended
+  without one (#683).
+- **Aitvaras on the Mac no longer quits at midnight.** On the phone, "Today" in an open
+  Activity page now becomes "Yesterday" at midnight, too.
+- **Going on after the right usage limit:** when Codex doesn't say which limit it
+  reached, the chat now waits for the one that is nearly or fully used, not for the
+  weekly one. It corrects itself when newer numbers arrive, and the Mac and the phone
+  say which limit it is and when it resets, with the day when that isn't today.
+- **Steps keep up with the work:** in long tasks the agent is reminded to update its
+  list of steps, without an extra request and without a line in the chat.
+- A card that nobody answered before its agent crashed no longer turns into "Answered"
+  when the agent asks again.
+- On the phone, a pressed notification that waited for its device no longer takes you
+  away from the page you went to meanwhile.
 - **A subchat runs on its parent's account.** Until now it took the oldest account of
   its agent, also when the chat ran on another one. Where the parent's account isn't
   available, the card says which one is used instead.
@@ -68,10 +106,32 @@ Notable changes per release. The format follows
 - **A chat from a newer version of Aitvaras says so.** An app that can't read what
   another device sends asked for it again without end and showed nothing. It now tells
   you to update this device.
+- **Agents know the chat's mode:** every message says which one it is and whether
+  commands run in the sandbox. After a change to Full access an agent looked for the
+  tool to leave the sandbox, which was gone, and kept to limits that no longer held.
+- **The first start after an update no longer waits for the search.** On a device with
+  many chats it could take over a minute. The index is now made while the app runs.
 - **Pairing and unpairing leave nothing half done.** A pairing that fails no longer
   shows the device as removed, a device you unpair while it lets this one in isn't
   removed for all your devices, and when Stop Waiting can't be stored, the device says
   so and goes on waiting.
+- **A chat you move keeps its model** and effort where the other device has them, or
+  takes the newest of the same kind there. Until now it went on with the default one.
+- **A Move that fails deletes only what it brought.** What you or a program put into the
+  new folder meanwhile stays.
+- **Cancel on an agent switch** that waits for your choice also lets the messages behind
+  it go on. For a chat on another device, a line says that the message's files stayed
+  there.
+- **Settings search finds** Agents, Agent versions, Model servers, Web search and
+  Dictation.
+- **Android:** opening the app counts as being there at once, so other devices hold back
+  their notifications also right after a cold start.
+- **"No sign of life" leaves the Notification Center** once the chat goes on or you
+  stop it.
+- **Quitting while an agent starts** ends that agent too.
+- **With a local model picked for the next message,** a chat in Full access says that
+  the next turn runs in the sandbox, and leaves Full access when the turn ends.
+- **Local models that can't call tools** are no longer told to use Aitvaras's tools.
 
 ### Security
 
@@ -82,6 +142,9 @@ Notable changes per release. The format follows
   agents won't run (`deploy/README.md`, "After updating").
 - **An agent in the sandbox can't read `adb`'s key.** Work on a connected phone goes
   through a command you approve outside the sandbox, as before.
+- **An agent in the sandbox can't read the password files of Postgres and MySQL** in your
+  home folder. A command that needs them goes through one you approve outside the
+  sandbox.
 - **An agent that proposes an MCP server leaves more fields for you to fill in:** every
   one whose name sounds like a credential, such as `APIKEY` or `PGPASSWORD`, and an
   address with a login in it.

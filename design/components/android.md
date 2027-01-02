@@ -260,8 +260,8 @@ The one entry for everything the user wants done.
   for you" or "Not responding", as in the panel. The Mac has the sidebar beside
   the chat for that; on the phone the list is out of sight, and so is the panel
   once the user scrolls up.
-- **No Changes view and no branch chip yet:** the files are on the device that
-  runs the chat, and the Mac shows changes only for its own chats too.
+- **Changes** is a page over the chat, opened by a chip with the branch
+  (changes-and-worktrees.md, "On the phone").
 - **Transcript** uses the full width with 20 dp at the sides. A long press
   selects text inside one message, not across rows as on the Mac, so the menu of
   the selection has **Copy message** too, for all of it. TalkBack has it as an
@@ -451,6 +451,17 @@ own: beside the chat there is no room.
   as a copy. The phone runs no chats, so every picture comes from another device
   (`transcript-and-cards.md`, "Code and pictures").
 
+### What a chat may do
+
+*D49, designed and not built: `transcript-and-cards.md`, "What a chat may do".*
+
+- **The card** has its three answers in one row, the main one at the right; they stack when a label doesn't
+  fit. Where Once is the main one, For this chat is a quiet row below. "Show command" opens the command and its files in place. An area's whole row is the target of its checkbox.
+- **"This chat may also …"** stands in the one sheet for the chat's settings, below the permissions. Three rows show; "2 more" opens the rest
+  in place. In a copy whose device is away, the chip "May also use 2 things" under the title opens that part alone.
+- End is a button of its own, never a swipe. End All stands at the bottom right.
+- A notification opens the chat and allows nothing ("Notifications").
+
 ## Projects
 
 - The project page is a screen with the Mac's groups, one row per setting. A
@@ -492,8 +503,8 @@ own: beside the chat there is no room.
   rows below it, and each opens a sheet with three sliders (color, strength,
   brightness): Android has no color picker of its own.
 - A device's page has its connection, agents with their sign-in, "May use this
-  device" and its own settings. What only a Mac or a server does (updates of
-  the phone app, shortcuts, network addresses) is left out. While it can't be
+  device" and its own settings. What only a Mac or a server does (its own
+  updates, shortcuts, network addresses) is left out. While it can't be
   reached its rows are greyed, and the text below its state says why and what to do:
   it is offline, it can't be reached from here, or one side needs an update.
 - **Permissions** shows allowed commands as on the Mac, each with Remove, and **Allow
@@ -509,7 +520,27 @@ own: beside the chat there is no room.
   Settings, where a waiting device's card is, and a line above the chats leads
   there.
 - **This phone** starts with its name; empty, it is the phone's name in Android's
-  settings.
+  settings. Then **Version**, as on the Mac's page (`devices-and-sign-in.md`).
+
+### Updates
+
+The words, the buttons and the card are the Mac's: "Aitvaras 0.4.0" with what the last
+check found, **Update to 0.5.0…**, and a card "Update this phone?" that names both versions
+and has **Update** and Cancel. Below are **Check for updates automatically** and **Keep this
+version**. On purpose different:
+
+- **No "Update on its own".** Android asks before every installation and closes the app
+  for it. Going around that needs a permission to replace apps unseen, which Aitvaras
+  doesn't ask for.
+- **The card's last sentence** says what comes: "Android asks once more and closes the
+  app. Open it again afterwards."
+- **Allow updates first:** a row with **Open settings** while Android doesn't let Aitvaras
+  install apps. It comes before the download, because Android may close the app when that
+  is switched.
+- While it downloads, the row has a spinner. Android's question comes only when Aitvaras
+  is in front; until then the row waits. Cancelling or leaving it is no error: the button is back.
+- Another device's page that says this phone needs an update has **Update This Phone…**,
+  which opens this group.
 
 ## Sheets and dialogs
 

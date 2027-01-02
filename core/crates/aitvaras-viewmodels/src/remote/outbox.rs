@@ -392,6 +392,8 @@ impl KeptMerge {
                 undelivered: k.undelivered,
                 into_turn: false,
                 fits_turn: false,
+                // It never waits on a card: it isn't there yet.
+                files: 0,
             })
             .collect();
         let mut state = lock(&self.state);
@@ -424,6 +426,7 @@ mod tests {
                     undelivered: false,
                     into_turn: false,
                     fits_turn: false,
+                    files: 0,
                 })
                 .collect(),
             workers: Vec::new(),

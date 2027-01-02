@@ -58,8 +58,8 @@ use crate::core::Core;
 use crate::error::CoreError;
 use crate::projects::ProjectStorage;
 use crate::remote::wire::{
-    AppMessage, MoveAnswer, MoveCheck, MoveChecked, MoveOffer, MovePart, MovedWakeup, OfferedFiles,
-    PartInfo, Reply, WireHandover,
+    AppMessage, MoveAnswer, MoveCheck, MoveChecked, MoveOffer, MovePart, MovedModel, MovedWakeup,
+    OfferedFiles, PartInfo, Reply, WireHandover,
 };
 
 /// The policy's name for moving a chat away from this device.
@@ -1140,6 +1140,8 @@ impl Mover {
             .into_iter()
             .map(|(child, device)| (child, device.unwrap_or_else(|| me.clone())))
             .collect();
+        let chat = frozen.id;
+        let kind = self.read(move |conn| chats::model_kind(conn, chat)).await?;
         let offer = MoveOffer {
             subchats: children,
             hops,
@@ -1172,6 +1174,11 @@ impl Mover {
             automation_paused: frozen.automation_paused,
             queue_next,
             mark: frozen.mark,
+            model: (!frozen.model.is_empty()).then(|| MovedModel {
+                model: frozen.model.clone(),
+                effort: frozen.effort.clone(),
+                kind,
+            }),
         };
         let digest = offer_digest(&offer);
         let (done, mut ended) = watch::channel(None);
@@ -1387,7 +1394,7 @@ impl Mover {
     }
 
     /// Whether a git Move that isn't through made the repository in
-    /// `folder`, or is about to: it empties the folder again if it fails.
+    /// `folder`, or is about to: it takes that away again if it fails.
     pub(crate) async fn git_fills(
         &self,
         project: ProjectId,
@@ -1416,10 +1423,10 @@ impl Mover {
             .await?;
         for id in stored {
             if let Some(arrival) = self.load(id).await
-                && arrival.created_repo
                 && arrival
                     .folder
                     .is_some_and(|fills| git::same(Path::new(&fills), folder))
+                && git::made(folder, &id).await
             {
                 return Ok(true);
             }
@@ -2013,7 +2020,7 @@ impl Mover {
     /// A Move ended here: what waited for it goes on.
     fn arrived_or_not(&self) {
         if let Ok(core) = self.core() {
-            core.code().look_now();
+            core.code().move_ended();
         }
     }
 
@@ -2195,7 +2202,16 @@ impl Mover {
         // without its branch. Any other queue arrives paused, so nothing
         // of it goes out before the user's own next turn.
         let starts = offer.queue_next && recovered_as.is_none() && checked_out;
+        let model = match (&offer.model, self.core()) {
+            (Some(moved), Ok(core)) => Some(
+                core.chats()
+                    .moved_model(&offer.agent, &moved.model, &moved.effort, &moved.kind)
+                    .await,
+            ),
+            _ => None,
+        };
         let carried = Carried {
+            model,
             queue_paused: !starts && !offer.queue.is_empty(),
             queue: offer.queue.clone(),
             queue_attachments,
@@ -2261,6 +2277,10 @@ impl Mover {
                         &carried.queue_attachments,
                         &carried.wakeups,
                     )?;
+                    if let Some((model, effort, kind)) = &carried.model {
+                        chats::set_model(ctx, chat, model, effort, false)?;
+                        chats::follow(ctx, chat, kind, false)?;
+                    }
                     if carried.queue_paused {
                         turns::set_queue_paused(ctx, chat, true)?;
                     }
@@ -2329,7 +2349,7 @@ impl Mover {
             && let (OfferedFiles::Git { .. }, Some(folder)) =
                 (&arrival.offer.files, &arrival.folder)
         {
-            git::drop_received(Path::new(folder), &id, arrival.created_repo).await;
+            git::drop_received(Path::new(folder), &id).await;
         }
         let _ = self
             .store
@@ -2513,6 +2533,8 @@ impl Tool for MoveTool {
 
 /// The chat's own state that came with a Move.
 struct Carried {
+    /// Model, effort and the kind it follows, as this device offers them.
+    model: Option<(String, String, String)>,
     /// The queue waits for the user's own next turn.
     queue_paused: bool,
     queue: Vec<String>,

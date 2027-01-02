@@ -27,6 +27,7 @@ use tokio::time::Instant;
 use crate::activity::WindowRequest;
 use crate::error::CoreError;
 use crate::logins::{LOGIN_WINDOW, LoginRow};
+use crate::remote::changes::ChangesAction;
 use crate::remote::devices::{DeviceLink, DeviceRow, UNNAMED};
 use crate::remote::wire::{Action, AppMessage, Reply, ScreenSpec};
 use crate::subscription::Subscription;
@@ -1433,6 +1434,10 @@ fn deadline(message: &AppMessage) -> Duration {
         AppMessage::Action {
             action: Action::SetWebSearch { .. },
         } => aitvaras_tools::search::SEARCH_WITHIN + CALL_DEADLINE,
+        // It asks the server first whether it takes a key.
+        AppMessage::Action {
+            action: Action::AddMcpKey { .. },
+        } => aitvaras_tools::ASK_WITHIN + CALL_DEADLINE,
         // It looks at every file, or deletes each.
         AppMessage::Action {
             action: Action::ProjectCacheSize { .. } | Action::ClearProjectCaches { .. },
@@ -1443,6 +1448,16 @@ fn deadline(message: &AppMessage) -> Duration {
                 confirmed: Some(_), ..
             },
         } => aitvaras_chat::STOPS_WITHIN + CALL_DEADLINE,
+        // Git there may still be busy with a commit's or a push's hooks.
+        AppMessage::Action {
+            action:
+                Action::Changes {
+                    action:
+                        ChangesAction::Show { .. }
+                        | ChangesAction::Diff { .. }
+                        | ChangesAction::PullRequest { .. },
+                },
+        } => super::changes::READ_DEADLINE,
         // A small model answers there, maybe after others.
         AppMessage::Action {
             action: Action::Explain { .. },
@@ -1525,6 +1540,19 @@ mod tests {
             },
         };
         assert!(deadline(&remove) > crate::logins::SIGN_OUT_WITHIN + Duration::from_secs(5));
+    }
+
+    /// A commit's or a push's hooks may run for long. Meanwhile the device
+    /// is busy, not offline.
+    #[test]
+    fn reading_changes_outwaits_a_busy_repository() {
+        let show = AppMessage::Action {
+            action: Action::Changes {
+                action: ChangesAction::Show { chat: "a".into() },
+            },
+        };
+        let there = crate::remote::changes::READ_WITHIN;
+        assert!(deadline(&show) > there + Duration::from_secs(5));
     }
 
     /// A slow service is kept there, so it mustn't be reported as failed

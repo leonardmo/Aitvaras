@@ -147,6 +147,8 @@ final class MacGapsTests: XCTestCase {
     }
 
     func testTheCatchUpCardSaysWhatStopsIt() {
+        XCTAssertEqual(AppSession.filesStayed(1, on: "Server"), "The message's file stayed on Server. Add it again to send it.")
+        XCTAssertEqual(AppSession.filesStayed(2, on: "Server"), "The message's 2 files stayed on Server. Add them again to send them.")
         func content(_ card: HandoverCardView, everything: Bool = true, answer: @escaping (HandoverChoice) -> Void = { _ in }) -> CardContent {
             HandoverCard.content(
                 HandoverView(

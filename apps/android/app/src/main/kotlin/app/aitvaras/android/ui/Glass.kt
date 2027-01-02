@@ -65,7 +65,7 @@ fun blurAllowed(): Boolean {
     return able && !saving
 }
 
-private val notExported
+internal val notExported
     get() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) Context.RECEIVER_NOT_EXPORTED else 0
 
 /** What lies behind a piece of glass, kept as a picture the glass can blur. */

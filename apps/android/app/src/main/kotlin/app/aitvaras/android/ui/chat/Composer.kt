@@ -85,8 +85,12 @@ import app.aitvaras.android.ui.horizontal
 import app.aitvaras.android.ui.rememberField
 import app.aitvaras.android.ui.typing
 import app.aitvaras.tokens.AitvarasTokens as T
-import java.text.DateFormat
-import java.util.Date
+import android.text.format.DateFormat as AndroidDateFormat
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import uniffi.aitvaras_viewmodels.ChatAgent
@@ -545,9 +549,15 @@ class LimitWays(val server: String? = null, val mac: String? = null, val move: (
     }
 }
 
-/** "Weekly limit reached. It resets at 16:00." */
-fun limitTitle(limit: UsageLimitOptions, reason: String): String {
+/** "5-hour limit reached. It resets at 20:01.", with the day when that isn't today. The cases are in design/turns.json, "limits". */
+fun limitTitle(
+    limit: UsageLimitOptions, reason: String,
+    now: Instant = Instant.now(), zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault(),
+): String {
     val reached = reason.ifEmpty { "Usage limit reached" }
-    val at = limit.continuesAtMs ?: return "$reached."
-    return "$reached. It resets at ${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(at.toLong()))}."
+    val at = limit.continuesAtMs?.let { Instant.ofEpochMilli(it.toLong()).atZone(zone) } ?: return "$reached. It isn't known when it resets."
+    val time = at.format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale))
+    if (at.toLocalDate() == now.atZone(zone).toLocalDate()) return "$reached. It resets at $time."
+    val day = at.format(DateTimeFormatter.ofPattern(AndroidDateFormat.getBestDateTimePattern(locale, "EEEEMMMMd"), locale))
+    return "$reached. It resets on $day at $time."
 }

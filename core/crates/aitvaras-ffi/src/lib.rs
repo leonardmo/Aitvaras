@@ -20,18 +20,18 @@ use aitvaras_model::{Notification, NotificationKind, Notifier};
 use aitvaras_peer::{PeerHost, StatusReport};
 use aitvaras_viewmodels::{
     AccessRow, ActivityListener, ActivitySearch, AgentCopy, AgentPick, AgentSource, AgentsListener,
-    AppDatabase, AppInstaller, ApprovalsListener, AttachmentView, ChangesView, ChatAgent,
-    ChatDraft, ChatMatches, ChatMode, ChatModel, ChatSearch, ChatsListener, CliRow, Core,
-    CoreConfig, CoreError, DemoAction, DeviceKeyStore, DeviceListener, DeviceSecrets,
+    AppDatabase, AppInstaller, AppReleases, ApprovalsListener, AttachmentView, ChangesView,
+    ChatAgent, ChatDraft, ChatMatches, ChatMode, ChatModel, ChatSearch, ChatsListener, CliRow,
+    Core, CoreConfig, CoreError, DemoAction, DeviceKeyStore, DeviceListener, DeviceSecrets,
     DevicesListener, DraftPick, DraftPlace, ExplainTarget, FolderListing, GatewayHelper,
     GroupListener, HandoverChoice, LoginRequest, McpServerInput, McpServersListener,
     McpSignInsListener, MemoryChangeRow, MemoryEditInput, MemoryFilter, MemoryListener,
     MemorySubscription, MetricsSnapshot, MirrorsListener, MoveOptions, MovePreview, MoveStarted,
-    NetworkView, NewChatsRunOn, NewMemoryInput, NewProject, OpenError, OutdatedAgent, PairingOffer,
-    ProjectFiles, ProjectMirrors, ProjectRow, ProjectStorage, ProjectsListener, PullRequestDraft,
-    QuestionAnswer, RemoteDevice, ReturnedMessage, SendTiming, SignInCli, Subscription,
-    TranscriptListener, TurnAction, UpdateTo, UsageListener, WindowRequest, WindowSubscription,
-    WorktreeRemovalResult,
+    NetworkView, NewChatsRunOn, NewMemoryInput, NewProject, OpenError, OutdatedAgent,
+    PackageInstaller, PairingOffer, ProjectFiles, ProjectMirrors, ProjectRow, ProjectStorage,
+    ProjectsListener, PullRequestDraft, QuestionAnswer, RemoteDevice, ReturnedMessage, SendTiming,
+    SignInCli, Subscription, TranscriptListener, TurnAction, UpdateTo, UsageListener,
+    WindowRequest, WindowSubscription, WorktreeRemovalResult,
 };
 use tokio::runtime::Runtime;
 // Held across `close`, so a second close waits for the first.
@@ -150,6 +150,8 @@ pub struct NotificationRequest {
 #[uniffi::export(with_foreign)]
 pub trait NotificationSink: Send + Sync {
     fn post(&self, notification: NotificationRequest);
+    /// Takes down the one posted under this ID, if it still shows.
+    fn take_down(&self, id: String);
 }
 
 struct SinkNotifier(Arc<dyn NotificationSink>);
@@ -170,6 +172,10 @@ impl Notifier for SinkNotifier {
             chat: notification.chat.map(|chat| chat.to_string()),
             silent: notification.silent,
         });
+    }
+
+    fn withdraw(&self, id: &str) {
+        self.0.take_down(id.to_owned());
     }
 }
 
@@ -1820,6 +1826,43 @@ impl AitvarasCore {
             .await
     }
 
+    /// Returns the server's ID: a new one for another host.
+    pub async fn set_mcp_server_address(
+        &self,
+        server_id: String,
+        address: String,
+    ) -> Result<String, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.set_mcp_server_address(&server_id, address).await })
+            .await
+    }
+
+    pub async fn replace_mcp_secret(
+        &self,
+        server_id: String,
+        setting: String,
+        value: String,
+    ) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.replace_mcp_secret(&server_id, &setting, value).await })
+            .await
+    }
+
+    pub async fn set_mcp_tool_mark(
+        &self,
+        server_id: String,
+        tool: String,
+        mark: aitvaras_viewmodels::ToolMarkKind,
+        definition: String,
+    ) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move {
+            core.set_mcp_tool_mark(&server_id, &tool, mark, definition)
+                .await
+        })
+        .await
+    }
+
     pub async fn set_mcp_server_key(
         &self,
         server_id: String,
@@ -1944,6 +1987,50 @@ impl AitvarasCore {
                 move |card, summary| {
                     listener.confirm(card, summary);
                 },
+            )
+            .await
+        })
+        .await
+    }
+
+    /// The newest signed release of the Android app, if it is newer than
+    /// `running`. `key` is the update key built into the app.
+    pub async fn check_android_release(
+        &self,
+        running: String,
+        key: String,
+        test_feed: Option<String>,
+    ) -> Result<Option<String>, CoreError> {
+        self.run(async move { AppReleases::new(&key, test_feed)?.check(&running).await })
+            .await
+    }
+
+    /// The Update button on Android (D32): a card for `running` → `offered`,
+    /// then that version is downloaded into `folder`, checked, and given to
+    /// `installer`. `false` when the user says no.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn update_android_app(
+        &self,
+        app: String,
+        running: String,
+        offered: String,
+        key: String,
+        test_feed: Option<String>,
+        folder: String,
+        installer: Arc<dyn PackageInstaller>,
+        listener: Arc<dyn AppUpdateListener>,
+    ) -> Result<bool, CoreError> {
+        let core = self.core.clone();
+        self.run(async move {
+            let releases = AppReleases::new(&key, test_feed)?;
+            core.update_android_app(
+                app,
+                running,
+                offered,
+                releases,
+                folder.into(),
+                installer,
+                move |card, summary| listener.confirm(card, summary),
             )
             .await
         })
@@ -2368,6 +2455,20 @@ impl RemoteCore {
     ) -> Result<(), CoreError> {
         let core = self.remote.clone();
         self.run(async move { core.hide_outdated_agent(agent, version).await })
+            .await
+    }
+
+    /// The servers the chat's project lists in its `.mcp.json` there, while
+    /// the user hasn't answered the offer to look at them.
+    pub async fn listed_servers(&self, chat: String) -> Result<Vec<String>, CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.listed_servers(&chat).await }).await
+    }
+
+    /// Review gives each its own card in the chat.
+    pub async fn answer_listed_servers(&self, chat: String, review: bool) -> Result<(), CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.answer_listed_servers(&chat, review).await })
             .await
     }
 
@@ -2810,6 +2911,79 @@ impl RemoteCore {
             .await
     }
 
+    /// The Changes view of a chat there, as on this device.
+    pub async fn chat_changes(&self, chat_id: String) -> Result<ChangesView, CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.chat_changes(&chat_id).await })
+            .await
+    }
+
+    pub async fn chat_diff(&self, chat_id: String, path: String) -> Result<String, CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.chat_diff(&chat_id, &path).await })
+            .await
+    }
+
+    /// Commits there and returns the commit.
+    pub async fn commit_changes(
+        &self,
+        chat_id: String,
+        message: String,
+        paths: Vec<String>,
+    ) -> Result<String, CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.commit_changes(&chat_id, &message, paths).await })
+            .await
+    }
+
+    /// Returns once its card is answered and it ran, as the two below.
+    pub async fn discard_changes(
+        &self,
+        chat_id: String,
+        paths: Vec<String>,
+    ) -> Result<(), CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.discard_changes(&chat_id, paths).await })
+            .await
+    }
+
+    pub async fn push_chat_branch(&self, chat_id: String) -> Result<String, CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.push_chat_branch(&chat_id).await })
+            .await
+    }
+
+    pub async fn open_pull_request(
+        &self,
+        chat_id: String,
+        request: PullRequestDraft,
+    ) -> Result<String, CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.open_pull_request(&chat_id, request).await })
+            .await
+    }
+
+    pub async fn pull_request_preview(
+        &self,
+        chat_id: String,
+    ) -> Result<PullRequestDraft, CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.pull_request_preview(&chat_id).await })
+            .await
+    }
+
+    pub async fn accept_git_state(&self, chat_id: String) -> Result<(), CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.accept_git_state(&chat_id).await })
+            .await
+    }
+
+    pub async fn recreate_worktree(&self, chat_id: String) -> Result<(), CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.recreate_worktree(&chat_id).await })
+            .await
+    }
+
     /// Lets chats on Pi run one exact command in the project's folder there.
     pub async fn allow_command(
         &self,
@@ -2975,6 +3149,25 @@ impl RemoteCore {
     ) -> Result<(), CoreError> {
         let r = self.remote.clone();
         self.run(async move { r.set_web_search(input).await }).await
+    }
+
+    /// The first key of a web server nobody gave one yet, on that device.
+    pub async fn add_mcp_key(&self, server_id: String, value: String) -> Result<(), CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.add_mcp_key(server_id, value).await })
+            .await
+    }
+
+    /// A new value for one of an MCP server's secrets on that device.
+    pub async fn replace_mcp_secret(
+        &self,
+        server_id: String,
+        setting: String,
+        value: String,
+    ) -> Result<(), CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.replace_mcp_secret(server_id, setting, value).await })
+            .await
     }
 
     pub async fn remove_web_search(&self) -> Result<(), CoreError> {

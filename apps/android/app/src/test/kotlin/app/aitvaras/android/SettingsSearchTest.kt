@@ -29,6 +29,7 @@ import app.aitvaras.android.ui.settings.SettingsScreen
 import app.aitvaras.android.ui.settings.SettingsSearch
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Rule
@@ -36,7 +37,12 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import uniffi.aitvaras_viewmodels.DeviceLink
+import uniffi.aitvaras_viewmodels.DeviceRow
+import uniffi.aitvaras_viewmodels.DevicesPatch
+import uniffi.aitvaras_viewmodels.DictationView
 import uniffi.aitvaras_viewmodels.ProjectRow
 import uniffi.aitvaras_viewmodels.ProjectStorage
 import uniffi.aitvaras_viewmodels.ProjectsPatch
@@ -48,6 +54,8 @@ import uniffi.aitvaras_viewmodels.SettingsGroup
 import uniffi.aitvaras_viewmodels.SettingsPage
 import uniffi.aitvaras_viewmodels.SettingsPatch
 import uniffi.aitvaras_viewmodels.SettingsSearchHit
+import uniffi.aitvaras_viewmodels.SpeechModel
+import uniffi.aitvaras_viewmodels.SpeechModelState
 
 /** Finding a setting on the phone, and the backdrop of the user's own colors (#534). */
 @RunWith(RobolectricTestRunner::class)
@@ -105,6 +113,7 @@ class SettingsSearchTest {
         settings()
         phone.found = listOf(
             hit("device.updates.check", "Check for updates", SettingsPage.DEVICE, "This device › Updates"),
+            hit("device.updates.automatic", "Update on its own", SettingsPage.DEVICE, "This device › Updates"),
             hit("device.network.port", "Port", SettingsPage.DEVICE, "This device › Network"),
             hit("device.activity.clear", "Clear entries older than", SettingsPage.DEVICE, "This device › Activity"),
             hit("appearance.backdrop", "Sidebar color", SettingsPage.APPEARANCE, "Appearance › Appearance"),
@@ -114,17 +123,48 @@ class SettingsSearchTest {
         )
         val hits = SettingsSearch.hits(session, "x")
         assertEquals(
-            listOf("Clear entries older than" to "This phone › Activity", "Backdrop" to "Settings", "This phone" to "This phone", "Memory" to "Memory"),
+            listOf("Check for updates" to "This phone › Updates", "Clear entries older than" to "This phone › Activity", "Backdrop" to "Settings", "This phone" to "This phone", "Memory" to "Memory"),
             hits.map { it.title to it.place },
         )
-        hits[0].open()
-        assertEquals("phone" to "device.activity.clear", session.settingsPage to session.markedSetting)
         hits[1].open()
+        assertEquals("phone" to "device.activity.clear", session.settingsPage to session.markedSetting)
+        hits[2].open()
         assertEquals(null to "appearance.backdrop", session.settingsPage to session.markedSetting)
-        hits[3].open()
+        hits[4].open()
         assertEquals(Place.Memory, session.place)
         settings("custom")
         assertEquals(1, SettingsSearch.hits(session, "x").count { it.title == "Custom colors" })
+    }
+
+    /** What the apps fill themselves: dictation is on the phone's own page, the rest on a device that runs agents. */
+    @Test
+    fun aGroupOpensWhereItIs() {
+        phone.found = listOf(
+            hit(null, "Model servers", SettingsPage.DEVICE, "This device › Model servers").copy(runsAgents = true),
+            hit(null, "Dictation", SettingsPage.DEVICE, "This device › Dictation"),
+        )
+        shadowOf(app).grantPermissions("android.permission.ACCESS_LOCAL_NETWORK", "android.permission.NEARBY_WIFI_DEVICES")
+        phone.remotes["server"] = SilentRemote()
+        runBlocking { session.connect(NoKeys, java.io.File("peers"), "Phone", "0") }
+        fun hits() = SettingsSearch.hits(session, "x")
+        fun device(link: DeviceLink, mayUse: Boolean) =
+            phone.devices.onPatches(listOf(DevicesPatch.Reset(listOf(DeviceRow("server", "Server", false, link, null, false, null, mayUse)))))
+        assertEquals(emptyList<String>(), hits().map { it.title })
+        device(DeviceLink.OFFLINE, true)
+        assertEquals(emptyList<String>(), hits().map { it.title })
+        device(DeviceLink.ONLINE, false)
+        assertEquals(emptyList<String>(), hits().map { it.title })
+        device(DeviceLink.ONLINE, true)
+        phone.dictation.onDictation(DictationView(SpeechModel("Speech", 1uL, SpeechModelState.Ready), emptyList()))
+        assertEquals(
+            listOf("Model servers" to "Server › Model servers", "Dictation" to "This phone › Dictation"),
+            hits().map { it.title to it.place },
+        )
+        hits()[1].open()
+        assertEquals("phone", session.settingsPage)
+        val found = hits()[0]
+        found.open()
+        assertEquals("server", session.settingsPage)
     }
 
     /** Only a project with a repository has a setup command, and then its page opens. */

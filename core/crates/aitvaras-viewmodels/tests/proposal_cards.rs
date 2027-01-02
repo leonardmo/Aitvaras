@@ -289,17 +289,18 @@ async fn a_turn_with_only_a_declined_proposal_has_no_details() {
             without_answer: false,
             fork_point: None,
         });
-        let has_details = || {
+        // Whether it has details, and something open.
+        let shows = || {
             let rows = mirror.window().rows;
             let activity = rows.into_iter().find_map(|row| row.activity);
             activity
                 .filter(|activity| activity.phase == TurnPhase::Finished)
-                .map(|activity| activity.has_details)
+                .map(|activity| (activity.has_details, activity.open))
         };
-        // While it waits, the call is a detail.
+        // While it waits, the call is a detail and the box amber.
         mirror
             .deliveries
-            .until(|| has_details() == Some(true))
+            .until(|| shows() == Some((true, true)))
             .await;
 
         if by_parent {
@@ -322,7 +323,7 @@ async fn a_turn_with_only_a_declined_proposal_has_no_details() {
         }
         mirror
             .deliveries
-            .until(|| has_details() == Some(false))
+            .until(|| shows() == Some((false, false)))
             .await;
         let window = mirror.window();
         assert_eq!(details(&window), [false]);
@@ -350,7 +351,7 @@ async fn a_turn_with_only_a_declined_proposal_has_no_details() {
             .unwrap();
         mirror
             .deliveries
-            .until(|| has_details() == Some(true))
+            .until(|| shows() == Some((true, true)))
             .await;
     }
 }

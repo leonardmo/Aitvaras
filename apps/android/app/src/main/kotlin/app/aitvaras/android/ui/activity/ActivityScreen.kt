@@ -1,7 +1,6 @@
 package app.aitvaras.android.ui.activity
 
 import android.text.format.DateFormat
-import android.text.format.DateUtils
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -69,13 +68,16 @@ import app.aitvaras.android.ui.chat.title
 import app.aitvaras.android.ui.diagonal
 import app.aitvaras.android.ui.drawable
 import app.aitvaras.android.ui.group
+import app.aitvaras.android.ui.rememberToday
 import app.aitvaras.android.ui.settings.symbol
 import app.aitvaras.tokens.AitvarasTokens as T
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 import kotlinx.coroutines.delay
 import uniffi.aitvaras_viewmodels.ActivityOutcome
 import uniffi.aitvaras_viewmodels.ActivityRow
@@ -103,7 +105,7 @@ fun WaitingCardView(session: Session, device: PairedDevice, card: ApprovalCardVi
  * answered on the device that asks.
  */
 @Composable
-fun ActivityScreen(session: Session) {
+fun ActivityScreen(session: Session, clock: () -> Long = System::currentTimeMillis) {
     val others = session.devices.filter { it.hasLog }
     /** The other device whose log is chosen; null is this phone. */
     var chosen by remember { mutableStateOf<String?>(null) }
@@ -151,8 +153,9 @@ fun ActivityScreen(session: Session) {
     }
 
     var searching by rememberSaveable { mutableStateOf(false) }
-    val now = System.currentTimeMillis()
-    val days = remember(rows, now / DateUtils.DAY_IN_MILLIS) { rows.groupBy { ActivityWords.day(it.createdMs.toLong(), now) } }
+    val today = rememberToday(clock)
+    // By date: the titles change at midnight, and the rows below stay as they are.
+    val days = remember(rows, today.zone) { rows.groupBy { ActivityWords.date(it.createdMs.toLong(), today.zone) } }
     PlacePage("Activity", {
         IconAction(R.drawable.sym_search, "Search activity", size = 22.dp) {
             if (searching) query = ""
@@ -204,8 +207,8 @@ fun ActivityScreen(session: Session) {
                     }
                 }
             }
-            for ((day, inside) in days) group("day $day", day, inside, { it.seq.toLong() }) { entry ->
-                Entry(entry, entry.seq == target, theirs?.explaining(entry.seq), theirs?.let { session.explain(it.device, entry) })
+            for ((day, inside) in days) group("day $day", ActivityWords.day(day, today.day), inside, { it.seq.toLong() }) { entry ->
+                Entry(entry, today.zone, entry.seq == target, theirs?.explaining(entry.seq), theirs?.let { session.explain(it.device, entry) })
             }
         }
     }
@@ -235,7 +238,7 @@ fun ActivityScreen(session: Session) {
 private const val EDGE = 20uL
 
 @Composable
-private fun Entry(row: ActivityRow, found: Boolean, explaining: Explaining?, explain: Explain?) {
+private fun Entry(row: ActivityRow, zone: ZoneId, found: Boolean, explaining: Explaining?, explain: Explain?) {
     var open by remember { mutableStateOf(false) }
     val context = LocalContext.current
     Column(Modifier.background(if (found) T.Color.Surface.selection() else Color.Transparent).clickable(onClickLabel = if (open) "Hide details" else "Show details") { open = !open }) {
@@ -249,7 +252,8 @@ private fun Entry(row: ActivityRow, found: Boolean, explaining: Explaining?, exp
                 if (open && explaining != null && explain != null) ExplainBlock(explaining, explain)
             },
         ) {
-            Text(DateFormat.getTimeFormat(context).format(Date(row.createdMs.toLong())), color = T.Color.Text.secondary(), style = TypeRole.Footnote.style().copy(fontFeatureSettings = "tnum"))
+            val time = DateFormat.getTimeFormat(context).apply { timeZone = TimeZone.getTimeZone(zone) }
+            Text(time.format(Date(row.createdMs.toLong())), color = T.Color.Text.secondary(), style = TypeRole.Footnote.style().copy(fontFeatureSettings = "tnum"))
         }
     }
 }
@@ -283,15 +287,13 @@ object ActivityWords {
     }
 
     /** "Today", "Yesterday", "Monday, December 14". */
-    fun day(ms: Long, now: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String {
-        val day = Instant.ofEpochMilli(ms).atZone(zone).toLocalDate()
-        val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
-        return when (day) {
-            today -> "Today"
-            today.minusDays(1) -> "Yesterday"
-            else -> day.format(DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, if (day.year == today.year) "EEEEMMMMd" else "yMMMMd"), locale))
-        }
+    fun day(day: LocalDate, today: LocalDate, locale: Locale = Locale.getDefault()): String = when (day) {
+        today -> "Today"
+        today.minusDays(1) -> "Yesterday"
+        else -> day.format(DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, if (day.year == today.year) "EEEEMMMMd" else "yMMMMd"), locale))
     }
+
+    fun date(ms: Long, zone: ZoneId): LocalDate = Instant.ofEpochMilli(ms).atZone(zone).toLocalDate()
 
     /** The log's rows by their number; everything else in the list has a key of another kind. */
     fun seq(key: Any): ULong? = (key as? String)?.takeIf { it.startsWith("day ") }?.substringAfterLast(' ')?.toULongOrNull()

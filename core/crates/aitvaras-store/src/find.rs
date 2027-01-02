@@ -1,7 +1,7 @@
 //! User-facing search. Never used by the project history tools (D34).
 use crate::{StoreError, activity};
 use aitvaras_model::ChatId;
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
 
 pub const MAX_TOOL_OUTPUT: usize = 16 * 1024;
@@ -28,13 +28,10 @@ fn arguments(input: &Value, message: &mut String) {
     }
 }
 
-pub(crate) fn index(
-    conn: &Connection,
-    mirror: bool,
-    chat: &[u8],
-    seq: i64,
-    row: &Value,
-) -> Result<(), StoreError> {
+/// What the search has of one row: message, output, thinking and names.
+pub(crate) type Entry = [String; 4];
+
+pub(crate) fn entry(row: &Value) -> Option<Entry> {
     let mut names = String::new();
     let mut output = "";
     let mut thinking = row["thinking"].as_str().unwrap_or_default();
@@ -68,16 +65,44 @@ pub(crate) fn index(
             }
         }
         _ if !thinking.is_empty() => String::new(),
-        _ => return Ok(()),
+        _ => return None,
     };
     // Reserve the snippet marker in the derived text only. Like a space,
     // the control character already separates words for unicode61.
-    conn.prepare_cached(
-        "INSERT INTO find_docs(mirror,chat,seq,message,output,thinking,names)
-         VALUES(?,?,?,replace(?,char(1),' '),replace(?,char(1),' '),
-                replace(?,char(1),' '),replace(?,char(1),' '))",
-    )?
-    .execute(params![mirror, chat, seq, message, output, thinking, names])?;
+    Some([&message, output, thinking, &names].map(|text| text.replace('\u{1}', " ")))
+}
+
+/// Makes `entry` what the search has of a row. An entry that is right
+/// already stays: replacing one costs far more than reading it.
+pub(crate) fn put(
+    conn: &Connection,
+    mirror: bool,
+    chat: &[u8],
+    seq: i64,
+    entry: Option<Entry>,
+) -> Result<(), StoreError> {
+    let now = conn
+        .prepare_cached(
+            "SELECT message,output,thinking,names FROM find_docs WHERE mirror=? AND chat=? AND seq=?",
+        )?
+        .query_row(params![mirror, chat, seq], |r| {
+            Ok([r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?])
+        })
+        .optional()?;
+    if now == entry {
+        return Ok(());
+    }
+    if now.is_some() {
+        conn.prepare_cached("DELETE FROM find_docs WHERE mirror=? AND chat=? AND seq=?")?
+            .execute(params![mirror, chat, seq])?;
+    }
+    if let Some([message, output, thinking, names]) = entry {
+        conn.prepare_cached(
+            "INSERT INTO find_docs(mirror,chat,seq,message,output,thinking,names)
+             VALUES(?,?,?,?,?,?,?)",
+        )?
+        .execute(params![mirror, chat, seq, message, output, thinking, names])?;
+    }
     Ok(())
 }
 

@@ -336,6 +336,7 @@
 .ph-term .terminal { margin: 0; overflow-wrap: anywhere; border-radius: var(--radius-sm-touch); } .ph-term-head { display: flex; align-items: center; gap: 8px; min-height: 48px; font-size: var(--text-body); } .ph-term-head b { flex: 1; } .ph-term-head .risk { color: var(--color-risk-text); }
 .ph-term-place { font-size: var(--text-caption); color: var(--color-text-secondary); } .ph-term-out { flex: 1; min-height: 0; overflow: auto; } .ph-term .grow { flex: 1; }
 .ph-term-keys { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; } .ph-term-keys button { display: grid; place-items: center; height: 48px; border: 0; padding: 0; border-radius: var(--radius-sm-touch); background: var(--color-fill-secondary); color: var(--color-text-primary); font-size: var(--text-footnote); } .ph-term-keys .on { background: var(--color-surface-selection); }
+.ph-dl { width: auto; white-space: pre-wrap; overflow-wrap: anywhere; } .ph-well { padding: 12px 14px; border-radius: var(--radius-sm-touch); background: var(--color-surface-card-well); }
 .ph-term-foot { display: flex; justify-content: flex-end; gap: 8px; }
 
 /* Reduce Motion: nothing travels, fades stay. */

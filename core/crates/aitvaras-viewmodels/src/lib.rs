@@ -57,6 +57,7 @@ pub mod projects;
 pub mod proposals;
 pub mod remote;
 mod repo_servers;
+mod said;
 pub mod settings;
 pub mod streaming;
 pub mod subchats;
@@ -105,7 +106,7 @@ pub use agent_choice::{SwitchNote, account_label, switch_notes};
 pub use aitvaras_chat::Helper as GatewayHelper;
 pub use aitvaras_store::accepted::DeviceRole;
 pub use app_database::{AppDatabase, OpenError};
-pub use app_update::AppInstaller;
+pub use app_update::{AppInstaller, AppReleases, PackageInstaller};
 pub use approvals::{
     ApprovalCardView, ApprovalsListener, ApprovalsPatch, ExplainTarget, ServerAskView,
     ServerChoiceView, ServerConfirmView,
@@ -132,7 +133,7 @@ pub use links::ProjectLink;
 pub use logins::{Checked, CliRow, LoginRow, LoginStage, SignInCli, SignInState};
 pub use mcp_servers::{
     McpProjectSwitch, McpServerInput, McpServerKind, McpServerRow, McpServersListener,
-    McpServersPatch, McpSettingInput, ToolMarkKind, ToolMarkView,
+    McpServersPatch, McpSettingInput, McpToolRow, ToolMarkKind, ToolMarkView,
 };
 pub use mcp_sign_in::{McpSignIn, McpSignInStatus, McpSignInsListener};
 pub use memory::{

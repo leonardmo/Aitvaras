@@ -8,8 +8,9 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 
+use aitvaras_mesh::DeviceId;
 use aitvaras_model::{
-    ConnectProblem, InvocationId, Mode, Provenance, Risk, Tool, ToolDefinition, ToolError,
+    ChatId, ConnectProblem, InvocationId, Mode, Provenance, Risk, Tool, ToolDefinition, ToolError,
     ToolOutput, Trigger,
 };
 use aitvaras_policy::{CallResult, ToolCall};
@@ -202,14 +203,33 @@ pub(crate) fn user_action(name: &str, title: &str) -> ToolDefinition {
 
 /// Passes the policy as the user's own action and lands in the activity log.
 pub(crate) async fn run_for_user(core: &Core, action: Arc<dyn Tool>) -> Result<(), CoreError> {
+    run_for_user_on(core, action, None).await
+}
+
+/// `requested_by`: the device where the user did it, if another.
+pub(crate) async fn run_for_user_on(
+    core: &Core,
+    action: Arc<dyn Tool>,
+    requested_by: Option<&DeviceId>,
+) -> Result<(), CoreError> {
+    run_for_user_in(core, action, requested_by, None).await
+}
+
+/// `chat`: the one it is about, for the activity log.
+pub(crate) async fn run_for_user_in(
+    core: &Core,
+    action: Arc<dyn Tool>,
+    requested_by: Option<&DeviceId>,
+    chat: Option<ChatId>,
+) -> Result<(), CoreError> {
     let call = ToolCall {
         tool: action.definition().name.clone(),
         input: Value::Null,
         project: None,
         provenance: Provenance {
-            chat: None,
+            chat,
             agent: None,
-            input: None,
+            input: requested_by.map(crate::core::asked_by),
             device: Some(core.store().device_hex()),
             trigger: Trigger::User,
         },

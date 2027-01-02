@@ -23,8 +23,8 @@ Carry-over: #35.
   (below, "Dictation"). While a turn runs: Stop (40 pt secondary), and Send after it once
   there is text (below, "Sending during a turn"). Send's room is kept free before Stop until
   then, so typing never changes the chips or the usage.
-- **Own worktree:** in a new chat of a git project, a chip that is on or off,
-  gone once the chat started.
+- **Own worktree:** in a new chat of a git project, on any device, a chip that
+  is on or off, gone once the chat started.
 - **Full access, no time limit:** the Mode chip says exactly that and has a
   second part, an x that ends it with one click ("End Full access"). The x
   stays when the chips drop their labels.
@@ -141,7 +141,8 @@ concentric with the panel's: the Mac popover's 20 pt minus the padding gives
 for meaning: only a risky choice has one. One-column panels have no heading (the
 chip says what they are); arrow keys and Return work in them.
 
-- **Device:** this Mac and the paired ones; offline ones greyed. In a git project also the Own worktree switch.
+- **Device:** this Mac and the paired ones; offline ones greyed, and one that
+  doesn't let this device in says "Not allowed". In a git project also the Own worktree switch.
 - **Model:** three columns divided by lines: agent, model, effort. The panel has
   one fixed size (five rows tall), so it doesn't jump while choosing; a longer
   list scrolls in its column. An agent row ends in its usage as a small capsule
@@ -409,8 +410,11 @@ Attached to the panel's top, under the grip, so it is where the user acts next:
   while no turn runs: a server glyph, "Server on port 3000", its command (cut
   first when there is no room) and the time it runs ("4:12"), then **Stop** as a
   plain text button. The line goes when the server ends.
-- **Usage limit:** when it resets, Move to another device, Continue with another
-  agent, a switch to continue then, a switch to keep this Mac awake.
+- **Usage limit:** which limit it is and when it resets, with the day when that
+  isn't today ("Weekly limit reached. It resets on Friday, 8 January at
+  15:01."), or "It isn't known when it resets." Then Move to another device,
+  Continue with another agent, a switch to continue then, a switch to keep this
+  Mac awake. The cases are in `design/turns.json`, "limits".
 - **First local model:** one quiet line with **Got It**, from the first time the
   composer stands on a local model until the user clicks it: "Models can follow
   instructions hidden in web pages, mails and files, and weaker ones do it more
@@ -428,6 +432,8 @@ Attached to the panel's top, under the grip, so it is where the user acts next:
   change" or "home: only look", and **End** (plain). End closes it at once,
   without a question, because the agent can only ask again. It ends it for this chat only, also
   when the project always allows the server.
+- **With D49 (not built) the lines for servers go:** they are in the Mode chip's menu (`transcript-and-cards.md`,
+  "What a chat may do"), and in a copy under the title.
 - **Catch-up:** while a switch to another agent is pending, one quiet line
   (secondary text, no buttons): "Codex catches up on 212 messages (about 80k
   tokens) with your next message", and ", more than it takes at once" when

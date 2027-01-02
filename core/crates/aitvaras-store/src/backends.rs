@@ -91,6 +91,16 @@ pub fn pick(
     chats::set_model(ctx, chat, model, effort, true)
 }
 
+/// Ends a Full access the waiting switch leaves behind, once the turn it was
+/// for is over.
+pub fn end_left_full_access(ctx: &mut WriteCtx<'_>, chat: ChatId) -> Result<(), StoreError> {
+    let record = chats::get(ctx.conn(), chat)?.ok_or(StoreError::NotFound("chat"))?;
+    if record.switch_pending() && !record.status.is_active() {
+        chats::end_other_full_access(ctx, chat, &record.agent)?;
+    }
+    Ok(())
+}
+
 /// What [`apply`] did.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Applied {

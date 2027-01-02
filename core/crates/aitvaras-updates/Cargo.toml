@@ -1,0 +1,25 @@
+[package]
+name = "aitvaras-updates"
+description = "What makes an update trustworthy: the signed manifest of a release, its checks and the download (D32)."
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+aws-lc-rs = "1"
+base64.workspace = true
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+semver = "1"
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["net", "rt-multi-thread", "macros"] }

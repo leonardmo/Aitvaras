@@ -1,25 +1,15 @@
 {
   "mac": {
     "HandoverView.fromAccount": "Goes to the core as it is, whose switchNotes says what each account gets",
-    "ProposalView.mayRepeat": "The Mac reads it from the proposal's line in the details (ProposalLineView.mayRepeat)"
+    "ProposalView.mayRepeat": "The Mac reads it from the proposal's line in the details (ProposalLineView.mayRepeat)",
+    "SettingsSearchHit.runsAgents": "A Mac runs agents itself, so the group is on its own page; only a phone has to open another device's."
   },
   "android": {
     "AddressRow": "What only a Mac or a server does, such as network addresses, is left out on the phone (android.md, \"Settings\")",
     "AgentsView": "Agents of this device: none runs on the phone, which reads each device's DeviceDetails instead",
     "BackendSessionView": "Goes to the core as it is, whose switchNotes says what each account gets",
-    "ChangedFileRow.change": "The phone has no Changes view: the files are on the device that runs the chat (android.md, \"Chat\")",
-    "ChangedFileRow.from": "The phone has no Changes view: the files are on the device that runs the chat (android.md, \"Chat\")",
-    "ChangedFileRow.path": "The phone has no Changes view: the files are on the device that runs the chat (android.md, \"Chat\")",
-    "ChangedFileRow.staged": "The phone has no Changes view: the files are on the device that runs the chat (android.md, \"Chat\")",
-    "ChangesView.ahead": "The phone has no Changes view: the files are on the device that runs the chat (android.md, \"Chat\")",
-    "ChangesView.branch": "The phone has no Changes view: the files are on the device that runs the chat (android.md, \"Chat\")",
-    "ChangesView.disagreement": "The phone has no Changes view: the files are on the device that runs the chat (android.md, \"Chat\")",
-    "ChangesView.files": "The phone has no Changes view: the files are on the device that runs the chat (android.md, \"Chat\")",
-    "ChangesView.forge": "The phone has no Changes view: the files are on the device that runs the chat (android.md, \"Chat\")",
-    "ChangesView.inWorktree": "The phone has no Changes view: the files are on the device that runs the chat (android.md, \"Chat\")",
-    "ChangesView.pushRefusal": "The phone has no Changes view: the files are on the device that runs the chat (android.md, \"Chat\")",
-    "ChangesView.upstream": "The phone has no Changes view: the files are on the device that runs the chat (android.md, \"Chat\")",
-    "ChatWorktree": "No branch chip on the phone yet (android.md, \"Chat\")",
+    "ChangedFileRow.staged": "Neither app shows it: Commit takes every change, staged or not (changes-and-worktrees.md)",
+    "ChangesView.behind": "Neither app shows it: the Mac's match is the opacity WaitingOverlay.behind",
     "DeviceDetails.network": "What only a Mac or a server does, such as network addresses, is left out on the phone (android.md, \"Settings\")",
     "DeviceDetails.update": "What only a Mac or a server does, such as its updates, is left out on the phone (android.md, \"Settings\")",
     "McpSignIn.host": "A phone runs no chats, so it signs in to no server itself (mcp-servers.md, \"On a phone\")",
@@ -27,13 +17,9 @@
     "McpSignIn.serverId": "A phone runs no chats, so it signs in to no server itself (mcp-servers.md, \"On a phone\")",
     "McpSignIn.status": "A phone runs no chats, so it signs in to no server itself (mcp-servers.md, \"On a phone\")",
     "McpSignIn.url": "A phone runs no chats, so it signs in to no server itself (mcp-servers.md, \"On a phone\")",
-    "MdSpan.file": "A link to a file on the device that runs the chat, which the phone can't open",
+    "McpToolRow.changed": "Only a device that connects to the server knows its tools now, and a phone connects to none (mcp-servers.md, \"On a phone\")",
     "NetworkView": "What only a Mac or a server does, such as network addresses, is left out on the phone (android.md, \"Settings\")",
     "NewChatDefaultsView.elsewhere": "Set only on a device with agents of its own; the phone has none, so its default is the account as it was used (settings-and-proposals.md)",
-    "PullRequestDraft.base": "The phone has no Changes view: the files are on the device that runs the chat (android.md, \"Chat\")",
-    "PullRequestDraft.description": "The phone has no Changes view: the files are on the device that runs the chat (android.md, \"Chat\")",
-    "PullRequestDraft.draft": "The phone has no Changes view: the files are on the device that runs the chat (android.md, \"Chat\")",
-    "PullRequestDraft.head": "The phone has no Changes view: the files are on the device that runs the chat (android.md, \"Chat\")",
     "SwitchNote.short": "The tiles have room for the whole sentence (android.md, \"Agents and accounts\")",
     "UsageLimitView.short": "The capsule has no text on the phone (android.md, \"Composer\")"
   }

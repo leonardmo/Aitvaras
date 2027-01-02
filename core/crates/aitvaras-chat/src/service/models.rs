@@ -336,6 +336,38 @@ impl ChatService {
             .to_owned()
     }
 
+    /// What a chat of `agent` that another device moved here runs on: its
+    /// model, effort and the kind it follows (#637), as far as this
+    /// device's CLI offers them. Not the model, but one of its kind: the
+    /// newest of that. Neither, or a local model, which is that device's:
+    /// all empty, the CLI's own default.
+    pub async fn moved_model(
+        &self,
+        agent: &str,
+        model: &str,
+        effort: &str,
+        kind: &str,
+    ) -> (String, String, String) {
+        let none = Default::default();
+        let Ok(backend) = parse_backend(agent) else {
+            return none;
+        };
+        if model.is_empty() || self.local(&backend).is_some() {
+            return none;
+        }
+        let models = (self.agent_models(backend.clone()).await).unwrap_or_default();
+        let named = newest(&models, kind).filter(|_| !kind.is_empty());
+        let Some(info) = (models.iter().find(|info| info.id == model)).or(named) else {
+            return none;
+        };
+        // The effort comes from another device: one it can't be is dropped.
+        let (model, effort) = pin_choice(backend.kind, &models, &info.id, effort)
+            .or_else(|_| pin_choice(backend.kind, &models, &info.id, ""))
+            .unwrap_or_default();
+        let kind = named.map(|_| kind.to_owned()).unwrap_or_default();
+        (model, effort, kind)
+    }
+
     /// The newer model a chat that follows a kind could switch to: the one
     /// its CLI names so now, when that is no longer the chat's own. `None`
     /// for a chat on one version, while another agent waits for its turn,

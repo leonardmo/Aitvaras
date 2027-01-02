@@ -351,10 +351,17 @@ impl ClaudeAdapter {
     ) -> Self {
         Self::new(transport, &spec.cwd, spec.profile.home.clone())
             .with_edit_hook(edit_hook)
+            .with_steps(spec.offers_steps(AgentKind::Claude))
             .with_policy(spec.policy)
             .with_one_shot(spec.one_shot)
             .with_instructions(spec.instructions.as_deref())
             .with_mcp_reach(spec.mcp_reach())
+    }
+
+    /// Whether the agent has Aitvaras's step list, which it is reminded of.
+    pub fn with_steps(self, offered: bool) -> Self {
+        self.link.with(|p| p.offers_steps = offered);
+        self
     }
 
     /// The process is for one short question (`LaunchSpec::one_shot`).
@@ -647,11 +654,22 @@ impl Agent for ClaudeAdapter {
     async fn start(&self, _start: SessionStart) -> Result<(), AgentError> {
         // Resume and fork are launch arguments; the handshake is the same.
         let mut init = json!({"subtype":"initialize"});
-        if self.link.with(|p| p.edit_hook.is_some() && !p.lockdown) {
-            init["hooks"] = json!({"PreToolUse":[{
+        let (edits, steps) = self.link.with(|p| {
+            (
+                p.edit_hook.is_some() && !p.lockdown,
+                p.offers_steps && !p.lockdown,
+            )
+        });
+        if edits {
+            init["hooks"]["PreToolUse"] = json!([{
                 "matcher":"^(Edit|Write|MultiEdit|NotebookEdit)$",
                 "hookCallbackIds":[EDIT_HOOK], "timeout":2
-            }]});
+            }]);
+        }
+        if steps {
+            init["hooks"]["PostToolUse"] = json!([{
+                "hookCallbackIds":[STEPS_HOOK], "timeout":2
+            }]);
         }
         let response = self.control(init, Duration::from_secs(30)).await?;
         let commands: Vec<CommandInfo> = response["commands"]
@@ -853,16 +871,22 @@ struct PendingRequest {
 
 #[derive(Debug, Default)]
 struct Turn {
+    steps: steps::Watch,
     /// Inputs the CLI acknowledged in this turn.
     accepted: Vec<InputId>,
     /// The last thing that happened was a tool finishing.
     after_tool: bool,
-    /// It said something since the last tool result, step lists aside.
+    /// It said something since the last tool result, apart from those that
+    /// leave an answer the answer (`steps::keeps_answer`).
     said: bool,
     /// It hit a limit: when that resets, and its name.
     usage_limit: Option<(Option<u64>, Option<String>)>,
     failure: Option<FailureKind>,
     interrupted: bool,
+    /// Opened for messages the last turn left, and nothing came in it yet.
+    waits: bool,
+    /// What the CLI gave back of them.
+    given_back: Vec<InputId>,
     /// Context use from the last top-level assistant message.
     context: Option<(String, u64)>,
     /// The last top-level assistant message, where a fork can branch.
@@ -881,6 +905,8 @@ struct LocalCommand {
 struct ClaudeProtocol {
     compacting: bool,
     edit_hook: Option<Arc<dyn EditHook>>,
+    /// The agent has Aitvaras's step list, and is reminded of it.
+    offers_steps: bool,
     session: Option<String>,
     commands: Vec<CommandInfo>,
     turn: Option<Turn>,
@@ -897,7 +923,7 @@ struct ClaudeProtocol {
     denied: HashMap<String, String>,
     started_tools: HashSet<String>,
     /// The running calls of the step list.
-    step_calls: HashSet<String>,
+    quiet_calls: HashSet<String>,
     streamed_thinking: HashSet<String>,
     streaming_message: Option<String>,
     local_command: Option<LocalCommand>,
@@ -978,6 +1004,27 @@ impl ClaudeProtocol {
         self.pending.retain(|pending| *pending != id);
         self.steered.remove(&id);
         self.control_inputs.remove(&id);
+    }
+
+    /// The turn that waited for a message the CLI gave back after all: no
+    /// `result` comes for it.
+    fn end_empty_turn(&mut self, out: &mut Out) {
+        let empty = self.turn.as_ref().is_some_and(|turn| {
+            turn.waits
+                && turn.accepted.is_empty()
+                && turn.last_assistant.is_none()
+                && turn.context.is_none()
+                && !turn.after_tool
+        });
+        if empty
+            && self.pending.is_empty()
+            && self.started_tools.is_empty()
+            && let Some(turn) = self.turn.take()
+        {
+            out.events.push(AgentEvent::TurnUnread {
+                inputs: turn.given_back,
+            });
+        }
     }
 
     fn accept(&mut self, id: InputId, out: &mut Out) {
@@ -1240,7 +1287,12 @@ impl ClaudeProtocol {
             .or_else(|| message_id.clone())
             .unwrap_or_default();
         let blocks = message["content"].as_array().cloned().unwrap_or_default();
-        let has_tool = blocks.iter().any(|block| block["type"] == "tool_use");
+        let commentary = !steps::may_end_with(
+            blocks
+                .iter()
+                .filter(|block| block["type"] == "tool_use")
+                .map(|block| (block["name"].as_str().unwrap_or_default(), &block["input"])),
+        );
         let mut texts = Vec::new();
         for block in &blocks {
             match block["type"].as_str() {
@@ -1279,13 +1331,21 @@ impl ClaudeProtocol {
                     } else {
                         None
                     };
+                    let first = self.started_tools.insert(call.to_owned());
+                    if let Some(turn) = &mut self.turn {
+                        match &steps {
+                            Some(steps) => turn.steps.listed(steps),
+                            None if first => turn.steps.acted(),
+                            None => {}
+                        }
+                    }
                     if let Some(steps) = steps {
                         out.events.push(AgentEvent::PlanUpdated { steps });
                     }
-                    if steps::is_call(&name) {
-                        self.step_calls.insert(call.to_owned());
+                    if steps::keeps_answer(&name, &block["input"]) {
+                        self.quiet_calls.insert(call.to_owned());
                     }
-                    if self.started_tools.insert(call.to_owned()) {
+                    if first {
                         out.events.push(AgentEvent::ToolStarted {
                             call: call.to_owned(),
                             name,
@@ -1307,7 +1367,7 @@ impl ClaudeProtocol {
                 role: Role::Assistant,
                 text,
                 input: None,
-                commentary: has_tool,
+                commentary,
             });
         }
     }
@@ -1388,10 +1448,11 @@ impl ClaudeProtocol {
                 None => ToolStatus::Succeeded,
             };
             self.task_answered(call, &block["content"].to_string());
-            // An answer may come with the last step list. It is still one.
-            let steps = self.step_calls.remove(call);
+            // An answer may come before the last step list or a memory it
+            // saves. It is still one.
+            let quiet = self.quiet_calls.remove(call);
             if let Some(turn) = &mut self.turn {
-                turn.said &= steps;
+                turn.said &= quiet;
                 turn.after_tool = !turn.said;
             }
             out.events.push(AgentEvent::ToolFinished {
@@ -1567,7 +1628,7 @@ impl ClaudeProtocol {
         self.control_inputs.retain(|id, _| !inputs.contains(id));
         self.requests.clear();
         self.started_tools.clear();
-        self.step_calls.clear();
+        self.quiet_calls.clear();
         self.streamed_thinking.clear();
         let without_answer = outcome == TurnOutcome::Completed && turn.after_tool;
         let carried: Vec<InputId> = self
@@ -1589,7 +1650,10 @@ impl ClaudeProtocol {
         // Inputs sent during this turn that the CLI hasn't answered yet get
         // a turn of their own.
         if !self.pending.is_empty() {
-            self.turn = Some(Turn::default());
+            self.turn = Some(Turn {
+                waits: true,
+                ..Turn::default()
+            });
             out.events.push(AgentEvent::TurnStarted {
                 origin: TurnOrigin::User,
             });
@@ -1621,6 +1685,8 @@ impl ClaudeProtocol {
 }
 
 const EDIT_HOOK: &str = "aitvaras-edit";
+/// Answers after every tool call, as a rule with nothing.
+const STEPS_HOOK: &str = "aitvaras-steps";
 
 /// Owned by one launch. Only the native path is passed through. This hook
 /// supplies context and has no access to the permission response protocol.
@@ -1636,8 +1702,25 @@ impl Protocol for ClaudeProtocol {
             || self.lockdown
             || frame["type"] != "control_request"
             || request["subtype"] != "hook_callback"
-            || request["callback_id"] != EDIT_HOOK
         {
+            return None;
+        }
+        if request["callback_id"] == STEPS_HOOK && self.offers_steps {
+            let id = frame["request_id"].as_str()?;
+            let input = &request["input"];
+            // A subagent has no step list.
+            let remind = input["hook_event_name"] == "PostToolUse"
+                && input["agent_id"].is_null()
+                && self.turn.as_ref().is_some_and(|turn| turn.steps.take());
+            let response = if remind {
+                json!({"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":steps::REMINDER}})
+            } else {
+                json!({})
+            };
+            let reply = json!({"type":"control_response","response":{"subtype":"success","request_id":id,"response":response}});
+            return Some(Box::pin(async move { reply }));
+        }
+        if request["callback_id"] != EDIT_HOOK {
             return None;
         }
         let hook = self.edit_hook.clone()?;
@@ -1706,6 +1789,10 @@ impl Protocol for ClaudeProtocol {
                         && response["response"]["cancelled"] == true
                     {
                         self.forget_input(input);
+                        if let Some(turn) = self.turn.as_mut().filter(|turn| turn.waits) {
+                            turn.given_back.push(input);
+                        }
+                        self.end_empty_turn(out);
                     }
                     let result = if response["subtype"] == "success" {
                         Ok(response["response"].clone())
@@ -2183,6 +2270,54 @@ mod edit_checks {
         tokio::time::advance(Duration::from_secs(61)).await;
         protocol.refused = true;
         assert!(protocol.ask_usage().is_none());
+    }
+
+    #[tokio::test]
+    async fn the_agent_is_reminded_of_a_step_list_that_fell_behind() {
+        let mut protocol = ClaudeProtocol {
+            offers_steps: true,
+            turn: Some(Turn::default()),
+            ..Default::default()
+        };
+        let mut out = Out::default();
+        let mut calls = 0;
+        let mut call = |protocol: &mut ClaudeProtocol, name: &str, input: Value| {
+            calls += 1;
+            let frame = json!({ "type": "assistant", "parent_tool_use_id": null, "message": {
+                "id": format!("m{calls}"), "content": [
+                    { "type": "tool_use", "id": format!("t{calls}"), "name": name, "input": input }
+                ] } });
+            // The CLI repeats a message while it grows.
+            protocol.on_frame(frame.clone(), &mut out);
+            protocol.on_frame(frame, &mut out);
+        };
+        let said = async |protocol: &ClaudeProtocol, subagent: Option<&str>| {
+            let mut input = json!({ "hook_event_name": "PostToolUse", "tool_name": "Bash" });
+            if let Some(id) = subagent {
+                input["agent_id"] = json!(id);
+            }
+            let frame = json!({ "type": "control_request", "request_id": "r", "request": {
+                "subtype": "hook_callback", "callback_id": STEPS_HOOK, "input": input } });
+            let reply = protocol.advisory(&frame).unwrap().await;
+            assert_eq!(reply["response"]["request_id"], "r");
+            reply["response"]["response"]["hookSpecificOutput"]["additionalContext"]
+                .as_str()
+                .map(str::to_owned)
+        };
+        let list = json!({ "steps": [{ "text": "Read", "status": "in_progress" }] });
+        call(&mut protocol, "mcp__aitvaras__aitvaras_set_steps", list);
+        for _ in 0..9 {
+            call(&mut protocol, "Bash", json!({ "command": "ls" }));
+            assert_eq!(said(&protocol, None).await, None);
+        }
+        call(&mut protocol, "Bash", json!({ "command": "ls" }));
+        assert_eq!(said(&protocol, Some("sub")).await, None);
+        assert_eq!(said(&protocol, None).await.unwrap(), steps::REMINDER);
+        assert_eq!(said(&protocol, None).await, None, "once");
+        protocol.offers_steps = false;
+        let frame = json!({ "type": "control_request", "request_id": "r", "request": {
+            "subtype": "hook_callback", "callback_id": STEPS_HOOK, "input": {} } });
+        assert!(protocol.advisory(&frame).is_none());
     }
 
     #[tokio::test]

@@ -206,6 +206,11 @@ impl LaunchContext {
         self
     }
 
+    /// Whether the launch runs outside the sandbox as a whole (Full access).
+    pub fn unsandboxed(&self) -> bool {
+        self.unsandboxed
+    }
+
     /// Whether the launch may ask to run a command outside the sandbox.
     pub fn may_leave_sandbox(&self) -> bool {
         self.may_leave_sandbox

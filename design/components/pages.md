@@ -10,10 +10,11 @@ settings page, with the title and search in the header.
 - **Waiting for you** first: the approval cards in full, so they can be answered
   here.
 - Then one line per action, the newest first, in a group for each day ("Today",
-  "Yesterday", "Monday, December 14"): outcome tile, what, below it which chat,
+  "Yesterday", "Monday, December 14"; they change at midnight and with
+  the time zone, also while the page is open): outcome tile, what, below it which chat,
   project and **why it was allowed** ("without asking (Full access)", "after you
-  allowed it once"), and the time at the end. Answered on another device, it adds
-  which: "after you allowed it once on Phone", "You denied it on Phone". A card for
+  allowed it once"), and the time at the end. For a card answered on another device it
+  adds which: "after you allowed it once on Phone", "You denied it on Phone". A card for
   the user's servers says what each got: "after you chose on Phone: “home” look and
   change, “backup” not allowed". Whose server it is reads "after you confirmed it".
   The core words it. What has no room on the line is whole in its details.

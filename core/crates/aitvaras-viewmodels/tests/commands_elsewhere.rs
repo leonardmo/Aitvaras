@@ -443,12 +443,15 @@ async fn replayed_clicks_and_keys_do_nothing() {
     let again = send_again(&s.mac, &s.server, click.clone()).await.unwrap();
     assert_eq!(again["start"]["run"], json!(run), "the one that runs");
 
+    let panel = Panel::new();
+    let _panel = s
+        .remote()
+        .subscribe_command_output(&run, panel.clone())
+        .unwrap();
     s.remote().type_into_command(&run, text("ab")).unwrap();
-    while s.server.wire.with(r#""type":"type""#).is_empty() {
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
+    // Once it was typed: a copy that overtakes the first is the first.
+    panel.until("ab").await;
     let keys = s.server.wire.with(r#""type":"type""#).remove(0);
-    // Once it was typed.
     assert!(failed(&send_again(&s.mac, &s.server, keys.clone()).await));
     s.remote().type_into_command(&run, ENTER).unwrap();
     here.until(&run, CommandState::Ended { code: Some(0) })

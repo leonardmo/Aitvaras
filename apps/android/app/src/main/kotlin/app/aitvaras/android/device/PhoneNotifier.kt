@@ -41,6 +41,8 @@ class PhoneNotifier(private val context: Context) : NotificationSink {
     override fun post(notification: NotificationRequest) =
         show(notification.id, if (notification.needsYou) NEEDS_YOU else CHATS, notification.title, notification.body, open = null, locked = "News from your devices")
 
+    override fun takeDown(id: String) = manager.cancel(id, 0)
+
     /** A device that asked to join doesn't wait any more. The core names the notification this way. */
     fun withdrawWaiting(device: String) = manager.cancel("device-waiting-$device", 0)
 

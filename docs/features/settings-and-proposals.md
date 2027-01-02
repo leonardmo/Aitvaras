@@ -168,7 +168,8 @@ Server definitions show the exact command and arguments or HTTP address,
 their project scope, and where they run. Public header and environment values
 are visible in the diff. Credentials go into secure fields (an agent can't
 give a value for a field whose name sounds like one, such as `APIKEY`, or an
-address with a login in it) and stay in the
+address with a login in it, nor put one into a server's command line or
+address; a line may name a field, as in `--api-key "$API_KEY"`) and stay in the
 executing device's secret store, in the same entry as its device key (on
 the Mac one Keychain item, so a self-signed update asks once, D32). They
 are available once the app has read that entry with the user's OK; until
@@ -286,13 +287,15 @@ is tracked in #123.
 ### A project's own list
 
 Some repositories list MCP servers in `.mcp.json`. Chats don't load that
-file. Instead, a chat on this Mac in such a project offers once to look at
-them: Review or Not Now, remembered per project folder on this device.
+file. Instead, a chat in such a project offers once to look at them: Review or Not
+Now. That holds for a chat on any device, from the Mac and the phone: the device
+that runs the chat reads its own folder and remembers the answer for it. Only
+a device with a screen may ask or answer.
 
 - **The file is untrusted input.** Reading it adds and starts nothing. Review
-  puts an ordinary card in the chat for each server, for this project on this
-  device only, and approving works as for any other: a command is shown in full
-  and turns on only after a look at its tools.
+  puts an ordinary card in the chat for each server, only for this project and the
+  device that runs the chat. Approving works as for any other: a command is shown in
+  full and turns on only after a look at its tools.
 - **Read narrowly:** only a regular file in the project's folder, at most 64 KB
   and 10 servers. A link, a pipe or broken JSON is no offer.
 - **No values from the file.** A card and the database never hold what the file

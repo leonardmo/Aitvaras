@@ -9,6 +9,7 @@
 #   verify <public key> <signature> <file>   (no input) checks the base64
 #            Ed25519 signature of the file against the base64 public key, as
 #            the installed apps will. Fails for a malformed key too.
+#   check <public key>   (no input) fails unless it is a base64 32-byte key
 #   openssl  (no input) prints an OpenSSL that knows Ed25519; macOS's own
 #            LibreSSL doesn't. Set OPENSSL to choose one.
 set -euo pipefail
@@ -33,6 +34,12 @@ decode() {
     [ "$(wc -c < "$3")" -eq "$2" ] && [ "$(base64 < "$3" | tr -d '\n')" = "$1" ]
 }
 
+check() {
+    work=$(mktemp -d)
+    trap 'rm -rf "$work"' EXIT
+    decode "$1" 32 "$work/raw" || { echo "The public update key isn't a base64 32-byte key." >&2; exit 1; }
+}
+
 verify() {
     local tool
     tool=$(find_openssl)
@@ -55,5 +62,6 @@ case "${1:-}" in
         [ $# -eq 4 ] || { echo "usage: $0 verify <public key> <signature> <file>" >&2; exit 64; }
         verify "$2" "$3" "$4"
         ;;
-    *) echo "usage: $0 seed|public < key.pem, $0 verify <public key> <signature> <file>, or $0 openssl" >&2; exit 64 ;;
+    check) check "${2:-}" ;;
+    *) echo "usage: $0 seed|public < key.pem, $0 check <public key>, $0 verify <public key> <signature> <file>, or $0 openssl" >&2; exit 64 ;;
 esac

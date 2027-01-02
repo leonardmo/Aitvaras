@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
 # Puts one platform's files on the tag's GitHub Release, and publishes the
-# release only once every platform's files are there (#369). Every Mac and
-# server reads its update feed from the latest release, so a release that
+# release only once every platform's files are there (#369). Every Mac, phone
+# and server reads its update feed from the latest release, so a release that
 # lacks one of them must never become latest.
 #
 #   TAG=v1.2.3 COMMIT=<sha> REPOSITORY=<owner/name> GH_TOKEN=… \
 #       scripts/publish-release.sh <file>...
 #
-# mac-release.yml and server-release.yml both run this. The first one makes
+# mac-release.yml, android-release.yml and server-release.yml run this. The first one makes
 # a draft, which nobody else sees; whichever finds the release complete after
 # its own upload publishes it. If one platform fails or is skipped, the
 # release stays a draft: rerun the failed jobs and that run publishes it.
 #
-# The two jobs must not run at the same time (GitHub allows two drafts for
-# one tag), so both are in the concurrency group `publish-release-<tag>`.
+# The jobs must not run at the same time (GitHub allows two drafts for
+# one tag), so all are in the concurrency group `publish-release-<tag>`.
 #
 # A draft this script made names its commit. Any other draft for the tag
 # (made by hand, or left over from a tag that was moved) fails the job: it
@@ -96,11 +96,11 @@ $marker"
         body=$(gh api "repos/$REPOSITORY/releases/$id" --jq .body) || die "can't read the draft"
         [[ "$body" == *"$marker"* ]] || die "there is a draft release for $TAG that these workflows didn't make from $COMMIT. Delete the draft and rerun."
         ;;
-    *) die "there is more than one release for $TAG. Delete the drafts and rerun every job of both workflows." ;;
+    *) die "there is more than one release for $TAG. Delete the drafts and rerun every job of every release workflow." ;;
 esac
 
-# Whose file it is: the server's, or the Mac app's (everything else).
-platform() { case $1 in aitvarasd*) echo server ;; *) echo mac ;; esac; }
+# Whose file it is: the server's, the Android app's, or the Mac app's (everything else).
+platform() { case $1 in aitvarasd*) echo server ;; *-android-arm64.apk | aitvaras-android-*) echo android ;; *) echo mac ;; esac; }
 uploading=$(for file in "$@"; do platform "$(basename "$file")"; done)
 old=$(gh api --paginate "repos/$REPOSITORY/releases/$id/assets?per_page=100" \
     --jq '.[] | "\(.id) \(.name)"') || die "can't list the draft's files"
@@ -125,6 +125,9 @@ missing=()
 for name in \
     "Aitvaras-(Next-)?$v-macos-arm64\.zip" \
     "aitvaras-mac-appcast\.xml" \
+    "Aitvaras-$v-android-arm64\.apk" \
+    "aitvaras-android-update\.json" \
+    "aitvaras-android-update\.json\.sig" \
     "aitvarasd-$v-linux-x86_64\.tar\.gz" \
     "aitvarasd-$v-linux-aarch64\.tar\.gz" \
     "aitvarasd_${v}_amd64\.deb" \
