@@ -72,6 +72,26 @@ class LeavingTheAppTest {
         assertEquals(listOf("here"), phone.presence)
     }
 
+    /** After a cold start Android says that the app is in front before there is anyone to tell. */
+    @Test
+    fun aColdStartCountsOnceTheCoreIsOpen() {
+        phone.presence.clear()
+        app.session = null
+        app.show(session())
+        assertEquals(listOf("here"), phone.presence)
+        // Opened while another app is in front: nobody is here.
+        phone.presence.clear()
+        activity.topActivityResumed(false)
+        phone.presence.clear()
+        app.session = null
+        app.show(session())
+        assertEquals(emptyList<String>(), phone.presence)
+        activity.pause()
+        app.session = null
+        app.show(session())
+        assertEquals(emptyList<String>(), phone.presence)
+    }
+
     private fun idle(ms: Long = 50) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
 
     @Test

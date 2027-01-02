@@ -157,6 +157,8 @@ pub struct ScreenHost {
     notifier: Mutex<Option<JoinHandle<()>>>,
     /// The starts under way that carry an attempt.
     starting: Mutex<HashMap<ChatId, Weak<tokio::sync::Mutex<()>>>>,
+    /// What other devices started in the Changes view.
+    git: super::changes::GitJobs,
 }
 
 impl std::fmt::Debug for ScreenHost {
@@ -470,6 +472,7 @@ impl ScreenHost {
             generation: AtomicU64::new(0),
             notifier: Mutex::new(None),
             starting: Mutex::default(),
+            git: super::changes::GitJobs::default(),
         });
         let task = tokio::spawn(supervised({
             let (host, store) = (Arc::downgrade(&host), core.store().clone());
@@ -1176,6 +1179,20 @@ impl ScreenHost {
             Action::ListFolder { path, hidden } => Reply::Folder {
                 listing: core.list_folder(path, hidden).await?,
             },
+            Action::Changes { action } => Reply::Changes {
+                reply: super::changes::act(&self.git, &core, from, action).await?,
+            },
+            Action::ListedServers { chat } => {
+                super::commands::needs_screen(&core, from).await?;
+                Reply::ListedServers {
+                    names: core.listed_servers(&chat).await?,
+                }
+            }
+            Action::AnswerListedServers { chat, review } => {
+                super::commands::needs_screen(&core, from).await?;
+                core.answer_listed_servers(&chat, review).await?;
+                Reply::Done
+            }
             Action::ProjectCacheSize { project } => {
                 super::commands::needs_screen(&core, from).await?;
                 Reply::CacheSize {

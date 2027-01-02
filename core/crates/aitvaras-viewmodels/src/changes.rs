@@ -4,7 +4,11 @@
 //! view opens.
 
 use aitvaras_chat::git::{ChangedFile, FileChange, ForgeKind, PullRequest};
-use aitvaras_chat::{Changes, WorktreeRemoval};
+use std::fmt;
+use std::sync::Arc;
+
+use aitvaras_chat::{Changes, ChatService, WorktreeRemoval};
+use aitvaras_model::{ChatId, Tool, ToolDefinition, ToolError, ToolOutput};
 use serde::{Deserialize, Serialize};
 
 /// How a file changed.
@@ -87,6 +91,11 @@ pub struct ChangesView {
     pub push_refusal: Option<String>,
     /// The forge whose CLI can open a request, if `origin` is on one.
     pub forge: Option<ForgeName>,
+    /// Changed files that `files` leaves out: another device sends only as
+    /// many as one message takes. Commit takes them too, Discard doesn't.
+    #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default = 0))]
+    pub more_files: u32,
 }
 
 impl From<Changes> for ChangesView {
@@ -108,6 +117,7 @@ impl From<Changes> for ChangesView {
                 ForgeKind::GitHub => ForgeName::GitHub,
                 ForgeKind::GitLab => ForgeName::GitLab,
             }),
+            more_files: 0,
         }
     }
 }
@@ -173,5 +183,64 @@ impl From<WorktreeRemoval> for WorktreeRemovalResult {
                 WorktreeRemovalResult::NeedsConfirmation { reason }
             }
         }
+    }
+}
+
+/// Brings a chat's worktree and what Aitvaras recorded together again, when
+/// the user asks for it on another device.
+pub(crate) struct WorktreeAction {
+    definition: ToolDefinition,
+    chats: Arc<ChatService>,
+    chat: ChatId,
+    recreate: bool,
+}
+
+impl WorktreeAction {
+    /// `recreate` the one that is gone, or accept the branch it is on.
+    pub(crate) fn new(chats: Arc<ChatService>, chat: ChatId, recreate: bool) -> Self {
+        let (name, title) = if recreate {
+            (
+                "git.recreate_worktree",
+                "Recreate a chat's worktree from its branch",
+            )
+        } else {
+            ("git.accept_state", "Use the branch a chat's worktree is on")
+        };
+        WorktreeAction {
+            definition: crate::mcp_sign_in::user_action(name, title),
+            chats,
+            chat,
+            recreate,
+        }
+    }
+}
+
+impl fmt::Debug for WorktreeAction {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("WorktreeAction").finish_non_exhaustive()
+    }
+}
+
+#[async_trait::async_trait]
+impl Tool for WorktreeAction {
+    fn definition(&self) -> &ToolDefinition {
+        &self.definition
+    }
+
+    fn describe(&self, _input: &serde_json::Value) -> String {
+        self.definition.title.clone()
+    }
+
+    async fn run(&self, _input: serde_json::Value) -> Result<ToolOutput, ToolError> {
+        let done = if self.recreate {
+            self.chats.recreate_worktree(self.chat).await
+        } else {
+            self.chats.accept_git_state(self.chat).await
+        };
+        done.map_err(|error| ToolError::Failed(error.to_string()))?;
+        Ok(ToolOutput {
+            summary: self.definition.title.clone(),
+            detail: None,
+        })
     }
 }

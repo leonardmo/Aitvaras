@@ -316,7 +316,34 @@ pub fn backend_sessions(
     Ok(sessions)
 }
 
-/// The question the old agent answers for "Summarize".
+/// The queue was paused for the summary, not by the user: what waits behind
+/// the card's message goes on. After a Stop it stays as the user left it.
+fn end_summary_pause(
+    ctx: &mut aitvaras_store::WriteCtx<'_>,
+    chat: ChatId,
+) -> Result<(), StoreError> {
+    if !chats::get(ctx.conn(), chat)?.is_some_and(|r| r.automation_paused) {
+        turns::set_queue_paused(ctx, chat, false)?;
+    }
+    Ok(())
+}
+
+/// Writes the card back as `next`, if it is still as `seen`. Picking an
+/// agent may have released it since it was read, and a card with no switch
+/// pending could never be answered (#489).
+fn replace_wait(
+    ctx: &mut aitvaras_store::WriteCtx<'_>,
+    chat: ChatId,
+    seen: &Wait,
+    next: &Wait,
+) -> Result<bool, StoreError> {
+    if Wait::read(ctx.conn(), chat)?.as_ref() != Some(seen) {
+        return Ok(false);
+    }
+    backends::set_wait(ctx, chat, &next.json())?;
+    Ok(true)
+}
+
 /// A card was released by going back to the agent the chat runs on. Its
 /// message is the user's and is sent as it is, so their Stop and a paused
 /// queue end for it. A card whose message is gone lifts nothing.
@@ -334,16 +361,13 @@ fn resume_for_held(
     };
     if waits {
         turns::pause_automation(ctx, chat, false)?;
-    } else if wait.choice == Some(Choice::Summarize)
-        && !chats::get(ctx.conn(), chat)?.is_some_and(|r| r.automation_paused)
-    {
-        // The queue was paused for the summary, not by the user: what
-        // waits behind the deleted message goes on.
-        turns::set_queue_paused(ctx, chat, false)?;
+    } else if wait.choice == Some(Choice::Summarize) {
+        end_summary_pause(ctx, chat)?;
     }
     Ok(())
 }
 
+/// The question the old agent answers for "Summarize".
 fn summary_prompt(from: &str, to: &str) -> String {
     format!(
         "[Aitvaras] The user is switching this chat from {from} to {to}, which starts without \
@@ -633,11 +657,23 @@ impl ChatService {
         let delivery = start.delivery;
         let from_user = start.from_user;
         let mut wait = wait.unwrap_or_default();
+        let summarized = wait.choice == Some(Choice::Summarize);
         wait.choice = None;
         wait.summarizing_from = None;
         let id = self
             .store
             .write(move |ctx| {
+                // As in `start_turn`: what can't run isn't taken, so its
+                // sender hears that it can't be delivered.
+                let record = chats::get(ctx.conn(), chat)?.ok_or(StoreError::NotFound("chat"))?;
+                if !aitvaras_store::ops::project_is_live(ctx.conn(), record.project)? {
+                    return Err(StoreError::NotFound("project"));
+                }
+                // The card forgets its summary here, so the pause that came
+                // with one ends here too: no later answer knows of it.
+                if summarized {
+                    end_summary_pause(ctx, chat)?;
+                }
                 // A newer message while one already waits for the card (a
                 // stopped chat): it queues behind that one, which keeps
                 // the card.
@@ -901,6 +937,7 @@ impl ChatService {
         match answer {
             HandoverAnswer::Cancel => {
                 let queued = wait.queued;
+                let summarized = wait.choice == Some(Choice::Summarize);
                 let taken = self
                     .store
                     .write(move |ctx| {
@@ -914,6 +951,23 @@ impl ChatService {
                             turns::dequeue(ctx, chat, item.id)?;
                         }
                         backends::release(ctx, chat)?;
+                        if summarized {
+                            end_summary_pause(ctx, chat)?;
+                        }
+                        // The summary's CLI ended or didn't start, or the app
+                        // did: with the card answered that must not stop what
+                        // waits behind it. Only the user's own Stop does.
+                        // With nothing to go on, a lost turn of the agent's
+                        // own keeps its Retry.
+                        let goes_on = summarized || !turns::queue(ctx.conn(), chat)?.is_empty();
+                        if goes_on
+                            && chats::get(ctx.conn(), chat)?.is_some_and(|r| {
+                                matches!(r.status, ChatStatus::Failed | ChatStatus::Stopped)
+                                    && !r.automation_paused
+                            })
+                        {
+                            chats::set_status(ctx, chat, ChatStatus::Idle, None)?;
+                        }
                         Ok(item)
                     })
                     .await?;
@@ -951,6 +1005,7 @@ impl ChatService {
                 next.summarizing_from = Some(record.rows);
                 next.summary = None;
                 next.failed = None;
+                let asked = next.clone();
                 let asks = self
                     .store
                     .write(move |ctx| {
@@ -986,7 +1041,10 @@ impl ChatService {
                     back.failed = Some(error.to_string());
                     self.store
                         .write(move |ctx| {
-                            backends::set_wait(ctx, chat, &back.json())?;
+                            if !replace_wait(ctx, chat, &asked, &back)? {
+                                return Ok(());
+                            }
+                            end_summary_pause(ctx, chat)?;
                             chats::set_status(ctx, chat, ChatStatus::NeedsYou, None)
                         })
                         .await?;
@@ -1078,7 +1136,7 @@ impl ChatService {
         } else {
             None
         };
-        let mut next = wait;
+        let mut next = wait.clone();
         let resume = summary.is_some();
         match summary {
             Some(summary) => next.summary = Some(summary),
@@ -1095,7 +1153,9 @@ impl ChatService {
         let _ = self
             .store
             .write(move |ctx| {
-                backends::set_wait(ctx, chat, &next.json())?;
+                if !replace_wait(ctx, chat, &wait, &next)? {
+                    return Ok(());
+                }
                 if resume {
                     turns::set_queue_paused(ctx, chat, false)
                 } else {
@@ -1213,5 +1273,56 @@ mod command_tests {
         assert!(!is_command("/tmp/x.txt"));
         assert!(!is_command("/"));
         assert!(!is_command("compact"));
+    }
+}
+
+#[cfg(test)]
+mod wait_tests {
+    use super::*;
+
+    /// #489: a card the user released meanwhile, or that changed, isn't
+    /// written back: with no switch pending nobody could ever answer it.
+    #[tokio::test]
+    async fn a_card_is_written_back_only_as_it_was_seen() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = aitvaras_store::Store::open(aitvaras_store::StoreConfig {
+            path: dir.path().join("core.sqlite"),
+            clock: aitvaras_testkit::ManualClock::new(),
+            ids: aitvaras_testkit::SequentialIds::new(),
+            readers: 1,
+        })
+        .unwrap();
+        let chat = ChatId::from_slice(Uuid::from_u128(7).as_bytes()).unwrap();
+        let seen = Wait {
+            queued: Some(Uuid::from_u128(8)),
+            choice: Some(Choice::Summarize),
+            ..Wait::default()
+        };
+        let failed = Wait {
+            failed: Some("timeout".into()),
+            ..seen.clone()
+        };
+        store
+            .write(move |ctx| {
+                chats::create(
+                    ctx,
+                    &chats::NewChat::by_user(
+                        chat,
+                        aitvaras_model::ProjectId::GENERAL,
+                        "claude",
+                        "Hello",
+                    ),
+                )?;
+                assert!(!replace_wait(ctx, chat, &seen, &failed)?);
+                assert_eq!(Wait::read(ctx.conn(), chat)?, None);
+                backends::set_wait(ctx, chat, &seen.json())?;
+                assert!(replace_wait(ctx, chat, &seen, &failed)?);
+                assert_eq!(Wait::read(ctx.conn(), chat)?.as_ref(), Some(&failed));
+                assert!(!replace_wait(ctx, chat, &seen, &seen)?);
+                assert_eq!(Wait::read(ctx.conn(), chat)?, Some(failed));
+                Ok(())
+            })
+            .await
+            .unwrap();
     }
 }

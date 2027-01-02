@@ -107,5 +107,7 @@ Settings under "All devices", since a server is set up once for all of them.
 - **The Linux server** has no pages. What is changed on another device's page applies
   there too, and it gets its key with Add key… or Replace… from one of them.
 - **A project's own list** (`ListedServersCard`): the names, where they come from,
-  Not Now and Review. Review puts one card per server in the chat.
+  Not Now and Review. Review puts one card per server in the chat. Both apps show
+  it, also for a chat on another device: that device reads its own folder and
+  remembers the answer. It goes while the device is away.
 - Agents add servers through a proposal card (`transcript-and-cards.md`).

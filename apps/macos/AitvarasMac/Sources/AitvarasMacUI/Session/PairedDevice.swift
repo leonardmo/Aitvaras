@@ -207,12 +207,9 @@ enum ChatTarget: @unchecked Sendable {
                 projectId: project, agent: agent, text: text, mode: mode, worktree: worktree, attachments: attachments,
                 model: model, effort: effort, account: account)
         case .device(let r):
-            guard attachments.isEmpty else {
-                throw AttachmentRefused("A new chat on another device starts without attachments. Send them in its next message.")
-            }
             return try await r.startChatWith(
                 projectId: project, agent: agent, text: text, mode: mode, model: model, effort: effort,
-                account: account)
+                account: account, worktree: worktree, attachments: attachments)
         }
     }
 
@@ -245,6 +242,22 @@ enum ChatTarget: @unchecked Sendable {
         switch self {
         case .mac(let c): try await c.decideWorker(creator: card.creator, id: card.id, edit: edit)
         case .device(let r): try await r.decideWorker(creator: card.creator, id: card.id, edit: edit)
+        }
+    }
+
+    /// The servers the chat's project lists in its `.mcp.json`, on the
+    /// device that runs the chat: the file and its commands are there.
+    func listedServers(chat: String) async throws -> [String] {
+        switch self {
+        case .mac(let c): try await c.listedServers(chat: chat)
+        case .device(let r): try await r.listedServers(chat: chat)
+        }
+    }
+
+    func answerListedServers(chat: String, review: Bool) async throws {
+        switch self {
+        case .mac(let c): _ = try await c.answerListedServers(chat: chat, review: review)
+        case .device(let r): try await r.answerListedServers(chat: chat, review: review)
         }
     }
 
