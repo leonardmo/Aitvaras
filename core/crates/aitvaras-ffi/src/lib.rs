@@ -1820,6 +1820,43 @@ impl AitvarasCore {
             .await
     }
 
+    /// Returns the server's ID: a new one for another host.
+    pub async fn set_mcp_server_address(
+        &self,
+        server_id: String,
+        address: String,
+    ) -> Result<String, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.set_mcp_server_address(&server_id, address).await })
+            .await
+    }
+
+    pub async fn replace_mcp_secret(
+        &self,
+        server_id: String,
+        setting: String,
+        value: String,
+    ) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.replace_mcp_secret(&server_id, &setting, value).await })
+            .await
+    }
+
+    pub async fn set_mcp_tool_mark(
+        &self,
+        server_id: String,
+        tool: String,
+        mark: aitvaras_viewmodels::ToolMarkKind,
+        definition: String,
+    ) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move {
+            core.set_mcp_tool_mark(&server_id, &tool, mark, definition)
+                .await
+        })
+        .await
+    }
+
     pub async fn set_mcp_server_key(
         &self,
         server_id: String,
@@ -3092,6 +3129,25 @@ impl RemoteCore {
     ) -> Result<(), CoreError> {
         let r = self.remote.clone();
         self.run(async move { r.set_web_search(input).await }).await
+    }
+
+    /// The first key of a web server nobody gave one yet, on that device.
+    pub async fn add_mcp_key(&self, server_id: String, value: String) -> Result<(), CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.add_mcp_key(server_id, value).await })
+            .await
+    }
+
+    /// A new value for one of an MCP server's secrets on that device.
+    pub async fn replace_mcp_secret(
+        &self,
+        server_id: String,
+        setting: String,
+        value: String,
+    ) -> Result<(), CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.replace_mcp_secret(server_id, setting, value).await })
+            .await
     }
 
     pub async fn remove_web_search(&self) -> Result<(), CoreError> {

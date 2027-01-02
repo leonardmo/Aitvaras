@@ -1434,6 +1434,10 @@ fn deadline(message: &AppMessage) -> Duration {
         AppMessage::Action {
             action: Action::SetWebSearch { .. },
         } => aitvaras_tools::search::SEARCH_WITHIN + CALL_DEADLINE,
+        // It asks the server first whether it takes a key.
+        AppMessage::Action {
+            action: Action::AddMcpKey { .. },
+        } => aitvaras_tools::ASK_WITHIN + CALL_DEADLINE,
         // It looks at every file, or deletes each.
         AppMessage::Action {
             action: Action::ProjectCacheSize { .. } | Action::ClearProjectCaches { .. },

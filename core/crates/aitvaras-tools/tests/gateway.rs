@@ -19,6 +19,7 @@ use aitvaras_model::{
 use aitvaras_policy::{CallReview, DecisionError, Engine, ReviewVerdict, ToolRegistry};
 use aitvaras_store::chats::{self, NewChat};
 use aitvaras_store::memory::{self, By, NewMemory};
+use aitvaras_store::ops::active_grants;
 use aitvaras_store::ops::has_grant;
 use aitvaras_store::restricted::{self, Mark, Reach};
 use aitvaras_store::{Store, StoreConfig, activity, approvals};
@@ -615,7 +616,24 @@ async fn the_users_mark_beats_the_servers_hint() {
     let card = s.pending_card().await;
     s.engine.deny(card.id, None).await.unwrap();
     first.await.unwrap();
-    let (server, hash) = (s.server, card.definition_hash.clone());
+    let server = s.server;
+    let record = s
+        .store
+        .read(move |c| aitvaras_store::mcp::get_mcp_server(c, server))
+        .unwrap()
+        .unwrap();
+    let tools = s.gateway.check_server(&record, s.workdir.path()).await;
+    let (
+        _,
+        StoredMark {
+            definition_hash: hash,
+            ..
+        },
+    ) = tools
+        .unwrap()
+        .into_iter()
+        .find(|(tool, _)| tool == "note")
+        .unwrap();
     s.store
         .write(move |ctx| {
             ctx.set_tool_mark(
@@ -660,6 +678,70 @@ async fn the_users_mark_beats_the_servers_hint() {
             decided_by: DecidedBy::Grant
         }
     ));
+}
+
+/// Attack: "Always allow" is for one server, not for its name. A server
+/// that took the place of another, as on another host, never runs by the
+/// old one's, also when that arrives late: from a device that didn't know
+/// yet, or from a card that was still open.
+#[tokio::test(flavor = "multi_thread")]
+async fn always_allow_never_reaches_the_next_server_of_that_name() {
+    let s = setup().await;
+    let agent = s.connect(Mode::Ask).await;
+    let note = |agent: &Connected| {
+        let peer = agent.client.peer().clone();
+        tokio::spawn(async move {
+            peer.call_tool(CallToolRequestParams::new("fake__note"))
+                .await
+        })
+    };
+    let first = note(&agent);
+    let card = s.pending_card().await;
+    s.engine
+        .approve(card.id, ApprovalScope::Project)
+        .await
+        .unwrap();
+    first.await.unwrap().unwrap();
+    assert!(!text(&call(&agent.client, "fake__note", json!({})).await).contains("denied"));
+    let grants = s.store.read(active_grants).unwrap();
+    assert_eq!(grants.len(), 1);
+    // Another card of the old server is open when it goes: a changed mark
+    // doesn't drop the grant, so it takes a project where nothing is allowed.
+    let other = s.store.write(|ctx| ctx.create_project("Q")).await.unwrap();
+    let elsewhere = s.connect_to(Some(other.id), Mode::Ask).await;
+    let open = note(&elsewhere);
+    let late = s.pending_card().await;
+
+    let (old, definition) = (s.server, fake_server("fake", &[], vec![]));
+    s.store
+        .write(move |ctx| {
+            ctx.delete_mcp_server(old)?;
+            ctx.put_mcp_server(None, &definition, true)
+        })
+        .await
+        .unwrap();
+    let _ = s.engine.approve(late.id, ApprovalScope::Project).await;
+    let _ = open.await;
+    let again = grants.clone();
+    s.store
+        .write(move |ctx| {
+            for grant in &again {
+                ctx.set_grant(grant, true)?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    for project in [s.project, other.id] {
+        let agent = s.connect_to(Some(project), Mode::Ask).await;
+        let asked = note(&agent);
+        let card = tokio::time::timeout(Duration::from_secs(10), s.pending_card())
+            .await
+            .expect("it asks");
+        s.engine.deny(card.id, None).await.unwrap();
+        asked.await.unwrap().unwrap();
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -4235,3 +4317,82 @@ mod outside;
 #[cfg(target_os = "macos")]
 #[path = "gateway/ports.rs"]
 mod ports;
+
+/// Attack: the old server's grant arrives once the next one of that name is
+/// already listed, so nothing sorts it out before the call: the engine asks.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_old_grant_that_arrives_after_listing_lets_nothing_run() {
+    let s = setup().await;
+    let agent = s.connect(Mode::Ask).await;
+    grant(&s, &agent, "fake__note").await;
+    let grants = s.store.read(active_grants).unwrap();
+    assert_eq!(grants.len(), 1);
+    let (old, definition) = (s.server, fake_server("fake", &[], vec![]));
+    s.store
+        .write(move |ctx| {
+            ctx.delete_mcp_server(old)?;
+            ctx.put_mcp_server(None, &definition, true)
+        })
+        .await
+        .unwrap();
+    let agent = s.connect(Mode::Ask).await;
+    names(&agent.client).await;
+    s.store
+        .write(move |ctx| {
+            for grant in &grants {
+                ctx.set_grant(grant, true)?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(20), grant(&s, &agent, "fake__note"))
+        .await
+        .expect("it asks");
+}
+
+/// Always allow lasts over a restart, and an entry that names no server, as
+/// they were before, lets nothing run.
+#[tokio::test(flavor = "multi_thread")]
+async fn always_allow_lasts_over_a_restart_only_for_its_server() {
+    let mut s = setup().await;
+    let server = s.server;
+    let record = s
+        .store
+        .read(move |c| aitvaras_store::mcp::get_mcp_server(c, server))
+        .unwrap()
+        .unwrap();
+    let tools = s.gateway.check_server(&record, s.workdir.path()).await;
+    let plain = tools
+        .unwrap()
+        .into_iter()
+        .find(|(tool, _)| tool == "note")
+        .unwrap()
+        .1
+        .definition_hash;
+    let agent = s.connect(Mode::Ask).await;
+    names(&agent.client).await;
+    let before = Grant {
+        project: s.project,
+        tool: "fake__note".into(),
+        definition_hash: plain.clone(),
+    };
+    s.store
+        .write(move |ctx| ctx.set_grant(&before, true))
+        .await
+        .unwrap();
+    let hash = tokio::time::timeout(Duration::from_secs(20), grant(&s, &agent, "fake__note"))
+        .await
+        .expect("it asks");
+    assert_ne!(hash, plain);
+
+    s.gateway = Gateway::with_timeouts(
+        s.store.clone(),
+        s.engine.clone(),
+        s.secrets.clone(),
+        Timeouts::default(),
+    );
+    let agent = s.connect(Mode::Ask).await;
+    names(&agent.client).await;
+    assert!(has_grant_in(&s, s.project, "fake__note", hash));
+}

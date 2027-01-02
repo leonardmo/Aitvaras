@@ -394,6 +394,9 @@ async fn worker_local_draft_stays_local_when_the_mesh_attaches() {
         mesh,
         launcher,
         dir,
+        keys: Arc::new(aitvaras_viewmodels::proposals::StoredMcpSecrets(Arc::new(
+            aitvaras_mesh::MemorySecretStore::new(),
+        ))),
         clock: ManualClock::new(),
     };
     let a = chat(&mac).await;
@@ -875,6 +878,9 @@ async fn a_restart_keeps_the_account_of_a_start() {
             launcher,
             dir: tempfile::tempdir().unwrap(),
             clock: ManualClock::new(),
+            keys: Arc::new(aitvaras_viewmodels::proposals::StoredMcpSecrets(Arc::new(
+                aitvaras_mesh::MemorySecretStore::new(),
+            ))),
         }
     };
     let before = open(12).await;

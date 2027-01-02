@@ -14697,6 +14697,11 @@ data class McpServerRow (
     var `runsLocallyOnly`: kotlin.Boolean
     , 
     /**
+     * Only the device that shows it has it; no other one knows it.
+     */
+    var `onlyHere`: kotlin.Boolean
+    , 
+    /**
      * On in projects that don't switch it off.
      */
     var `allProjects`: kotlin.Boolean
@@ -14713,10 +14718,10 @@ data class McpServerRow (
     var `secretSettings`: List<kotlin.String>
     , 
     /**
-     * The user's marks, by tool name. Tools without a mark use the one
-     * their annotations give.
+     * The tools the user marked, by name. Those without a mark use the one
+     * their annotations give; only a device that connects knows them.
      */
-    var `marks`: List<ToolMarkView>
+    var `marks`: List<McpToolRow>
     
 ){
     
@@ -14740,9 +14745,10 @@ public object FfiConverterTypeMcpServerRow: FfiConverterRustBuffer<McpServerRow>
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
             FfiConverterSequenceTypeMcpProjectSwitch.read(buf),
             FfiConverterSequenceString.read(buf),
-            FfiConverterSequenceTypeToolMarkView.read(buf),
+            FfiConverterSequenceTypeMcpToolRow.read(buf),
         )
     }
 
@@ -14753,10 +14759,11 @@ public object FfiConverterTypeMcpServerRow: FfiConverterRustBuffer<McpServerRow>
             FfiConverterString.allocationSize(value.`target`) +
             FfiConverterBoolean.allocationSize(value.`unencrypted`) +
             FfiConverterBoolean.allocationSize(value.`runsLocallyOnly`) +
+            FfiConverterBoolean.allocationSize(value.`onlyHere`) +
             FfiConverterBoolean.allocationSize(value.`allProjects`) +
             FfiConverterSequenceTypeMcpProjectSwitch.allocationSize(value.`projects`) +
             FfiConverterSequenceString.allocationSize(value.`secretSettings`) +
-            FfiConverterSequenceTypeToolMarkView.allocationSize(value.`marks`)
+            FfiConverterSequenceTypeMcpToolRow.allocationSize(value.`marks`)
     )
 
     override fun write(value: McpServerRow, buf: ByteBuffer) {
@@ -14766,10 +14773,11 @@ public object FfiConverterTypeMcpServerRow: FfiConverterRustBuffer<McpServerRow>
             FfiConverterString.write(value.`target`, buf)
             FfiConverterBoolean.write(value.`unencrypted`, buf)
             FfiConverterBoolean.write(value.`runsLocallyOnly`, buf)
+            FfiConverterBoolean.write(value.`onlyHere`, buf)
             FfiConverterBoolean.write(value.`allProjects`, buf)
             FfiConverterSequenceTypeMcpProjectSwitch.write(value.`projects`, buf)
             FfiConverterSequenceString.write(value.`secretSettings`, buf)
-            FfiConverterSequenceTypeToolMarkView.write(value.`marks`, buf)
+            FfiConverterSequenceTypeMcpToolRow.write(value.`marks`, buf)
     }
 }
 
@@ -14870,6 +14878,66 @@ public object FfiConverterTypeMcpSignIn: FfiConverterRustBuffer<McpSignIn> {
             FfiConverterOptionalString.write(value.`host`, buf)
             FfiConverterOptionalString.write(value.`url`, buf)
             FfiConverterOptionalString.write(value.`problem`, buf)
+    }
+}
+
+
+
+/**
+ * One tool on a server's page.
+ */
+data class McpToolRow (
+    var `tool`: kotlin.String
+    , 
+    /**
+     * What applies now.
+     */
+    var `mark`: ToolMarkKind
+    , 
+    /**
+     * The server changed the tool since the user marked it.
+     */
+    var `changed`: kotlin.Boolean
+    , 
+    /**
+     * Which version of the tool this is. A new mark counts for it only.
+     */
+    var `definition`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeMcpToolRow: FfiConverterRustBuffer<McpToolRow> {
+    override fun read(buf: ByteBuffer): McpToolRow {
+        return McpToolRow(
+            FfiConverterString.read(buf),
+            FfiConverterTypeToolMarkKind.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: McpToolRow) = (
+            FfiConverterString.allocationSize(value.`tool`) +
+            FfiConverterTypeToolMarkKind.allocationSize(value.`mark`) +
+            FfiConverterBoolean.allocationSize(value.`changed`) +
+            FfiConverterString.allocationSize(value.`definition`)
+    )
+
+    override fun write(value: McpToolRow, buf: ByteBuffer) {
+            FfiConverterString.write(value.`tool`, buf)
+            FfiConverterTypeToolMarkKind.write(value.`mark`, buf)
+            FfiConverterBoolean.write(value.`changed`, buf)
+            FfiConverterString.write(value.`definition`, buf)
     }
 }
 
@@ -23361,7 +23429,7 @@ public object FfiConverterTypeMarkerTone: FfiConverterRustBuffer<MarkerTone> {
 sealed class McpConnection {
     
     data class Connected(
-        val `tools`: kotlin.UInt) : McpConnection()
+        val `tools`: List<uniffi.aitvaras_viewmodels.McpToolRow>) : McpConnection()
         
     {
         
@@ -23418,7 +23486,7 @@ public object FfiConverterTypeMcpConnection : FfiConverterRustBuffer<McpConnecti
     override fun read(buf: ByteBuffer): McpConnection {
         return when(buf.getInt()) {
             1 -> McpConnection.Connected(
-                FfiConverterUInt.read(buf),
+                FfiConverterSequenceTypeMcpToolRow.read(buf),
                 )
             2 -> McpConnection.SignIn
             3 -> McpConnection.NeedsKey(
@@ -23437,7 +23505,7 @@ public object FfiConverterTypeMcpConnection : FfiConverterRustBuffer<McpConnecti
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
                 4UL
-                + FfiConverterUInt.allocationSize(value.`tools`)
+                + FfiConverterSequenceTypeMcpToolRow.allocationSize(value.`tools`)
             )
         }
         is McpConnection.SignIn -> {
@@ -23467,7 +23535,7 @@ public object FfiConverterTypeMcpConnection : FfiConverterRustBuffer<McpConnecti
         when(value) {
             is McpConnection.Connected -> {
                 buf.putInt(1)
-                FfiConverterUInt.write(value.`tools`, buf)
+                FfiConverterSequenceTypeMcpToolRow.write(value.`tools`, buf)
                 Unit
             }
             is McpConnection.SignIn -> {
@@ -32510,6 +32578,34 @@ public object FfiConverterSequenceTypeMcpSignIn: FfiConverterRustBuffer<List<Mcp
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeMcpSignIn.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeMcpToolRow: FfiConverterRustBuffer<List<McpToolRow>> {
+    override fun read(buf: ByteBuffer): List<McpToolRow> {
+        val len = buf.getInt()
+        return List<McpToolRow>(len) {
+            FfiConverterTypeMcpToolRow.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<McpToolRow>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeMcpToolRow.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<McpToolRow>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeMcpToolRow.write(it, buf)
         }
     }
 }
