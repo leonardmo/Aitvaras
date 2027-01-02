@@ -307,8 +307,9 @@ has the "insert" glyph (an arrow down into a line), then the whole text in
 
 - A press puts the text into the empty message box, with the cursor at its end, and
   sends nothing. The phone doesn't open its keyboard for it.
-- They fade out (`duration.quick`; under Reduce Motion at once) when there is text or an
-  attachment in the message box. Emptying it again brings them back, until a message is sent.
+- They fade out (`duration.fast`; under Reduce Motion at once) when there is text or an
+  attachment in the message box. Their room stays, so the answer doesn't move. Emptying the
+  box again brings them back, until a message is sent.
 - A screen reader reads "Suggested message: Run the tests on the phone too", with the
   hint "Puts it into the message box".
 - They take no keyboard focus by themselves and have no shortcut.

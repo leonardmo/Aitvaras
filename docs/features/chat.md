@@ -956,7 +956,8 @@ A tap puts one into the message box. It is never sent by itself.
     a subchat to start, a message in the queue), after a turn that stopped or
     failed, or when the answer ends with a question: a question gets the user's own
     words;
-  - one shorter than four words, longer than 120 characters, with a link, with
+  - one shorter than four words (or about eight characters in a script without
+    spaces), longer than 120 characters, with a link, with
     Markdown or hidden characters, or that starts like a command is left out;
   - **a suggested message that is sent doesn't count as the user's words** for the
     Auto reviewer (D33), on its own or as part of a longer message. The core finds

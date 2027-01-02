@@ -32,6 +32,9 @@ export const approve = () => btn('Reject') + btn('Approve', 'primary');
 export const waitingBar = (chats) => `<button class="waiting-bar glass"><span class="needs-dot"></span>${chats === 1 ? '1 chat needs' : `${chats} chats need`} you</button>`;
 export const waitingCard = (html, { chat, device, glyph = '', count = '' }) => `<div class="waiting-card"><div class="waiting-from">${glyph}<a>${chat}</a><span>on ${device}</span><span class="grow"></span>${count ? `<span class="count">${count}</span>${btn('Skip', 'plain')}` : ''}<button class="btn plain icon-only" title="Close" aria-label="Close">${ic('x')}</button></div>${html}</div>`;
 
+// Next messages the agent suggests, below its last answer.
+export const suggested = (texts) => `<div class="suggested">${texts.map((text) => `<button>${ic('insert', 14, 'dim')}<span>${text}</span></button>`).join('')}</div>`;
+
 // A command in its terminal; what makes it risky hangs on the bottom edge.
 export const command = (text, warnings = [], more = '') => `<div class="ask-cmd ${warnings.length ? 'warned' : ''}"><div class="terminal"><div class="cmd"><span class="prompt">$</span> ${text}</div></div>${more ? `<div class="ask-more">${more}</div>` : ''}${warnings.length ? caution(warnings.join(', ')) : ''}</div>`;
 // Longer than three lines: the start, and the rest on a click. The warning stays.
@@ -93,6 +96,8 @@ export const cardsView = (ui, { lbl, resolved, memoryLines }) => {
   ${lbl('Nothing to decide')}
   ${card('bulb', 'Prefers short answers with the result first', '', btn('Forget', 'plain') + btn('Edit'), { tone: 'quiet', sub: 'Remembered in “Plan the week”, only local models' })}
   ${card('check', 'The sync test waits for the merged event', '<p>All 20 CI runs passed.</p><div class="row" style="gap:6px"><span class="chip">sync_test.rs</span><span class="chip">ci.yml</span></div>', '', { tone: 'done', sub: '2 files changed' })}
+  ${card('list', '1 must fix, 1 should fix', `<p class="dim">In the reviewer’s words, not checked</p><p><b>Must fix</b></p><ul><li><code>sync.rs:88</code> drops the last event when the log is empty</li></ul><p><b>Should fix</b></p><ul><li>The new test never checks the <b>second</b> device</li></ul>`, btn('Dismiss', 'plain') + btn('Open') + btn('Fix These', 'primary'), { tone: 'quiet', sub: 'By Claude Code, Opus' })}
+  ${card('check', 'Nothing to fix', '', btn('Dismiss', 'plain') + btn('Open'), { tone: 'done', sub: 'By Claude Code, Opus' })}
   ${card('download', 'Home server needs a Claude Code update for Opus 6', '', btn('Not now') + btn('Open Settings', 'primary'), { tone: 'quiet', sub: 'It is version 2.1.0. Chats there go on working with it.' })}
   ${card('download', 'Claude Code on Home server is too old', '', btn('Open Settings', 'primary'), { tone: 'quiet', sub: 'It is version 2.0.0, and Aitvaras needs at least 2.1.0. Chats there may not work until it is updated.' })}
   ${lbl('One quiet line each')}${memoryLines}

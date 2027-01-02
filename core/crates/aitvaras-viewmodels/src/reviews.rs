@@ -41,22 +41,28 @@ pub struct ReviewGroup {
 pub struct ReviewView {
     /// The reviewer's chat, for Open. `None` once it was deleted.
     #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
     pub chat: Option<String>,
     pub state: ReviewState,
     pub headline: String,
     /// "By Claude Code, Opus".
     #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
     pub by: Option<String>,
     #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
     pub groups: Vec<ReviewGroup>,
     /// An answer in another form.
     #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
     pub answer: Vec<MdBlock>,
     /// Why it failed.
     #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
     pub reason: Option<String>,
     /// "Fix These" would reach the agent now.
     #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
     pub can_fix: bool,
 }
 
@@ -67,6 +73,7 @@ pub struct ReviewView {
 pub struct ReviewOffer {
     /// Why it can't be reviewed now.
     #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
     pub blocked: Option<String>,
 }
 
