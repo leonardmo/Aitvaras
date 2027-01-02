@@ -1026,7 +1026,7 @@ fn words_hold_a_secret(words: impl Iterator<Item = String>) -> bool {
         let scheme = word.rsplit(['=', ':']).next().unwrap_or_default();
         let header = word.contains(':') || (at > 0 && words[at - 1].ends_with(':'));
         if (is_scheme(scheme) || (header && scheme.eq_ignore_ascii_case("oauth")))
-            && next.is_some_and(|next| !next.starts_with('-') && is_a_value(next))
+            && next.is_some_and(|next| (header || !next.starts_with('-')) && is_a_value(next))
         {
             return true;
         }

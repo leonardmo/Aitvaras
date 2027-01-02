@@ -326,7 +326,7 @@ fn a_servers_line_and_address_hold_no_credential() {
             headers: vec![],
         })
     };
-    let lines: [&[&str]; 42] = [
+    let lines: [&[&str]; 43] = [
         &["--api-key", "made-up"],
         &["--api-key=made-up"],
         &["-token", "made-up"],
@@ -371,6 +371,7 @@ fn a_servers_line_and_address_hold_no_credential() {
         ],
         &["--config", r#"{"args":["--api-key","made-up"]}"#],
         &["--header", "Authorization: OAuth made-up"],
+        &["--header", "Authorization: Bearer -made-up"],
         &["--header=Authorization: OAuth made-up"],
         &["run", "--env=AUTH_HEADER=Bearer made-up", "example/server"],
         &["--env=MCP_HEADERS=Authorization:Bearer made-up"],

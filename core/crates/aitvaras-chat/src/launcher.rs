@@ -2131,13 +2131,14 @@ done
         script(
             &bin.join("pi"),
             format!(
-                "#!/bin/sh\ncat \"$PI_CODING_AGENT_DIR/APPEND_SYSTEM.md\" > '{}/told'\n",
+                "#!/bin/sh\nwhile [ \"$1\" != --agent-dir ]; do shift; done\n\
+                 cat \"$2/APPEND_SYSTEM.md\" > '{}/told'\n",
                 project.display()
             ),
         );
         let mut launcher = CliLauncher::from_environment()
             .with_gateway(gateway(bin.join("helper")))
-            .with_pi(bin.join("pi"), Arc::new(Models));
+            .with_pi(bin.join("pi"), Arc::new(super::mode_tests::Models));
         launcher.home = Some(home.clone());
         launcher.parent_env = vec![("PATH".into(), "/usr/bin:/bin".into())];
         for (model, note) in [("small:1b", SETUP), ("plain:1b", SETUP_WITHOUT_TOOLS)] {
@@ -2669,7 +2670,7 @@ mod mode_tests {
 
     /// Where the tests' local models are.
     #[derive(Debug)]
-    struct Models;
+    pub(super) struct Models;
 
     #[async_trait]
     impl LocalModels for Models {

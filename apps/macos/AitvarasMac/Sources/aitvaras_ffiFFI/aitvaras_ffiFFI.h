@@ -271,6 +271,13 @@ typedef void (*UniffiCallbackInterfaceNotificationSinkMethod0)(uint64_t, RustBuf
     );
 
 #endif
+#ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_NOTIFICATION_SINK_METHOD1
+#define UNIFFI_FFIDEF_CALLBACK_INTERFACE_NOTIFICATION_SINK_METHOD1
+typedef void (*UniffiCallbackInterfaceNotificationSinkMethod1)(uint64_t, RustBuffer, void* _Nonnull, 
+        RustCallStatus *_Nonnull uniffiCallStatus
+    );
+
+#endif
 #ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_PROJECT_DELETION_LISTENER_METHOD0
 #define UNIFFI_FFIDEF_CALLBACK_INTERFACE_PROJECT_DELETION_LISTENER_METHOD0
 typedef void (*UniffiCallbackInterfaceProjectDeletionListenerMethod0)(uint64_t, RustBuffer, RustBuffer, uint32_t, void* _Nonnull, 
@@ -311,6 +318,7 @@ typedef struct UniffiVTableCallbackInterfaceNotificationSink {
     UniffiCallbackInterfaceFree _Nonnull uniffiFree;
     UniffiCallbackInterfaceClone _Nonnull uniffiClone;
     UniffiCallbackInterfaceNotificationSinkMethod0 _Nonnull post;
+    UniffiCallbackInterfaceNotificationSinkMethod1 _Nonnull takeDown;
 } UniffiVTableCallbackInterfaceNotificationSink;
 
 #endif
@@ -1432,6 +1440,11 @@ void uniffi_aitvaras_ffi_fn_init_callback_vtable_notificationsink(const UniffiVT
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_NOTIFICATIONSINK_POST
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_NOTIFICATIONSINK_POST
 void uniffi_aitvaras_ffi_fn_method_notificationsink_post(uint64_t ptr, RustBuffer notification, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_NOTIFICATIONSINK_TAKE_DOWN
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_NOTIFICATIONSINK_TAKE_DOWN
+void uniffi_aitvaras_ffi_fn_method_notificationsink_take_down(uint64_t ptr, RustBuffer id, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_CLONE_PROJECTDELETIONLISTENER
@@ -3528,6 +3541,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_memoryscreensubscription_set_filter
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_NOTIFICATIONSINK_POST
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_NOTIFICATIONSINK_POST
 uint16_t uniffi_aitvaras_ffi_checksum_method_notificationsink_post(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_NOTIFICATIONSINK_TAKE_DOWN
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_NOTIFICATIONSINK_TAKE_DOWN
+uint16_t uniffi_aitvaras_ffi_checksum_method_notificationsink_take_down(void
     
 );
 #endif
