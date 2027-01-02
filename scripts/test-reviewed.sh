@@ -171,6 +171,34 @@ GIT_AUTHOR_NAME='dependabot[bot]' GIT_AUTHOR_EMAIL='49699333+dependabot[bot]@use
     commit lock.txt newer > /dev/null
 SAYS="commits came after" expect fail "Dependabot's commit after the review of someone else's PR" "$(record "$mine")"
 
+# The changelog is merged by union (.gitattributes, the repository's own here):
+# entries of two branches at the same place are a clean merge, in that file only.
+git switch -q main
+cp "$(dirname "$check")/../.gitattributes" .gitattributes
+commit CHANGELOG.md "## [Unreleased]" > /dev/null
+git switch -qC pr
+printf -- '- ours\n' >> CHANGELOG.md
+entry=$(commit feature.txt entry)
+git switch -q main
+printf -- '- theirs\n' >> CHANGELOG.md
+commit code.txt entry > /dev/null
+git switch -q pr
+git merge -q --no-edit main
+if ! grep -qx -- '- ours' CHANGELOG.md || ! grep -qx -- '- theirs' CHANGELOG.md; then
+    echo "  WRONG the changelog lost an entry" >&2
+    FAILED=1
+fi
+expect pass "two branches' changelog entries merged by union" "$(record "$entry")"
+printf -- '- more\n' >> CHANGELOG.md
+git commit -qa --amend --no-edit
+SAYS="commits came after" expect fail "an entry slipped into a union merge" "$(record "$entry")"
+git reset -q --hard "$entry"
+both=$(commit code.txt ours)
+if git merge -q --no-edit main > /dev/null 2>&1; then echo "  WRONG no conflict in the code" >&2; FAILED=1; fi
+git checkout -q --ours code.txt
+git add -A && git commit -q --no-edit
+SAYS="commits came after" expect fail "a conflict in the code next to a union merge" "$(record "$both")"
+
 # Conflicts resolved by keeping what git left in the tree: the remerge diff of
 # these merges is empty, so only the conflict itself gives them away.
 git switch -q main

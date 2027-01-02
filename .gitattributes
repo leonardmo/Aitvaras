@@ -6,3 +6,8 @@
 *.mov binary
 
 Package.resolved linguist-generated=true
+
+# Entries of two branches at the same place don't conflict: both stay. So
+# merging main costs no new review round. When both changed the same entry,
+# both versions stay, too: read "Unreleased" after such a merge.
+CHANGELOG.md merge=union
