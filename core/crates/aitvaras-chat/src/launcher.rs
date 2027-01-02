@@ -92,6 +92,9 @@ pub struct Launched {
     /// Why the agent runs without Aitvaras's tools, in words for the chat,
     /// when it should have them.
     pub missing_tools: Option<String>,
+    /// The agent hears of Aitvaras's tools. Not with a model that can't call
+    /// any.
+    pub told_tools: bool,
     /// Its model counted as local when it started. Only then does the model's
     /// address stop answering once that changes.
     pub local: bool,
@@ -131,6 +134,7 @@ pub trait Launcher: Send + Sync + std::fmt::Debug {
             agent: self.launch(kind, cwd, start, mode).await?,
             connection: None,
             missing_tools: None,
+            told_tools: false,
             local: false,
         })
     }
@@ -1234,14 +1238,17 @@ impl CliLauncher {
             }
             _ => (None, None),
         };
+        // A model that can't call tools hears of none.
+        let tools =
+            connection.is_some() && spec.model_access.as_ref().is_none_or(|model| model.tools);
         if let Some(chat) = chat {
-            let setup = match connection {
-                Some(_) if chat.proposes => SETUP,
-                Some(_) => SETUP_WITHOUT_PROPOSALS,
-                None => SETUP_WITHOUT_TOOLS,
+            let setup = match tools {
+                true if chat.proposes => SETUP,
+                true => SETUP_WITHOUT_PROPOSALS,
+                false => SETUP_WITHOUT_TOOLS,
             };
             add_setup(&mut spec, setup);
-            if connection.is_some() && opens_hosts {
+            if tools && opens_hosts {
                 let pages = spec.web && spec.gateway_decides();
                 for text in [&mut spec.instructions, &mut spec.first_turn_context]
                     .into_iter()
@@ -1264,16 +1271,16 @@ impl CliLauncher {
                     }
                 }
             }
-            if connection.is_some() && opens_hosts {
+            if tools && opens_hosts {
                 spec.instructions.get_or_insert_default().push_str(GITHUB);
             }
-            if connection.is_some() && opens_hosts {
+            if tools && opens_hosts {
                 spec.instructions.get_or_insert_default().push_str(SERVERS);
             }
-            if connection.is_some() && spec.offers_steps(kind) {
+            if tools && spec.offers_steps(kind) {
                 spec.instructions.get_or_insert_default().push_str(STEPS);
             }
-            if kind != AgentKind::Codex && spec.web && spec.gateway_decides() {
+            if tools && kind != AgentKind::Codex && spec.web && spec.gateway_decides() {
                 let text = spec.instructions.get_or_insert_default();
                 text.push_str(PAGES);
                 if !spec.unsandboxed {
@@ -1302,6 +1309,7 @@ impl CliLauncher {
             agent,
             connection,
             missing_tools,
+            told_tools: tools,
             local,
         })
     }
@@ -2124,6 +2132,33 @@ done
             let steps = args.contains(STEPS.trim());
             assert_eq!(steps, kind == claude && has_tools, "{args}");
         }
+        // A local model that can't call tools hears of none (#684).
+        script(
+            &bin.join("pi"),
+            format!(
+                "#!/bin/sh\nwhile [ \"$1\" != --agent-dir ]; do shift; done\n\
+                 cat \"$2/APPEND_SYSTEM.md\" > '{}/told'\n",
+                project.display()
+            ),
+        );
+        let mut launcher = CliLauncher::from_environment()
+            .with_gateway(gateway(bin.join("helper")))
+            .with_pi(bin.join("pi"), Arc::new(super::mode_tests::Models));
+        launcher.home = Some(home.clone());
+        launcher.parent_env = vec![("PATH".into(), "/usr/bin:/bin".into())];
+        for (model, note) in [("small:1b", SETUP), ("plain:1b", SETUP_WITHOUT_TOOLS)] {
+            let chat = ChatLaunch {
+                model: model.into(),
+                ..chat.clone()
+            };
+            let mode = LaunchMode::default();
+            let start =
+                launcher.launch_chat(AgentKind::Pi, &project, SessionStart::New, mode, &chat);
+            assert!(start.await.is_err(), "the script never answers");
+            let told = std::fs::read_to_string(project.join("told")).unwrap();
+            assert!(told.contains(note), "{model}: {told}");
+            assert_eq!(told.contains("aitvaras_"), note == SETUP, "{told}");
+        }
     }
 
     /// The remote counts as it was before the first agent ran, also when
@@ -2640,7 +2675,7 @@ mod mode_tests {
 
     /// Where the tests' local models are.
     #[derive(Debug)]
-    struct Models;
+    pub(super) struct Models;
 
     #[async_trait]
     impl LocalModels for Models {
@@ -2657,7 +2692,7 @@ mod mode_tests {
         }
 
         async fn access(&self, model: &str) -> Result<(ModelAccess, LaunchModel), String> {
-            if model != "small:1b" {
+            if !["small:1b", "plain:1b"].contains(&model) {
                 return Err(format!("There is no model {model:?}."));
             }
             let access = ModelAccess {
@@ -2665,7 +2700,7 @@ mod mode_tests {
                 model: model.to_owned(),
                 context_tokens: 32_768,
                 images: false,
-                tools: true,
+                tools: model != "plain:1b",
                 local: false,
             };
             Ok((access, LaunchModel(Arc::new(Self))))

@@ -8,8 +8,8 @@ mod common;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use aitvaras_agents::transcript::Row;
-use aitvaras_agents::{AgentEvent, AgentKind, ModelInfo, TurnOutcome};
+use aitvaras_agents::transcript::{Marker, Row};
+use aitvaras_agents::{AgentEvent, AgentKind, InputId, ModelInfo, TurnOutcome};
 use aitvaras_chat::{ChatError, SendTiming, Sent};
 use aitvaras_model::{ChatId, Mode, ProjectId};
 use aitvaras_store::chats::ChatStatus;
@@ -908,4 +908,129 @@ async fn a_broken_session_neither_loses_nor_repeats_a_message() {
         let all = ["first", "go on", "also this"].map(|text| user(text, false));
         assert_eq!(users(&s, chat), all);
     }
+}
+
+/// The CLI goes on with a message while Full access runs out: another
+/// process gets it, under an ID that one's session hasn't seen.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_carried_message_for_a_new_process_gets_a_new_id() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, first) = running(&s, &fake).await;
+    s.service.set_full_access(chat, false).await.unwrap();
+    first.end_turn();
+    wait_status(&s, chat, ChatStatus::Idle).await;
+    s.service.send(chat, "outside").await.unwrap();
+    poll("the agent", || fake.launched() == 2).await;
+    let outside = fake.latest();
+    outside.steers.store(true, Ordering::SeqCst);
+    wait_sent(&outside, 1).await;
+    send(&s, chat, "on", SendTiming::IntoTurn).await;
+    wait_given(&outside, &["on"]).await;
+    let seen = outside.steered()[0].0;
+    s.clock.advance_ms(61 * 60_000);
+    outside.end_turn_carrying();
+    poll("the next agent", || fake.launched() == 3).await;
+    let inside = fake.latest();
+    wait_sent(&inside, 1).await;
+    assert_eq!(inside.sent(), ["on"]);
+    assert!(!inside.inputs().contains(&seen), "the same ID again");
+    assert_eq!(
+        users(&s, chat),
+        [
+            user("first", false),
+            user("outside", false),
+            user("on", false)
+        ]
+    );
+}
+
+/// The CLI gives a message back after its turn began: the turn ends stopped,
+/// so the user can send it again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_carried_message_given_back_can_be_sent_again() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, agent) = running(&s, &fake).await;
+    send(&s, chat, "on", SendTiming::IntoTurn).await;
+    wait_given(&agent, &["on"]).await;
+    let inputs = vec![agent.steered()[0].0];
+    agent.end_turn_carrying();
+    wait_users(&s, chat, &[user("first", false), user("on", false)]).await;
+    agent.emit(AgentEvent::TurnUnread { inputs });
+    wait_status(&s, chat, ChatStatus::Stopped).await;
+    let stopped = Row::Marker(Marker::Stopped(TurnOutcome::Interrupted));
+    assert!(s.rows(chat).contains(&stopped), "{:?}", s.rows(chat));
+}
+
+/// The same for a message that was taken back before: the turn that runs by
+/// then is another one, and goes on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_given_back_ends_no_other_turn() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, agent) = running(&s, &fake).await;
+    send(&s, chat, "later", SendTiming::AfterTurn).await;
+    agent.end_turn();
+    agent.emit(AgentEvent::TurnUnread {
+        inputs: vec![InputId(Uuid::from_u128(77))],
+    });
+    wait_sent(&agent, 2).await;
+    agent.emit(AgentEvent::TurnUnread {
+        inputs: vec![InputId(Uuid::from_u128(78))],
+    });
+    agent.emit(AgentEvent::ToolStarted {
+        call: "c1".into(),
+        name: "Read".into(),
+        input: serde_json::json!({ "file_path": "working" }),
+    });
+    s.wait_until("the answer", |s| {
+        format!("{:?}", s.rows(chat))
+            .contains("working")
+            .then_some(())
+    })
+    .await;
+    assert!(s.chat(chat).status.is_active());
+}
+
+/// Quitting while an agent still starts ends the start, and no process of it
+/// is left.
+#[tokio::test(flavor = "multi_thread")]
+async fn quitting_ends_an_agent_that_still_starts() {
+    let gate = GatedLauncher::new();
+    let s = setup(gate.clone()).await;
+    s.service
+        .start_chat(ProjectId::GENERAL, AgentKind::Claude, "first")
+        .await
+        .unwrap();
+    poll("the launch", || gate.waiting.load(Ordering::SeqCst) == 1).await;
+    let quit = tokio::time::timeout(std::time::Duration::from_secs(10), s.service.shutdown());
+    quit.await.expect("it waits for the slow start");
+    gate.open();
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert_eq!(gate.inner.launched(), 0, "the start went on");
+}
+
+/// While an agent starts outside the sandbox, the chat already says so, also
+/// once the user picked Pi, which stays inside, for the next turn.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_that_still_starts_shows_where_it_will_run() {
+    let gate = GatedLauncher::new();
+    let s = setup(gate.clone()).await;
+    gate.allow(1);
+    let (chat, first) = running(&s, &gate.inner).await;
+    first.end_turn();
+    wait_status(&s, chat, ChatStatus::Idle).await;
+    (s.service
+        .set_mode(chat, aitvaras_model::Mode::FullAccess)
+        .await)
+        .unwrap();
+    let service = Arc::clone(&s.service);
+    let sending = tokio::spawn(async move { service.send(chat, "outside").await });
+    poll("the launch", || gate.waiting.load(Ordering::SeqCst) == 2).await;
+    assert_eq!(s.service.sandbox(&s.chat(chat)), (false, None));
+    (s.service.set_agent(chat, AgentKind::Pi, "", "").await).unwrap();
+    assert_eq!(s.service.sandbox(&s.chat(chat)), (false, Some(true)));
+    gate.open();
+    sending.await.unwrap().unwrap();
 }

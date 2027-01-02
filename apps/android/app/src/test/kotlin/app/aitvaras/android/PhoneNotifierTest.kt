@@ -49,4 +49,12 @@ class PhoneNotifierTest {
         notifier.withdrawAsk("server", "a")
         assertEquals(listOf("“Tablet” waits for your OK"), shown.allNotifications.map { it.extras.getString(Notification.EXTRA_TITLE) })
     }
+
+    @Test
+    fun whatTheCoreTakesBackGoes() {
+        val notifier = PhoneNotifier(app)
+        for (id in listOf("stuck-a", "stuck-b")) notifier.post(NotificationRequest(id, id, "No sign of life for 2 minutes.", false, null, false))
+        notifier.takeDown("stuck-a")
+        assertEquals(listOf("stuck-b"), shown.allNotifications.map { it.extras.getString(Notification.EXTRA_TITLE) })
+    }
 }

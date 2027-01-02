@@ -817,7 +817,9 @@ that of the project used last.
     message the agent never took is sent again instead, and a handover
     summary is asked for again. The user's own Stop in between wins.
   - Anything the CLI sends is a sign of life, also what the chat doesn't show.
-    The next one turns the panel back to normal by itself.
+    The next one turns the panel back to normal by itself. The notification goes
+    then too, or when the turn is stopped; about a chat that failed it stays
+    until the user goes on with it.
   - **Not silence:** a running command (from 10 seconds on, its running time
     shows beside its name), a card that waits for the user, the Auto reviewer,
     a compaction, and the time the device sleeps.
