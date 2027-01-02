@@ -396,7 +396,9 @@ struct Match<'a> {
 /// word where the chat only spells it another way.
 fn gives_way(one: &Match<'_>, other: &Match<'_>) -> bool {
     let (words, fewer) = (&one.words, &other.words);
-    let beside = other.apart <= one.apart + SAME
+    // One that sounds just like the term is the whole of it: `Perplexity AI`.
+    let no_closer = other.apart <= one.apart || one.apart > SAME && other.apart <= one.apart + SAME;
+    let beside = no_closer
         && std::ptr::eq(one.term, other.term)
         && fewer.len() < words.len()
         && words.start <= fewer.start
@@ -840,6 +842,31 @@ mod tests {
                             assert_eq!(text, said.join(" "), "{kind:?}, {sure}");
                         }
                     }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_term_heard_in_parts_is_written_once() {
+        for (term, said) in [
+            ("Lineare Algebra I", "Lineare Algebra I"),
+            ("Perplexity AI", "Perplexity AI"),
+            ("eCommercePlatform", "e commerce platform"),
+            ("AiAssistantService", "AI assistant service"),
+            ("useEffect", "use effect"),
+            ("UniFFI", "Uni FFI"),
+            ("loadSession", "load session"),
+            ("iCloudDriveSync", "i cloud drive sync"),
+            ("GitHub Actions", "git hub actions"),
+            ("Vitamin E", "vitamin e"),
+        ] {
+            for kind in [Kind::Own, Kind::Specific] {
+                for sure in [1.0, 0.75, 0.4] {
+                    let said = format!("x {said} x");
+                    let said: Vec<(&str, f32)> = said.split(' ').map(|word| (word, sure)).collect();
+                    let text = written(&said, &[(term, kind)]);
+                    assert_eq!(text, format!("x {term} x"), "{kind:?}, {sure}");
                 }
             }
         }
