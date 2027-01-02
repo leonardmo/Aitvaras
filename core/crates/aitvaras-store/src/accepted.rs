@@ -577,6 +577,8 @@ impl WriteCtx<'_> {
         let device = device.to_ascii_lowercase();
         if forgotten {
             self.take_back(&device)?;
+        } else {
+            self.make_way(&device)?;
         }
         let mut all = self::forgotten(self.conn())?;
         if all.contains(&device) == forgotten {
@@ -592,6 +594,33 @@ impl WriteCtx<'_> {
         }
         let json = serde_json::to_string(&all).map_err(|_| StoreError::Refused("can't encode"))?;
         self.set_meta(FORGOTTEN, Some(&json))
+    }
+
+    /// Lets this device sign anew for `key` when it pairs with it again: its
+    /// kept record would stand in the way, though the log no longer has it.
+    fn make_way(&mut self, key: &str) -> Result<(), StoreError> {
+        let me = meta(self.conn(), OWN)?;
+        for record in proofs_about(self.conn(), key)? {
+            if me.as_deref() == Some(record.signer.as_str()) && ended(self.conn(), &record, None)? {
+                self.drop_proof(&record)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn drop_proof(&mut self, record: &Signed) -> Result<(), StoreError> {
+        self.conn().execute(
+            "DELETE FROM device_proofs \
+             WHERE kind = ?1 AND mesh_id = ?2 AND role = ?3 AND signer = ?4",
+            params![
+                record.kind.as_str(),
+                record.key,
+                record.role.as_str(),
+                record.signer
+            ],
+        )?;
+        self.changed(Change::Devices);
+        Ok(())
     }
 
     /// Ends what this device signed for `key`, which isn't in: on a server
@@ -859,20 +888,9 @@ impl WriteCtx<'_> {
     /// Drops the records kept here that [`ended`].
     fn drop_ended(&mut self, me: Option<&str>) -> Result<(), StoreError> {
         for record in proofs(self.conn(), None)? {
-            if !ended(self.conn(), &record, me)? {
-                continue;
+            if ended(self.conn(), &record, me)? {
+                self.drop_proof(&record)?;
             }
-            self.conn().execute(
-                "DELETE FROM device_proofs \
-                 WHERE kind = ?1 AND mesh_id = ?2 AND role = ?3 AND signer = ?4",
-                params![
-                    record.kind.as_str(),
-                    record.key,
-                    record.role.as_str(),
-                    record.signer
-                ],
-            )?;
-            self.changed(Change::Devices);
         }
         Ok(())
     }

@@ -922,10 +922,21 @@ fn another_device_cant_take_back_what_this_one_signed() {
     record_signed(&mac, &mine);
     overwrite(&mac, &mine);
     arrive(&mac, &[]);
-    assert_eq!(
-        mac.store.read(|c| proofs_about(c, &id(NEW))).unwrap().len(),
-        1
-    );
+    let kept = || mac.store.read(|c| proofs_about(c, &id(NEW))).unwrap().len();
+    assert_eq!(kept(), 1);
+
+    // Paired here again, it signs a new one, which reaches the others.
+    let again = record(Introduce, NEW, Screen, MAC, 9);
+    let signed = again.clone();
+    mac.store
+        .write_blocking(move |ctx| {
+            ctx.set_forgotten(&id(NEW), false)?;
+            assert!(proofs_about(ctx.conn(), &id(NEW))?.is_empty());
+            ctx.record_signed(&signed)
+        })
+        .unwrap();
+    assert_eq!(kept(), 1);
+    assert!(!mac.store.read(|c| taken_back(c, &again)).unwrap());
 }
 
 /// A new key starts with nothing forgotten: what the old one forgot is
