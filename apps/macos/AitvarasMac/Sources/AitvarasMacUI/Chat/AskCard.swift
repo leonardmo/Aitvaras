@@ -203,18 +203,19 @@ struct AskCard: View {
 
     private var foot: some View {
         HStack(spacing: AitvarasTokens.Space.sm) {
-            ForEach(content.buttons.indices.filter { content.buttons[$0].kind == .plain }, id: \.self, content: button)
+            ForEach(buttons.filter { $0.element.kind == .plain }, id: \.offset) { button($0.element) }
                 .padding(.leading, -AitvarasTokens.Control.paddingMd)
             Spacer(minLength: 0)
-            ForEach(content.buttons.indices.filter { content.buttons[$0].kind != .plain }, id: \.self, content: button)
+            ForEach(buttons.filter { $0.element.kind != .plain }, id: \.offset) { button($0.element) }
         }
         .padding(.horizontal, AitvarasTokens.Space.lg)
         .padding(.vertical, 10)
         .disabled(inputs.sent)
     }
 
-    private func button(_ index: Int) -> some View {
-        let button = content.buttons[index]
+    private var buttons: [(offset: Int, element: RowButton)] { Array(content.buttons.enumerated()) }
+
+    private func button(_ button: RowButton) -> some View {
         let incomplete = switch content.body {
         case .questions(let questions): !inputs.isComplete(questions)
         // Several servers, and each says Not.
@@ -419,8 +420,7 @@ struct RequestBody: View {
                         content.command == nil
                             ? AitvarasTokens.Color.Surface.cardWell : AitvarasTokens.Color.Surface.terminal)
             }
-            ForEach(content.texts.indices, id: \.self) { index in
-                let sent = content.texts[index]
+            ForEach(Array(content.texts.enumerated()), id: \.offset) { index, sent in
                 VStack(alignment: .leading, spacing: AitvarasTokens.Space.xxs) {
                     if !sent.label.isEmpty {
                         Text(verbatim: sent.label)

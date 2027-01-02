@@ -26,7 +26,8 @@ struct TurnSummary: View {
                     }
                     if !facts.isEmpty {
                         VStack(alignment: .leading, spacing: Tokens.Space.xs) {
-                            ForEach(facts.indices, id: \.self) { FactLine(fact: facts[$0]) }
+                            // Each line has its fact: by its place, a line still shown would look into a list that is shorter by now.
+                            ForEach(Array(facts.enumerated()), id: \.offset) { FactLine(fact: $0.element) }
                         }
                         .font(.system(size: Tokens.Text.footnote))
                     }

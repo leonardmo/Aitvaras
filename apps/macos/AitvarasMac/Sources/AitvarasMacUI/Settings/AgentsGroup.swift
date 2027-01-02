@@ -140,8 +140,8 @@ struct LicensesSheet: View {
             Text(title).font(.aitvaras(.title3, weight: .semibold))
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: AitvarasTokens.Space.md) {
-                    ForEach(parts.indices, id: \.self) { part in
-                        Text(verbatim: parts[part])
+                    ForEach(Array(parts.enumerated()), id: \.offset) { _, part in
+                        Text(verbatim: part)
                             .font(.system(size: AitvarasTokens.Text.footnote, design: .monospaced))
                             .foregroundStyle(AitvarasTokens.Color.Text.secondary)
                             .textSelection(.enabled)

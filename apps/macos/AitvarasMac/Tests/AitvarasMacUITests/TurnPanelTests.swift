@@ -25,6 +25,36 @@ final class TurnPanelTests: XCTestCase {
         model.step()
     }
 
+    // MARK: The box
+
+    /// Its lines ended the app when a late report left fewer facts than were drawn.
+    func testTheBoxStaysWhileItsFactsGetFewer() async {
+        func done(_ files: Int) -> TurnActivity {
+            var activity = GallerySample.activity(.finished, steps: 4, entries: [call(1, .succeeded)], narration: nil)
+            activity.files = UInt32(files)
+            activity.changes = (0..<files).map { FileChange(path: "file\($0).rs", added: 1, removed: 0) }
+            return activity
+        }
+        let model = model(done(4))
+        let host = NSHostingView(rootView: TurnSummary(model: model).frame(width: 600))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderFrontRegardless()
+        defer { window.close() }
+        var heights: [CGFloat] = []
+        for files in [4, 3, 1, 0, 4, 0] {
+            model.update(done(files))
+            try? await Task.sleep(for: .milliseconds(50))
+            host.layoutSubtreeIfNeeded()
+            heights.append(host.fittingSize.height)
+        }
+        XCTAssertEqual(heights[0], heights[4])
+        XCTAssertEqual(heights[3], heights[5])
+        XCTAssertEqual(heights[..<4].sorted(by: >), Array(heights[..<4]))
+        XCTAssertEqual(Set(heights).count, 4, "every list shows all its lines")
+    }
+
     // MARK: The stage
 
     func testACallShowsAndThenLandsAsABubble() {

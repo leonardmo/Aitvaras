@@ -93,6 +93,8 @@ Notable changes per release. The format follows
 
 ### Fixed
 
+- The Mac app no longer quits when the box at the end of a turn gets fewer lines while it
+  is on the screen.
 - **A memory saved after an answer** no longer makes the chat say that the turn ended
   without one (#683).
 - **Aitvaras on the Mac no longer quits at midnight.** On the phone, "Today" in an open
