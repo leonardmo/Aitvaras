@@ -794,6 +794,13 @@ impl JoinHandler for Joiner {
             .info_for(from, Some(&info))
             .await
             .map_err(|_| "the list of devices couldn't be read".to_owned())?;
+        // Unpaired here while it asked. What this device says now (no group
+        // any more, maybe) isn't for it: it would start one with this
+        // device. Asking again, it hears from the mesh how it stands. Read
+        // after the answer: an unpair drops the key before it's stored.
+        if !self.network.waiting().contains(&from) && !self.network.pinned().contains(&from) {
+            return Err("this device doesn't know the other one any more".into());
+        }
         if answer.accepts {
             self.told(from).await;
         }

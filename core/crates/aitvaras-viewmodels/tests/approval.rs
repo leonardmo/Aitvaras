@@ -1258,6 +1258,48 @@ async fn an_unpaired_key_stays_out_of_a_server_left_alone() {
     }
 }
 
+/// A device that asks just as it's unpaired gets no answer: a server alone by
+/// then would say it has no group, and the device would start one with it
+/// that the server knows nothing of, and could pair nowhere else.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_device_unpaired_as_it_asks_joins_nothing() {
+    let net = MemoryNetwork::new();
+    let (server, mac) = two(&net).await;
+    let laptop = peer(&net, "Laptop").await;
+    let store = server.core.store().clone();
+    // The server's writes stand still, with the unpair next in line.
+    let (go, held) = std::sync::mpsc::channel::<()>();
+    let held = store.write_queued(move |_| {
+        let _ = held.recv_timeout(Duration::from_secs(10));
+        Ok(())
+    });
+    let held = held.unwrap();
+    let (gone, forgotten) = (mac.id(), laptop.id());
+    let unpaired = store.write_queued(move |ctx| {
+        ctx.record_removed(&gone)?;
+        ctx.set_forgotten(&forgotten, true)
+    });
+    let unpaired = unpaired.unwrap();
+    let (core, link) = (laptop.core.clone(), server.link());
+    let asks = tokio::spawn(async move { core.pair(&link).await });
+    eventually(async || {
+        server
+            .mesh
+            .trust()
+            .waiting()
+            .contains(&laptop.mesh.local_id())
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    server.mesh.revoke(&laptop.mesh.local_id());
+    go.send(()).unwrap();
+    held.await.unwrap();
+    unpaired.await.unwrap();
+    assert!(asks.await.unwrap().is_err(), "it got an answer");
+    assert!(!laptop.accepts(&server) && !server.accepts(&laptop));
+    assert_ne!(laptop.state().await, GroupState::Member);
+}
+
 /// The unpaired device still has a copy of what the server signed. Shown to
 /// another device, it doesn't count as a second device's word: a yes is
 /// needed there, as for any new one.
