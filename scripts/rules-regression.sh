@@ -17,7 +17,7 @@ cleanup() {
 trap cleanup EXIT
 git worktree add --detach -q "$tree" HEAD
 # The checks under test come from this checkout, uncommitted edits included.
-cp scripts/check-rules.sh scripts/word-lists.txt "$tree/scripts/"
+cp scripts/check-rules.sh scripts/check-crash-patterns.py scripts/word-lists.txt "$tree/scripts/"
 # It reads all the code, so it runs only in its own section.
 without_lists() { printf '#!/bin/sh\nexit 0\n' > "$tree/scripts/check-word-lists.py"; }
 without_lists
@@ -157,6 +157,51 @@ expect pass "a list in a comment" core/crates/aitvaras-chat/src/zz.rs <<< '// "a
 expect pass "a list in a test module" core/crates/aitvaras-chat/src/zz.rs <<< $'#[cfg(test)]\nmod tests {\n    const S: &[&str] = &["a", "b", "c", "d", "e", "f", "g", "h"];\n}'
 expect pass "a list in an integration test" core/crates/aitvaras-chat/tests/zz.rs <<< 'const S: &[&str] = &["a", "b", "c", "d", "e", "f", "g", "h"];'
 without_lists
+
+echo "Crash patterns"
+# crash_expect: as expect, with only that script and the planted file, which is
+# much faster. The two crashes that happened go through the whole check.
+mac=apps/macos/AitvarasMac/Sources/AitvarasMacUI/ZZ.swift
+android=apps/android/app/src/main/kotlin/ZZ.kt
+crash="$tmp/crash"
+mkdir -p "$crash/$(dirname "$mac")" "$crash/$(dirname "$android")"
+crash_expect() {
+    local want=$1 what=$2 file=$3 got
+    : > "$crash/$mac"
+    : > "$crash/$android"
+    cat > "$crash/$file"
+    if scripts/check-crash-patterns.py "$crash" > /dev/null 2>&1; then got=pass; else got=fail; fi
+    if [[ "$got" == "$want" ]]; then
+        echo "  ok    $what"
+    else
+        echo "  WRONG $what (expected $want, got $got)" >&2
+        FAILED=1
+    fi
+}
+expect fail "the crash of a shrinking turn box: rows by position" $mac <<< 'ForEach(model.summary.facts.indices, id: \.self) { FactLine(fact: model.summary.facts[$0]) }'
+crash_expect fail "rows by position over two lines" $mac <<< $'ForEach(\n    rows.indices, id: \\.self\n) { index in Row(rows[index]) }'
+crash_expect fail "rows by a range of the count" $mac <<< 'ForEach(0..<rows.count, id: \.self) { Row(rows[$0]) }'
+crash_expect fail "a look-up by the number beside the item" $mac <<< 'ForEach(Array(rows.enumerated()), id: \.offset) { Row(rows[$0.offset]) }'
+crash_expect fail "a look-up of the row before" $mac <<< 'ForEach(Array(rows.enumerated()), id: \.offset) { index, row in Row(row, after: rows[index - 1]) }'
+crash_expect pass "rows by item" $mac <<< 'ForEach(rows) { Row($0) }'
+crash_expect pass "a look-up by the item" $mac <<< 'ForEach(devices, id: \.self) { device in Row(names[device]) }'
+crash_expect pass "an item beside its number" $mac <<< 'ForEach(Array(rows.enumerated()), id: \.offset) { Row($0.element, first: $0.offset == 0) }'
+crash_expect pass "a number of bars" $mac <<< 'ForEach(1...bars, id: \.self) { bar in Bar(filled: bar <= level) }'
+crash_expect pass "rows by position in a comment" $mac <<< '// ForEach(rows.indices, id: \.self) { Row(rows[$0]) }'
+crash_expect fail "rows by position on Android" $android <<< 'items(rows.size) { Row(rows[it]) }'
+crash_expect fail "a look-up of the row before on Android" $android <<< 'itemsIndexed(rows) { index, row -> Row(row, rows[index - 1]) }'
+crash_expect pass "rows by item on Android" $android <<< 'itemsIndexed(rows, key = { _, it -> it.id }) { index, row -> Row(row, last = index == rows.lastIndex) }'
+day='NotificationCenter.default.addObserver(self, selector: #selector(dayChanged), name: .NSCalendarDayChanged, object: nil)'
+expect fail "the crash at midnight: a method bound to the main thread" $mac <<< "$day"$'\n@objc private func dayChanged(_ note: Notification) { update() }'
+crash_expect fail "the same, still assuming the main thread" $mac <<< "$day"$'\n@objc private nonisolated func dayChanged(_ note: Notification) { MainActor.assumeIsolated { update() } }'
+crash_expect fail "a method the check can't find" $mac <<< "$day"
+crash_expect pass "a method on any thread that switches" $mac <<< "$day"$'\n@objc private nonisolated func dayChanged(_ note: Notification) { DispatchQueue.main.async { self.update() } }'
+crash_expect fail "a block on the sender's thread" $mac <<< 'center.addObserver(forName: name, object: nil, queue: nil) { _ in MainActor.assumeIsolated { update() } }'
+crash_expect fail "a Sendable block that assumes the main thread" $mac <<< 'center.addObserver(forName: name, object: nil, queue: nil) { @Sendable _ in MainActor.assumeIsolated { update() } }'
+crash_expect pass "a block on the main queue" $mac <<< 'center.addObserver(forName: name, object: nil, queue: .main) { _ in MainActor.assumeIsolated { update() } }'
+crash_expect pass "a Sendable block" $mac <<< 'center.addObserver(forName: name, object: nil, queue: nil) { @Sendable _ in queue.async { again() } }'
+crash_expect fail "a publisher on the sender's thread" $mac <<< 'view.onReceive(NotificationCenter.default.publisher(for: name)) { _ in update() }'
+crash_expect pass "a publisher that switches first" $mac <<< 'view.onReceive(NotificationCenter.default.publisher(for: name).receive(on: DispatchQueue.main)) { _ in update() }'
 
 echo "Migrations"
 # expect_change <description> <command run in the tree>: must fail the check.

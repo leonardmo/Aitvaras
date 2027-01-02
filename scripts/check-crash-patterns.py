@@ -1,0 +1,159 @@
+#!/usr/bin/env python3
+"""Two mistakes that crashed the apps and that no compiler reports.
+
+  scripts/check-crash-patterns.py [<folder>]    (part of `make rules`)
+
+1. A list drawn by position. The framework draws a row again while the list
+   is already shorter, and the look-up by position ends the app. Rows take
+   their item: ForEach(items), or the item next to its number:
+   ForEach(Array(items.enumerated()), id: \\.offset), itemsIndexed(items).
+2. A system notification taken on the wrong thread (Mac). It comes on the
+   thread that sent it. A method or closure bound to the main actor then ends
+   the app before its first line. So:
+   - selector: the method is `nonisolated` and goes to the main thread itself;
+   - a block: `queue: .main`, as in `MainSignals`, or the closure starts with
+     `@Sendable`, which binds it to no thread;
+   - a publisher: `.receive(on: DispatchQueue.main)` comes right after it;
+   - `for await … in center.notifications(named:)` is always fine.
+   `MainActor.assumeIsolated` is no switch: off the main thread it ends the app.
+
+What it can't see: positions that reach a list through a variable or a
+function, and callbacks that aren't notifications. The compiler refuses
+main-actor state in those the SDK marks as Sendable; for the others only a test
+that calls from another thread helps (`DayChangeTests`). Android's receivers
+run on the main thread, and Kotlin binds no method to a thread, so the second
+check is for the Mac only.
+
+scripts/rules-regression.sh plants both mistakes and checks that it fails.
+"""
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(sys.argv[1] if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent)
+MAC = ["apps/macos/AitvarasMac/Sources", "apps/macos/App"]
+ANDROID = ["apps/android/app/src/main"]
+POSITION = "a list drawn by position ends the app when it gets shorter: draw the items"
+THREAD = "a system notification may come on another thread, and the app ends there"
+
+
+def blanked(text):
+    """The code with comments and the text in strings as spaces, same length."""
+    pattern = r"""//[^\n]*|/\*.*?\*/|\"\"\".*?\"\"\"|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])'"""
+    return re.sub(pattern, lambda found: re.sub(r"[^\n]", " ", found[0]), text, flags=re.S)
+
+
+def closed(code, start):
+    """Where the bracket that opens at `start` closes, one further."""
+    depth = 0
+    for at in range(start, len(code)):
+        if code[at] in "([{":
+            depth += 1
+        elif code[at] in ")]}":
+            depth -= 1
+            if depth == 0:
+                return at + 1
+    return len(code)
+
+
+def call(code, start):
+    """The arguments of the call whose ( is at `start`, and its trailing closure."""
+    end = closed(code, start)
+    brace = re.compile(r"\s*\{").match(code, end)
+    return code[start + 1 : end - 1], code[brace.end() - 1 : closed(code, brace.end() - 1)] if brace else ""
+
+
+def first_argument(arguments):
+    depth = 0
+    for at, letter in enumerate(arguments):
+        depth += (letter in "([{") - (letter in ")]}")
+        if letter == "," and depth == 0:
+            return arguments[:at]
+    return arguments
+
+
+def looks_up(closure, name):
+    """Whether `closure` reads something at the position `name`."""
+    return re.search(r"[\w)\]?!]\[[^\[\]]*(?<![\w.$])" + re.escape(name) + r"(?!\w)[^\[\]]*\]", closure)
+
+
+def swift_lists(code):
+    for found in re.finditer(r"\b(?:ForEach|List|Table)\s*\(", code):
+        arguments, closure = call(code, found.end() - 1)
+        source = first_argument(arguments)
+        names = re.match(r"\{\s*(?:\[[^\]]*\]\s*)?\(?\s*(\w+)\s*(,?)[^{}\n]*?\bin\b", closure)
+        name = names[1] if names else "$0"
+        if ".enumerated()" in source:
+            bad = looks_up(closure, name + ".offset") or (names and names[2] and looks_up(closure, name))
+        elif re.search(r"\.\.[.<]", source):
+            bad = re.search(r"\.count\b", source) or looks_up(closure, name)
+        else:
+            bad = re.search(r"\.indices\b", source)
+        if bad:
+            yield found.start()
+
+
+def kotlin_lists(code):
+    for found in re.finditer(r"(?<![\w.])(items|itemsIndexed)\s*\(", code):
+        arguments, closure = call(code, found.end() - 1)
+        source = first_argument(arguments)
+        names = re.match(r"\{\s*\(?(\w+)[^{}\n]*?->", closure)
+        name = names[1] if names else "it"
+        if found[1] == "itemsIndexed":
+            bad = names and looks_up(closure, name)
+        elif re.search(r"\.(?:size|indices|lastIndex|count\(\))(?!\w)", source):
+            bad = True
+        else:
+            bad = re.match(r"\s*(?:count\s*=|\d)", source) and looks_up(closure, name)
+        if bad:
+            yield found.start()
+
+
+def swift_notifications(code):
+    main = r"(?:DispatchQueue|RunLoop|OperationQueue)?\.main\b"
+    for found in re.finditer(r"\baddObserver\s*\(", code):
+        arguments, closure = call(code, found.end() - 1)
+        selector = re.search(r"#selector\(\s*(?:\w+\.)*(\w+)", arguments)
+        if selector:
+            method = re.search(r"([^\n]*(?:\n[^\n{}]*)?)\bfunc\s+" + selector[1] + r"\b[^{]*", code)
+            if method and re.search(r"\bnonisolated\b(?!\()", method[1]):
+                if "assumeIsolated" not in code[method.end() : closed(code, method.end())]:
+                    continue
+        elif re.search(r"\bforName\s*:", arguments):
+            using = re.search(r"\busing\s*:\s*(\{.*)", arguments, re.S)
+            closure = closure or (using[1] if using else "")
+            if re.search(r"\bqueue\s*:\s*" + main, arguments):
+                continue
+            if re.match(r"\{\s*@Sendable\b", closure) and "assumeIsolated" not in closure:
+                continue
+        yield found.start()
+    for found in re.finditer(r"\.publisher\s*\(\s*for\s*:", code):
+        end = closed(code, code.index("(", found.start()))
+        if not re.match(r"\s*\.receive\(\s*on\s*:\s*" + main, code[end:]):
+            yield found.start()
+
+
+def check():
+    failed = False
+    for folders, ending, rules in [
+        (MAC, ".swift", [(swift_lists, POSITION), (swift_notifications, THREAD)]),
+        (ANDROID, ".kt", [(kotlin_lists, POSITION)]),
+    ]:
+        files = [file for folder in folders for file in sorted((ROOT / folder).rglob("*" + ending)) if file.is_file()]
+        if not files:
+            print(f"✗ no {ending} files in {', '.join(folders)}: did the code move?", file=sys.stderr)
+            failed = True
+        for file in files:
+            if "Generated" in file.parts:
+                continue
+            code = blanked(file.read_text(encoding="utf-8"))
+            for rule, why in rules:
+                for at in rule(code):
+                    line = code.count("\n", 0, at) + 1
+                    print(f"✗ {file.relative_to(ROOT)}:{line}: {why} (scripts/check-crash-patterns.py says how)", file=sys.stderr)
+                    failed = True
+    return failed
+
+
+if __name__ == "__main__":
+    sys.exit(check())

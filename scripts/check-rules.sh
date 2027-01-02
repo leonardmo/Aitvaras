@@ -24,7 +24,9 @@
 #   keychain file, app tests use a stub (scripts/rules-regression.sh
 #   tests this);
 # - no new or longer hard-coded list of programs, services or words, and no
-#   new rule about a single command (scripts/check-word-lists.py).
+#   new rule about a single command (scripts/check-word-lists.py);
+# - no list drawn by position and no system notification taken on the wrong
+#   thread, which both ended the apps (scripts/check-crash-patterns.py).
 #
 # The other hard rules (policy, memory discipline) need
 # judgment and stay with the reviewer agent. If a check is wrong, fix the
@@ -167,6 +169,8 @@ refuse "security run through a variable in a test script (call it by name)" "$HI
 
 # General, never one program's case: lists of names only shrink.
 scripts/check-word-lists.py --base "$BASE" || FAILED=1
+
+scripts/check-crash-patterns.py || FAILED=1
 
 # Store migrations (core): they run in the order of the MIGRATIONS
 # list in migrate.rs, and a database records how many it has applied. So

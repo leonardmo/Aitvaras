@@ -162,7 +162,10 @@ struct ThisMacPage: View {
         .onAppear(perform: session.startWebSearch)
         .task { notifications = await session.notifier.access() }
         // The user comes back from System Settings.
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+        .onReceive(
+            NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+                .receive(on: DispatchQueue.main)
+        ) { _ in
             Task { notifications = await session.notifier.access() }
         }
         .task(id: sources) {

@@ -438,6 +438,13 @@ cargo-deny`) to run exactly what CI runs.
 - **The rule script** (`make rules`) refuses mail-sending code and a model
   provider's API address in the core and the apps.
   `scripts/rules-regression.sh` plants each breach and checks that it fails.
+- **Two mistakes that crashed the apps** fail `make rules`, too: a list drawn
+  by position instead of by item, and a system notification taken on the main
+  actor without switching to the main thread. The head of
+  `scripts/check-crash-patterns.py` says how to write both, and what it can't
+  see: a position that reaches a list through a variable or a function, and
+  callbacks that aren't notifications. For those a test calls from another
+  thread, as `DayChangeTests` does.
 
 ## Typical work
 

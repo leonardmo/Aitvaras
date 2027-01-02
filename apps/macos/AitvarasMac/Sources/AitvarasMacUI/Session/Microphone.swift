@@ -90,7 +90,7 @@ final class SystemMicrophone: Microphone, @unchecked Sendable {
         // another one.
         observer = NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
-        ) { [weak self] _ in
+        ) { @Sendable [weak self] _ in
             guard let self else { return }
             queue.async { self.again(after: current) }
         }

@@ -9,8 +9,8 @@ struct TranscriptSample: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ForEach(items.indices, id: \.self) { index in
-                let layout = TranscriptLayouts.layout(items[index], actions: TranscriptActions())
+            ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                let layout = TranscriptLayouts.layout(item, actions: TranscriptActions())
                 Row(layout: layout).frame(width: width, height: layout.height(width: width))
             }
         }
@@ -27,9 +27,8 @@ struct TranscriptSample: View {
 struct CardsSection: View {
     var body: some View {
         VStack(spacing: 14) {
-            ForEach(GallerySample.cards.indices, id: \.self) { index in
-                let (content, inputs) = GallerySample.cards[index]
-                AskCard(content: content, inputs: inputs)
+            ForEach(Array(GallerySample.cards.enumerated()), id: \.offset) { _, card in
+                AskCard(content: card.0, inputs: card.1)
             }
             ConfigurationProposalCard(proposal: GallerySample.proposal, target: nil, kept: nil) { "11 of 11" }
             ForEach(GallerySample.outdated, id: \.version) { OutdatedAgentCard(card: $0) { _ in } }

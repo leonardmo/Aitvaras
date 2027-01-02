@@ -234,6 +234,7 @@ final class TerminalScrollView: NSScrollView {
     private var fits: (UInt16, UInt16)?
     /// The view itself is moving the text, not the user.
     private var moving = false
+    private let signals = MainSignals()
 
     init() {
         super.init(frame: .zero)
@@ -243,8 +244,7 @@ final class TerminalScrollView: NSScrollView {
         scrollerStyle = .overlay
         documentView = textView
         contentView.postsBoundsChangedNotifications = true
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: contentView)
+        signals.hear(NSView.boundsDidChangeNotification, from: contentView) { [weak self] in self?.scrolled() }
     }
 
     @available(*, unavailable)
@@ -276,7 +276,7 @@ final class TerminalScrollView: NSScrollView {
         moving = false
     }
 
-    @objc private func scrolled() {
+    private func scrolled() {
         guard !moving else { return }
         follows = contentView.bounds.maxY >= textView.frame.height - TerminalStyles.cell.height / 2
     }

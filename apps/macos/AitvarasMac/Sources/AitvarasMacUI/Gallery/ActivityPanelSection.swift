@@ -16,8 +16,8 @@ struct ActivityPanelSection: View {
                     .id(ObjectIdentifier(run))
                     .task(id: ObjectIdentifier(run)) { await play(run) }
             }
-            ForEach(GallerySample.panels.indices, id: \.self) { index in
-                let panel = GallerySample.panels[index].model
+            ForEach(Array(GallerySample.panels.enumerated()), id: \.offset) { _, sample in
+                let panel = sample.model
                 if panel.activity.phase.isActive {
                     TurnPanel(model: panel).frame(height: panel.height)
                 } else {

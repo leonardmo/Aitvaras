@@ -38,7 +38,7 @@ live-gateway: ## Real Claude Code and Codex chats use Aitvaras's tools (cheapest
 privacy: ## Privacy and secret sweep over tracked files
 	scripts/check-privacy.sh
 
-rules: ## Hard rules a script can check (provider addresses, mail sending, edited migrations, tests near the Keychain)
+rules: ## Hard rules a script can check (provider addresses, mail sending, edited migrations, tests near the Keychain, crash patterns)
 	scripts/check-rules.sh
 
 commits: ## Check commit metadata on this branch against origin/main

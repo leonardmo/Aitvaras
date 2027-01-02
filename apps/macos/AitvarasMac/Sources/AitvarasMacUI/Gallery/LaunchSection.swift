@@ -18,8 +18,8 @@ struct LaunchSection: View {
     var body: some View {
         VStack(spacing: 14) {
             LaunchWindowContent.tryingAgain
-            ForEach(Self.problems.indices, id: \.self) { index in
-                LaunchWindowContent.problem(LaunchProblem(Self.problems[index]), answer: { _ in })
+            ForEach(Array(Self.problems.enumerated()), id: \.offset) { _, problem in
+                LaunchWindowContent.problem(LaunchProblem(problem), answer: { _ in })
             }
         }
     }
