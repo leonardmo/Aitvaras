@@ -156,7 +156,7 @@ class UpkeepTest {
         compose.onNodeWithText("Clear Entries").performClick()
         compose.waitForIdle()
         server.approveFails = null
-        exists("Remove entries on Home server")
+        exists("Remove entries on Home server\n\nHome server is offline.")
         compose.onNodeWithText("Clear Entries").performClick()
         compose.waitForIdle()
         assertEquals(listOf("card") to emptyList<Any>(), server.approved to phone.answers)
@@ -173,6 +173,17 @@ class UpkeepTest {
         assertEquals(listOf("second"), server.denied)
         server.cleared.completeExceptionally(CoreException.Unreachable("Home server is offline."))
         exists("Home server is offline.")
+
+        // One that doesn't arrive closes the question, too.
+        server.cleared = CompletableDeferred()
+        compose.onNodeWithText("Clear…").performClick()
+        compose.waitForIdle()
+        server.clearer.confirm("third", "Remove the rest?")
+        server.denyFails = CoreException.Unreachable("No answer.")
+        compose.onNodeWithText("Cancel").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Remove the rest?").assertDoesNotExist()
+        exists("No answer.")
         paired(row("server", "Home server", DeviceLink.OFFLINE))
         compose.onNodeWithText("Clear…").assertIsNotEnabled()
     }

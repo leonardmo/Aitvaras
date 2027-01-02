@@ -9,6 +9,7 @@
 //! Nobody else may have the database open meanwhile; callers hold a lock.
 
 use std::fs::{self, File};
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, ErrorCode, OpenFlags};
@@ -136,7 +137,9 @@ fn migrate_list_copying(
         }
         Err(error) => {
             drop(conn);
-            let earlier = marked_before(db, backups, from);
+            let same = same_marked(db, backups, from, &backup);
+            let earlier = marked_before(db, backups, from)
+                .filter(|old| !same_content(old, &backup).unwrap_or(false));
             // First, so that it also holds after a crash in between. Without
             // space for it, the restore matters more.
             let mark = sidecar(&backup, KEEP_MARK);
@@ -151,12 +154,23 @@ fn migrate_list_copying(
                         earlier,
                     })
                 }
-                Err(restore) => Err(MigrateError::NotRestored {
-                    error,
-                    restore,
-                    backup,
-                    earlier,
-                }),
+                Err(restore) => {
+                    // Or every further try would leave one more copy.
+                    let backup = match same {
+                        Some(same) => {
+                            let _ = fs::remove_file(&backup);
+                            let _ = fs::remove_file(&mark);
+                            same
+                        }
+                        None => backup,
+                    };
+                    Err(MigrateError::NotRestored {
+                        error,
+                        restore,
+                        backup,
+                        earlier,
+                    })
+                }
             }
         }
     }
@@ -295,6 +309,37 @@ fn marked_before(db: &Path, backups: &Path, version: u32) -> Option<PathBuf> {
     let all = list_backups(db, backups).unwrap_or_default();
     all.into_iter()
         .find(|backup| is_marked(backup) && version_of(db, backup) <= Some(version))
+}
+
+/// A marked backup of `version` that holds byte for byte what `backup` does.
+fn same_marked(db: &Path, backups: &Path, version: u32, backup: &Path) -> Option<PathBuf> {
+    let all = list_backups(db, backups).unwrap_or_default();
+    all.into_iter().find(|old| {
+        old != backup
+            && is_marked(old)
+            && version_of(db, old) == Some(version)
+            && same_content(old, backup).unwrap_or(false)
+    })
+}
+
+fn same_content(a: &Path, b: &Path) -> std::io::Result<bool> {
+    let (a, b) = (File::open(a)?, File::open(b)?);
+    if a.metadata()?.len() != b.metadata()?.len() {
+        return Ok(false);
+    }
+    let (mut a, mut b) = (BufReader::new(a), BufReader::new(b));
+    loop {
+        let (left, right) = (a.fill_buf()?, b.fill_buf()?);
+        let read = left.len().min(right.len());
+        if left[..read] != right[..read] {
+            return Ok(false);
+        }
+        if read == 0 {
+            return Ok(left.len() == right.len());
+        }
+        a.consume(read);
+        b.consume(read);
+    }
 }
 
 /// The schema version in a backup's name.
@@ -503,6 +548,34 @@ mod tests {
             panic!("{error}");
         };
         assert!(backup != good && earlier == Some(good));
+    }
+
+    /// Something stays in the way of the restore: each try copies the same
+    /// database, which needs no second copy. One that differs is kept.
+    #[test]
+    fn trying_again_and_again_keeps_one_copy_of_the_same_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let (db, backups) = with_a_note(dir.path());
+        let good = restore_that_fails(&db, &backups);
+        fs::create_dir(sidecar(&db, ".restoring")).unwrap();
+        let mut named = Vec::new();
+        for _ in 0..5 {
+            let error = migrate_list_with_backup(&db, &backups, &[V1, BROKEN]).unwrap_err();
+            let MigrateError::NotRestored {
+                backup, earlier, ..
+            } = error
+            else {
+                panic!("{error}");
+            };
+            assert_eq!(earlier.as_ref(), Some(&good));
+            named.push(backup);
+            std::thread::sleep(std::time::Duration::from_millis(3));
+        }
+        assert!(named.iter().all(|backup| *backup == named[0]));
+        let kept = vec![good.clone(), named[0].clone()];
+        assert_eq!(list_backups(&db, &backups).unwrap(), kept);
+        assert!(kept.iter().all(|backup| is_marked(backup)));
+        assert_eq!((notes(&good), notes(&named[0])), (1, 0));
     }
 
     /// The first step worked, the second didn't: the database is a version

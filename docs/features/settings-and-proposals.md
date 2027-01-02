@@ -82,8 +82,8 @@ the cutoff stay. The activity log records how many entries were cleared.
 For another device the question is that device's own card, which names it and can
 be answered in either app or on any device that may use it (D14). Only a device
 with a screen that may use it can ask. The log there records which device asked.
-The question stays open there while the connection is lost, and asking again
-after a lost answer makes no second one.
+The question stays open there while the connection is lost. The app asks on for a
+minute without making a second one; Clear… pressed again after that does.
 
 ## Proposals
 

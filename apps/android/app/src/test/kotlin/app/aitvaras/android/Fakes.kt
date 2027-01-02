@@ -198,7 +198,11 @@ internal class SilentRemote : RemoteCore(NoHandle) {
 
     /** Each card the user said no to. */
     val denied = mutableListOf<String>()
-    override suspend fun deny(cardId: String, reason: String?) { denied += cardId }
+    var denyFails: Exception? = null
+    override suspend fun deny(cardId: String, reason: String?) {
+        denyFails?.let { throw it }
+        denied += cardId
+    }
 
     /** Each card the user said yes to, and the clearing asked for, as [SilentCore] has it. */
     val approved = mutableListOf<String>()

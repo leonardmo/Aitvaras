@@ -18,7 +18,7 @@ class ActivityClearing(private val session: Session, private val device: PairedD
     var busy by mutableStateOf(false)
         private set
 
-    /** How it went, until the next time. */
+    /** How it went, until the next time; while there is a [question], why the yes to it didn't arrive. */
     var result by mutableStateOf<String?>(null)
         private set
 
@@ -56,8 +56,8 @@ class ActivityClearing(private val session: Session, private val device: PairedD
                     else -> device.core.deny(asked.card, null)
                 }
             } catch (error: Exception) {
-                // The card still waits there, and it is shown only once.
-                if (busy) question = asked
+                // The card still waits there, and it is shown only once. After a no nothing is cleared, so it may go.
+                if (busy && clear) question = asked
                 throw error
             }
         }

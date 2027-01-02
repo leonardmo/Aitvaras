@@ -372,7 +372,7 @@ internal fun ActivityRetention(clearing: ActivityClearing, marked: Boolean = fal
         Ask(
             "Clear entries?", { clearing.answer(false) },
             confirm = { AitvarasButton("Clear Entries", kind = ButtonKind.DestructiveConfirm) { clearing.answer(true) } },
-        ) { AskText(question.summary) }
+        ) { AskText(listOfNotNull(question.summary, clearing.result).joinToString("\n\n")) }
     }
 }
 
