@@ -44,19 +44,20 @@ class ProjectActions(private val session: Session, private val main: CoroutineSc
     private var deleting = false
 
     /** The chat its page was opened from, which Back leads to. */
-    private var backTo: Pair<PairedDevice?, String>? = null
+    private var backTo: String? = null
 
     /** [from] is the open chat, which would cover the page. */
     fun open(id: String, from: OpenChat? = null) {
-        backTo = from?.let { it.device to it.id }
+        backTo = from?.id
         if (from != null) session.closeChat()
         page = id
     }
 
-    /** The user goes back from a project's page: to the chat, if it is still there. */
+    /** The user goes back from a project's page: to the chat where it can be read by now, if it is still there. */
     fun back() {
-        val (device, chat) = backTo.also { close() } ?: return
-        if (if (device == null) session.copy(chat) != null else device in session.devices && device.chat(chat) != null) session.open(device, chat)
+        val id = backTo
+        close()
+        session.allChats.firstOrNull { it.chat.id == id }?.let(session::open)
     }
 
     fun startNew() {

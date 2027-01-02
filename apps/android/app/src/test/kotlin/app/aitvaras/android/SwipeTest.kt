@@ -58,6 +58,8 @@ import uniffi.aitvaras_viewmodels.Markdown
 import uniffi.aitvaras_viewmodels.MdBlock
 import uniffi.aitvaras_viewmodels.MdBlockKind
 import uniffi.aitvaras_viewmodels.MdSpan
+import uniffi.aitvaras_viewmodels.MirroredChat
+import uniffi.aitvaras_viewmodels.MirrorsPatch
 import uniffi.aitvaras_viewmodels.ProjectRow
 import uniffi.aitvaras_viewmodels.ProjectsPatch
 import uniffi.aitvaras_viewmodels.QuestionView
@@ -185,6 +187,18 @@ class SwipeTest {
         settle()
         assertNull("deleted meanwhile", session.chat)
         assertNull(session.projectActions.page)
+
+        // Its device went away: the copy on this phone.
+        change {
+            phone.mirrors!!.onPatches(listOf(MirrorsPatch.Reset(listOf(MirroredChat(row, "mac", "Mac", null)))))
+            reopen()
+            session.projectActions.open("p", session.chat)
+            phone.devices.onPatches(listOf(DevicesPatch.Reset(listOf(DeviceRow("mac", "Mac", true, DeviceLink.OFFLINE, null, false, null, true)))))
+            session.projectActions.back()
+        }
+        settle()
+        stays("its copy")
+        assertNull(session.chat!!.device)
     }
 
     @Test
