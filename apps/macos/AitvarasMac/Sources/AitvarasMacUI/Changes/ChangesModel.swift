@@ -2,9 +2,26 @@ import AitvarasCore
 import Foundation
 import Observation
 
-/// What the Changes view of one chat on this Mac shows and does
-/// (design/components/changes-and-worktrees.md). Git state lives in the
-/// core; this keeps the picked file, the draft message and the step.
+/// Git for one device's chats: this Mac's core and a paired device's have the
+/// same calls.
+protocol ChatGit: AnyObject, Sendable {
+    func chatChanges(chatId: String) async throws -> ChangesView
+    func chatDiff(chatId: String, path: String) async throws -> String
+    func commitChanges(chatId: String, message: String, paths: [String]) async throws -> String
+    func discardChanges(chatId: String, paths: [String]) async throws
+    func pushChatBranch(chatId: String) async throws -> String
+    func pullRequestPreview(chatId: String) async throws -> PullRequestDraft
+    func openPullRequest(chatId: String, request: PullRequestDraft) async throws -> String
+    func acceptGitState(chatId: String) async throws
+    func recreateWorktree(chatId: String) async throws
+}
+
+extension AitvarasCore: ChatGit {}
+extension RemoteCore: ChatGit {}
+
+/// What the Changes view of one chat shows and does
+/// (design/components/changes-and-worktrees.md). Git runs on the chat's
+/// device; this keeps the picked file, the draft message and the step.
 @MainActor
 @Observable
 final class ChangesModel {
@@ -19,7 +36,8 @@ final class ChangesModel {
     }
 
     let chat: String
-    private let core: AitvarasCore
+    private let place: Place
+    private let core: any ChatGit
 
     private(set) var changes: ChangesView?
     private(set) var selected: String?
@@ -29,20 +47,37 @@ final class ChangesModel {
     /// What the last action did, or why it failed.
     private(set) var notice: String?
     private(set) var failed = false
+    /// The notice is about reading the changes, not about an action.
+    private var readingFailed = false
+    /// The cards that were already waiting when an action started; its own
+    /// is the next one of this chat.
+    var before: Set<String> = []
+    /// Its card was answered; the action runs.
+    var answered = false
     /// The pull request the last action opened.
     private(set) var opened: URL?
 
-    init(chat: String, core: AitvarasCore) {
+    init(chat: String, place: Place, core: any ChatGit) {
         self.chat = chat
+        self.place = place
         self.core = core
     }
 
+    /// Whether `selection` is still this chat on its device, or its copy.
+    func stays(with selection: SidebarSelection) -> Bool {
+        selection == .chat(chat, on: place) || selection == .mirror(chat)
+    }
+
     var files: [ChangedFileRow] { changes?.files ?? [] }
+    /// Files the device left out of its answer.
+    var moreFiles: Int { Int(changes?.moreFiles ?? 0) }
+    /// Why the view has nothing to show: its device is away, or too old.
+    var unavailable: String? { changes == nil && failed ? notice : nil }
     var hasConflicts: Bool { files.contains { $0.change == .conflicted } }
     /// The bar below shows only when there's something to do or say: a
     /// clean, pushed chat has none (DS38).
     var hasBar: Bool {
-        step != .idle || notice != nil || !files.isEmpty || hasUnpushed || offersPullRequest
+        unavailable == nil && (step != .idle || notice != nil || !files.isEmpty || hasUnpushed || offersPullRequest)
     }
     /// Committed work that isn't on the remote yet.
     var hasUnpushed: Bool {
@@ -59,6 +94,8 @@ final class ChangesModel {
     func refresh() async {
         do {
             let changes = try await core.chatChanges(chatId: chat)
+            // A device that was away is back.
+            if readingFailed { (notice, failed, readingFailed) = (nil, false, false) }
             self.changes = changes
             if let selected, !changes.files.contains(where: { $0.path == selected }) { self.selected = nil }
             if self.selected == nil, let first = changes.files.first { await select(first.path) } else if let selected {
@@ -66,7 +103,7 @@ final class ChangesModel {
             }
             if changes.files.isEmpty { diff = [] }
         } catch {
-            report(error)
+            reportReading(error)
         }
     }
 
@@ -77,7 +114,7 @@ final class ChangesModel {
             if selected == path { diff = DiffRow.parse(text) }
         } catch {
             if selected == path { diff = [] }
-            report(error)
+            reportReading(error)
         }
     }
 
@@ -93,6 +130,8 @@ final class ChangesModel {
 
     func discard() async {
         let paths = files.map(\.path)
+        // None would mean all, also those that came since.
+        guard !paths.isEmpty else { return step = .idle }
         await act(.waitingForCard("Discard waits for your answer…")) {
             try await self.core.discardChanges(chatId: self.chat, paths: paths)
             return "Discarded \(paths.count == 1 ? "1 file" : "\(paths.count) files")."
@@ -118,7 +157,8 @@ final class ChangesModel {
     func openPullRequest(_ draft: PullRequestDraft) async {
         await act(.waitingForCard("The pull request waits for your answer…")) {
             let url = try await self.core.openPullRequest(chatId: self.chat, request: draft)
-            self.opened = URL(string: url)
+            // Another device's words: only a web address is opened.
+            self.opened = URL(string: url).flatMap { ["https", "http"].contains($0.scheme?.lowercased()) ? $0 : nil }
             return "Opened the pull request."
         }
     }
@@ -130,20 +170,15 @@ final class ChangesModel {
         }
     }
 
-    func recreateWorktree() async {
-        await act(.working) {
-            try await self.core.recreateWorktree(chatId: self.chat)
-            return "Recreated the worktree from its branch."
-        }
-    }
-
     private func act(_ during: Step, _ work: @escaping () async throws -> String?) async {
         step = during
         notice = nil
         opened = nil
+        readingFailed = false
         do {
-            notice = try await work()
-            failed = false
+            let done = try await work()
+            // A reading that failed meanwhile has said nothing about it.
+            (notice, failed, readingFailed) = (done, false, false)
         } catch {
             report(error)
         }
@@ -151,8 +186,16 @@ final class ChangesModel {
         await refresh()
     }
 
+    /// What went wrong with an action stays: it may still be done there.
+    private func reportReading(_ error: Error) {
+        guard !failed || readingFailed else { return }
+        report(error)
+        readingFailed = true
+    }
+
     private func report(_ error: Error) {
         notice = AppSession.describe(error)
         failed = true
+        readingFailed = false
     }
 }

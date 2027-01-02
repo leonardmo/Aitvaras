@@ -131,7 +131,12 @@ fun DecisionCards(session: Session, device: PairedDevice, chat: String, transcri
     LaunchedEffect(device, agent, device.details?.programs, session.devices.map { it.row.agentsReported }) {
         outdated = if (agent == null) null else runCatching { core.outdatedAgent(agent) }.getOrNull()
     }
-    if (starts.isEmpty() && passedOn.isEmpty() && proposals.isEmpty() && waiting.isEmpty() && overBudget == null && outdated == null) return
+    LaunchedEffect(device, chat, device.isCurrent) {
+        // A file that can't be read is no offer.
+        transcript.listedServers = if (device.isCurrent) runCatching { core.listedServers(chat) }.getOrDefault(emptyList()) else emptyList()
+    }
+    val listed = transcript.listedServers
+    if (listed.isEmpty() && starts.isEmpty() && passedOn.isEmpty() && proposals.isEmpty() && waiting.isEmpty() && overBudget == null && outdated == null) return
     Column(
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = T.Space.sm),
         verticalArrangement = Arrangement.spacedBy(T.Space.sm),
@@ -145,6 +150,14 @@ fun DecisionCards(session: Session, device: PairedDevice, chat: String, transcri
         }
         for (proposal in proposals) key(proposal.id, proposal.revision) { Counted(proposal.id) { Proposal(session, core, proposal) } }
         for (card in waiting) key(card.id) { Counted(card.id) { WaitingCardView(session, device, card, remember { CardInputs() }) } }
+        if (listed.isNotEmpty()) Counted(LISTED) {
+            ListedServers(listed) { review ->
+                session.act {
+                    core.answerListedServers(chat, review)
+                    transcript.listedServers = emptyList()
+                }
+            }
+        }
         for (card in passedOn) key(card.id) { Counted(card.id) { FromSubchat(session, card) } }
         if (live != null) overBudget?.let { Handover(it) { choice -> session.answerHandover(device, chat, live, choice) } }
         outdated?.let { card ->
@@ -158,6 +171,17 @@ fun DecisionCards(session: Session, device: PairedDevice, chat: String, transcri
         }
     }
 }
+
+private const val LISTED = "listed servers"
+
+/** The one offer to look at the MCP servers a project lists in its `.mcp.json` (mcp-servers.md, "A project's own list"). Review only puts a card for each in the chat. */
+@Composable
+internal fun ListedServers(names: List<String>, answer: (review: Boolean) -> Unit) = AskCard(
+    R.drawable.sym_checklist, if (names.size == 1) "This project lists an MCP server" else "This project lists ${names.size} MCP servers", names.joinToString(", "), CardTone.NeedsYou,
+    listOf(CardButton("Not Now", ButtonKind.Secondary) { answer(false) }, CardButton("Review", ButtonKind.Primary) { answer(true) }),
+    remember(names) { CardInputs() },
+    body = { Text("They come from its .mcp.json. Nothing is added or started until you approve it, one by one.", color = T.Color.Text.secondary(), style = TypeRole.Footnote.style()) },
+)
 
 /** The CLI a chat runs on is outdated (transcript-and-cards.md, "An outdated agent"). The words are the core's. */
 @Composable
@@ -175,7 +199,7 @@ internal fun countedBelow(device: PairedDevice, chat: String, transcript: Transc
     val live = transcript.live
     return live?.workers.orEmpty().filter { it.creator == chat && it.state == WorkerState.DRAFT }.map { it.id } +
         live?.proposals.orEmpty().filter { it.waits }.map { it.id } + Approvals.outsideTranscript(device.waitingCards, chat, transcript.rows).map { it.id } +
-        SubchatCard.waiting(subchats).map { it.id }
+        listOfNotNull(LISTED.takeIf { transcript.listedServers.isNotEmpty() }) + SubchatCard.waiting(subchats).map { it.id }
 }
 
 /** The draft stays editable until the user presses Start, which counts for this one subchat only. */

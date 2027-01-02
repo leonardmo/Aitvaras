@@ -82,6 +82,7 @@ import uniffi.aitvaras_viewmodels.PairingOffer
 import uniffi.aitvaras_viewmodels.PermissionsListener
 import uniffi.aitvaras_viewmodels.PermissionsPatch
 import uniffi.aitvaras_viewmodels.ProjectRow
+import uniffi.aitvaras_viewmodels.ProjectStorage
 import uniffi.aitvaras_viewmodels.ProjectStatus
 import uniffi.aitvaras_viewmodels.ProjectsListener
 import uniffi.aitvaras_viewmodels.ProjectsPatch
@@ -231,6 +232,28 @@ class Session(
             return commands.panels[chat.id]?.let { Triple(commands, chat.id, it) }
         }
 
+    /** The Changes page that was opened last. */
+    private var lastChanges by mutableStateOf<Changes?>(null)
+    private var showsChanges by mutableStateOf(false)
+
+    /** The Changes page of the open chat, while it shows. */
+    val changes: Changes? get() = lastChanges?.takeIf { showsChanges && it.chat == chat?.id }
+
+    /** Git projects' chats have changes. A copy has none. */
+    fun hasChanges(chat: OpenChat) =
+        chat.device != null && projects.rows.firstOrNull { it.id == chat.summary?.projectId }?.storage == ProjectStorage.Git
+
+    /** The same chat's page goes on where it was. */
+    fun openChanges(chat: OpenChat) {
+        val device = chat.device ?: return
+        if (lastChanges?.let { it.chat == chat.id && it.device === device } != true) lastChanges = Changes(chat.id, device, this)
+        showsChanges = true
+    }
+
+    fun closeChanges() {
+        showsChanges = false
+    }
+
     /** Every chat this phone can show, newest first. */
     val allChats: List<ChatOnDevice>
         get() = mergedChats(devices.map { DeviceChats(it.id, it.row.name, it.chats.rows, it.reach, it.awayWords) }, copies.rows)
@@ -274,6 +297,7 @@ class Session(
     fun closeChat() {
         val closing = chat ?: return
         chat = null
+        closeChanges()
         drafts.flush()
         main.launch { closing.close() }
     }
