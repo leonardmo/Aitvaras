@@ -38,7 +38,7 @@ expect "mac android" scripts/update-key.sh scripts/mac-version.sh
 expect "core design mac android" Makefile
 expect "core design mac android" scripts/something-new.sh
 expect "core design mac android" new-folder/file.txt
-expect "" .claude/settings.json .githooks/pre-commit .github/workflows/weekly.yml scripts/check-rules.sh scripts/rules-regression.sh
+expect "" .claude/settings.json .githooks/pre-commit .github/workflows/weekly.yml scripts/check-rules.sh scripts/check-crash-patterns.py scripts/rules-regression.sh
 expect "core" scripts/check-rules.sh docs/features/agent-capabilities.md
 expect "core design mac android" .github/workflows/ci.yml
 expect "core design mac android" scripts/ci-changes.sh

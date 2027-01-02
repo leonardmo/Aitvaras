@@ -38,9 +38,46 @@ THREAD = "a system notification may come on another thread, and the app ends the
 
 
 def blanked(text):
-    """The code with comments and the text in strings as spaces, same length."""
-    pattern = r"""//[^\n]*|/\*.*?\*/|\"\"\".*?\"\"\"|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])'"""
-    return re.sub(pattern, lambda found: re.sub(r"[^\n]", " ", found[0]), text, flags=re.S)
+    """The code with comments and the text in strings as spaces, same length.
+    Code inside a string stays, as in "${rows[0]}"."""
+    out = []
+    at = 0
+    # Inside a string: its closing quotes. Inside code in a string: open brackets.
+    inside = []
+    code = re.compile(r"""//[^\n]*|/\*.*?(?:\*/|\Z)|'(?:\\.|[^'\\\n])'|\"\"\"|"|[(){}]""", re.S)
+    word = re.compile(r"""\\\(|\$\{|\\.|\"\"\"|"|\n""", re.S)
+
+    def blank(part):
+        out.append(re.sub(r"[^\n]", " ", part))
+
+    while at < len(text):
+        in_string = bool(inside) and isinstance(inside[-1], str)
+        found = (word if in_string else code).search(text, at)
+        end = found.start() if found else len(text)
+        (blank if in_string else out.append)(text[at:end])
+        if not found:
+            break
+        token, at = found[0], found.end()
+        if in_string:
+            if token in ("\\(", "${"):
+                out.append(" " + token[1])
+                inside.append(1)
+                continue
+            if token == inside[-1] or (token == "\n" and inside[-1] == '"'):
+                inside.pop()
+            blank(token)
+        elif token in ('"', '"""'):
+            inside.append(token)
+            blank(token)
+        elif token in "(){}":
+            out.append(token)
+            if inside:
+                inside[-1] += 1 if token in "({" else -1
+                if inside[-1] == 0:
+                    inside.pop()
+        else:
+            blank(token)
+    return "".join(out)
 
 
 def closed(code, start):
@@ -73,18 +110,22 @@ def first_argument(arguments):
 
 
 def looks_up(closure, name):
-    """Whether `closure` reads something at the position `name`."""
-    return re.search(r"[\w)\]?!]\[[^\[\]]*(?<![\w.$])" + re.escape(name) + r"(?!\w)[^\[\]]*\]", closure)
+    """Whether `closure` reads something at the position `name`. Not with a
+    label, rows[safe: i], and not in a circle, colors[i % colors.count]."""
+    place = r"[\w)\]?!]\[(?!\s*\w+\s*:)[^\[\]%]*(?<![\w.$])" + re.escape(name) + r"(?!\w)[^\[\]%]*\]"
+    return re.search(place, closure)
 
 
 def swift_lists(code):
     for found in re.finditer(r"\b(?:ForEach|List|Table)\s*\(", code):
         arguments, closure = call(code, found.end() - 1)
-        source = first_argument(arguments)
+        # A part of a list, rows[..<3], is a list of items.
+        source = re.sub(r"(?<=[\w)])\[[^\[\]]*\]", "", first_argument(arguments))
         names = re.match(r"\{\s*(?:\[[^\]]*\]\s*)?\(?\s*(\w+)\s*(,?)[^{}\n]*?\bin\b", closure)
         name = names[1] if names else "$0"
-        if ".enumerated()" in source:
-            bad = looks_up(closure, name + ".offset") or (names and names[2] and looks_up(closure, name))
+        if re.search(r"\.enumerated\(\)|\bzip\(", source):
+            pair = looks_up(closure, name + ".offset") or looks_up(closure, name + ".0")
+            bad = pair or (names and names[2] and looks_up(closure, name))
         elif re.search(r"\.\.[.<]", source):
             bad = re.search(r"\.count\b", source) or looks_up(closure, name)
         else:
@@ -96,7 +137,8 @@ def swift_lists(code):
 def kotlin_lists(code):
     for found in re.finditer(r"(?<![\w.])(items|itemsIndexed)\s*\(", code):
         arguments, closure = call(code, found.end() - 1)
-        source = first_argument(arguments)
+        # rows.take(rows.size - 1) is a list of items.
+        source = re.sub(r"\.\w+\([^()]+\)", "", first_argument(arguments))
         names = re.match(r"\{\s*\(?(\w+)[^{}\n]*?->", closure)
         name = names[1] if names else "it"
         if found[1] == "itemsIndexed":
@@ -115,8 +157,9 @@ def swift_notifications(code):
         arguments, closure = call(code, found.end() - 1)
         selector = re.search(r"#selector\(\s*(?:\w+\.)*(\w+)", arguments)
         if selector:
-            method = re.search(r"([^\n]*(?:\n[^\n{}]*)?)\bfunc\s+" + selector[1] + r"\b[^{]*", code)
-            if method and re.search(r"\bnonisolated\b(?!\()", method[1]):
+            # Its own attributes and modifiers, also on the line above.
+            method = re.search(r"((?:@?\b\w+(?:\([^()]*\))?\s+)*)\bfunc\s+" + selector[1] + r"\b[^{]*", code)
+            if method and re.search(r"\bnonisolated\b(?!\()", method[1].split("func")[-1]):
                 if "assumeIsolated" not in code[method.end() : closed(code, method.end())]:
                     continue
         elif re.search(r"\bforName\s*:", arguments):
