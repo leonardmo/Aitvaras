@@ -91,6 +91,24 @@ fn context(s: &Setup, chat: ChatId) -> Option<(u64, u64)> {
     meter.used.zip(meter.window)
 }
 
+/// The size is there before the first step said anything.
+#[tokio::test]
+async fn a_launch_says_how_large_the_context_is() {
+    let launcher = Arc::new(FakeLauncher::default());
+    launcher.window.store(32_000, Ordering::SeqCst);
+    let s = setup(launcher.clone()).await;
+    let chat = s
+        .service
+        .start_chat(ProjectId::GENERAL, AgentKind::Pi, "Hello")
+        .await
+        .unwrap();
+    s.service.set_model(chat, "server/small", "").await.unwrap();
+    s.wait_until("the size", |s| {
+        (meter(s, chat).window == Some(32_000)).then_some(())
+    })
+    .await;
+}
+
 /// A local model can work for an hour in one turn: its figures don't wait for
 /// the end, and a step that says nothing keeps them.
 #[tokio::test]

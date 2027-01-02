@@ -1219,7 +1219,7 @@ struct Composer: View {
         @ViewBuilder label: () -> some View
     ) -> some View {
         let limits = readings.map { "\($0.name): \($0.percent.map { "\($0)% used" } ?? "not known")" }
-        let spoken = (limits + (context.map { [Self.summary($0)] } ?? [])).joined(separator: ", ")
+        let spoken = (limits + (context.map { [Self.summary($0), speed($0)].compactMap(\.self) } ?? [])).joined(separator: ", ")
         return Button { showingUsage.toggle() } label: { label() }
             .buttonStyle(.plain)
             .help(spoken)

@@ -305,17 +305,43 @@ fn a_chats_figures_belong_to_the_model_that_said_them() {
         backends::save_window(ctx, "claude", "small", 50)
     };
     peer.store.write_blocking(save).unwrap();
+    let learned = |ctx: &mut aitvaras_store::WriteCtx<'_>| {
+        backends::save_window(ctx, "claude", "opus-x", 120)
+    };
+    peer.store.write_blocking(learned).unwrap();
+    assert_eq!(shown(), (Some(80), Some(120), Some(42)), "a new launch");
     pick("large");
     assert_eq!(shown(), (Some(80), Some(500), None));
     pick("small");
     assert_eq!(shown(), (None, Some(50), None), "more than it has room for");
+    report("small", None, Some(17));
+    assert_eq!(shown(), (None, Some(50), Some(17)), "nothing of the other");
     report("small", Some((40, 50)), None);
-    assert_eq!(shown(), (Some(40), Some(50), None));
+    assert_eq!(shown(), (Some(40), Some(50), Some(17)));
 
     peer.store
         .write_blocking(move |ctx| meters::compacted(ctx, chat))
         .unwrap();
-    assert_eq!(shown(), (None, Some(50), None));
+    assert_eq!(shown(), (None, Some(50), Some(17)));
+
+    // Another agent was picked: its own size, and nothing of this one's.
+    report("small", Some((40, 50)), None);
+    peer.store
+        .write_blocking(move |ctx| backends::pick(ctx, chat, "codex", "gpt-x", "").map(|_| ()))
+        .unwrap();
+    assert_eq!(shown(), (None, None, None));
+    let status = |status| {
+        let write = move |ctx: &mut aitvaras_store::WriteCtx<'_>| {
+            chats::set_status(ctx, chat, status, None)
+        };
+        peer.store.write_blocking(write).unwrap();
+    };
+    status(ChatStatus::Running);
+    assert_eq!(
+        shown(),
+        (Some(40), Some(50), Some(17)),
+        "its turn still runs"
+    );
 }
 
 #[test]
