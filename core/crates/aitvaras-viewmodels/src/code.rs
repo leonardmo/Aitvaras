@@ -1642,3 +1642,25 @@ impl Core {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only what waited for the Move is due at once.
+    #[test]
+    fn a_move_that_ended_makes_due_what_waited_for_it() {
+        let keeper = Keeper::new(Weak::new());
+        let project = |n| ProjectId::from_slice(&[n; 16]).unwrap();
+        let (waited, busy) = (project(1), project(2));
+        keeper.soon(waited);
+        keeper.soon(busy);
+        lock(&keeper.moving).insert(waited);
+        keeper.move_ended();
+        let now = Instant::now();
+        let due = |project| lock(&keeper.due)[&project].0;
+        assert!(due(waited) <= now);
+        assert!(due(busy) > now);
+        assert!(lock(&keeper.moving).is_empty());
+    }
+}

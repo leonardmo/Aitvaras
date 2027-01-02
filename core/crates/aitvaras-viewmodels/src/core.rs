@@ -2144,8 +2144,29 @@ async move {
         })?;
         if member && !same_group {
             // In a group through another device by now: the one it waited
-            // for is none of that group, and its key would let it in.
-            self.forget_here(&on).await?;
+            // for is none of that group, nor are others of its group that it
+            // paired with, and their keys would let them in. Those that wait
+            // for a yes in this device's own group stay.
+            let known = [mesh.network.pinned(), mesh.network.waiting()].concat();
+            let mut forget = self.store.read(move |conn| {
+                let asking = accepted::waiting(conn)?;
+                let mut strangers = Vec::new();
+                for device in known {
+                    let hex = device.to_hex();
+                    if devices::standing(conn, &hex)? == devices::Standing::Unknown
+                        && !asking.iter().any(|w| w.mesh_id == hex)
+                    {
+                        strangers.push(device);
+                    }
+                }
+                Ok(strangers)
+            })?;
+            forget.push(on);
+            forget.sort_unstable();
+            forget.dedup();
+            for device in forget {
+                self.forget_here(&device).await?;
+            }
             return Ok(());
         }
         if member {

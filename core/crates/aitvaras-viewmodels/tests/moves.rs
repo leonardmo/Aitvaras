@@ -3763,6 +3763,40 @@ async fn no_chat_starts_in_a_folder_that_a_move_may_empty_again() {
     eventually(|| queued_in(&server, &other) == 0).await;
 }
 
+/// A repository somebody put in the place of the Move's isn't taken away
+/// when the Move fails, so a chat can start in it at once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_chat_starts_in_a_clone_that_replaced_the_moves_repository() {
+    let (server, mac, _net, project, chat, target) = new_git_project().await;
+    server.mesh.fail("moveReady", false, 1);
+    server.mesh.fail("moveOutcome", false, 100_000);
+    let moving = {
+        let (core, chat, to) = (mac.core.clone(), chat.clone(), server.id());
+        tokio::spawn(async move { core.move_chat(&chat, &to, MoveOptions::default()).await })
+    };
+    eventually(|| target.join(".git").exists() && server.moves(Role::Target) == [MoveState::Ready])
+        .await;
+    std::fs::remove_dir_all(&target).unwrap();
+    let repo = mac.dir.path().join("repo");
+    git(
+        server.dir.path(),
+        &[
+            "clone",
+            "-q",
+            &repo.to_string_lossy(),
+            &target.to_string_lossy(),
+        ],
+    );
+    let other = server
+        .core
+        .start_chat(&project, ChatAgent::ClaudeCode, "Look around")
+        .await
+        .unwrap();
+    eventually(|| queued_in(&server, &other) == 0).await;
+    assert!(server.arriving(&chat), "the Move isn't through yet");
+    moving.abort();
+}
+
 /// A turn that works in the empty folder keeps it: a Move would replace the
 /// folder under it, and empty it if the Move failed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

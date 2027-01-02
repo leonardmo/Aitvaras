@@ -1116,7 +1116,7 @@ public final class AppSession {
     func suggestsWorktree(in project: String, on place: Place) async -> Bool {
         guard let id = place.deviceId else { return (try? await core.suggestsWorktree(projectId: project)) ?? false }
         return device(id)?.chats.rows.contains {
-            $0.projectId == project && $0.worktree == nil && !$0.archived && $0.state == .running
+            $0.worksInFolder(of: project)
         } == true
     }
 

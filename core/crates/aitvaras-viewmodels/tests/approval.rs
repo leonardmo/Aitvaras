@@ -1584,32 +1584,51 @@ async fn stop_waiting_is_refused_unless_waiting() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn stop_waiting_after_joining_elsewhere_forgets_the_one_it_waited_for() {
     let net = MemoryNetwork::new();
-    let (server, mac) = two(&net).await;
+    let (server, mac, phone) = three(&net).await;
     let other = peer(&net, "Server 2").await;
     let laptop = peer(&net, "Laptop").await;
     laptop.core.pair(&server.link()).await.unwrap();
-    let server_id = server.mesh.local_id();
+    laptop.core.pair(&mac.link()).await.unwrap();
+    let (server_id, mac_id) = (server.mesh.local_id(), mac.mesh.local_id());
     net.set_online(server_id, false);
+    net.set_online(mac_id, false);
     laptop.core.pair(&other.link()).await.unwrap();
     eventually(async || laptop.accepts(&other)).await;
     assert!(matches!(laptop.state().await, GroupState::Waiting { .. }));
+    // Somebody else waits for a yes in the laptop's own group, which has
+    // two screens: a first one is let in at once.
+    let old_tablet = peer(&net, "Old tablet").await;
+    old_tablet.core.pair(&laptop.link()).await.unwrap();
+    eventually(async || laptop.accepts(&old_tablet)).await;
+    let tablet = peer(&net, "Tablet").await;
+    tablet.core.pair(&laptop.link()).await.unwrap();
+    let tablet_id = tablet.mesh.local_id();
+    assert!(laptop.mesh.trust().is_waiting(&tablet_id));
     laptop.core.stop_waiting().await.unwrap();
     assert_eq!(laptop.state().await, GroupState::Member);
     let trust = laptop.mesh.trust();
-    assert!(!trust.is_waiting(&server_id) && !trust.is_pinned(&server_id));
+    for id in [&server_id, &mac_id] {
+        assert!(!trust.is_waiting(id) && !trust.is_pinned(id));
+    }
+    assert!(trust.is_waiting(&tablet_id));
 
     net.set_online(server_id, true);
-    mac.catch_up().await;
+    net.set_online(mac_id, true);
+    phone.catch_up().await;
     let code = accepted::short_code(&laptop.id());
-    let device = shown(&mac.core, &code).await;
-    let _ = mac.core.approve_device(&device.id, device.has_screen).await;
+    let device = shown(&phone.core, &code).await;
+    let _ = phone
+        .core
+        .approve_device(&device.id, device.has_screen)
+        .await;
     for _ in 0..5 {
-        for device in [&server, &mac, &laptop, &other] {
+        for device in [&server, &mac, &phone, &laptop, &other] {
             device.catch_up().await;
         }
     }
     assert!(laptop.accepts(&other), "left its own group");
     assert!(!laptop.accepts(&server) && !laptop.accepts(&mac));
+    assert!(!other.accepts(&server) && !other.accepts(&mac));
 }
 
 /// A server with a new key that waits stops waiting the same way, and

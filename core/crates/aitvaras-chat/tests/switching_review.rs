@@ -526,12 +526,13 @@ async fn cancel_after_a_failed_summary_lets_the_queue_go_on() {
     let chat = long_chat(&s, &fake).await;
     s.service.set_agent(chat, CODEX, "m-1", "").await.unwrap();
     s.service.send(chat, "go on").await.unwrap();
+    // Sent before the summary: sending during one already ends its pause.
+    s.service.send(chat, "second").await.unwrap();
     s.service
         .answer_handover(chat, HandoverAnswer::Send(Choice::Summarize))
         .await
         .unwrap();
     let (claude, _) = got(&fake, |text| text.contains("structured handover")).await;
-    s.service.send(chat, "second").await.unwrap();
     // It ends without a word.
     claude.end_turn();
     idle(&s, chat, ChatStatus::NeedsYou).await;
