@@ -1915,14 +1915,14 @@ subchat's text, so it is never chosen without a word.
 - Changing this is security-relevant (AGENTS.md).
   → [features/chat.md](features/chat.md), "Subchats"
 
-### D49: Each chat says what it may do 🔍
+### D49: Each chat says what it may do ✅
 "Always allow" doesn't say what is allowed from then on, a card for every command outside the sandbox is clicked away, and lists of commands
 differ between programs and systems and grow old. So approvals rest on limits, a way back and effects, and a chat gets things it may use, in plain words.
-*Designed and tested, not built: until then D14, D30, D31, D33 and D42 hold as written. Nothing is replaced before the maintainer has seen the test's result.*
+*Designed and tested, not built: until then D14, D30, D31, D33 and D42 hold as written. The maintainer approved it on 2027-01-02, after seeing the comparison.*
 - **No special cases.** Nothing that decides what runs names a command, program, service, image or port. Four kinds cover everything: a folder, a network address, a server (D42), a program.
   There is none for databases, containers or phones.
 - **In the sandbox everything runs at once,** with a snapshot of the project before it. What a command breaks there can be undone, so nobody is asked and nothing waits. Replaces D33's review and D14's list of reads there.
-  The snapshot covers Git's own data and ignored files too, and never what no agent may read, any agent's home or sign-in (D13), the chat's own included, the keychain or Aitvaras's own state. **Not covered, and accepted:** an ignored file or folder over 1,000 files or 200 MB, such as installed packages, and the home of the chat's own agent, which its commands can write.
+  The snapshot covers Git's own data and ignored files too, and never what no agent may read, any agent's home or sign-in (D13), the chat's own included, the keychain or Aitvaras's own state. **Not covered, and accepted:** an ignored file or folder over 1,000 files or 200 MB, such as installed packages, and what the sandbox lets the chat's own agent write outside the project: its home and, for Claude Code on a Mac, the keychain folder.
 - **Ask and "Only look" need no list either.** The reviewer answers one more question: does it change anything? In Ask a command that doesn't runs, where it can write nothing and reach nothing; every other one is a card. On a server
   with "Only look" the question comes on top of the effects, and a change is refused for good. Full access outside the sandbox asks nothing there, as today.
 - **Full access that stays in the sandbox** (D31: local models, subchats, chats an agent started) still gets a card for everything that is opened, servers included.

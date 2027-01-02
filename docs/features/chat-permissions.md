@@ -1,6 +1,6 @@
 # What a chat may do
 
-*Designed and tested, not built (2027-01-02). Until it is,
+*Approved on 2027-01-02, not built. Until it is,
 [areas.md](areas.md) and [chat.md](chat.md) describe what the apps do.*
 
 Decision: D49. Related: D14 (policy), D19 (outside text), D30 (warnings), D31
@@ -90,14 +90,14 @@ apps included, and accepts that risk. With Aitvaras on that phone, an agent coul
 
 ### In the sandbox: a way back instead of a check
 
-- The sandbox keeps the agent in the project, away from keys, and on few public hosts (D31). What it can still break is the project. So before
+- The sandbox keeps the agent in the project, away from keys, and on few public hosts (D31). What it can still break is the project and what the agent itself keeps outside it (below). So before
   a command, Aitvaras keeps a **snapshot**: every file as it is, also what isn't committed, in a store the agent can't reach. Only
   what changed is stored again. It stays on this device and goes with the chat.
 - **Undo** is on the command's row and on the turn. It brings files back and never touches what changed since without asking.
 - It covers the project, Git's own data and what Git ignores, such as `.env` or a local database. **Left out** is an ignored file or folder over 1,000 files or 200 MB, such as installed packages:
   **what a command breaks there can't be undone, and nobody is asked.** The row names it when one of them is gone, and Undo says what it can't bring back.
 - **Never in the snapshot:** what no agent may read, and every agent's home and sign-in, this chat's own included, the system's keychain and Aitvaras's own state. That holds also when the project is the home folder (D13, D31).
-- **A command can break its own agent's home,** such as the sessions of other chats with the same account, and that can't be undone. The sandbox has to let the agent write there.
+- **A command can break what its own agent may write outside the project,** and that can't be undone: the agent's home, such as the sessions of other chats with the same account, and for Claude Code on a Mac the keychain folder.
 - The first one is taken before the chat's first message is sent, so that the agent's own edits count as changes too.
 - It can't bring back a database's state while the database is running and writing: it is a copy of the files at that moment.
 - It also works in a project without Git. In a project too large for it, or on a full disk, a command goes to the reviewer instead.
