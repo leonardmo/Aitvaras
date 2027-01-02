@@ -113,9 +113,10 @@ public final class ActivityListController: NSObject {
             self, selector: #selector(resized),
             name: NSView.frameDidChangeNotification, object: scroll.contentView
         )
-        // "Today" becomes "Yesterday".
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(dayChanged), name: .NSCalendarDayChanged, object: nil)
+        // "Today" becomes "Yesterday", or another time zone has other days.
+        for name in [Notification.Name.NSCalendarDayChanged, .NSSystemTimeZoneDidChange] {
+            NotificationCenter.default.addObserver(self, selector: #selector(dayChanged), name: name, object: nil)
+        }
     }
 
     // MARK: Patches
@@ -199,7 +200,7 @@ public final class ActivityListController: NSObject {
             guard let self else { return }
             let anchor = state.isFollowing ? nil : captureAnchor()
             adjust {
-                tableView.reloadData()
+                update(reset: true)
                 tableView.tile()
                 if let anchor, let index = index(of: anchor.seq) {
                     setTop(tableView.rect(ofRow: index).minY + anchor.offset)

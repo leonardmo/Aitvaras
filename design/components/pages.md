@@ -10,8 +10,8 @@ settings page, with the title and search in the header.
 - **Waiting for you** first: the approval cards in full, so they can be answered
   here.
 - Then one line per action, the newest first, in a group for each day ("Today",
-  "Yesterday", "Monday, December 14"; they change at midnight, also while the page
-  is open): outcome tile, what, below it which chat,
+  "Yesterday", "Monday, December 14"; they change at midnight and with
+  the time zone, also while the page is open): outcome tile, what, below it which chat,
   project and **why it was allowed** ("without asking (Full access)", "after you
   allowed it once"), and the time at the end. For a card answered on another device it
   adds which: "after you allowed it once on Phone", "You denied it on Phone". A card for

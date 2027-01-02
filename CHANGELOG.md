@@ -59,9 +59,8 @@ Notable changes per release. The format follows
 
 ### Fixed
 
-- **Aitvaras on the Mac no longer quits at midnight.** It ended when the day changed,
-  once its activity list had been opened. On the phone, "Today" in an open Activity page
-  now becomes "Yesterday" at midnight, too.
+- **Aitvaras on the Mac no longer quits at midnight.** On the phone, "Today" in an open
+  Activity page now becomes "Yesterday" at midnight, too.
 - A card that nobody answered before its agent crashed no longer turns into "Answered"
   when the agent asks again.
 - On the phone, a pressed notification that waited for its device no longer takes you
