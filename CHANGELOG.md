@@ -58,6 +58,10 @@ Notable changes per release. The format follows
 - **Context and speed of a local model** are there from the start of a chat and change
   after every step, not only when the whole answer is done. They also last through a
   restart.
+- **The whole answer first, then a short box:** an answer is no longer cut in two. What
+  the agent did in short, the changed files and the checks stand in a box below it,
+  which is amber when something is still open. Its links, lists and code are formatted,
+  and each link names the site it goes to.
 - **Activity on the Mac** starts with the newest, grouped by day, as on the phone. A
   denied action no longer looks like a failed one.
 - An answered plan is one line; Show opens its text.
@@ -70,6 +74,8 @@ Notable changes per release. The format follows
 
 ### Fixed
 
+- **A memory saved after an answer** no longer makes the chat say that the turn ended
+  without one (#683).
 - **Aitvaras on the Mac no longer quits at midnight.** On the phone, "Today" in an open
   Activity page now becomes "Yesterday" at midnight, too.
 - **Going on after the right usage limit:** when Codex doesn't say which limit it

@@ -121,7 +121,10 @@ export async function play(panel) {
   panel.querySelector('.idle-text').innerHTML = '';
   panel.querySelector('.stage-idle').hidden = false;
   const after = panel.closest('.column')?.querySelector('.after-panel');
-  if (after) after.innerHTML = '';
+  if (after) {
+    after.innerHTML = '';
+    panel.closest('.activity-slot').after(after);
+  }
   let idleSince = performance.now();
   panel._idleReset = () => { idleSince = performance.now(); };
   panel.querySelector('.stage-live').hidden = false;
@@ -180,13 +183,15 @@ export async function play(panel) {
     if (beat.done) {
       advance(panel, steps.length);
       clearInterval(clock);
-      panel.querySelector('.head-title').textContent = 'Finished';
+      panel.querySelector('.head-title').textContent = 'In short';
       panel.classList.add('finished');
-      if (pill) { pill.classList.add('finished'); pill.querySelector('.w-label').textContent = 'Finished'; }
-      say(panel, 'Finished: the test now waits for the merged event, and all 20 runs passed.');
+      if (pill) { pill.classList.add('finished'); pill.querySelector('.w-label').textContent = 'In short'; }
+      say(panel, 'The test now waits for the merged event, and all 20 runs passed.');
       panel.querySelector('.stage-idle').hidden = true;
       const below = panel.closest('.column')?.querySelector('.after-panel');
       if (below) {
+        // The whole answer first, the box last.
+        panel.closest('.activity-slot').before(below);
         below.innerHTML = '<p>The test waited a fixed 200 ms before checking the merged log, which was too short on slower CI runners. It now waits for the <code>merged</code> event, with a 5 s timeout that fails with a clear message.</p><p>All 20 CI runs passed. Nothing is committed yet.</p>';
         animate(below, [{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { spring: 'smooth' });
       }
@@ -206,7 +211,7 @@ export async function play(panel) {
 
 function say(panel, text) {
   const pillText = panel.closest('.activity-slot')?.querySelector('.compact-pill .w-doing');
-  if (pillText) pillText.textContent = text.replace(/^Finished:\s*/, ''); // the label already says Finished
+  if (pillText) pillText.textContent = text;
   const box = panel.querySelector('.narration .lines');
   // The old sentence leaves quickly before the new one arrives, so the two
   // never overlap as text.

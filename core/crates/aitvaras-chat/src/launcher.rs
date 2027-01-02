@@ -1380,14 +1380,17 @@ short steps, updated as each one starts and ends. Before your final reply, check
 what you did as done, and leave open only what isn't, such as a step that waits for the user. A \
 task of one or two actions needs none.
 
-When you are done, start your reply with one last entry, in a paragraph of its own, that \
-starts with \"Finished:\". In at most three short sentences it says what you did, what came \
-of it, and what is still open or needs the user. The app adds the changed files, the tests \
-and the time, so don't list them there, and don't repeat the paragraph in the answer after it.
+When you are done, write your whole answer as usual, and then end the reply with one last \
+entry, in a paragraph of its own, that starts with \"In short:\". In at most three short \
+sentences it says what you did and what came of it. If something is still open or needs the \
+user, start it with \"Still open:\" instead and say what. The app shows this paragraph in a \
+box below the answer, with the changed files, the tests and the time, so don't list those \
+there. Nothing comes after it. Leave it out when the answer itself is only a sentence or two.
 
-Entries are plain text only: no Markdown, no emoji, no lists, no filler such as \"Let me\" or \
-\"I'll now\". Use the user's language. Keep names exact. Narration is a progress \
-report, not the answer: the answer still goes into your normal reply.";
+Entries may use `code`, **bold** and links, but no headings, tables or pictures, no emoji and no \
+filler such as \"Let me\" or \"I'll now\". Use the user's language, but write \"In short:\" \
+and \"Still open:\" exactly like this. Keep names exact. Narration is a progress report, not \
+the answer: the answer still goes into your normal reply.";
 
 /// Where servers, settings and permissions are changed, for a chat that has
 /// Aitvaras's tools (settings-and-proposals.md). The CLIs' own prompts name
@@ -2359,7 +2362,8 @@ mod mode_tests {
             "relative/path.png",
             "not loaded",
             "one sentence, at most 20 words",
-            "\"Finished:\"",
+            "\"In short:\"",
+            "\"Still open:\"",
         ] {
             assert!(instructions.contains(needle), "{needle}");
         }

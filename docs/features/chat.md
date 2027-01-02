@@ -632,13 +632,14 @@ that of the project used last.
     several wait, each says "1 of 3". An answered card moves into the details,
     with the answer. A proposal still open when the turn ends stays at the end
     of the chat until it's answered, and the chat keeps saying "Needs you".
-  - **After the turn** the panel becomes a short summary: what was done, which
-    files changed with + and − lines, what was checked, what is open. The
-    answer follows below it.
+  - **After the turn** the whole answer shows, and below it a short box: what
+    was done, which files changed with + and − lines, what was checked, what is
+    open. It is green, or amber when something is open or waits for the user.
+    Saving a memory after the answer doesn't change that it is the answer.
   - **Facts come from Aitvaras, words from the agent.** Files, lines, checks,
     commands and the time are read from the calls; the agent writes two or
-    three sentences, the "Finished:" paragraph, which shows only in the
-    summary. There is no extra model call. What isn't known isn't claimed: a
+    three sentences, the "In short:" paragraph at the end of its reply, which
+    shows only in the box. There is no extra model call. What isn't known isn't claimed: a
     test whose result can't be told is never "passed".
   - **Steps are the agent's.** Aitvaras asks it for a step list on longer
     tasks and never invents one. Claude Code and Pi have no tool for it, so
