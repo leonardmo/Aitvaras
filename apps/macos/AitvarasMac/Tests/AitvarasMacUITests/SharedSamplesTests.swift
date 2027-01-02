@@ -69,6 +69,8 @@ final class SharedSamplesTests: XCTestCase {
         all["composer-servers"] = (AnyView(GallerySample.servers), 760)
         all["cards-start-subchat"] = (AnyView(GallerySample.startCard), 760)
         all["cards-start-states"] = (AnyView(GallerySample.startStates), 760)
+        all["cards-review"] = (AnyView(GallerySample.reviews), 760)
+        all["cards-suggested"] = (AnyView(GallerySample.suggested), 760)
         all["cards-from-subchat"] = (AnyView(GallerySample.cardFromSubchat), 760)
         all["cards-any-chat"] = (AnyView(GallerySample.anyChat), 760)
         all["composer-subchats"] = (AnyView(GallerySample.strip(folded: false)), 700)

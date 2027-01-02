@@ -77,6 +77,10 @@ struct ChatCards: View {
     /// Its CLI is outdated: nothing waits for that, so it doesn't count.
     var outdated: OutdatedAgent?
     var answerOutdated: @MainActor (OutdatedAgent, _ opens: Bool) -> Void = { _, _ in }
+    /// Right below the answer. Like the review, they wait for nobody.
+    var suggestions: [String] = []
+    var review: ReviewView?
+    var answerReview: @MainActor (ReviewWords.Action) async -> Void = { _ in }
 
     /// A subchat that started or failed only tells so.
     private var drafts: [String] { subchats.filter { $0.state == .draft }.map(\.id) }
@@ -96,6 +100,8 @@ struct ChatCards: View {
         let asking = waitingProposals
         let device = session.name(of: chat.place)
         VStack(spacing: AitvarasTokens.Space.md) {
+            if !suggestions.isEmpty { SuggestedMessages(suggestions: suggestions, draft: session.draft) }
+            if let review { ReviewCard(review: review, act: answerReview) }
             ForEach(subchats, id: \.id) { card in
                 WorkerStartCard(
                     card: card, count: { drafts.firstIndex(of: card.id).flatMap { waiting.count(of: .below($0)) } },

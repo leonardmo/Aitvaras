@@ -87,6 +87,7 @@ struct SidebarView: View {
             move: { appearance.endPeek(); session.requestMove($0.chat.id, from: $0.place, to: $1) },
             liftRestriction: { session.liftRestriction($0.chat.id, on: $0.place) },
             newSubchat: { appearance.endPeek(); session.newSubchat(of: $0) },
+            review: { appearance.endPeek(); session.review($0) },
             stopAll: { session.stopAll($0.chat.id, on: $0.place) },
             continueHere: { mirror in Task { await session.continueHere(mirror) } },
             openCommand: { chat in
@@ -297,6 +298,7 @@ struct SidebarActions {
     var liftRestriction: (PlacedChat) -> Void = { _ in }
     var newSubchat: (PlacedChat) -> Void = { _ in }
     /// Stops the chat and all of its subchats.
+    var review: (PlacedChat) -> Void = { _ in }
     var stopAll: (PlacedChat) -> Void = { _ in }
     var continueHere: (MirroredChat) -> Void = { _ in }
     /// Opens the terminal of a command that runs in the chat.
@@ -643,6 +645,8 @@ struct SidebarContent<ProjectMenuItems: View>: View {
             if chat.parent == nil, !chat.archived {
                 Button("New Subchat", systemImage: "square.and.pencil") { actions.newSubchat(placed) }
                     .disabled(chat.state == .moving)
+                Button("Review This", systemImage: "checklist") { actions.review(placed) }
+                    .disabled(busy)
                 if node?.runs == true {
                     Button("Stop All", systemImage: "stop.fill") { actions.stopAll(placed) }
                 }

@@ -8,6 +8,8 @@ struct SubchatSection: View {
     var body: some View {
         sample("A subchat to start") { GallerySample.startCard }
         sample("Waiting for its device, starting, started, couldn't start") { GallerySample.startStates }
+        sample("A review with fresh eyes, and nothing to fix") { GallerySample.reviews }
+        sample("Suggested next messages") { GallerySample.suggested }
         sample("A subchat's request in its parent") { GallerySample.cardFromSubchat }
         sample("Over another chat: the bar, and the card it opens") { GallerySample.anyChat }
         sample("Above the composer, open and folded") {
@@ -109,6 +111,39 @@ extension GallerySample {
     }
 
     static var startCard: some View { WorkerStartCard(card: start(.draft), count: { "1 of 2" }) { _ in } }
+
+    static func review(_ state: ReviewState, canFix: Bool = true) -> ReviewView {
+        func lines(_ texts: String...) -> [[MdBlock]] { texts.map { parseMarkdown(text: $0).blocks } }
+        let headline = switch state {
+        case .running: "Reviewing the changes"
+        case .findings: "1 must fix, 1 should fix"
+        case .answer: "The review"
+        case .clean: "Nothing to fix"
+        case .failed: "The review failed"
+        case .stopped: "The review was stopped"
+        }
+        return ReviewView(
+            chat: "r1", state: state, headline: headline, by: "By Claude Code, Opus",
+            groups: state == .findings ? [
+                ReviewGroup(title: "Must fix", findings: lines("`sync.rs:88` drops the last event when the log is empty")),
+                ReviewGroup(title: "Should fix", findings: lines("The new test never checks the **second** device")),
+            ] : [],
+            answer: state == .answer ? parseMarkdown(text: "The change looks right, but the log may be empty.").blocks : [],
+            canFix: canFix)
+    }
+
+    static var reviews: some View {
+        VStack(spacing: AitvarasTokens.Space.md) {
+            ReviewCard(review: review(.findings)) { _ in }
+            ReviewCard(review: review(.clean)) { _ in }
+        }
+    }
+
+    static var suggested: some View {
+        SuggestedMessages(
+            suggestions: ["Run the tests on the phone too", "Explain the change in sync.rs"],
+            draft: Draft(.chat(id: "suggested")))
+    }
 
     static var startStates: some View {
         VStack(alignment: .leading, spacing: AitvarasTokens.Space.md) {

@@ -26,6 +26,24 @@ final class SharedTurnsTests: XCTestCase {
         let limits: [Limit]
         let waiting: [Waiting]
         let handed: [Handed]
+        let suggested: [Suggested]
+        let reviews: [Review]
+    }
+
+    private struct Suggested: Decodable {
+        let name: String
+        let suggestions: [String]
+        let text: String
+        let attachments: Int
+        let shown: [String]
+    }
+
+    private struct Review: Decodable {
+        let name: String
+        let state: String
+        let canFix: Bool
+        let tile: String
+        let buttons: [String]
     }
 
     private struct Handed: Decodable {
@@ -601,6 +619,30 @@ final class SharedTurnsTests: XCTestCase {
             XCTAssertEqual(card.title, start.title, start.name)
             XCTAssertEqual(card.action?.rawValue, start.button, start.name)
             XCTAssertEqual(card.waits, start.waits, start.name)
+        }
+    }
+
+    func testSuggestedMessagesShowTheSame() throws {
+        let cases = try cases().suggested
+        XCTAssertFalse(cases.isEmpty)
+        for one in cases {
+            XCTAssertEqual(
+                SuggestedMessages.shown(one.suggestions, text: one.text, attachments: one.attachments), one.shown, one.name)
+        }
+    }
+
+    func testAReviewOffersTheSame() throws {
+        let states: [String: ReviewState] = [
+            "running": .running, "findings": .findings, "answer": .answer, "clean": .clean, "failed": .failed,
+            "stopped": .stopped,
+        ]
+        let reviews = try cases().reviews
+        XCTAssertEqual(Set(reviews.map(\.state)), Set(states.keys))
+        for one in reviews {
+            let words = ReviewWords(review: GallerySample.review(try XCTUnwrap(states[one.state]), canFix: one.canFix))
+            XCTAssertEqual(words.finished ? "finished" : "neutral", one.tile, one.name)
+            XCTAssertEqual(
+                words.actions.map { $0.rawValue + (words.isOn($0) ? "" : " (off)") }, one.buttons, one.name)
         }
     }
 

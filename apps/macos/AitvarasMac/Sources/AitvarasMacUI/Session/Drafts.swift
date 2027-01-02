@@ -62,6 +62,17 @@ final class Draft {
         return caret
     }
 
+    /// Raised to put the cursor in the message field.
+    private(set) var focusAsked = 0
+
+    /// A suggested message becomes the empty field's text, to send or change.
+    func take(suggestion: String) {
+        guard text.isEmpty, staged.isEmpty, !sending else { return }
+        (selected, caret) = (nil, nil)
+        text = suggestion
+        focusAsked += 1
+    }
+
     /// Puts `text` in front of what is written, so neither is lost.
     func prepend(_ text: String) {
         guard !text.isEmpty else { return }

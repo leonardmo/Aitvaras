@@ -573,12 +573,22 @@ private struct TranscriptArea: View {
         let signIns = chat.place == .mac ? project.map(session.settings.endedSignIns) ?? [] : []
         let passedOn = SubchatCard.waiting(in: session.openSubchats.filter { session.mayAnswer(on: $0.place) })
         guard !subchats.isEmpty || !live.proposals.isEmpty || !signIns.isEmpty || !approvals.isEmpty || !offered.isEmpty
-            || !passedOn.isEmpty || outdated != nil
+            || !passedOn.isEmpty || outdated != nil || live.review != nil || !live.suggestions.isEmpty
         else { return nil }
         return ChatCards(
             session: session, chat: chat, subchats: subchats, proposals: live.proposals, signIns: signIns,
             approvals: approvals, offered: offered, answerOffer: answerOffer, fromSubchats: passedOn,
-            outdated: outdated, answerOutdated: answerOutdated)
+            outdated: outdated, answerOutdated: answerOutdated, suggestions: live.suggestions, review: live.review,
+            answerReview: answerReview)
+    }
+
+    private func answerReview(_ action: ReviewWords.Action) async {
+        switch action {
+        case .open: follow.live.review?.chat.map(session.openChat(id:))
+        case .dismiss: await session.turn(.dismissReview)
+        case .fix: await session.turn(.fixReview)
+        case .again: await session.turn(.startReview)
+        }
     }
 
     private func answerOutdated(_ card: OutdatedAgent, opens: Bool) {
@@ -990,7 +1000,12 @@ struct Composer: View {
                     } else {
                         newChatChips
                     }
-                    if canChooseMode { modePicker }
+                    if openSummary?.readsOnly == true {
+                        Chip(text: "Read only", symbol: "eye")
+                            .help("A review can read and run tests in the sandbox. It changes nothing.")
+                    } else if canChooseMode {
+                        modePicker
+                    }
                 } meters: { fold in
                     // A limit's reset may pass while the composer is open.
                     TimelineView(.everyMinute) { time in
@@ -1051,6 +1066,7 @@ struct Composer: View {
             draft.forgetUnusedMode()
             focusRequest += 1
         }
+        .onChange(of: draft.focusAsked) { focusRequest += 1 }
         .task { await session.loadLocalModelWarning() }
         .onChange(of: draft.place, initial: true) { dictation.shows(draft.place) }
         .onDisappear { dictation.shows(nil) }

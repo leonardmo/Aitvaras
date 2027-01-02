@@ -77,6 +77,10 @@ struct TurnSummary: View {
             Text(meta)
                 .monospacedDigit()
                 .foregroundStyle(Tokens.Color.Text.secondary)
+            if let offer = model.reviewOffer, let start = model.startReview {
+                ReviewButton(offer: offer, starting: model.reviewing, start: start)
+                    .padding(.trailing, model.hasDetails ? 0 : -Tokens.Space.xs)
+            }
             if model.hasDetails { DetailsButton(model: model).padding(.trailing, -Tokens.Space.xs) }
         }
         .lineLimit(1)
@@ -183,6 +187,21 @@ struct DetailsButton: View {
             .buttonStyle(.aitvaras(model.detailsOpen ? .secondary : .plain, size: .sm))
             .help(model.detailsOpen ? "Hide the details" : "Show every step of this turn")
             .accessibilityAddTraits(model.detailsOpen ? .isSelected : [])
+    }
+}
+
+/// Another agent looks at what the chat changed (chat.md, "Review with fresh
+/// eyes"). The click is the user's yes.
+private struct ReviewButton: View {
+    let offer: ReviewOffer
+    let starting: OneAtATime
+    let start: @MainActor () async -> Void
+
+    var body: some View {
+        Button("Review") { starting.run(start) }
+            .buttonStyle(.aitvaras(.plain, size: .sm))
+            .disabled(offer.blocked != nil || starting.busy)
+            .help(offer.blocked ?? "Another agent looks for mistakes in the changes, without changing anything")
     }
 }
 

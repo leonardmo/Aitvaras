@@ -59,6 +59,10 @@ final class TurnPanelModel {
     /// Ends the silent turn and goes on; `nil` where the chat is a copy.
     @ObservationIgnored var stopAndContinue: (@MainActor () async -> Void)?
     let stopping = OneAtATime()
+    /// A review of what the chat changed can start from this box: the last answer's.
+    var reviewOffer: ReviewOffer?
+    @ObservationIgnored var startReview: (@MainActor () async -> Void)?
+    let reviewing = OneAtATime()
     /// The finished summary's height, by width.
     @ObservationIgnored private var summaryHeight: (width: CGFloat, height: CGFloat)?
     /// Fixed in tests and pictures.

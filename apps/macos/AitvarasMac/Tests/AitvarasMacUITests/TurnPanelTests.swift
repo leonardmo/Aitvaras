@@ -647,6 +647,38 @@ final class TurnPanelTests: XCTestCase {
         XCTAssertGreaterThan(h.table.rect(ofRow: 8).height, 10)
     }
 
+    /// chat.md, "Review with fresh eyes": only the last answer's box has the button.
+    func testOnlyTheLastAnswersBoxOffersAReview() {
+        let h = TranscriptHarness(height: 900)
+        h.apply([reset(work(1...6, below: 5, .finished) + work(7...12, below: 11, .finished), state: .finished)])
+        XCTAssertNil(h.controller.panels[7]?.reviewOffer)
+        func offer(_ blocked: String?) {
+            var live = TranscriptLive(state: .finished)
+            live.reviewOffer = ReviewOffer(blocked: blocked)
+            h.apply([.live(live: live)])
+        }
+        offer(nil)
+        XCTAssertNil(h.controller.panels[1]?.reviewOffer)
+        XCTAssertEqual(h.controller.panels[7]?.reviewOffer, ReviewOffer(blocked: nil))
+        offer("Not now")
+        XCTAssertEqual(h.controller.panels[7]?.reviewOffer?.blocked, "Not now")
+        h.apply([.live(live: TranscriptLive(state: .running))])
+        XCTAssertNil(h.controller.panels[7]?.reviewOffer)
+    }
+
+    /// chat.md, "Suggested next messages": into the message box, never sent,
+    /// and never over what the user wrote.
+    func testASuggestedMessageOnlyFillsAnEmptyMessageBox() {
+        let draft = Draft(.chat(id: "c"))
+        draft.take(suggestion: "Run the tests")
+        XCTAssertEqual(draft.text, "Run the tests")
+        XCTAssertEqual(draft.focusAsked, 1)
+        XCTAssertFalse(draft.sending)
+        draft.take(suggestion: "Something else")
+        XCTAssertEqual(draft.text, "Run the tests")
+        XCTAssertEqual(draft.focusAsked, 1)
+    }
+
     /// Opening a chat with a card that waits: the card is there before the
     /// chat's rows are.
     func testACardBeforeTheFirstRowsIsARow() {
