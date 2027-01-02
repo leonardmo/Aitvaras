@@ -83,6 +83,17 @@ pub fn get(conn: &Connection, chat: ChatId) -> Result<Option<Review>, StoreError
     }))
 }
 
+/// What waits for a review that runs: it reads the chat's folder.
+pub const RUNS: &str = "Wait until the review is done, or stop it.";
+
+/// Whether a review of `chat` works now.
+pub fn runs(conn: &Connection, chat: ChatId) -> Result<bool, StoreError> {
+    let Some(review) = get(conn, chat)? else {
+        return Ok(false);
+    };
+    Ok(chats::get(conn, review.reviewer)?.is_some_and(|reviewer| reviewer.status.is_active()))
+}
+
 /// Makes the new chat `reviewer` the review of `chat` up to its last row. In
 /// the write that creates it, so it never exists without its limits. Refused
 /// while `chat` works or another review of it does.
@@ -91,9 +102,7 @@ pub fn start(ctx: &mut WriteCtx<'_>, chat: ChatId, reviewer: ChatId) -> Result<(
     if record.status.is_active() {
         return Err(StoreError::Refused("Wait until the chat is done."));
     }
-    if let Some(last) = get(ctx.conn(), chat)?
-        && chats::get(ctx.conn(), last.reviewer)?.is_some_and(|last| last.status.is_active())
-    {
+    if runs(ctx.conn(), chat)? {
         return Err(StoreError::Refused("A review of this chat runs already."));
     }
     let since = reviewed_to(ctx.conn(), chat)?;

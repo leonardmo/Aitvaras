@@ -160,7 +160,10 @@ async fn a_reviewer_gets_the_request_and_the_files_but_not_the_answer() {
 
     let record = w.s.chat(reviewer);
     assert!(record.reads_only && !record.user_started && !record.title_pending);
-    assert_eq!(record.parent.map(|parent| parent.chat), Some(w.chat));
+    assert_eq!(
+        record.parent.as_ref().map(|parent| parent.chat),
+        Some(w.chat)
+    );
     assert!(record.title.starts_with("Review: "));
     // The chat doesn't say that it waits for a subchat.
     let wakes = |conn: &_| aitvaras_chat::wakes_parent(conn, &record);
@@ -342,6 +345,72 @@ async fn a_review_that_ends_badly_says_so_and_starts_again() {
     assert!(w.s.service.start_review(w.chat, false).await.is_err());
 }
 
+/// Without a network it may go on later or never, so its card says that it
+/// failed until it does. A Stop or a restart meanwhile changes nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_review_that_lost_the_network_doesnt_run_for_good() {
+    for restarts in [false, true] {
+        let w = changed(Mode::Auto).await;
+        let network = common::watched(&w.s);
+        let (reviewer, agent) = w.review().await;
+        network.set(0);
+        tokio::time::sleep(common::WINDOW).await;
+        w.ends(reviewer, &agent, TurnOutcome::Failed(FailureKind::Offline))
+            .await;
+        assert!(matches!(w.kept().result, Some(ReviewResult::Failed(_))));
+        let (s, chat) = if restarts {
+            (w.s.restart(Arc::new(FakeLauncher::default())).await, w.chat)
+        } else {
+            w.s.service.stop(reviewer).await.unwrap();
+            (w.s, w.chat)
+        };
+        let kept = s.store.read(|conn| reviews::get(conn, chat)).unwrap();
+        assert!(kept.unwrap().result.is_some());
+    }
+}
+
+/// Once the network is back it goes on, and its findings replace the failure.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_review_goes_on_after_an_outage() {
+    let w = changed(Mode::Auto).await;
+    let network = common::watched(&w.s);
+    let (reviewer, agent) = w.review().await;
+    let launched = w.fake.launched();
+    network.set(0);
+    tokio::time::sleep(common::WINDOW).await;
+    w.ends(reviewer, &agent, TurnOutcome::Failed(FailureKind::Offline))
+        .await;
+    network.set(1);
+    w.started(launched + 1).await;
+    let agent = w.fake.latest();
+    says(&agent, FOUND);
+    w.ends(reviewer, &agent, TurnOutcome::Completed).await;
+    assert!(matches!(w.kept().result, Some(ReviewResult::Findings(_))));
+}
+
+/// Two clicks at once, from two devices: one review.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_clicks_start_one_review() {
+    let w = changed(Mode::Auto).await;
+    let (one, two) = tokio::join!(
+        w.s.service.start_review(w.chat, false),
+        w.s.service.start_review(w.chat, false)
+    );
+    assert!(one.is_ok() != two.is_ok(), "{one:?} {two:?}");
+    // The chat stays where it is while its folder is read.
+    assert!(w.s.service.set_archived(w.chat, true).await.is_err());
+    let chat = w.chat;
+    let moves =
+        w.s.store
+            .read(|conn| Ok(aitvaras_store::moves::check_worker_move(conn, chat)));
+    assert!(moves.unwrap().is_err());
+    let reviewer = one.or(two).unwrap();
+    w.started(2).await;
+    w.ends(reviewer, &w.fake.latest(), TurnOutcome::Interrupted)
+        .await;
+    w.s.service.set_archived(w.chat, true).await.unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_restricted_chat_is_reviewed_by_a_local_model_only() {
     let w = changed(Mode::Auto).await;
@@ -408,10 +477,32 @@ async fn a_review_by_itself_goes_one_round() {
         (w.agent.sent().len() == n + 1).then_some(())
     })
     .await;
-    edits(&w.agent, "b.rs");
+    edits(&w.agent, "c.rs");
     w.ends(w.chat, &w.agent, TurnOutcome::Completed).await;
     tokio::time::sleep(common::WINDOW).await;
     assert_eq!(w.fake.launched(), 2, "no second round by itself");
+
+    // Nor with a message sent into the turn that fixes them.
+    let (reviewer, agent) = w.review().await;
+    says(&agent, FOUND);
+    w.ends(reviewer, &agent, TurnOutcome::Completed).await;
+    let n = w.agent.sent().len();
+    w.s.service.fix_review(w.chat).await.unwrap();
+    w.s.wait_until("the findings", |_| {
+        (w.agent.sent().len() == n + 1).then_some(())
+    })
+    .await;
+    w.agent.emit(AgentEvent::Message {
+        item: "steer".into(),
+        role: Role::User,
+        text: "And the title".into(),
+        input: None,
+        commentary: false,
+    });
+    edits(&w.agent, "d.rs");
+    w.ends(w.chat, &w.agent, TurnOutcome::Completed).await;
+    tokio::time::sleep(common::WINDOW).await;
+    assert_eq!(w.fake.launched(), 3, "no second round after a message");
 }
 
 /// A restart ends a running review: its card says so instead of waiting.

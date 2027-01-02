@@ -246,7 +246,9 @@ pub(super) fn store_turn_end(
 ) -> Result<(), StoreError> {
     if chats::get(ctx.conn(), chat)?.is_some_and(|record| record.reads_only) {
         // Its card gets the result, never the agent it reviews.
-        return match report.filter(|report| !report.held) {
+        // Also when it may go on after an outage: nobody knows whether it
+        // will, and what it then finds replaces this.
+        return match report {
             Some(report) => {
                 aitvaras_store::reviews::finish(ctx, chat, &super::reviews::result(report))
             }

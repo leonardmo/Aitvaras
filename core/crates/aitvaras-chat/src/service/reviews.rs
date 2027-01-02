@@ -88,6 +88,8 @@ impl ChatService {
         by_itself: bool,
     ) -> Result<ChatId, ChatError> {
         let refuse = |why: &str| Err(ChatError::Invalid(why.into()));
+        // Two clicks at once, from two devices: the second finds the first.
+        let (_session, _sending) = self.locked_session(chat).await?;
         let record = self.record(chat).await?;
         if record.parent.is_some() || record.reads_only {
             return refuse(SUBCHAT);
@@ -110,6 +112,7 @@ impl ChatService {
                 })
             })
             .await?;
+        self.no_review_runs(chat).await?;
         if files.is_empty() {
             return refuse(UNCHANGED);
         }
@@ -198,11 +201,15 @@ impl ChatService {
 
     /// "Always review changes": after a turn that changed files, but not one
     /// that fixed the findings of a review, so it never goes round and round.
-    pub(super) fn review_by_itself(self: &Arc<Self>, chat: ChatId) {
+    /// `opened` is the turn's first row.
+    pub(super) fn review_by_itself(self: &Arc<Self>, chat: ChatId, opened: Option<u64>) {
+        let Some(opened) = opened else {
+            return;
+        };
         let service = Arc::clone(self);
         self.runtime.spawn(async move {
             let wanted = service
-                .read(move |store| store.read(|conn| reviews_by_itself(conn, chat)))
+                .read(move |store| store.read(|conn| reviews_by_itself(conn, chat, opened)))
                 .await
                 .unwrap_or(false);
             if wanted {
@@ -211,6 +218,17 @@ impl ChatService {
                 let _ = service.start_review(chat, true).await;
             }
         });
+    }
+
+    /// Refuses what would take the folder away from a review that runs.
+    pub(super) async fn no_review_runs(&self, chat: ChatId) -> Result<(), ChatError> {
+        match self
+            .read(move |store| store.read(|conn| reviews::runs(conn, chat)))
+            .await?
+        {
+            true => Err(ChatError::Invalid(reviews::RUNS.into())),
+            false => Ok(()),
+        }
     }
 
     /// Answers a request a review may not do, without the user: nobody has to
@@ -267,7 +285,11 @@ impl ChatService {
     }
 }
 
-fn reviews_by_itself(conn: &rusqlite::Connection, chat: ChatId) -> Result<bool, StoreError> {
+fn reviews_by_itself(
+    conn: &rusqlite::Connection,
+    chat: ChatId,
+    opened: u64,
+) -> Result<bool, StoreError> {
     let Some(record) = chats::get(conn, chat)? else {
         return Ok(false);
     };
@@ -276,14 +298,16 @@ fn reviews_by_itself(conn: &rusqlite::Connection, chat: ChatId) -> Result<bool, 
         return Ok(false);
     }
     let upto = reviews::reviewed_to(conn, chat)?;
-    let last_message = chats::range(conn, chat, upto + 1, record.rows)?
+    // What the turn is for: the message that opened it, not one sent into it.
+    // A turn that goes on with another is for what that one was.
+    let opening = chats::range(conn, chat, upto + 1, opened)?
         .into_iter()
         .rev()
         .find_map(|stored| match serde_json::from_str(&stored.json) {
-            Ok(Row::User { text, .. }) => Some((stored.seq, text)),
+            Ok(Row::User { text, .. }) if text != handed::CONTINUE => Some((stored.seq, text)),
             _ => None,
         });
-    let (from, text) = last_message.unwrap_or((upto, String::new()));
+    let (from, text) = opening.unwrap_or((upto, String::new()));
     let fixes = matches!(
         handed::read(&text).map(|handed| handed.kind),
         Some(handed::Kind::Findings { .. })

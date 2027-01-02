@@ -625,6 +625,7 @@ impl ChatService {
         if record.status.is_active() {
             return Err(ChatError::Busy);
         }
+        self.no_review_runs(chat).await?;
         let path = PathBuf::from(&worktree.path);
         let repo = self.git.open_main(Path::new(&worktree.repo)).await;
         if !path.is_dir() {

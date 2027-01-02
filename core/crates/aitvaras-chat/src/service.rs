@@ -2281,6 +2281,9 @@ impl ChatService {
         if archived && self.record(chat).await?.status.is_active() {
             return Err(ChatError::Busy);
         }
+        if archived {
+            self.no_review_runs(chat).await?;
+        }
         let _launching = session.launching.lock().await;
         self.edit_label(chat, LabelEdit::Archive(archived)).await
     }
@@ -2990,7 +2993,8 @@ impl ChatService {
             let web = self.web_access().await;
             let wanted = LaunchMode::of(&record, web, self.suggests().await);
             // Its web tools are off until the user said yes.
-            if web && record.mark.restricted && record.mark.web.is_none() {
+            // A review has none, whatever the answer.
+            if web && !record.reads_only && record.mark.restricted && record.mark.web.is_none() {
                 self.ask_about_sensitive(session.chat);
             }
             // The grant belongs to one input and one launch, even though
@@ -4234,7 +4238,7 @@ impl ChatService {
                 // Not after Stop, which must not start another run.
                 if matches!(outcome, TurnOutcome::Completed) {
                     self.name_if_pending(session);
-                    self.review_by_itself(chat);
+                    self.review_by_itself(chat, opened);
                 }
                 // Kicks the queue, which waits while the compaction runs.
                 self.turn_ended(session, outcome, last_seq).await;

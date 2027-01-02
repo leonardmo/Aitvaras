@@ -1000,7 +1000,8 @@ A second agent looks at what a chat changed, without having seen how it was done
     folder and the package caches, so it can build and test there. Edits, commands
     with a warning and everything else that would ask are refused, never shown as a
     card: nobody has to sit by a review. It gets none of Aitvaras's tools, no MCP server
-    and no web access. Its mode can't be changed, and a message sent to it later
+    and no web tools; its commands reach the hosts that commands reach in Ask and Auto
+    (GitHub, the package registries, the project's own). Its mode can't be changed, and a message sent to it later
     runs under the same limits. The click allows its commands also where the parent asks.
   - **Its result goes to the user, not to the first agent.** No report is sent and
     nothing wakes.
@@ -1011,7 +1012,9 @@ A second agent looks at what a chat changed, without having seen how it was done
     come from. It doesn't count as the user's words, for the Auto reviewer either.
   - **Dismiss** takes the card away. The review stays in the chat list. A card with
     nothing to fix goes with the next message, and a new review replaces the old card.
-  - A review that failed or was stopped says so, with **Review Again**.
+  - A review that failed or was stopped says so, with **Review Again**. One that
+    lost the network says so too, and shows its findings if it goes on by itself.
+  - While it runs, the chat can't be archived or moved, and its worktree stays.
 - **Who reviews** is chosen once per project: Settings of the project, "Reviewer".
   Without a choice it is the chat's own agent and model. Another model usually finds
   more, as it doesn't repeat the same mistakes.

@@ -2183,6 +2183,24 @@ done
             let steps = args.contains(STEPS.trim());
             assert_eq!(steps, kind == claude && has_tools, "{args}");
         }
+        // Attack: a review that reaches Aitvaras's tools could act outside its
+        // sandbox. Its launch gets no way to them.
+        for (reads_only, reaches) in [(false, true), (true, false)] {
+            let mut launcher =
+                CliLauncher::from_environment().with_gateway(gateway(bin.join("helper")));
+            launcher.home = Some(home.clone());
+            launcher.profile.home = Some(home.clone());
+            launcher.parent_env = vec![("PATH".into(), format!("{}:/usr/bin:/bin", bin.display()))];
+            let mode = LaunchMode {
+                reads_only,
+                ..LaunchMode::default()
+            };
+            let start = launcher.start(claude, &project, SessionStart::New, mode, Some(&chat));
+            assert!(start.await.is_err());
+            let args = std::fs::read_to_string(&got).unwrap();
+            let helper = bin.join("helper").display().to_string();
+            assert_eq!(args.contains(&helper), reaches, "{args}");
+        }
         // A local model that can't call tools hears of none (#684).
         script(
             &bin.join("pi"),

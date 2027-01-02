@@ -1358,30 +1358,43 @@ pub fn user_messages(
         |row| row.get(0),
     )?;
     let mut statement = conn.prepare_cached(
-        "SELECT json_extract(row, '$.text') FROM transcript \
+        "SELECT seq, json_extract(row, '$.text') FROM transcript \
          WHERE chat = ?1 AND json_extract(row, '$.row') = 'user' ORDER BY seq DESC LIMIT ?2",
     )?;
     let from_agent = suggestions(conn, id)?;
-    let theirs = |text: &str| suggested::replaced(text, &from_agent, NOT_THEIR_MESSAGE);
+    // Only what was suggested before it: an answer never takes back what the
+    // user said earlier.
+    let theirs = |seq: i64, text: &str| {
+        let before: Vec<String> = from_agent
+            .iter()
+            .filter(|(at, _)| *at < seq)
+            .map(|(_, text)| text.clone())
+            .collect();
+        suggested::replaced(text, &before, NOT_THEIR_MESSAGE)
+    };
     let mut texts = statement
         .query_map(
             params![chat.as_slice(), i64::try_from(last).unwrap_or(i64::MAX)],
-            |row| row.get::<_, Option<String>>(0),
+            |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                ))
+            },
         )?
         .collect::<Result<Vec<_>, _>>()?
         .into_iter()
-        .map(Option::unwrap_or_default)
         // What stands before it could be a limit the user set.
         .map(
-            |text| match (handed::read(&text), text.split_once(COMMAND_OUTPUT)) {
+            |(seq, text)| match (handed::read(&text), text.split_once(COMMAND_OUTPUT)) {
                 (Some(handed), _) => match handed.kind {
                     handed::Kind::Task { .. } => NOT_THEIR_TASK.to_owned(),
                     handed::Kind::Continue => WENT_ON.to_owned(),
                     handed::Kind::Review { .. } => NOT_THEIR_REVIEW.to_owned(),
                     handed::Kind::Findings { .. } => NOT_THEIR_FINDINGS.to_owned(),
                 },
-                (None, Some((before, _))) => format!("{}{NOT_THEIR_WORDS}", theirs(before)),
-                (None, None) => theirs(&text),
+                (None, Some((before, _))) => format!("{}{NOT_THEIR_WORDS}", theirs(seq, before)),
+                (None, None) => theirs(seq, &text),
             },
         )
         .collect::<Vec<_>>();
@@ -1392,22 +1405,23 @@ pub fn user_messages(
     Ok((texts, earlier))
 }
 
-/// Every message the agents of a chat suggested to the user.
-fn suggestions(conn: &Connection, id: ChatId) -> Result<Vec<String>, StoreError> {
+/// Every message the agents of a chat suggested to the user, and the row of
+/// its answer.
+fn suggestions(conn: &Connection, id: ChatId) -> Result<Vec<(i64, String)>, StoreError> {
     let mut statement = conn.prepare_cached(
-        "SELECT json_extract(row, '$.suggestions') FROM transcript WHERE chat = ?1 \
+        "SELECT seq, json_extract(row, '$.suggestions') FROM transcript WHERE chat = ?1 \
          AND json_extract(row, '$.row') = 'assistant' \
          AND json_extract(row, '$.suggestions') IS NOT NULL",
     )?;
     let lists = statement
         .query_map(params![id.as_bytes().as_slice()], |row| {
-            row.get::<_, String>(0)
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
         })?
         .collect::<Result<Vec<_>, _>>()?;
     Ok(lists
         .iter()
-        .filter_map(|list| serde_json::from_str::<Vec<String>>(list).ok())
-        .flatten()
+        .filter_map(|(seq, list)| Some((*seq, serde_json::from_str::<Vec<String>>(list).ok()?)))
+        .flat_map(|(seq, list)| list.into_iter().map(move |text| (seq, text)))
         .collect())
 }
 

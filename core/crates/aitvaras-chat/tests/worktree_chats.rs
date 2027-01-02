@@ -116,6 +116,51 @@ fn worktree_of(s: &Setup, chat: ChatId) -> worktrees::WorktreeRecord {
     s.store.read(|c| worktrees::get(c, chat)).unwrap().unwrap()
 }
 
+/// A review reads the worktree of the chat it reviews, which stays while it
+/// runs.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_review_works_in_the_chats_worktree() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let g = git_project(&s).await;
+    let chat = started(&s, &fake, &g, true).await;
+    let path = worktree_of(&s, chat).path;
+    s.service.send(chat, "Write a.rs").await.unwrap();
+    s.wait_until("the message", |_| {
+        (fake.latest().sent().len() == 2).then_some(())
+    })
+    .await;
+    let agent = fake.latest();
+    agent.emit(aitvaras_agents::AgentEvent::ToolStarted {
+        call: "a".into(),
+        name: "Write".into(),
+        input: serde_json::json!({ "file_path": format!("{path}/a.rs") }),
+    });
+    agent.emit(aitvaras_agents::AgentEvent::ToolFinished {
+        call: "a".into(),
+        status: aitvaras_agents::ToolStatus::Succeeded,
+        output: serde_json::json!("ok"),
+    });
+    agent.end_turn();
+    s.wait_until("the turn to end", |s| {
+        (!s.chat(chat).status.is_active()).then_some(())
+    })
+    .await;
+    let before = fake.launched();
+    s.service.start_review(chat, false).await.unwrap();
+    s.wait_until("the reviewer", |_| {
+        (fake.launched() > before && !fake.latest().sent().is_empty()).then_some(())
+    })
+    .await;
+    assert_eq!(
+        fake.cwds.lock().unwrap().last().unwrap(),
+        Path::new(&path),
+        "not the checkout"
+    );
+    assert!(s.service.remove_worktree(chat, true).await.is_err());
+    assert!(Path::new(&path).is_dir());
+}
+
 /// Approves the next card and returns its summary.
 async fn approve_next(s: &Setup) -> String {
     let card = s.pending_card().await;
