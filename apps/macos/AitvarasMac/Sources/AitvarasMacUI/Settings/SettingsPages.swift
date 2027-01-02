@@ -182,6 +182,8 @@ struct ActivityRetention: View {
     /// The device whose log it is, in a sentence.
     let name: String
     var highlighted = false
+    /// A question that waits can be closed without it, too.
+    var online = true
 
     @State private var days: UInt32 = 30
 
@@ -203,7 +205,7 @@ struct ActivityRetention: View {
                     .fixedSize()
                     Button("Clear…", role: .destructive) { Task { await clearing.start(days: days) } }
                 }
-                .disabled(clearing.busy)
+                .disabled(clearing.busy || !online)
             }
             if let question = clearing.question {
                 SettingsRow(label: question.summary) {
@@ -354,9 +356,10 @@ struct DevicePage: View {
                 }
             }
             if device.logCanBeCleared {
-                ActivityRetention(session: session, place: .device(device.id), name: device.name)
-                    .id(device.id)
-                    .disabled(!device.isOnline)
+                ActivityRetention(
+                    session: session, place: .device(device.id), name: device.name, online: device.isOnline
+                )
+                .id(device.id)
             }
         }
         .confirmationDialog(

@@ -108,13 +108,15 @@ fn brief(error: &StoreError) -> String {
 }
 
 /// What to say of the data: `whole`, unless backups of `earlier` tries that
-/// couldn't restore it may have more.
-fn of_the_data(whole: &str, earlier: &[PathBuf]) -> String {
+/// couldn't restore it may have more than `backup`, the newest.
+fn of_the_data(whole: &str, earlier: &[PathBuf], backup: &Path) -> String {
     if earlier.is_empty() {
         return whole.to_owned();
     }
     let names: Vec<_> = earlier
         .iter()
+        .map(PathBuf::as_path)
+        .chain([backup])
         .map(|backup| backup.file_name().unwrap_or_default().to_string_lossy())
         .collect();
     format!(
@@ -153,23 +155,28 @@ fn describe(error: MigrateError, backups: &Path) -> OpenError {
                 brief(&error)
             ),
         },
-        MigrateError::Restored { error, earlier, .. } => update_failed(format!(
+        MigrateError::Restored {
+            error,
+            earlier,
+            backup,
+        } => update_failed(format!(
             "Your data couldn't be updated for this version, so it was restored from the \
              backup. {}\n\n{}",
-            of_the_data("Nothing was lost.", &earlier),
+            of_the_data("Nothing was lost.", &earlier, &backup),
             brief(&error)
         )),
         MigrateError::NotRestored {
             error,
             restore,
             earlier,
-            ..
+            backup,
         } => update_failed(format!(
             "Your data couldn't be updated for this version, and restoring it failed too. \
              {}\n\n{}\n{restore}",
             of_the_data(
                 "The backup from before the update is safe; keep a copy of it.",
-                &earlier
+                &earlier,
+                &backup
             ),
             brief(&error)
         )),
@@ -210,7 +217,7 @@ mod tests {
         assert!(said(&[]).contains("Nothing was lost."));
         let missing = said(&["backups/a.bak", "backups/b.bak"]);
         assert!(
-            missing.contains("a.bak, b.bak.") && !missing.contains("Nothing was lost"),
+            missing.contains("a.bak, b.bak, new.bak.") && !missing.contains("Nothing was lost"),
             "{missing}"
         );
     }
