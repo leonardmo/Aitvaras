@@ -1061,6 +1061,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     
     func deleteProject(projectId: String, listener: ProjectDeletionListener) async throws  -> Bool
     
+    /**
+     * Deletes one of them, with its files.
+     */
+    func deleteUndelivered(id: String) async throws 
+    
     func deny(cardId: String, reason: String?) async throws 
     
     /**
@@ -1694,6 +1699,11 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      * One chat's transcript as a window.
      */
     func subscribeTranscript(chatId: String, window: WindowRequest, listener: TranscriptListener) throws  -> WindowScreenSubscription
+    
+    /**
+     * The messages from this device that can't reach their chat any more.
+     */
+    func subscribeUndelivered(listener: UndeliveredListener)  -> ScreenSubscription
     
     /**
      * This device's usage limits.
@@ -2707,6 +2717,25 @@ open func deleteProject(projectId: String, listener: ProjectDeletionListener)asy
             completeFunc: ffi_aitvaras_ffi_rust_future_complete_i8,
             freeFunc: ffi_aitvaras_ffi_rust_future_free_i8,
             liftFunc: FfiConverterBool.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Deletes one of them, with its files.
+     */
+open func deleteUndelivered(id: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_delete_undelivered(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(id)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -5099,6 +5128,19 @@ open func subscribeTranscript(chatId: String, window: WindowRequest, listener: T
         FfiConverterString.lower(chatId),
         FfiConverterTypeWindowRequest_lower(window),
         FfiConverterTypeTranscriptListener_lower(listener),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * The messages from this device that can't reach their chat any more.
+     */
+open func subscribeUndelivered(listener: UndeliveredListener) -> ScreenSubscription  {
+    return try!  FfiConverterTypeScreenSubscription_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_method_aitvarascore_subscribe_undelivered(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeUndeliveredListener_lower(listener),uniffiCallStatus
     )
 })
 }
@@ -10716,6 +10758,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_delete_project() != 24001) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_delete_undelivered() != 41238) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_deny() != 38163) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -11128,6 +11173,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_transcript() != 40512) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_undelivered() != 46525) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_subscribe_usage() != 22686) {

@@ -20,7 +20,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import uniffi.aitvaras_viewmodels.NotificationRequest
+import uniffi.aitvaras_ffi.NotificationRequest
 import uniffi.aitvaras_viewmodels.ProposalChangeView
 import uniffi.aitvaras_viewmodels.ProposalSkillView
 import uniffi.aitvaras_viewmodels.ProposalView

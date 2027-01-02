@@ -410,8 +410,8 @@ class SharedTurnsTest {
             val name = case.getString("name")
             val said = case.getJSONObject("message")
             val message = QueuedMessage(
-                "a", "Hi", said.optBoolean("held"), said.text("waitingOn"), said.optBoolean("undelivered"), said.optBoolean("intoTurn"), said.optBoolean("fitsTurn"),
-                undeliveredWhy = said.text("undeliveredWhy"),
+                "a", "Hi", said.optBoolean("held"), said.text("waitingOn"), said.optBoolean("undelivered"),
+                undeliveredWhy = said.text("undeliveredWhy"), intoTurn = said.optBoolean("intoTurn"), fitsTurn = said.optBoolean("fitsTurn"),
             )
             val working = case.getBoolean("working")
             val card = case.text("card")?.let { HandoverCardView("a", null, it == "summarizing", null) }

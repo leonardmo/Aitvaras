@@ -236,6 +236,14 @@ extension GallerySample {
                 warning: "It can read your calendar", connect: nil),
         ], fields: [], servers: [])
 
+    private static let skillLines: [ProposalSkillLine] = [
+        .init(change: .same, text: "---"), .init(change: .same, text: "name: release-notes"),
+        .init(change: .same, text: "description: Writes the release notes"),
+        .init(change: .added, text: "allowed-tools: Bash(git log:*)"), .init(change: .same, text: "---"), .init(change: .same, text: ""),
+        .init(change: .removed, text: "List the merged changes."),
+        .init(change: .added, text: "Group the merged changes by what they mean for users."),
+    ]
+
     static let skill = ProposalView(
         id: "s", revision: 1, status: "pending", mayRepeat: false,
         changes: [
@@ -245,11 +253,7 @@ extension GallerySample {
                 connect: nil,
                 skill: ProposalSkillView(
                     name: "release-notes", file: ".claude/skills/release-notes/SKILL.md", replaces: true,
-                    lines: [
-                        (.same, "---"), (.same, "name: release-notes"), (.same, "description: Writes the release notes"),
-                        (.added, "allowed-tools: Bash(git log:*)"), (.same, "---"), (.same, ""),
-                        (.removed, "List the merged changes."), (.added, "Group the merged changes by what they mean for users."),
-                    ].map { ProposalSkillLine(change: $0.0, text: $0.1) }))
+                    lines: skillLines))
         ], fields: [], servers: [])
 
     static var quietRows: [TranscriptItem] {
