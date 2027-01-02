@@ -780,7 +780,6 @@ pub const LISTED_GROUPS: &[ListedGroup] = &[
         title: "Agents",
         search: &[
             "accounts",
-            "account",
             "sign in",
             "sign out",
             "login",
