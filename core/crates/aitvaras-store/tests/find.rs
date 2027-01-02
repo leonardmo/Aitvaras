@@ -119,6 +119,7 @@ fn find_scopes_fields_and_rebuilds_from_the_transcript() {
         .execute_batch("DELETE FROM find_docs; DROP TABLE history_fts")
         .unwrap();
     let peer = common::open(dir.path(), 2);
+    common::indexed(&peer.store);
     peer.store
         .read(|conn| {
             assert_eq!(

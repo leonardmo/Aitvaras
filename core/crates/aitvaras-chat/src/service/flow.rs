@@ -24,6 +24,10 @@ pub const CONTINUE_TEXT: &str = aitvaras_model::handed::CONTINUE;
 /// request after it isn't refused again.
 const RESET_MARGIN_MS: u64 = 30_000;
 
+/// Auto-continue never fires sooner than this after a stop, whatever reset it
+/// knows.
+const SHORTEST_WAIT_MS: u64 = 60_000;
+
 /// How long Send now waits for the running turn to stop.
 const STOP_WAIT: Duration = Duration::from_secs(30);
 
@@ -753,12 +757,46 @@ impl ChatService {
         match outcome {
             TurnOutcome::Completed => self.kick_queue(chat),
             // Auto-continue is on by default for a usage-limit stop.
-            TurnOutcome::UsageLimit { resets_at, .. } => {
-                let resets_at = resets_at.or(*lock(&session.last_reset));
-                let _ = self.add_auto_continue(chat, last_seq, resets_at).await;
+            TurnOutcome::UsageLimit { resets_at, limit } => {
+                let _ = self
+                    .add_auto_continue(chat, last_seq, *resets_at, limit.clone(), SHORTEST_WAIT_MS)
+                    .await;
             }
             TurnOutcome::Interrupted | TurnOutcome::Failed(_) => {}
         }
+    }
+
+    /// The end of a turn at a usage limit, with the limit and its reset from
+    /// the account's figures where the agent didn't say them. A reset that
+    /// has passed is none.
+    pub(super) async fn with_its_limit(
+        &self,
+        session: &Session,
+        mut event: AgentEvent,
+    ) -> AgentEvent {
+        if let AgentEvent::TurnEnded {
+            outcome: TurnOutcome::UsageLimit { resets_at, limit },
+            ..
+        } = &mut event
+        {
+            let now = self.store.now_ms() / 1000;
+            *resets_at = resets_at.filter(|at| *at > now);
+            if resets_at.is_none()
+                && let Ok(record) = self.record(session.chat).await
+            {
+                let agent = session.backend.name();
+                let known = self
+                    .read(move |store| store.read(|conn| usage::limits(conn, &agent)))
+                    .await
+                    .unwrap_or_default();
+                let model = running_model(&record);
+                if let Some(found) = known.stopped_at(limit.as_deref(), model, now) {
+                    *resets_at = found.resets_at;
+                    *limit = Some(found.stop_name());
+                }
+            }
+        }
+        event
     }
 
     async fn add_auto_continue(
@@ -766,13 +804,20 @@ impl ChatService {
         chat: ChatId,
         after_seq: u64,
         resets_at: Option<u64>,
+        limit: Option<String>,
+        shortest_wait_ms: u64,
     ) -> Result<(), ChatError> {
-        let due = resets_at.map(|s| s.saturating_mul(1000).saturating_add(RESET_MARGIN_MS));
         self.store
             .write(move |ctx| {
                 // The user may have continued already.
                 if turns::attempt(ctx.conn(), chat, after_seq)?.is_none() {
+                    let due = due_ms(resets_at, ctx.now_ms(), shortest_wait_ms);
                     turns::add_trigger(ctx, chat, &TriggerKind::AutoContinue { after_seq }, due)?;
+                    turns::plan_auto_continue(ctx, chat, due, limit.as_deref())?;
+                    // The figures may have changed since the turn ended.
+                    if let Some(record) = chats::get(ctx.conn(), chat)? {
+                        replan(ctx, record.running_agent())?;
+                    }
                 }
                 Ok(())
             })
@@ -794,7 +839,7 @@ impl ChatService {
                 store.read(|conn| aitvaras_store::conversation::last_turn_row(conn, chat))
             })
             .await?;
-        let Row::Marker(Marker::Stopped(TurnOutcome::UsageLimit { resets_at, .. })) =
+        let Row::Marker(Marker::Stopped(TurnOutcome::UsageLimit { resets_at, limit })) =
             self.stopped_row(chat, after_seq).await?
         else {
             return Err(ChatError::NotStopped);
@@ -802,10 +847,8 @@ impl ChatService {
         if self.attempted(chat, after_seq).await? {
             return Err(ChatError::NotStopped);
         }
-        let known = lock(&self.sessions)
-            .get(&chat)
-            .and_then(|session| *lock(&session.last_reset));
-        self.add_auto_continue(chat, after_seq, resets_at.or(known))
+        // The user asks for it now: a reset since the stop is no reason to wait.
+        self.add_auto_continue(chat, after_seq, resets_at, limit, 0)
             .await
     }
 
@@ -1144,6 +1187,63 @@ impl Drop for QueueHold {
         lock(&self.service.queue_holds).remove(&self.chat);
         self.service.kick_queue(self.chat);
     }
+}
+
+/// The model the chat's last turn ran with. `None`: the CLI's own default.
+fn running_model(record: &ChatRecord) -> Option<&str> {
+    let switched = !record.ran.is_empty() && record.ran != record.agent;
+    let model = if switched {
+        &record.ran_model
+    } else {
+        &record.model
+    };
+    (!model.is_empty()).then_some(model.as_str())
+}
+
+/// When a chat goes on after a limit that resets at `resets_at` (Unix
+/// seconds).
+fn due_ms(resets_at: Option<u64>, now_ms: u64, shortest_wait_ms: u64) -> Option<u64> {
+    let due = resets_at?
+        .saturating_mul(1000)
+        .saturating_add(RESET_MARGIN_MS);
+    Some(due.max(now_ms.saturating_add(shortest_wait_ms)))
+}
+
+/// The plans of every chat that waits for a limit of `agent`, by its newest
+/// figures: another limit may be the one that is used up, or its reset moved.
+pub(super) fn replan(
+    ctx: &mut aitvaras_store::WriteCtx<'_>,
+    agent: &str,
+) -> Result<(), StoreError> {
+    let limits = usage::limits(ctx.conn(), agent)?;
+    let now_ms = ctx.now_ms();
+    for trigger in turns::all_triggers(ctx.conn())? {
+        // One that is due already goes on now.
+        if !matches!(trigger.kind, TriggerKind::AutoContinue { .. })
+            || trigger.due_ms.is_some_and(|due| due <= now_ms)
+        {
+            continue;
+        }
+        let Some(record) = chats::get(ctx.conn(), trigger.chat)? else {
+            continue;
+        };
+        if record.running_agent() != agent {
+            continue;
+        }
+        let limit = limits.replanned(
+            trigger.limit.as_deref(),
+            trigger.due_ms.is_some(),
+            running_model(&record),
+            now_ms / 1000,
+        );
+        if let Some(limit) = limit
+            && limit.resets_at.is_some()
+        {
+            let due = due_ms(limit.resets_at, now_ms, SHORTEST_WAIT_MS);
+            turns::plan_auto_continue(ctx, trigger.chat, due, Some(&limit.stop_name()))?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

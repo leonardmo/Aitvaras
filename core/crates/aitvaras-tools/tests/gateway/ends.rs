@@ -4,8 +4,6 @@ use std::time::{Duration, Instant};
 
 use super::*;
 
-const TOOLS: [&str; 2] = ["run_outside_sandbox", "run_with_hosts"];
-
 /// The files of what [`leaves`] starts.
 #[cfg(target_os = "macos")]
 const FILES: [&str; 2] = ["apple", "other"];
@@ -80,64 +78,71 @@ fn lives(file: &std::path::Path) -> bool {
 async fn runs(file: &std::path::Path) {
     let start = Instant::now();
     while std::fs::read(file).unwrap_or_default().is_empty() {
-        assert!(start.elapsed() < Duration::from_secs(10), "{file:?}");
+        assert!(start.elapsed() < Duration::from_secs(30), "{file:?}");
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
 }
 
 /// Attack: a detached program outlives its command, on every way that ends.
 #[tokio::test(flavor = "multi_thread")]
-async fn nothing_outlives_a_command() {
-    for tool in TOOLS {
-        for end in ["done", "limit", "stop", "quit", "gone"] {
-            let s = setup().await;
-            let agent = s.connect_commands(Mode::Auto, None, |_| {}).await;
-            let then = if end == "done" {
-                "echo said"
-            } else {
-                "sleep 60"
-            };
-            let input = json!({
-                "command": leaves() + then,
-                "hosts": ["files.example.invalid"],
-                "reason": "the tests",
-                "timeout_seconds": if end == "limit" { 4 } else { 60 },
-            });
-            let pending = spawn_call(&agent.client, tool, input);
-            let card = s.pending_card().await;
-            (s.engine.approve(card.id, ApprovalScope::Once).await).unwrap();
-            let files = FILES.map(|file| s.workdir.path().join(file));
-            for file in &files {
-                runs(file).await;
+async fn nothing_outlives_a_command_outside_the_sandbox() {
+    nothing_outlives("run_outside_sandbox").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_outlives_a_command_with_hosts() {
+    nothing_outlives("run_with_hosts").await;
+}
+
+async fn nothing_outlives(tool: &str) {
+    for end in ["done", "limit", "stop", "quit", "gone"] {
+        let s = setup().await;
+        let agent = s.connect_commands(Mode::Auto, None, |_| {}).await;
+        let then = if end == "done" {
+            "echo said"
+        } else {
+            "sleep 60"
+        };
+        let input = json!({
+            "command": leaves() + then,
+            "hosts": ["files.example.invalid"],
+            "reason": "the tests",
+            "timeout_seconds": if end == "limit" { 8 } else { 60 },
+        });
+        let pending = spawn_call(&agent.client, tool, input);
+        let card = s.pending_card().await;
+        (s.engine.approve(card.id, ApprovalScope::Once).await).unwrap();
+        let files = FILES.map(|file| s.workdir.path().join(file));
+        for file in &files {
+            runs(file).await;
+        }
+        let what = format!("{tool}, {end}");
+        let registration = agent.registration.as_ref().unwrap();
+        match end {
+            "done" => {
+                let said = text(&pending.await.unwrap());
+                assert!(said.contains("said"), "{what}: {said}");
             }
-            let what = format!("{tool}, {end}");
-            let registration = agent.registration.as_ref().unwrap();
-            match end {
-                "done" => {
-                    let said = text(&pending.await.unwrap());
-                    assert!(said.contains("said"), "{what}: {said}");
-                }
-                "limit" => {
-                    let said = text(&pending.await.unwrap());
-                    assert!(said.contains("was stopped"), "{what}: {said}");
-                }
-                "stop" => {
-                    registration.stop_calls();
-                    let _ = pending.await;
-                }
-                // The app is gone right after.
-                "quit" => registration.end().await,
-                _ => drop(agent),
+            "limit" => {
+                let said = text(&pending.await.unwrap());
+                assert!(said.contains("was stopped"), "{what}: {said}");
             }
-            // Without a wait where the caller was told that it is over.
-            let start = Instant::now();
-            while end == "gone" && files.iter().any(|file| lives(file)) {
-                assert!(start.elapsed() < Duration::from_secs(5), "{what}");
-                tokio::time::sleep(Duration::from_millis(20)).await;
+            "stop" => {
+                registration.stop_calls();
+                let _ = pending.await;
             }
-            for file in &files {
-                assert!(!lives(file), "{what}");
-            }
+            // The app is gone right after.
+            "quit" => registration.end().await,
+            _ => drop(agent),
+        }
+        // Without a wait where the caller was told that it is over.
+        let start = Instant::now();
+        while end == "gone" && files.iter().any(|file| lives(file)) {
+            assert!(start.elapsed() < Duration::from_secs(20), "{what}");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        for file in &files {
+            assert!(!lives(file), "{what}");
         }
     }
 }

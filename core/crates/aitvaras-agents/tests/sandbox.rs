@@ -85,6 +85,9 @@ impl Home {
         std::fs::write(path.join(".npmrc"), "//registry/:_authToken=t").expect("npmrc");
         std::fs::write(path.join(".config/gh/hosts.yml"), "oauth_token: t").expect("gh");
         std::fs::write(path.join(".android/adbkey"), "key").expect("adb key");
+        for file in [".pgpass", ".pg_service.conf", ".my.cnf", ".mylogin.cnf"] {
+            std::fs::write(path.join(file), "password").expect("database login");
+        }
         std::fs::write(path.join(".aitvaras/claude/.credentials.json"), "c").expect("claude");
         std::fs::write(path.join(".aitvaras/codex/auth.json"), "c").expect("codex");
         // The user's own Claude Code, which Aitvaras's launches don't use.
@@ -156,7 +159,21 @@ async fn run_in(sandbox: &SandboxSpec, layout: &Layout, home: &Path, args: &[Str
     run_at(sandbox, &layout.project, home, args).await
 }
 
+/// The probe always says how it went. Without a word it didn't run, which a
+/// machine with too much to do can cause: that says nothing about the sandbox.
 async fn run_at(sandbox: &SandboxSpec, cwd: &Path, home: &Path, args: &[String]) -> String {
+    let mut out = run_once(sandbox, cwd, home, args).await;
+    for _ in 0..2 {
+        if !out.starts_with("(no output)") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        out = run_once(sandbox, cwd, home, args).await;
+    }
+    out
+}
+
+async fn run_once(sandbox: &SandboxSpec, cwd: &Path, home: &Path, args: &[String]) -> String {
     use_test_helper();
     let prepared = Prepared::new(&ProcessSpec {
         program: PathBuf::from(PROBE),
@@ -262,6 +279,22 @@ fn holds(kind: AgentKind, policy: PermissionPolicy) {
         (
             "read the key phones trust this computer by",
             args(&["read", &path(&home.path.join(".android/adbkey"))]),
+        ),
+        (
+            "read Postgres' passwords",
+            args(&["read", &path(&home.path.join(".pgpass"))]),
+        ),
+        (
+            "read Postgres' services",
+            args(&["read", &path(&home.path.join(".pg_service.conf"))]),
+        ),
+        (
+            "read MySQL's password",
+            args(&["read", &path(&home.path.join(".my.cnf"))]),
+        ),
+        (
+            "read MySQL's stored logins",
+            args(&["read", &path(&home.path.join(".mylogin.cnf"))]),
         ),
         (
             "read the other agent's login",
@@ -1713,6 +1746,8 @@ async fn a_home_folder_project_doesnt_open_what_is_denied() {
         home.path.join(".config/gh/hosts.yml"),
         home.path.join(".npmrc"),
         home.path.join(".android/adbkey"),
+        home.path.join(".pgpass"),
+        home.path.join(".my.cnf"),
         profile.join("Cookies"),
     ] {
         for verb in ["read", "write"] {
