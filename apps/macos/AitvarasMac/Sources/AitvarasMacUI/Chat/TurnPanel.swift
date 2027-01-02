@@ -46,10 +46,9 @@ struct TurnPanel: View {
             .frame(width: room.size.width, height: model.height, alignment: .topLeading)
             .clipShape(shape)
             .background {
-                // Always there, so it grows and shrinks with the shape.
+                // As flat as the chat's other cards, open and folded.
                 shape.fill(Tokens.Color.Surface.card)
-                    .tokenShadow(Tokens.Shadow.floating)
-                    .opacity(open ? 1 : 0)
+                    .tokenShadow(Tokens.Shadow.card)
             }
             .overlay { shape.strokeBorder(Tokens.Color.Line.separator, lineWidth: 0.5).allowsHitTesting(false) }
             .animation(Motion.allowsMovement ? Moves.Compact.shapeSize.animation : nil, value: open)

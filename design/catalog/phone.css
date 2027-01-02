@@ -217,6 +217,10 @@
 .ph-screen .chip { border-radius: var(--radius-full); padding: 0 12px !important; background: var(--color-fill-secondary); font-size: var(--text-footnote); font-weight: var(--font-weight-medium); }
 .ph-screen .chip.risk { background: var(--color-risk-fill); color: var(--color-risk-text); }
 .ph-screen .ph-mode { padding: 0 10px !important; }
+.ph-screen[data-compose] .ph-mode { display: none; }
+.ph-screen .ph-model { overflow: hidden; padding-right: 0 !important; }
+.ph-mode-in { align-self: stretch; display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; padding: 0 12px 0 6px; }
+.ph-mode-in.risk { color: var(--color-risk-text); background: var(--color-risk-fill); }
 .ph-screen .usage-mini { width: 46px; flex: none; height: 26px; }
 .ph-mic { flex: none; width: 48px; height: 48px; margin-left: -4px; margin-right: -8px; border-radius: var(--radius-full); display: grid; place-items: center; }
 .ph-mic.on { background: var(--color-fill-secondary); } .ph-mic:disabled { opacity: 0.4; }

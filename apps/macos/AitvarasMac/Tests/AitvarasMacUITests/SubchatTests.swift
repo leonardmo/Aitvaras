@@ -260,6 +260,14 @@ final class SubchatTests: XCTestCase {
         XCTAssertEqual(options().map(\.note), [nil, "The parent chat is in Ask", "The parent chat is in Ask"])
         chat.modeLimit = nil
         XCTAssertEqual(options().map(\.enabled), [true, true, true])
+        // The way out of Full access is the first thing in its panel.
+        var ended = 0
+        let full = ModePanel(
+            state: ModeState(mode: .fullAccess, open: true), minutes: nil, pick: { _ in }, end: { ended += 1 }, close: {}
+        ).options
+        XCTAssertEqual(full.map(\.title).first, "End Full access")
+        full.first?.action()
+        XCTAssertEqual(ended, 1)
     }
 
     // MARK: Folding

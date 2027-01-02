@@ -8,6 +8,7 @@ import app.aitvaras.android.session.Session
 import app.aitvaras.android.ui.DockFace
 import app.aitvaras.android.ui.chat.AccountChoice
 import app.aitvaras.android.session.holding
+import app.aitvaras.android.ui.chats.QuickHits
 import java.io.File
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -58,7 +59,7 @@ class NewChatChoiceTest {
         val context = RuntimeEnvironment.getApplication()
         shadowOf(context).grantPermissions("android.permission.ACCESS_LOCAL_NETWORK", "android.permission.NEARBY_WIFI_DEVICES")
         for (id in listOf("a", "b")) phone.remotes[id] = SilentRemote()
-        val session = Session(phone, PhoneNotifier(context), SharedFiles(context), CoroutineScope(Dispatchers.Unconfined))
+        val session = Session(phone, PhoneNotifier(context), SharedFiles(context), CoroutineScope(Dispatchers.Unconfined), nextStart = { _, _ -> null })
         runBlocking { session.connect(NoKeys, File("peers"), "Phone", "0") }
         phone.devices.onPatches(listOf(DevicesPatch.Reset(listOf("a", "b").map { DeviceRow(it, it, true, DeviceLink.ONLINE, null, false, null, true) })))
         for ((id, accounts) in listOf("a" to first, "b" to second)) phone.remotes[id]!!.details!!.onPatches(listOf(DevicePatch.Reset(DeviceDetails(
@@ -241,6 +242,105 @@ class NewChatChoiceTest {
         without.startNewChat()
         assertEquals("c", without.newChat!!.device!!.id)
         assertEquals(ChatAgent.PI, without.newChat!!.agent)
+    }
+
+    /** Opened before the devices are read: it takes one as soon as it is known, and the one its text was written for. */
+    @Test
+    fun aPageWithoutADeviceTakesOneOnceItIsKnown() {
+        val session = session(listOf(account("claude")), listOf(account("claude")))
+        fun knows(vararg ids: String) =
+            phone.devices.onPatches(listOf(DevicesPatch.Reset(ids.map { DeviceRow(it, it, true, DeviceLink.ONLINE, null, false, null, true) })))
+        knows()
+        session.startNewChat("other")
+        val chat = session.newChat!!
+        assertNull(chat.device)
+        assertTrue(chat.problem!!.startsWith("Pair a Mac or a server first."))
+        knows("a", "b")
+        assertEquals("a", chat.device!!.id)
+        // One that is gone isn't swapped for another.
+        chat.device = session.devices.first { it.id == "b" }
+        knows("a")
+        assertEquals("b", chat.device!!.id)
+    }
+
+    @Test
+    fun aWorktreeIsForTheProjectItWasChosenIn() {
+        val session = session(listOf(account("claude")), emptyList())
+        val git = session.projects.rows.map { it.copy(storage = ProjectStorage.Git) }
+        session.startNewChat("other")
+        val chat = session.newChat!!
+        chat.choose(git.last())
+        chat.worktree = true
+        assertTrue(chat.worktree)
+        chat.choose(git.last().copy(id = "third"))
+        assertFalse(chat.worktree)
+    }
+
+    /** Written for a local default without a named model: it waits for a model there, and no cloud agent gets it. */
+    @Test
+    fun textForAnUnnamedLocalDefaultStaysLocalWithoutAServer() {
+        phone.defaults = NewChatDefaultsView("pi", null, "", "", ChatMode.ASK)
+        val session = session(listOf(account("claude")), emptyList(), listOf(modelServer(serverModel("a"))))
+        fun noServers() = phone.remotes["a"]!!.details!!.onPatches(
+            listOf(DevicePatch.Reset(session.devices.first { it.id == "a" }.details!!.copy(modelServers = emptyList()))),
+        )
+        session.startNewChat("general")
+        val chat = session.on("a")
+        chat.draft = "Plan the garden"
+        noServers()
+        assertEquals(ChatAgent.PI, chat.agent)
+        // Nothing written: the device's own agent, as for any default it can't run.
+        chat.draft = ""
+        assertEquals(ChatAgent.CLAUDE_CODE, chat.agent)
+    }
+
+    /** Another project was chosen while it started: after a failed start it is still for a local model. */
+    @Test
+    fun aFailedStartKeepsWhatItsTextWasWrittenFor() {
+        phone.defaults = NewChatDefaultsView("pi", null, "", "", ChatMode.ASK)
+        val session = session(listOf(account("claude")), emptyList(), listOf(modelServer(serverModel("a"))))
+        session.startNewChat("general")
+        session.on("a").draft = "Plan the garden"
+        session.newChat!!.start()
+        session.newChat!!.choose(session.projects.rows.first { it.id == "other" })
+        phone.defaults = NewChatDefaultsView("claude", null, "", "", ChatMode.FULL_ACCESS)
+        phone.remotes["a"]!!.starts.completeExceptionally(CoreException.Unreachable("Gone"))
+        session.startNewChat("general")
+        assertEquals(listOf("Plan the garden", ChatAgent.PI, ""), session.newChat!!.run { listOf(draft, agent, model) })
+    }
+
+    /** Picked alone, it is a choice like any other: defaults that come late leave it, and it comes back with its text. */
+    @Test
+    fun anEffortAloneIsTheUsersChoice() {
+        phone.defaultsWait = CompletableDeferred()
+        phone.defaults = NewChatDefaultsView("claude", null, "", "low", ChatMode.ASK)
+        val before = session(listOf(account("claude")), emptyList())
+        before.startNewChat("general")
+        before.on("a").effort = "high"
+        phone.defaultsWait!!.complete(Unit)
+        assertEquals("high", before.newChat!!.effort)
+        before.newChat!!.draft = "Plan the garden"
+        before.drafts.flush()
+        val after = session(listOf(account("claude")), emptyList())
+        after.startNewChat("general")
+        assertEquals("high", after.newChat!!.effort)
+    }
+
+    /** A quick hit empties the field it was typed into, but never a message that is on its way. */
+    @Test
+    fun aQuickHitLeavesAMessageOnItsWay() {
+        val session = session(listOf(account("claude")), emptyList())
+        session.startNewChat("general")
+        val chat = session.on("a")
+        chat.draft = "other"
+        val hit = QuickHits.of(session, chat).first { it.title == "other" }
+        chat.start()
+        hit.open()
+        phone.remotes["a"]!!.starts.completeExceptionally(CoreException.Unreachable("Gone"))
+        session.startNewChat("general")
+        assertEquals("other", session.newChat!!.draft)
+        QuickHits.of(session, session.newChat!!).first { it.title == "other" }.open()
+        assertEquals("", session.newChat!!.draft)
     }
 
     @Test

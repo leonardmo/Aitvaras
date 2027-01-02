@@ -249,7 +249,9 @@ The one entry for everything the user wants done.
   dialog of the menu's Rename instead of a field in the header, which has no room
   for one beside its buttons. The keyboard's Done saves, Back cancels, and Rename
   stays greyed without a name. **A tap on the glyph** opens the chat's menu, and
-  so does a long press on the title, as on a row of the list. A copy has neither. No line or bar: the transcript fades out
+  so does a long press on the title, as on a row of the list. A copy has neither.
+  **A cogwheel** before find opens the project's settings, because there is no hovering
+  over a project here. No line or bar: the transcript fades out
   beneath it. The chats it continues or that continue it are links under it.
   **Outside the sandbox** is a chip under the title, as long as it applies, and
   so is **Local models only** (`shell-and-sidebar.md`, "Chat header"). A tap on
@@ -289,7 +291,7 @@ The one entry for everything the user wants done.
   they run on other devices. So **Explain** shows only in another device's log,
   which the row above the days chooses (pages.md, "Activity").
 - **Activity panel, details and summary** are those of `activity-panel.md`, with
-  the same rows, words and order as on the Mac. Two things differ:
+  the same rows, words, border and shadow as on the Mac. Two things differ:
   - The panel starts as the working pill and opens in place, because open it
     fills most of the screen.
   - **Stop and continue** is on a line of its own below the title: beside it
@@ -366,15 +368,18 @@ own: beside the chat there is no room.
   A message sent then waits above the field (`composer.md`, "Sending during a
   turn").
 - **While typing** it grows upward: the text on top, and the model joins the row
-  below. Send turns Dusk once there is something to send.
-- **The model or the mode opens one sheet** with everything the chat is set to:
+  below. The mode's icon moves into the model's button then ("Opus 5.6" and a
+  shield), so there is one button for the sheet, not two. Send turns Dusk once there
+  is something to send.
+- **The model with the mode, or the mode's icon alone, opens one sheet** with everything the chat is set to:
   device, agent, model, effort and permissions, all at once. Nothing in it opens
   another list, except models and devices beyond the first three. In Full access
-  the mode icon is the risk chip with the minutes left, or with ∞ without a
-  time limit. Tapping Full access in the sheet shows its two lengths under it,
+  the mode's part is red, with the minutes left, or with ∞ without a
+  time limit, in the model's button too. Tapping Full access in the sheet shows its two lengths under it,
   "For an hour" and "Until I turn it off"; nothing changes before one is
-  tapped. While it is on, the sheet says when it ends and has **Add an Hour**
-  and **No Time Limit**, or "No time limit" and **End Now**.
+  tapped. While it is on, the modes start with **End Full access**, and below them
+  the sheet says when it ends and has **Add an Hour** and **No Time Limit**, or says
+  "No time limit". Its icon keeps the room for the dot of `composer.md`, "Anatomy".
 - **Agents and accounts:** the agents are segments. In a running chat, and
   where a device has several accounts of one agent or one that can't run
   ("Not installed", "Signed out"), they are tiles instead, one
@@ -438,7 +443,7 @@ own: beside the chat there is no room.
 - **Device** in the settings sheet of a running chat moves the chat there
   (the Move sheet of `devices-and-sync.md`, "Moving a chat").
 - **Usage** opens a sheet with every limit of the account, a tick for how much of its time has
-  passed, and the context with what Aitvaras added and **Compact Now**. On a local
+  passed (TalkBack also reads the words about the pace), and the context with what Aitvaras added and **Compact Now**. On a local
   model it has the context and how fast the last answer was.
 - **A usage limit** has its two switches as rows below the buttons. **Keep *Mac*
   awake until then** names the Mac the chat runs on, and is there only when it

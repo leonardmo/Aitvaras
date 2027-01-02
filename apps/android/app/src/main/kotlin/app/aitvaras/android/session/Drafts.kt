@@ -26,7 +26,13 @@ import uniffi.aitvaras_viewmodels.ProjectRow
 
 /** The message being written in one chat, or for a new chat of one project (chat.md, "Drafts"). */
 class Draft(val place: DraftPlace, val attachments: Attachments) {
-    var text by mutableStateOf("")
+    private var written by mutableStateOf("")
+    var text
+        get() = written
+        set(to) {
+            written = to
+            chat?.holdLocal()
+        }
 
     /** The new chat it is written for, with everything chosen there. */
     var chat by mutableStateOf<NewChat?>(null)

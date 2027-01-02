@@ -14,20 +14,32 @@ Carry-over: #35.
 - **Grip** (36 × 4 pt capsule) at the top center for manual resizing. A
   double-click goes back to the height of the text.
 - **Editor** in the chat text size (`chat.size`, ⌘+ / ⌘−).
-- **Controls row**, directly on the glass (no inner bar), left to right:
-  attach (plain icon button), **Device** chip, **Model** chip (agent mark,
-  model, effort), **Mode** chip (Ask, Auto, or Full access in the risk color
-  with the minutes left or "no time limit"), **How** chip (Plan; after the first build), spacer,
-  context pill, usage capsule, Send (40 pt Dusk
-  capsule). The **mic** (plain icon button) stands right before Stop and Send
-  (below, "Dictation"). While a turn runs: Stop (40 pt secondary), and Send after it once
-  there is text (below, "Sending during a turn"). Send's room is kept free before Stop until
-  then, so typing never changes the chips or the usage.
+- **Controls row**, directly on the glass (no inner bar), in two groups with the
+  spacer between them. The order never changes.
+  - **Left, what the chat runs with:** attach (plain icon button), **Device** chip,
+    **Model** chip (agent mark, model, effort), **Mode** chip (Ask, Auto, or Full
+    access in the risk color with what is left of it), **How** chip (Plan; after the
+    first build).
+  - **Right, status and sending:** context pill, usage capsule, the **mic** (plain
+    icon button; below, "Dictation"), Send (40 pt Dusk capsule). While a turn
+    runs, Stop (40 pt secondary) has Send's place, right after the mic, and Send
+    appears between the two once there is text (below, "Sending during a turn").
+    Its room is kept free before the mic until then, so typing never changes the
+    chips or the usage, and Stop never moves.
+  - **Calm:** everything but Stop and Send is `control.heightMd` high, with
+    `space.s` between two controls. Each chip has the same inner spacing.
+  - **Device chip:** on the device the user sits at ("This Mac") it is the icon
+    alone, with the name in its tooltip. Another device has its name.
+  - No two controls open the same menu.
 - **Own worktree:** in a new chat of a git project, a chip that is on or off,
   gone once the chat started.
-- **Full access, no time limit:** the Mode chip says exactly that and has a
-  second part, an x that ends it with one click ("End Full access"). The x
-  stays when the chips drop their labels.
+- **Full access** is one chip in the risk color: "Full access 42m", or "Full
+  access ∞" without a time limit. Its tooltip and VoiceOver say it in words ("Full
+  access until you turn it off"). Its panel starts with **End Full access**, so it
+  ends with two clicks at every width.
+- **Room for a dot:** the Mode chip's icon keeps room for a 6 pt dot at its top
+  right in every mode, so the chip doesn't change its width when it gets one. The
+  dot is for the list of what the chat may do, which is still to come.
 - **Width:** as wide as the prose column, `chatRatio.columnWidth` em of the
   chat text (800 pt at 13 pt).
 
@@ -76,17 +88,19 @@ resets. A model's limit has its window after the name ("Opus, week"). The mini c
 context below.
 
 A **pace marker** on each bar, a tick (2 × 11 pt, primary text color), stands
-at the share of the window's time that has passed: 2 of 5 hours is 40%. When
-the fill is past it, a line above the reset time says so in words: "Ahead of
-pace: at this rate the limit is reached at about 15:20", with the day when that
-isn't today. The time is an estimate from the use since the window began,
-rounded down to 5 minutes (another day: to the hour). VoiceOver reads the same
-line. The details update every minute while they are open.
+at the share of the window's time that has passed: 2 of 5 hours is 40%. A fill
+past it says enough: each limit has its name, the percentage, the bar with the
+tick, and when it resets, and no sentence about the pace. In words it is the
+bar's tooltip on the Mac, and what VoiceOver and TalkBack read with the limit:
+"Ahead of pace: at this rate the limit is reached at about 15:20", with the day
+when that isn't today. The time is an estimate from the use since the window
+began, rounded down to 5 minutes (another day: to the hour). The details update
+every minute while they are open.
 
-- No reset time, or a window whose length isn't known: no tick and no line.
-- Before a tenth of the window has passed: the tick, but no line, because a few
+- No reset time, or a window whose length isn't known: no tick and no words.
+- Before a tenth of the window has passed: the tick, but no words, because a few
   messages would decide the estimate.
-- Limit reached: the tick, but no line.
+- Limit reached: the tick, but no words.
 - The capsules themselves have no tick.
 
 The **context pill** (44 pt) fills from the left with the share of the context
@@ -226,7 +240,7 @@ chip says what they are); arrow keys and Return work in them.
     picked one. The line suggests another device only where there is one.
   - Full access chosen for a new chat goes when the user changes the device, or
     between a local model and another agent, because only there it keeps the
-    sandbox. Ask and Auto stay.
+    sandbox. Ask and Auto stay, and the one chosen before Full access comes back.
   - The model column has a heading per **model server** (`PickerTitle`, the
     server's name), in the order of the device's list. Only the servers of the
     device that runs the chat are listed.
@@ -271,9 +285,9 @@ chip says what they are); arrow keys and Return work in them.
 - **Mode:** Ask, Auto, Full access in the risk color. Choosing Full access
   opens its two lengths under it in the same panel, "For an hour" (the time
   from Settings, chosen when Return is pressed) and "Until I turn it off";
-  nothing changes before one is chosen. While it is on, the panel ends with
-  "Ends in 42 min", Add an Hour and No Time Limit; without a limit with "No
-  time limit" and End Now.
+  nothing changes before one is chosen. While it is on, the panel's first entry is
+  **End Full access**, and it ends with "Ends in 42 min", Add an Hour and No Time
+  Limit; without a limit with "No time limit".
   - A mode counts from the agent's next step, so the chip never waits. What
     can't follow at once is one quiet line in the panel: "This turn stays in
     the sandbox. The next one runs outside it." after choosing Full access,
@@ -414,6 +428,22 @@ Attached to the panel's top, under the grip, so it is where the user acts next:
   15:01."), or "It isn't known when it resets." Then Move to another device,
   Continue with another agent, a switch to continue then, a switch to keep this
   Mac awake. The cases are in `design/turns.json`, "limits".
+- **Starts by itself:** when something is planned, one quiet line says what, with
+  **Don't Continue** (plain):
+  - "Continues by itself at 14:30", for a wake-up its agent set; with the day when
+    that isn't today. Once it is due and can't start yet: "Continues by itself
+    soon". A usage limit has its own row with the time and the switch (above).
+  - "Waiting for a subchat" ("Waiting for 2 subchats"), while no turn runs here and a
+    subchat works on something whose end wakes this chat. Not for one the user
+    wrote to: its end wakes nobody.
+  - With both, the wake-up's line, because its time is known.
+
+  Don't Continue stops no subchat. After it the chat doesn't start by itself, and
+  the line says "This chat doesn't start by itself." with **Resume**. The same line
+  stands there after Stop, and in a chat that was switched off in its menu
+  (`shell-and-sidebar.md`, "Menus"). Resume or the user's next message ends it.
+  None of these lines shows while a turn runs. All of it works for a chat on another
+  device; one with an older version tells of the wake-up, not of the subchats.
 - **First local model:** one quiet line with **Got It**, from the first time the
   composer stands on a local model until the user clicks it: "Models can follow
   instructions hidden in web pages, mails and files, and weaker ones do it more

@@ -60,6 +60,13 @@ final class DraftsTests: XCTestCase {
         // Changing back doesn't bring it back.
         draft.settleMode(on: .device("d"), onPi: false)
         XCTAssertNil(draft.mode(on: .device("d"), onPi: true))
+        // What was chosen before it comes back, whatever its length.
+        draft.choose(.mode(.ask), on: .mac, onPi: false)
+        draft.choose(.fullAccess(open: false), on: .mac, onPi: false)
+        draft.choose(.fullAccess(open: true), on: .mac, onPi: false)
+        XCTAssertEqual(draft.mode(on: .mac, onPi: false), .fullAccess(open: true))
+        draft.settleMode(on: .device("d"), onPi: false)
+        XCTAssertEqual(draft.mode(on: .device("d"), onPi: false), .mode(.ask))
         await session.close()
     }
 

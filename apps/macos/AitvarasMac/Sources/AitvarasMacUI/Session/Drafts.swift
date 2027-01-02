@@ -74,7 +74,8 @@ final class Draft {
     }
 
     func choose(_ mode: ModeChoice?, on place: Place, onPi: Bool) {
-        chosenMode = mode.map { NewChatMode(choice: $0, place: place, onPi: onPi) }
+        let before = chosenMode.flatMap { $0.choice.mode == .fullAccess ? $0.before : $0.choice }
+        chosenMode = mode.map { NewChatMode(choice: $0, place: place, onPi: onPi, before: before) }
     }
 
     /// The new chat goes there now: a mode that doesn't hold for it is gone for
@@ -135,12 +136,16 @@ struct NewChatMode: Equatable {
     let place: Place
     /// The chat was to run on a local model.
     let onPi: Bool
+    /// What the user had chosen before Full access.
+    var before: ModeChoice?
 
     /// Full access goes when the user changes the device, or between a local
     /// model and another agent: only there it keeps the sandbox. Another mode
-    /// stays, so nobody who chose Ask ends up in a usual Full access.
+    /// stays, and the one chosen before Full access comes back, so nobody who
+    /// chose Ask ends up in a usual Full access.
     func kept(on place: Place, onPi: Bool) -> NewChatMode? {
-        choice.mode != .fullAccess || (place == self.place && onPi == self.onPi) ? self : nil
+        if choice.mode != .fullAccess || (place == self.place && onPi == self.onPi) { return self }
+        return before.map { NewChatMode(choice: $0, place: place, onPi: onPi) }
     }
 }
 

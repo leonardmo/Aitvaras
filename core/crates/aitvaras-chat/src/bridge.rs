@@ -188,10 +188,16 @@ pub fn runs_command(tool: &str) -> bool {
                 RUN_OUTSIDE_TOOL,
                 network::RUN_WITH_HOSTS,
                 aitvaras_model::RUN_WITH_PORTS_TOOL,
+                aitvaras_model::SERVER_TOOL,
             ]
             .contains(&name);
     }
-    [outside::POLICY_NAME, ports::POLICY_NAME].contains(&tool)
+    [
+        outside::POLICY_NAME,
+        ports::POLICY_NAME,
+        aitvaras_model::SERVER_TOOL,
+    ]
+    .contains(&tool)
         || !network::hosts_in(tool).is_empty()
         || aitvaras_model::AllowedCommand::from_tool(tool).is_some()
         || AgentKind::ALL.iter().any(|kind| {

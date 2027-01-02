@@ -139,6 +139,8 @@ is, and once: no approval card asks the same again (D46).
   Mac" on that Mac. A chat with subchats adds "Its subchats stay."
 - **A chat that works or waits for an answer:** "It is still working and is stopped
   first.", and the button says **Stop and Delete** instead of **Delete**.
+- **A command the user started still runs in it** (`terminal-panel.md`): "The command
+  that still runs in it is stopped too.", after the sentence above if both are so.
 - **Its device can't be reached:** the dialog says so at once, "Home server is
   offline, so the chat can't be deleted now.", and Delete is greyed. The menu's entry
   stays available for that, also on a copy.

@@ -91,7 +91,7 @@ class SwipeTest {
     private fun open(vararg items: TranscriptItem) {
         val context = RuntimeEnvironment.getApplication()
         shadowOf(context).grantPermissions("android.permission.ACCESS_LOCAL_NETWORK", "android.permission.NEARBY_WIFI_DEVICES", "android.permission.POST_NOTIFICATIONS")
-        session = Session(phone, PhoneNotifier(context), SharedFiles(context), CoroutineScope(Dispatchers.Unconfined), foldedStatus = { _, _ -> null })
+        session = Session(phone, PhoneNotifier(context), SharedFiles(context), CoroutineScope(Dispatchers.Unconfined), foldedStatus = { _, _ -> null }, nextStart = { _, _ -> null })
         runBlocking { session.connect(NoKeys, java.io.File("peers"), "Phone", "0") }
         phone.devices.onPatches(listOf(DevicesPatch.Reset(listOf(DeviceRow("mac", "Mac", true, DeviceLink.ONLINE, null, false, null, true)))))
         phone.projects.onPatches(listOf(ProjectsPatch.Reset(listOf(ProjectRow("p", "Garden", true, null, null, null, null, null)))))

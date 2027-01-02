@@ -81,7 +81,7 @@ struct UsageReading: Equatable, Identifiable {
     }
 
     /// "at 16:00", or "on Friday at 16:00" when that isn't today.
-    private static func when(_ date: Date, at: String, now: Date, calendar: Calendar, locale: Locale) -> String {
+    static func when(_ date: Date, at: String, now: Date, calendar: Calendar, locale: Locale) -> String {
         let time = Date.FormatStyle(date: .omitted, time: .shortened, locale: locale, calendar: calendar, timeZone: calendar.timeZone)
         if calendar.isDate(date, inSameDayAs: now) { return "\(at) \(date.formatted(time))" }
         let day = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone).weekday(.wide)
@@ -258,7 +258,7 @@ struct MeterRow: View {
     let note: String
     /// 0 to 1: a tick on the bar.
     var mark: Double?
-    /// Said above the note.
+    /// What the mark means in words, for the bar's tooltip and VoiceOver.
     var warning: String?
 
     private static let markWidth: CGFloat = 2
@@ -288,11 +288,14 @@ struct MeterRow: View {
                     .accessibilityHidden(true)
                 }
             }
-            if let warning {
-                Text(warning)
-                    .font(.system(size: AitvarasTokens.Text.footnote, weight: AitvarasTokens.FontWeight.medium))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            // The bar is thin: a little room around it finds the tooltip too.
+            .padding(.vertical, AitvarasTokens.Space.xxs)
+            .contentShape(.rect)
+            .help(warning ?? "")
+            .accessibilityElement()
+            .accessibilityLabel(warning ?? "")
+            .accessibilityHidden(warning == nil)
+            .padding(.vertical, -AitvarasTokens.Space.xxs)
             Text(note)
                 .font(.system(size: AitvarasTokens.Text.footnote))
                 .foregroundStyle(AitvarasTokens.Color.Text.secondary)

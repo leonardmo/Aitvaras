@@ -426,9 +426,9 @@ issues from that app that are still wanted.
     after the app or server restarts and in turns the chat starts itself.
     It holds for this chat only: the project doesn't remember it for new
     chats, and forgets an hour it remembered (new chats start in what was
-    chosen there before Full access), and a Move doesn't take it along. The composer says "Full access,
-    no time limit" with a button that ends it, and the chat has a mark in the
-    sidebar. Switching between Pi and another agent ends it like any Full
+    chosen there before Full access), and a Move doesn't take it along. The composer says
+    "Full access ∞"; End Full access is the first choice in that chip's menu. The chat has a
+    mark in the sidebar. Switching between Pi and another agent ends it like any Full
     access.
   - Full access in a chat the user started also runs the agent without
     Aitvaras's sandbox (D31); the chat header shows "Outside the sandbox".
@@ -922,6 +922,9 @@ that of the project used last.
   - A due trigger that can't fire yet (the chat runs a turn, is moving, or
     runs elsewhere) waits for the chat to change, or a minute, before it
     tries again.
+  - The chat says when it continues by itself, above the message field, and the user
+    can turn that off there. What the line says comes from the core for every app
+    (`next_start`), from the chat and its subchats on all devices in reach.
   - A wake-up's delay is clamped to between 1 minute and 1 hour, as the CLIs
     do.
 
@@ -1168,8 +1171,10 @@ user input. See [agent capabilities](agent-capabilities.md#concurrent-edits).
   schedules, background triggers, queue draining and automatic continuation.
   Messages can arrive while paused. Other agents see the pause. Resume or
   manually sending a message reactivates the chat, even after restart,
-  reconnect or Move. Stopping a chat leaves its subchats running. Use Pause
-  beside the composer to pause an idle chat. Resume releases queued work
+  reconnect or Move. Stopping a chat leaves its subchats running. An idle
+  chat is paused by "Don't Continue" on the line above the message field that says
+  what is planned, or by "Don't Start by Itself" in its menu, on every app
+  (`design/components/composer.md`, "Starts by itself"). Resume releases queued work
   without sending a new user message. A paused chat can move only to a
   device that understands the pause. A fresh online Send with or without
   attachments resumes the chat. Deliveries from an offline outbox join

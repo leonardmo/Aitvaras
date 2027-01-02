@@ -133,6 +133,44 @@ final class TurnPanelTests: XCTestCase {
         XCTAssertEqual(back.idleSince, time)
     }
 
+    /// Its view landed while it waited for the user; once allowed it runs in
+    /// one again, and keeps its one bubble.
+    func testAnApprovedCallGetsItsViewAgain() {
+        let memory = PanelMemory()
+        func turn(_ state: ToolRowState) -> TurnActivity { working([call(1, state)]) }
+        let model = TurnPanelModel(working([]), memory: memory, clock: { self.time }, automatic: false)
+        model.update(turn(.running))
+        after(0.5, model)
+        model.update(turn(.waitingForApproval))
+        after(3, model)
+        XCTAssertNil(model.live)
+        XCTAssertEqual(model.bubbles.count, 1)
+        after(60, model)
+        model.update(turn(.running))
+        after(0.5, model)
+        XCTAssertEqual(model.live?.calls.map(\.seq), [1])
+        time.addTimeInterval(180)
+        model.update(turn(.failed))
+        after(0, model)
+        XCTAssertNil(model.live)
+        XCTAssertEqual(model.idleSince, time, "thinking starts after it")
+        XCTAssertEqual(model.bubbles.map(\.count), [1])
+        XCTAssertEqual(model.bubbles.map(\.failed), [true])
+        let ended = time
+        time.addTimeInterval(5)
+        XCTAssertEqual(
+            TurnPanelModel(turn(.failed), memory: memory, clock: { self.time }, automatic: false).idleSince, ended)
+    }
+
+    func testARefusedCallEndsWithTheAnswer() {
+        let model = model(working([call(1, .succeeded), call(2, .waitingForApproval)]))
+        time.addTimeInterval(60)
+        model.update(working([call(1, .succeeded), call(2, .failed)]))
+        XCTAssertNil(model.live)
+        XCTAssertEqual(model.idleSince, time)
+        XCTAssertFalse(model.step(), "nothing to show")
+    }
+
     func testAChatOpenedAgainKeepsItsPanelClosed() throws {
         let memory = PanelMemory()
         func open() throws -> TurnPanelModel {

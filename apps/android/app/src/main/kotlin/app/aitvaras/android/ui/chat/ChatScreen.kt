@@ -210,6 +210,8 @@ private fun Header(session: Session, chat: OpenChat, modifier: Modifier) {
                 summary, listOfNotNull(summary?.doing.takeIf { device != null }, if (summary == null || large) null else session.whereabouts(summary, device?.row?.name ?: session.copy(chat.id)?.ownerName ?: "Another device")).joinToString(", ").ifEmpty { null },
                 openMenu = { menu = true }.takeIf { can }, rename = { renaming = true }.takeIf { can && summary?.state != ChatState.MOVING },
             )
+            val project = summary?.let { chat -> session.projects.rows.firstOrNull { it.id == chat.projectId } }
+            if (project != null) GlassAction(R.drawable.sym_settings, "Settings of ${project.name}", null) { session.projectActions.open(project.id) }
             GlassAction(R.drawable.sym_search, "Find in chat", null) { if (chat.finds) chat.endFind() else chat.find() }
         }
         Column(Modifier.padding(start = (T.Control.touch + T.Space.sm) * 2)) {

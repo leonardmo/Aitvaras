@@ -78,8 +78,11 @@ which row the panel is below (`below`).
 - The change is `activity.compact` / `activity.expand`, interface motion
   (`spring.snappy`, most of the way in about 0.2 s): **one shape** changes width,
   height and corner radius together, so its corner travels in a single diagonal
-  line, never vertically first and then horizontally. The shape carries the
-  floating shadow, which shrinks and fades with it (no popping). The panel
+  line, never vertically first and then horizontally. The shape is as
+  flat as the other cards in the chat: the same hairline border and their barely
+  visible shadow, the same when open, folded, finished or waiting, so nothing
+  changes when it switches. The floating shadow is for what hovers over other
+  content, such as the composer and menus. The panel
   inside keeps its size and is clipped by the shape; its content fades out
   first (or in last) and the pill fades in (or out). The chat below follows the shape's height.
   The pill is as wide as the panel. The sentence takes the room that is left,
@@ -189,6 +192,10 @@ name, `+added −removed`, and a five-box change bar (green for added, red for
 removed share), with the total in the title ("Edited 2 files +14 −6"). The
 changed lines themselves appear only for a small edit (6 changed lines or fewer
 in all). The full diff lives in the result card and the review view, not here.
+
+**Calls that wait for the user** give their view up while they wait, so others can
+show. Once allowed, the call has a live view again and then lands in the bubble it
+already had. Thinking is counted from the end of the last call.
 
 **Lifecycle.** A live view enters with `activity.liveOpen`: the thinking layer
 steps back (`duration.fast`), then the view fades in and rises (`spring.calm`).

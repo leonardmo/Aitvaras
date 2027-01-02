@@ -41,6 +41,7 @@ class NewChat(
             val same = to?.id == chosenDevice?.id
             chosenDevice = to
             own = (if (same) own else own.elsewhere(agent)).on(agent)
+            holdLocal()
         }
 
     /** The project's draft. The session keeps it, also when the user looks at something else first. */
@@ -56,10 +57,13 @@ class NewChat(
     /** The device a local model was picked on; a default has none. */
     private var localOn by mutableStateOf<String?>(null)
 
+    /** The device whose local models the text was written for, as the default: should it lose them, the text doesn't go to a cloud agent instead. */
+    private var heldOn by mutableStateOf<String?>(null)
+
     /** The choice, as the device can run it: never on an agent nobody set up there, nor on local models it doesn't have. */
     val agent
         get() = when {
-            LocalModels.runs(chosenAgent, chosenModel, localOn != null && localOn == device?.id, device?.details) -> ChatAgent.PI
+            LocalModels.runs(chosenAgent, chosenModel, (localOn ?: heldOn).let { it != null && it == device?.id }, device?.details) -> ChatAgent.PI
             chosenAgent != ChatAgent.PI && (instead == null || accounts.any { it.agent == chosenAgent }) -> chosenAgent
             else -> instead?.agent ?: ChatAgent.CLAUDE_CODE
         }
@@ -163,11 +167,12 @@ class NewChat(
      */
     fun choose(project: ProjectRow) {
         val before = written
+        // As it is now, should its text stay there.
+        val left = before.pick
         written = session.drafts[project.newChatPlace]
         val pick = if (written.waits) written.pick else null
         if (before.chat === this) {
-            // As it is now, should its text stay there.
-            before.pick = before.pick
+            before.pick = left
             before.chat = null
         }
         if (!before.starting && !written.starting) session.drafts.move(before, written)
@@ -177,14 +182,32 @@ class NewChat(
         this.project = project
         touched = false
         known = false
+        heldOn = null
+        ownWorktree = null
         own = OwnMode()
         // Not that of the project before, should this one's not be readable.
         defaultMode = ChatMode.ASK
-        // Files that stay on one device run nowhere else.
-        val runsOn = (project.storage as? ProjectStorage.OneDevice)?.let { NewChatsRunOn.Device(it.device) } ?: project.runsOn
-        device = preferred(session.devices, runsOn, PairedDevice::id, PairedDevice::takesChats, project.createdOn, ::hasFolder, ::lacksFolder)
+        device = usualDevice()
         readDefaults()
         pick?.let(::restore)
+    }
+
+    private fun usualDevice(): PairedDevice? {
+        // Files that stay on one device run nowhere else.
+        val runsOn = (project.storage as? ProjectStorage.OneDevice)?.let { NewChatsRunOn.Device(it.device) } ?: project.runsOn
+        return preferred(session.devices, runsOn, PairedDevice::id, PairedDevice::takesChats, project.createdOn, ::hasFolder, ::lacksFolder)
+    }
+
+    /** The devices changed: one that had none yet takes its own. What is written for a device that is gone waits for the user's choice. */
+    internal fun findDevice() {
+        if (parent != null || device != null) return
+        val meant = written.pick?.device?.takeIf { written.waits }
+        device = if (meant == null) usualDevice() else session.devices.firstOrNull { it.id == meant }
+    }
+
+    /** What is written while a local model is the default belongs to it. */
+    internal fun holdLocal() {
+        heldOn = device?.id?.takeIf { onLocalDefault }
     }
 
     /** Also when the user comes back to it: what they didn't choose follows the defaults, which may have changed since. */
@@ -249,6 +272,7 @@ class NewChat(
         chosenModel = defaults.model
         chosenEffort = defaults.effort
         own = own.on(agent)
+        holdLocal()
     }
 
     fun endFullAccess() {

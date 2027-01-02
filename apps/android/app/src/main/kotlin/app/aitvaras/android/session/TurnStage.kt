@@ -58,6 +58,9 @@ class TurnStage(activity: TurnActivity, private val memory: PanelMemory = PanelM
         private set
     private val seen = mutableSetOf<ULong>()
 
+    /** The bubble of each call that has landed. */
+    private val bubbleOf = mutableMapOf<ULong, ULong>()
+
     /** Calls not shown yet, with when they arrived. */
     private var waiting = emptyList<Pair<ActivityEntry, Long>>()
 
@@ -77,12 +80,18 @@ class TurnStage(activity: TurnActivity, private val memory: PanelMemory = PanelM
     }
 
     fun update(next: TurnActivity) {
+        val held = activity.entries.filter { it.state == ToolRowState.WAITING_FOR_APPROVAL && it.seq in bubbleOf }.map { it.seq }.toSet()
         activity = next
         val bySeq = next.entries.associateBy { it.seq }
         waiting = waiting.map { (entry, arrived) -> (bySeq[entry.seq] ?: entry) to arrived } +
             next.entries.filter { it.kind != ActivityKind.NARRATION && seen.add(it.seq) }.map { it to now() }
+        // One the user allowed after its view had landed gets a view again.
+        for (call in next.entries) if (call.seq in held && live?.calls?.none { it.seq == call.seq } != false) {
+            if (call.state == ToolRowState.RUNNING) waiting = waiting + (call to now())
+            else if (call.state != ToolRowState.WAITING_FOR_APPROVAL) idleSince = now()
+        }
         live = live?.let { shown -> shown.copy(calls = shown.calls.map { bySeq[it.seq] ?: it }) }
-        for ((index, bubble) in bubbles.withIndex()) if (!bubble.failed && bySeq[bubble.id]?.state.isBad) bubbles[index] = bubble.copy(failed = true)
+        markFailed(next.entries)
         if (!next.phase.isActive) {
             // The turn is over: whatever was still to come only lands.
             land(live?.calls.orEmpty() + waiting.map { it.first }, now())
@@ -128,10 +137,21 @@ class TurnStage(activity: TurnActivity, private val memory: PanelMemory = PanelM
 
     /** One bubble per tool of a batch, with its count. */
     private fun land(calls: List<ActivityEntry>, arrived: Long?) {
-        for (same in calls.groupBy { if (it.kind == ActivityKind.OTHER) it.name else it.kind.name }.values) {
+        markFailed(calls)
+        // One that waited for approval has its bubble already.
+        for (same in calls.filter { it.seq !in bubbleOf }.groupBy { if (it.kind == ActivityKind.OTHER) it.name else it.kind.name }.values) {
             val first = same.first()
+            for (call in same) bubbleOf[call.seq] = first.seq
             bubbles += Bubble(first.seq, first.kind, first.name, TurnWords.label(first), same.size, same.any { it.state.isBad }, arrived)
         }
+    }
+
+    /** The place of the bubble that [shown] lands in: the last one, unless it had one already. */
+    fun homeOf(shown: Live) = bubbles.indexOfFirst { it.id == bubbleOf[shown.id] }.takeIf { it >= 0 } ?: bubbles.lastIndex
+
+    private fun markFailed(calls: List<ActivityEntry>) {
+        val bad = calls.filter { it.state.isBad }.mapNotNull { bubbleOf[it.seq] }.toSet()
+        for ((index, bubble) in bubbles.withIndex()) if (!bubble.failed && bubble.id in bad) bubbles[index] = bubble.copy(failed = true)
     }
 
     /**

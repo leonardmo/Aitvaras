@@ -31,7 +31,7 @@ final class LocalModelDialogTests: XCTestCase {
         for (button, expected) in [("Cancel", []), ("Leave the Sandbox", [true])] {
             try click(window)
             // The row over "No time limit".
-            try click(XCTUnwrap(panel(of: window)), up: 72)
+            try click(XCTUnwrap(panel(of: window)), up: 60)
             let dialog = try XCTUnwrap(sheet(of: window), "the question didn't open")
             XCTAssertEqual(left, [])
             try answer(button, in: dialog)

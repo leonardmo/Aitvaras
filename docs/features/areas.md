@@ -212,4 +212,3 @@ connects again. It counts on the device that runs the chat.
 - Copying files. Small text can be written by a command.
 - The Aitvaras chat, background jobs and restricted chats without web access don't have the tools.
 - `run_outside_sandbox` stays as it is: a card each time.
-- A small model's explanation of a command (D30): a command on a server has none yet.

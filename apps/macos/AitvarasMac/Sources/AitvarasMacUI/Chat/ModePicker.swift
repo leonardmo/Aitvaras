@@ -117,8 +117,8 @@ struct ModeState: Equatable {
     }
 }
 
-/// The Mode chip (composer.md). Without a time limit it says so and ends
-/// Full access with one click.
+/// The Mode chip (composer.md): one chip, also in Full access, whose panel
+/// starts with its end.
 struct ModeChip: View {
     let state: ModeState
     let pick: (ModeChoice) -> Void
@@ -130,27 +130,24 @@ struct ModeChip: View {
     /// The device that runs the chat, as in the middle of a sentence.
     var device = "this Mac"
     @State private var asking: LocalModelWarnings.Question?
-    @Environment(\.chipInPill) private var inPill
 
     var body: some View {
         TimelineView(.everyMinute) { time in
             let minutes = state.minutesLeft(at: time.date)
-            HStack(spacing: AitvarasTokens.Space.xxs) {
-                ChipPicker(chip: Chip(
-                    text: isOpen ? "Full access, no time limit" : state.mode.title, symbol: state.mode.symbol,
-                    tone: state.mode == .fullAccess ? .risk : .neutral, opensMenu: true,
-                    detail: minutes.map { "\($0) min" },
-                    detailColor: minutes.map {
-                        $0 <= 5 ? AitvarasTokens.Color.State.needsYou : AitvarasTokens.Color.Risk.text
-                    })
-                ) { close in
-                    ModePanel(
-                        state: state, minutes: minutes, pick: pick, addHour: addHour, end: end,
-                        ask: { asking = $0 }, enterSandbox: { leaveSandbox(false) }, close: close)
-                }
-                .help(help(minutes: minutes))
-                if isOpen { endButton }
+            ChipPicker(chip: Chip(
+                text: state.mode.title, symbol: state.mode.symbol,
+                tone: state.mode == .fullAccess ? .risk : .neutral, opensMenu: true,
+                detail: isOpen ? "∞" : minutes.map { "\($0)m" },
+                detailColor: isOpen ? AitvarasTokens.Color.Risk.text : minutes.map {
+                    $0 <= 5 ? AitvarasTokens.Color.State.needsYou : AitvarasTokens.Color.Risk.text
+                },
+                hasDotRoom: true, spoken: state.mode == .fullAccess ? help(minutes: minutes) : nil)
+            ) { close in
+                ModePanel(
+                    state: state, minutes: minutes, pick: pick, addHour: addHour, end: end,
+                    ask: { asking = $0 }, enterSandbox: { leaveSandbox(false) }, close: close)
             }
+            .help(help(minutes: minutes))
         }
         .confirmationDialog(
             asking?.title ?? "", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
@@ -173,20 +170,6 @@ struct ModeChip: View {
     }
 
     private var isOpen: Bool { state.mode == .fullAccess && state.open }
-
-    private var endButton: some View {
-        Button(action: end) {
-            Image(systemName: "xmark")
-                .font(.system(size: AitvarasTokens.Text.caption, weight: AitvarasTokens.FontWeight.semibold))
-                .foregroundStyle(AitvarasTokens.Color.Risk.text)
-                .frame(width: AitvarasTokens.Control.heightMd, height: AitvarasTokens.Control.heightMd)
-                .background(inPill ? .clear : AitvarasTokens.Color.Risk.fill, in: .circle)
-                .contentShape(.circle)
-        }
-        .buttonStyle(.plain)
-        .help("End Full access")
-        .accessibilityLabel("End Full access")
-    }
 
     private func help(minutes: Int?) -> String {
         if isOpen { return "Full access until you turn it off" }
@@ -229,7 +212,13 @@ struct ModePanel: View {
     private var showsLengths: Bool { choosesLength && state.mode != .fullAccess }
 
     var options: [PickerOption] {
-        let modes = [ChatMode.ask, .auto, .fullAccess].map { choice in
+        let ending = state.mode != .fullAccess ? [] : [PickerOption(
+            id: "End Full access", symbol: "xmark", title: "End Full access", detail: "Go back to the permissions chosen before"
+        ) {
+            end()
+            close()
+        }]
+        let modes = ending + [ChatMode.ask, .auto, .fullAccess].map { choice in
             PickerOption(
                 id: choice.title, symbol: choice.symbol, title: choice.title, detail: choice.explanation,
                 note: !state.allows(choice) ? state.limitReason
@@ -284,9 +273,7 @@ struct ModePanel: View {
                 .foregroundStyle(AitvarasTokens.Color.Text.secondary)
                 .monospacedDigit()
             Spacer(minLength: AitvarasTokens.Space.sm)
-            if state.open {
-                button("End Now", action: end)
-            } else {
+            if !state.open {
                 if let addHour, minutes != nil { button("Add an Hour", action: addHour) }
                 button("No Time Limit") { pick(.fullAccess(open: true)) }
             }

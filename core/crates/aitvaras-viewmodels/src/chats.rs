@@ -313,6 +313,16 @@ pub struct ChatSummary {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub servers: Vec<ChatServer>,
+    /// The chat doesn't start by itself until the user resumes it or sends a
+    /// message. An older peer sends none.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub automation_paused: bool,
+    /// A subchat whose running turn wakes its parent when it ends; not one the
+    /// user started there. An older peer sends none.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub wakes_parent: bool,
 }
 
 /// A server a chat may work on.
@@ -524,6 +534,8 @@ impl From<&ChatRecord> for ChatSummary {
             mode_limit: None,
             newer_model: None,
             servers: Vec::new(),
+            automation_paused: record.automation_paused,
+            wakes_parent: false,
         }
     }
 }
@@ -654,6 +666,7 @@ pub(crate) fn summary(
     let mut row = ChatSummary::from(record).with_links(conn)?;
     (row.sandboxed, row.sandbox_next) = service.sandbox(record);
     row.proposal_waits = aitvaras_store::proposals::needs_user(conn, record.id)?;
+    row.wakes_parent = aitvaras_chat::wakes_parent(conn, record)?;
     row.mode_limit = record.parent.as_ref().map(|p| p.state.mode.into());
     if record.status == ChatStatus::Running {
         row.stuck = service.live(record.id).stuck.map(|stuck| stuck.kind.into());
