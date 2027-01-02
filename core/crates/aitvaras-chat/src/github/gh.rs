@@ -1,9 +1,9 @@
-//! The user's own `gh`, asked for one address at a time (#686).
+//! The user's own `gh` or `glab`, asked for one address at a time (#686).
 //!
-//! Every request is `gh api` with a path built here from checked parts, so
-//! no word of an agent's is ever an option, an address or a command. `gh`
-//! signs in with its own login; Aitvaras never sees the token, and none of
-//! its environment is passed on (D13).
+//! Every request is `gh api` or `glab api` with a path built here from checked
+//! parts, so no word of an agent's is ever an option, an address or a command.
+//! The program signs in with its own login; Aitvaras never sees the token, and
+//! none of its environment is passed on (D13).
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -15,15 +15,15 @@ use aitvaras_sandbox::spawn::default_signals;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 
-use crate::git::RepoAddress;
+use crate::git::{ForgeKind, RepoAddress};
 
 const TIMEOUT: Duration = Duration::from_secs(60);
 /// The most kept of one answer, in bytes. Of a longer log its end counts.
 const MAX: usize = 16 * 1024 * 1024;
 
-/// What `gh` needs of Aitvaras's environment: where its settings and login
-/// are and the way to the network. No tokens: `GH_TOKEN` would take the place of
-/// the user's sign-in.
+/// What the two need of Aitvaras's environment: where their settings and login
+/// are and the way to the network. No tokens: `GH_TOKEN` or `GITLAB_TOKEN`
+/// would take the place of the user's sign-in.
 const PASSED: &[&str] = &[
     "PATH",
     "HOME",
@@ -31,6 +31,7 @@ const PASSED: &[&str] = &[
     "LOGNAME",
     "TMPDIR",
     "GH_CONFIG_DIR",
+    "GLAB_CONFIG_DIR",
     "XDG_CONFIG_HOME",
     "XDG_STATE_HOME",
     "XDG_DATA_HOME",
@@ -46,29 +47,48 @@ const PASSED: &[&str] = &[
     "SSL_CERT_DIR",
 ];
 
-/// A repository on GitHub, in lower case: GitHub ignores the case.
+/// A repository on GitHub or GitLab, in lower case: both ignore the case.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Repository {
+    forge: ForgeKind,
     host: String,
+    /// On GitLab also groups in groups: `team/apps`.
     owner: String,
     name: String,
 }
 
 impl Repository {
-    fn new(host: &str, owner: &str, name: &str) -> Option<Self> {
+    /// `path`: `owner/name`, without `.git`.
+    fn new(host: &str, path: &str) -> Option<Self> {
         let host = match host.to_ascii_lowercase().as_str() {
             "ssh.github.com" | "www.github.com" => "github.com".to_owned(),
+            "altssh.gitlab.com" | "www.gitlab.com" => "gitlab.com".to_owned(),
             host => host.to_owned(),
         };
+        let forge = forge_of(&host)?;
+        let (owner, name) = path.rsplit_once('/')?;
         let word = |text: &str, more: &[u8], max: usize| {
             (1..=max).contains(&text.len())
                 && text
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || more.contains(&b))
         };
-        let owner_ok = word(owner, b"-_", 100) && !owner.starts_with('-');
-        let name_ok = word(name, b"-_.", 100) && !matches!(name, "." | "..");
-        (owner_ok && name_ok && is_github(&host)).then(|| Repository {
+        let dots = |text: &str| matches!(text, "." | "..");
+        let ok = match forge {
+            ForgeKind::GitHub => {
+                let owner_ok = word(owner, b"-_", 100) && !owner.starts_with('-');
+                owner_ok && word(name, b"-_.", 100) && !dots(name)
+            }
+            // A part never starts with a dash: `/-/` is where its pages begin.
+            ForgeKind::GitLab => {
+                path.len() <= 1000
+                    && path.split('/').all(|part| {
+                        word(part, b"-_.", 255) && !dots(part) && !part.starts_with('-')
+                    })
+            }
+        };
+        ok.then(|| Repository {
+            forge,
             host,
             owner: owner.to_ascii_lowercase(),
             name: name.to_ascii_lowercase(),
@@ -76,29 +96,43 @@ impl Repository {
     }
 
     /// The repository a remote's address names; `None` when it isn't on
-    /// GitHub.
+    /// GitHub or GitLab.
     pub fn at(address: &RepoAddress) -> Option<Self> {
-        let path = match url::Url::parse(address.as_str()) {
-            Ok(url) => url.path().to_owned(),
-            Err(_) => address.as_str().split_once(':')?.1.to_owned(),
+        let (path, port) = match url::Url::parse(address.as_str()) {
+            Ok(url) => (url.path().to_owned(), url.port()),
+            Err(_) => (address.as_str().split_once(':')?.1.to_owned(), None),
         };
         let path = path.trim_matches('/');
-        let (owner, name) = path.split_once('/')?;
-        Self::new(
-            address.host(),
-            owner,
-            name.strip_suffix(".git").unwrap_or(name),
-        )
+        let found = Self::new(address.host(), path.strip_suffix(".git").unwrap_or(path))?;
+        // `glab` would ask the host's usual port, where something else may be.
+        let elsewhere = port.is_some() && address.as_str().starts_with("http");
+        (found.forge == ForgeKind::GitHub || !elsewhere).then_some(found)
     }
 
-    /// `owner/name` on github.com, or a full address.
+    /// `owner/name` on github.com, a full address, or one as [`Display`]
+    /// writes it. The same text is always the same repository, so a card and
+    /// what runs after it can't mean two.
+    ///
+    /// [`Display`]: std::fmt::Display
     pub fn parse(text: &str) -> Option<Self> {
-        match text.split_once('/') {
-            Some((owner, name)) if !text.contains(':') && !name.contains('/') => {
-                Self::new("github.com", owner, name)
-            }
-            _ => Self::at(&RepoAddress::parse(text)?),
+        if text.contains(':') {
+            return Self::at(&RepoAddress::parse(text)?);
         }
+        let (first, rest) = text.split_once('/')?;
+        if rest.contains('/') {
+            Self::new(first, rest)
+        } else {
+            Self::new("github.com", text)
+        }
+    }
+
+    pub fn forge(&self) -> ForgeKind {
+        self.forge
+    }
+
+    /// Another one on the same host.
+    pub fn beside(&self, full_name: &str) -> Option<Self> {
+        Self::new(&self.host, full_name)
     }
 
     pub fn full_name(&self) -> String {
@@ -112,7 +146,14 @@ impl Repository {
     /// The path of `rest` in it, such as `pulls/7`.
     pub fn path(&self, rest: &str) -> String {
         let end = if rest.is_empty() { "" } else { "/" };
-        format!("repos/{}/{}{end}{rest}", self.owner, self.name)
+        match self.forge {
+            ForgeKind::GitHub => format!("repos/{}/{}{end}{rest}", self.owner, self.name),
+            // One part of the path, so its slashes are written out.
+            ForgeKind::GitLab => {
+                let name = self.full_name().replace('/', "%2F");
+                format!("projects/{name}{end}{rest}")
+            }
+        }
     }
 }
 
@@ -122,26 +163,34 @@ impl std::fmt::Display for Repository {
     }
 }
 
-/// `github.com` and companies' own servers, which name it. Another host is
-/// never asked: `gh` has no login there anyway. Nor is a name from the user's
-/// SSH settings (`github.com-work`, `work.github.com`), which only SSH knows.
-fn is_github(host: &str) -> bool {
+/// `github.com`, `gitlab.com` and companies' own servers, which name it.
+/// Another host is never asked: the user has no login there anyway. Nor is a
+/// name from their SSH settings (`github.com-work`, `work.github.com`), which
+/// only SSH knows.
+fn forge_of(host: &str) -> Option<ForgeKind> {
     let real = host
         .rsplit_once('.')
         .is_some_and(|(_, last)| !last.is_empty() && last.bytes().all(|b| b.is_ascii_alphabetic()));
-    let real = real && !host.ends_with(".github.com");
-    real && (host == "github.com" || host.ends_with(".ghe.com") || host.contains("github"))
+    if !real || host.ends_with(".github.com") || host.ends_with(".gitlab.com") {
+        return None;
+    }
+    if host.ends_with(".ghe.com") || host.contains("github") {
+        Some(ForgeKind::GitHub)
+    } else {
+        host.contains("gitlab").then_some(ForgeKind::GitLab)
+    }
 }
 
-/// Where `gh` is. Tests point it at a stand-in.
+/// Where `gh` and `glab` are. Tests point them at stand-ins.
 #[derive(Clone, Debug, Default)]
 pub struct Gh {
     program: Option<PathBuf>,
-    /// More variables, for the stand-in.
+    glab: Option<PathBuf>,
+    /// More variables, for the stand-ins.
     env: Vec<(String, String)>,
 }
 
-/// One call of `gh api`.
+/// One call of `gh api` or `glab api`, which take the same options.
 struct Request<'a> {
     method: &'static str,
     address: &'a str,
@@ -162,15 +211,19 @@ pub enum Refused {
 }
 
 impl Refused {
-    pub fn words(self) -> String {
+    pub fn words(self, forge: ForgeKind) -> String {
         match self {
-            Refused::NotFound => {
-                "GitHub doesn't show this. It doesn't exist, or the user's login may not see it."
-                    .into()
-            }
+            Refused::NotFound => format!(
+                "{} doesn't show this. It doesn't exist, or the user's login may not see it.",
+                forge.title()
+            ),
             Refused::NotInPlan => "GitHub doesn't offer this in the user's plan.".into(),
             Refused::Other(why) => why,
         }
+    }
+
+    pub(super) fn words_on_gitlab(self) -> String {
+        self.words(ForgeKind::GitLab)
     }
 }
 
@@ -178,16 +231,28 @@ impl Gh {
     pub fn at(program: PathBuf, env: Vec<(String, String)>) -> Self {
         Gh {
             program: Some(program),
+            glab: None,
             env,
         }
     }
 
+    pub fn with_glab(self, program: PathBuf) -> Self {
+        Gh {
+            glab: Some(program),
+            ..self
+        }
+    }
+
     /// The program, unless it lies where the agent of `folder` writes.
-    fn program(&self, folder: &Path) -> Result<PathBuf, Refused> {
-        let found = self.program.clone().or_else(|| {
+    fn program(&self, forge: ForgeKind, folder: &Path) -> Result<PathBuf, Refused> {
+        let (given, cli) = match forge {
+            ForgeKind::GitHub => (&self.program, LoginCli::GitHub),
+            ForgeKind::GitLab => (&self.glab, LoginCli::GitLab),
+        };
+        let found = given.clone().or_else(|| {
             let home = std::env::var_os("HOME").map(PathBuf::from);
             let path = std::env::var("PATH").ok();
-            locate(LoginCli::GitHub, path.as_deref(), home.as_deref())
+            locate(cli, path.as_deref(), home.as_deref())
         });
         found
             .filter(|program| {
@@ -196,11 +261,12 @@ impl Gh {
                     && !program.starts_with(&folder)
             })
             .ok_or_else(|| {
-                Refused::Other(
-                    "GitHub's command line tool (gh) isn't installed on this device. The user can \
-                     install it from cli.github.com and sign in with `gh auth login`."
-                        .into(),
-                )
+                let (title, name) = (forge.title(), forge.cli());
+                Refused::Other(format!(
+                    "{title}'s command line tool ({name}) isn't installed on this device. The \
+                     user can install it ({}) and sign in with `{name} auth login`.",
+                    cli.install_docs()
+                ))
             })
     }
 
@@ -215,7 +281,8 @@ impl Gh {
         accept: &str,
         body: &str,
     ) -> Result<Vec<u8>, (Refused, bool)> {
-        let program = self.program(folder).map_err(|refused| (refused, true))?;
+        let forge = repository.forge;
+        let program = (self.program(forge, folder)).map_err(|refused| (refused, true))?;
         let request = Request {
             method,
             address: path,
@@ -227,9 +294,13 @@ impl Gh {
         answer
             .map_err(|refused| (refused, false))?
             .map_err(|(code, said)| {
-                // GitHub answered no, or `gh` had no login to ask with.
-                let no = said.contains("(HTTP 4") || code == Some(4);
-                (why(code, &said), no)
+                // It answered no, or there was no login to ask with.
+                let no = match forge {
+                    ForgeKind::GitHub => said.contains("(HTTP 4") || code == Some(4),
+                    // `map[…]`: an answer that names the wrong field.
+                    ForgeKind::GitLab => said.contains("HTTP 4") || said.contains("glab: map["),
+                };
+                (why(forge, code, &said), no)
             })
     }
 
@@ -249,7 +320,7 @@ impl Gh {
             address.push('?');
             address.push_str(&text.finish());
         }
-        let program = self.program(folder)?;
+        let program = self.program(repository.forge, folder)?;
         let request = |escapes| Request {
             method: "GET",
             address: &address,
@@ -265,10 +336,10 @@ impl Gh {
             }
             answer => answer,
         }
-        .map_err(|(code, said)| why(code, &said))
+        .map_err(|(code, said)| why(repository.forge, code, &said))
     }
 
-    /// One run of `gh`. The inner error is its exit code and what it said.
+    /// One run of it. The inner error is its exit code and what it said.
     async fn call(
         &self,
         program: &Path,
@@ -284,6 +355,11 @@ impl Gh {
                 ("GH_NO_UPDATE_NOTIFIER", "1"),
                 ("GH_NO_EXTENSION_UPDATE_NOTIFIER", "1"),
                 ("GH_PAGER", "cat"),
+                ("NO_PROMPT", "1"),
+                ("GLAB_NO_PROMPT", "1"),
+                ("GLAB_CHECK_UPDATE", "false"),
+                ("GLAB_SEND_TELEMETRY", "false"),
+                ("PAGER", "cat"),
                 ("NO_COLOR", "1"),
                 ("LC_ALL", "C"),
             ])
@@ -294,6 +370,11 @@ impl Gh {
             .arg(format!("--hostname={}", repository.host))
             .arg(format!("--header=Accept: {}", request.accept))
             .args(request.escapes.then_some("--allow-escape-sequences"))
+            // `gh` says so itself, and older versions of `glab` don't.
+            .args(
+                (request.body.is_some() && repository.forge == ForgeKind::GitLab)
+                    .then_some("--header=Content-Type: application/json"),
+            )
             .args(request.body.map(|_| "--input=-"))
             .args(["--", request.address])
             .stdin(match request.body {
@@ -307,9 +388,11 @@ impl Gh {
         let mut child = disclaim(command.as_std_mut(), Environment::Cleared)
             .and_then(|()| command.spawn())
             .map_err(|_| {
-                Refused::Other(
-                    "GitHub's command line tool (gh) doesn't start on this device.".into(),
-                )
+                Refused::Other(format!(
+                    "{}'s command line tool ({}) doesn't start on this device.",
+                    repository.forge.title(),
+                    repository.forge.cli()
+                ))
             })?;
         let (stdin, stdout, stderr) =
             (child.stdin.take(), child.stdout.take(), child.stderr.take());
@@ -323,7 +406,10 @@ impl Gh {
             (child.wait().await, out, err)
         };
         let Ok((status, out, err)) = tokio::time::timeout(TIMEOUT, work).await else {
-            return Err(Refused::Other("GitHub didn't answer in time.".into()));
+            return Err(Refused::Other(format!(
+                "{} didn't answer in time.",
+                repository.forge.title()
+            )));
         };
         match status {
             Ok(status) if status.success() => Ok(Ok(out)),
@@ -355,26 +441,36 @@ async fn tail(stream: Option<impl tokio::io::AsyncRead + Unpin>, max: usize) -> 
     kept
 }
 
-/// What `gh` said, in Aitvaras's words: its own may hold anything.
-fn why(code: Option<i32>, said: &str) -> Refused {
+/// What `gh` or `glab` said, in Aitvaras's words: its own may hold anything.
+fn why(forge: ForgeKind, code: Option<i32>, said: &str) -> Refused {
+    let (title, cli) = (forge.title(), forge.cli());
     let text = said.to_ascii_lowercase();
     let says = |parts: &[&str]| parts.iter().any(|part| text.contains(part));
-    let words = if code == Some(4) || says(&["gh auth login", "http 401", "bad credentials"]) {
-        "The user isn't signed in to GitHub on this device. They can sign in with `gh auth login`."
+    let signed_out = says(&[
+        "gh auth login",
+        "http 401",
+        "bad credentials",
+        "glab auth login",
+    ]);
+    let words = if code == Some(4) || signed_out {
+        return Refused::Other(format!(
+            "The user isn't signed in to {title} on this device. They can sign in with \
+             `{cli} auth login`."
+        ));
     } else if says(&["rate limit", "http 429"]) {
-        "GitHub allows no more requests for now. Try again later."
+        "allows no more requests for now. Try again later."
     } else if says(&["http 404", "http 410", "http 451"]) {
         return Refused::NotFound;
     } else if says(&["http 406"]) {
-        "This is too long for GitHub to show. Fetch the branch and read it with git."
+        "can't show this, it is too long. Fetch the branch and read it with git."
     } else if says(&["http 403"]) && says(&["upgrade to github"]) {
         return Refused::NotInPlan;
     } else if says(&["http 403", "saml", "sso"]) {
-        "GitHub doesn't let the user's login do this."
-    } else if says(&["http 422"]) {
-        "GitHub refuses it as it is, such as a comment on a line the changes don't show."
+        "doesn't let the user's login do this."
+    } else if says(&["http 422", "http 400", "glab: map["]) {
+        "refuses it as it is, such as a comment on a line the changes don't show."
     } else if says(&["http 5"]) {
-        "GitHub has a problem of its own. Try again later."
+        "has a problem of its own. Try again later."
     } else if says(&[
         "error connecting",
         "dial tcp",
@@ -382,11 +478,13 @@ fn why(code: Option<i32>, said: &str) -> Refused {
         "timeout",
         "unreachable",
     ]) {
-        "GitHub can't be reached from this device."
+        "can't be reached from this device."
     } else {
-        "GitHub's command line tool (gh) gave no answer."
+        return Refused::Other(format!(
+            "{title}'s command line tool ({cli}) gave no answer."
+        ));
     };
-    Refused::Other(words.into())
+    Refused::Other(format!("{title} {words}"))
 }
 
 #[cfg(test)]
@@ -430,7 +528,6 @@ mod tests {
             "alex/site\n",
             "{owner}/{repo}",
             "https://github.com/alex/site/pulls",
-            "https://gitlab.example.org/alex/site",
             "ssh://git@github.com-work/alex/site",
             "ssh://git@github-work/alex/site",
             "ssh://git@work.github.com/alex/site",
@@ -438,6 +535,58 @@ mod tests {
             "https://evil.example/alex/site",
             "ext::sh -c touch% x",
             "file:///home/user/site",
+        ] {
+            assert_eq!(Repository::parse(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_repository_on_gitlab_is_one_with_its_groups() {
+        let host = "gitlab.com";
+        for (text, is) in [
+            ("https://gitlab.com/alex/site.git", "gitlab.com/alex/site"),
+            ("gitlab.com/Team/Apps/site", "gitlab.com/team/apps/site"),
+            (
+                &format!("git@{host}:team/apps/site.git"),
+                "gitlab.com/team/apps/site",
+            ),
+            (
+                &format!("ssh://git@altssh.{host}:443/alex/site.git"),
+                "gitlab.com/alex/site",
+            ),
+            (
+                "https://gitlab.example.org/team/x.y",
+                "gitlab.example.org/team/x.y",
+            ),
+            (
+                "ssh://git@gitlab.example.org:2222/team/site",
+                "gitlab.example.org/team/site",
+            ),
+        ] {
+            let found = Repository::parse(text).unwrap();
+            assert_eq!(found.to_string(), is, "{text}");
+            assert_eq!(found.forge(), ForgeKind::GitLab);
+            // What an agent reads leads to the same one again.
+            assert_eq!(Repository::parse(is), Some(found));
+        }
+        let nested = Repository::parse("gitlab.com/team/apps/site").unwrap();
+        assert_eq!(
+            nested.path("merge_requests/7"),
+            "projects/team%2Fapps%2Fsite/merge_requests/7"
+        );
+        for bad in [
+            "gitlab.com/site",
+            "gitlab.com/alex/site/-/issues",
+            "gitlab.com/alex/../site",
+            "gitlab.com/alex//site",
+            "gitlab.com/alex/si%2Fte",
+            "gitlab.com/alex/site?x=1",
+            "gitlab.com/:id/site",
+            "https://gitlab.example.org:8443/alex/site",
+            "https://gitlab.com-work.evil.example-1/alex/site",
+            "ssh://git@work.gitlab.com/alex/site",
+            "ssh://git@gitlab-work/alex/site",
+            "git.example.org/alex/site",
         ] {
             assert_eq!(Repository::parse(bad), None, "{bad:?}");
         }
@@ -454,17 +603,19 @@ mod tests {
             (Some(1), "something new"),
             (None, ""),
         ] {
-            let words = why(code, &format!("{said} {secret}")).words();
+            let words = why(ForgeKind::GitHub, code, &format!("{said} {secret}"));
+            let words = words.words(ForgeKind::GitHub);
             assert!(!words.contains(&secret), "{words}");
             assert_eq!(
                 words.contains("gh auth login"),
                 said.contains("401") || code == Some(4)
             );
         }
-        assert_eq!(why(Some(1), "gh: Not Found (HTTP 404)"), Refused::NotFound);
+        let why = |said: &str| why(ForgeKind::GitHub, Some(1), said);
+        assert_eq!(why("gh: Not Found (HTTP 404)"), Refused::NotFound);
         let plan = "gh: Upgrade to GitHub Pro or make this repository public to enable this \
                     feature. (HTTP 403)";
-        assert_eq!(why(Some(1), plan), Refused::NotInPlan);
+        assert_eq!(why(plan), Refused::NotInPlan);
     }
 
     #[tokio::test]

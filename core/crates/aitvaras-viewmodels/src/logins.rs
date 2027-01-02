@@ -52,16 +52,23 @@ pub enum SignInCli {
     ClaudeCode,
     Codex,
     GitHub,
+    GitLab,
 }
 
 impl SignInCli {
-    pub const ALL: [SignInCli; 3] = [SignInCli::ClaudeCode, SignInCli::Codex, SignInCli::GitHub];
+    pub const ALL: [SignInCli; 4] = [
+        SignInCli::ClaudeCode,
+        SignInCli::Codex,
+        SignInCli::GitHub,
+        SignInCli::GitLab,
+    ];
 
     pub(crate) fn login(self) -> LoginCli {
         match self {
             SignInCli::ClaudeCode => LoginCli::ClaudeCode,
             SignInCli::Codex => LoginCli::Codex,
             SignInCli::GitHub => LoginCli::GitHub,
+            SignInCli::GitLab => LoginCli::GitLab,
         }
     }
 
@@ -70,7 +77,7 @@ impl SignInCli {
         match self {
             SignInCli::ClaudeCode => Some("claude"),
             SignInCli::Codex => Some("codex"),
-            SignInCli::GitHub => None,
+            SignInCli::GitHub | SignInCli::GitLab => None,
         }
     }
 }
@@ -297,7 +304,7 @@ impl InstalledLogins {
         let own = match cli {
             LoginCli::ClaudeCode => Some(aitvaras_models::copies::Cli::Claude),
             LoginCli::Codex => Some(aitvaras_models::copies::Cli::Codex),
-            LoginCli::GitHub => None,
+            LoginCli::GitHub | LoginCli::GitLab => None,
         };
         if let Some((program, _)) = own.and_then(|cli| self.copies.as_ref()?.program(cli)) {
             return Some(program);
@@ -449,7 +456,7 @@ impl LoginRunner for InstalledLogins {
         let setup = match cli {
             LoginCli::ClaudeCode => probe::claude_login(&stdout, String::new()),
             LoginCli::Codex => probe::codex_login(ok, &both, String::new()),
-            LoginCli::GitHub => {
+            LoginCli::GitHub | LoginCli::GitLab => {
                 return if ok {
                     SignInState::SignedIn
                 } else {

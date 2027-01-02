@@ -234,9 +234,11 @@ card shows all of what is sent, and exactly that is sent. The core writes the wo
 from what it looked up, never from the agent's. The glyph is a speech bubble, or an
 arrow up for a push. A warning strip says why it asks in every mode: "Not this
 project's repository", "May give a bot an order", "Changes what GitHub Actions
-runs", "Aitvaras can't tell whether this branch is protected"; or, below Full
+runs", "Changes what GitLab CI runs", "Changes what runs on the server after a
+push" (neither of the two), "Aitvaras can't tell whether this branch is protected"; or, below Full
 access, "An agent wrote this chat's task, not you". The title of an issue or pull
-request is not shown: somebody else wrote it. The cases are in `design/turns.json`, "publishes".
+request is not shown: somebody else wrote it. The cases are in `design/turns.json`, "publishes". On GitLab
+it says "merge request".
 
 **One of the user's servers** (`docs/features/areas.md`): the core writes the card
 from what it looked up. The glyph is a server. The agent's reason is a well under

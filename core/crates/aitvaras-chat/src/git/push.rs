@@ -24,6 +24,10 @@ const TIMEOUT: Duration = Duration::from_secs(600);
 const MAX_COMMITS: usize = 20;
 /// Characters of one of them.
 const MAX_SUBJECT: usize = 200;
+/// Changed folders looked into for YAML files. With more, one counts as
+/// changed.
+const MAX_FOLDERS: usize = 200;
+const GITLAB_CI: &[u8] = b".gitlab-ci.yml";
 
 /// One push, looked at and fixed.
 #[derive(Debug)]
@@ -40,8 +44,22 @@ pub struct Push {
     pub commits: Vec<String>,
     /// How many there are, listed or not.
     pub count: usize,
-    /// It changes what GitHub Actions runs.
+    /// It changes what runs there after a push.
     pub workflows: bool,
+    runs: Runs,
+}
+
+/// What the remote runs by itself, and from which files it takes that.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Runs {
+    GitHub,
+    /// `custom`: the project names another file than GitLab's usual one, or
+    /// nobody could tell.
+    GitLab {
+        custom: bool,
+    },
+    /// A server Aitvaras doesn't know: any of them.
+    Unknown,
 }
 
 /// Why nothing was pushed, for the agent.
@@ -72,7 +90,7 @@ async fn read(command: tokio::process::Command) -> Result<String, Why> {
 }
 
 /// One line of a folder in git.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Entry {
     mode: Vec<u8>,
     name: Vec<u8>,
@@ -106,6 +124,7 @@ impl Push {
         folder: &Path,
         branch: &str,
         address: &RepoAddress,
+        runs: Runs,
     ) -> Result<Option<Self>, Why> {
         let commit = tip(git, folder, branch).await.map_err(why)?;
         let staging = Staging::open(git, folder).await.map_err(words)?;
@@ -136,6 +155,7 @@ impl Push {
             commits: Vec::new(),
             count: 0,
             workflows: true,
+            runs,
         };
         push.described(main).await.map(Some)
     }
@@ -237,6 +257,98 @@ impl Push {
     /// on this branch or on the default one. Anything unclear counts as a
     /// change.
     async fn changes_workflows(&self, main: Option<String>) -> bool {
+        match self.runs {
+            Runs::GitHub => self.changes_actions(main).await,
+            Runs::GitLab { custom } => self.changes_gitlab_ci(main, custom).await,
+            Runs::Unknown => {
+                self.changes_actions(main.clone()).await
+                    || self.changes_gitlab_ci(main, false).await
+            }
+        }
+    }
+
+    /// The same for GitLab: its usual file, and with an `include` in it or
+    /// another file in its place every YAML file, since any may be a part.
+    async fn changes_gitlab_ci(&self, main: Option<String>, custom: bool) -> bool {
+        let Some(now) = self.root(&self.commit).await else {
+            return true;
+        };
+        let config = |tree: &[Entry]| -> Option<Entry> {
+            (tree.iter().find(|entry| entry.name == GITLAB_CI)).cloned()
+        };
+        let all = custom
+            || match config(&now) {
+                None => false,
+                Some(file) if file.mode.starts_with(b"100") => {
+                    let text = self.hashed(&file.id, "blob").await;
+                    text.is_none_or(|text| text.windows(7).any(|word| word == b"include"))
+                }
+                Some(_) => true,
+            };
+        if self.from.is_none() && main.is_none() {
+            return config(&now).is_some() || custom;
+        }
+        for there in self.from.iter().chain(&main) {
+            let Some(there) = self.root(there).await else {
+                continue;
+            };
+            let same = config(&there) == config(&now);
+            if same && !(all && self.changes_yaml(there, now.clone()).await) {
+                return false;
+            }
+        }
+        true
+    }
+
+    async fn root(&self, commit: &str) -> Option<Vec<Entry>> {
+        let text = self.hashed(commit, "commit").await?;
+        let line = text.split(|b| *b == b'\n').next()?;
+        let root = std::str::from_utf8(line).ok()?.strip_prefix("tree ")?;
+        entries(&self.hashed(root, "tree").await?, root.len() / 2)
+    }
+
+    /// Whether a YAML file differs between two folders, at any depth.
+    /// Folders that are the same aren't opened.
+    async fn changes_yaml(&self, old: Vec<Entry>, new: Vec<Entry>) -> bool {
+        let mut left = vec![(old, new)];
+        let mut opened = 0;
+        while let Some((old, new)) = left.pop() {
+            let differs = |one: &Entry, others: &[Entry]| !others.contains(one);
+            let names: BTreeSet<&[u8]> = (old.iter().filter(|one| differs(one, &new)))
+                .chain(new.iter().filter(|one| differs(one, &old)))
+                .map(|one| one.name.as_slice())
+                .collect();
+            for name in names {
+                let yaml = name.ends_with(b".yml") || name.ends_with(b".yaml");
+                let mut pair = [Vec::new(), Vec::new()];
+                for (side, inside) in [&old, &new].into_iter().zip(&mut pair) {
+                    let Some(entry) = side.iter().find(|entry| entry.name == name) else {
+                        continue;
+                    };
+                    if entry.mode != b"40000" {
+                        if yaml {
+                            return true;
+                        }
+                        continue;
+                    }
+                    opened += 1;
+                    let tree = match opened > MAX_FOLDERS {
+                        true => None,
+                        false => self.hashed(&entry.id, "tree").await,
+                    };
+                    match tree.and_then(|tree| entries(&tree, entry.id.len() / 2)) {
+                        Some(tree) => *inside = tree,
+                        None => return true,
+                    }
+                }
+                let [old, new] = pair;
+                left.push((old, new));
+            }
+        }
+        false
+    }
+
+    async fn changes_actions(&self, main: Option<String>) -> bool {
         let Some(now) = self.workflow_files(&self.commit).await else {
             return true;
         };
@@ -253,10 +365,7 @@ impl Push {
 
     /// What a commit has of the folders GitHub Actions runs from, by content.
     async fn workflow_files(&self, commit: &str) -> Option<Vec<Entry>> {
-        let text = self.hashed(commit, "commit").await?;
-        let line = text.split(|b| *b == b'\n').next()?;
-        let root = std::str::from_utf8(line).ok()?.strip_prefix("tree ")?;
-        let root = entries(&self.hashed(root, "tree").await?, root.len() / 2)?;
+        let root = self.root(commit).await?;
         let Some(github) = root.into_iter().find(|entry| entry.name == b".github") else {
             return Some(Vec::new());
         };

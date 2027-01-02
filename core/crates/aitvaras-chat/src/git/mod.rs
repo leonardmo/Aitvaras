@@ -41,7 +41,7 @@ pub use clone::{
 pub use fetch::{Fetched, Import, Moved, fetch};
 pub use forge::{Forge, ForgeKind, PullRequest};
 pub use hooks::{HookPolicy, HooksSnapshot};
-pub use push::Push;
+pub use push::{Push, Runs};
 pub use worktree::{Included, MAX_INCLUDED_FILES, WorktreeEntry};
 
 #[derive(Debug, thiserror::Error)]

@@ -67,7 +67,12 @@ const WORDS: &[(&[&str], [&str; 3], &[&str])] = &[
     ),
     (
         &[aitvaras_model::GITHUB_TOOL],
-        ["Read GitHub", "Reading GitHub", "Read GitHub"],
+        // Also on GitLab.
+        [
+            "Look at the repository online",
+            "Looking at the repository online",
+            "Looked at the repository online",
+        ],
         &[],
     ),
     (
@@ -90,7 +95,11 @@ const WORDS: &[(&[&str], [&str; 3], &[&str])] = &[
     ),
     (
         &[aitvaras_model::GITHUB_POST_TOOL],
-        ["Post on GitHub", "Posting on GitHub", "Posted on GitHub"],
+        [
+            "Post in your name",
+            "Posting in your name",
+            "Posted in your name",
+        ],
         &[],
     ),
     (

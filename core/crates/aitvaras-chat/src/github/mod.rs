@@ -1,4 +1,5 @@
-//! GitHub for agents, through the user's own `gh` and git login (#686).
+//! GitHub and GitLab for agents, through the user's own `gh` or `glab` and git
+//! login (#686, #687, #688).
 //!
 //! Five tools behind the gateway:
 //! - `aitvaras_github` reads pull requests, issues and Actions runs.
@@ -16,6 +17,7 @@
 //! compares.
 
 mod gh;
+mod lab;
 mod read;
 mod write;
 
@@ -36,15 +38,18 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
-use crate::git::{self, Git, Import, RepoAddress};
+use crate::git::{self, ForgeKind, Git, Import, RepoAddress};
 pub use gh::{Gh, Refused, Repository};
 use read::{Ask, Reader};
 pub(crate) use write::hides;
 pub use write::{WriteCard, write_card};
 
+const NO_REPOSITORY: &str = "`repository` must be owner/name on GitHub, or the whole address \
+                             on GitLab, such as gitlab.com/group/name.";
+
 /// How much of an answer one call returns, in bytes: what both CLIs keep.
 const PART: usize = 36_000;
-/// How long a repository's name on GitHub counts as checked.
+/// How long a repository's name counts as checked.
 const NAME_CHECKED: Duration = Duration::from_secs(300);
 
 /// Notes the project's remote, once, before an agent runs in `folder`.
@@ -83,7 +88,7 @@ fn same(a: &RepoAddress, b: &RepoAddress) -> bool {
     };
     one.0 == other.0
         && match (Repository::at(a), Repository::at(b)) {
-            // GitHub ignores the case.
+            // Both servers ignore the case.
             (Some(a), Some(b)) => a == b,
             _ => a.host().eq_ignore_ascii_case(b.host()) && one.1 == other.1,
         }
@@ -256,20 +261,33 @@ impl Call {
         )))
     }
 
+    /// Where a call reads, for words about it.
+    fn forge(&self, named: &Value) -> ForgeKind {
+        let named = named.as_str().and_then(Repository::parse);
+        let found = named.or_else(|| {
+            let project = self.project;
+            let store = &self.shared.store;
+            let known = store.read(move |conn| repositories::remote(conn, project));
+            Repository::at(&RepoAddress::parse(&known.ok()??)?)
+        });
+        found.map_or(ForgeKind::GitHub, |repository| repository.forge())
+    }
+
     /// The repository to read: `named` if the user allowed it, or the own one.
     async fn repository(&self, named: &Value) -> Result<Repository, ToolError> {
         let own = self.own_remote().await;
         if named.is_null() {
             return Repository::at(&own?).ok_or_else(|| {
                 failed(
-                    "Aitvaras can't tell from the remote's address that the project is on GitHub, \
-                     the only place it reads so far. If it is there, give `repository`.",
+                    "Aitvaras can't tell from the remote's address that the project is on GitHub \
+                     or GitLab, the only places it reads so far. If it is there, give `repository`.",
                 )
             });
         }
-        let named = named.as_str().and_then(Repository::parse).ok_or_else(|| {
-            ToolError::InvalidInput("`repository` must be owner/name on GitHub.".into())
-        })?;
+        let named = named
+            .as_str()
+            .and_then(Repository::parse)
+            .ok_or_else(|| ToolError::InvalidInput(NO_REPOSITORY.into()))?;
         if own.is_ok_and(|own| Repository::at(&own).as_ref() == Some(&named)) || self.full_access()
         {
             return Ok(named);
@@ -307,7 +325,7 @@ impl Call {
             folder: &self.folder,
             repository: &repository,
         };
-        let refused = |refused: Refused| failed(refused.words());
+        let refused = |refused: Refused| failed(refused.words(repository.forge()));
         self.check_name(&reader).await?;
         let text = reader.read(&ask).await.map_err(refused)?;
         Ok(answer(
@@ -318,7 +336,7 @@ impl Call {
         ))
     }
 
-    /// GitHub leads an old name on to the repository's new one, which may be
+    /// An old name leads on to the repository's new one, which may be
     /// anybody's.
     async fn check_name(&self, reader: &Reader<'_>) -> Result<(), ToolError> {
         let checked = {
@@ -336,15 +354,16 @@ impl Call {
         let now = reader
             .name_now()
             .await
-            .map_err(|error| failed(error.words()))?;
+            .map_err(|error| failed(error.words(reader.repository.forge())))?;
         if !now.eq_ignore_ascii_case(&reader.repository.full_name()) {
-            return Err(failed(match Repository::parse(&now) {
-                Some(_) => format!(
-                    "{} is now {now} on GitHub. Ask the user to change the project's remote, or \
-                     ask for the new name with {ASK_REPOSITORY_TOOL}.",
-                    reader.repository.full_name()
+            let title = reader.repository.forge().title();
+            return Err(failed(match reader.repository.beside(&now) {
+                Some(now) => format!(
+                    "{} is now {now}. Ask the user to change the project's remote, or ask for \
+                     the new name with {ASK_REPOSITORY_TOOL}.",
+                    reader.repository
                 ),
-                None => "GitHub's answer can't be read.".to_owned(),
+                None => format!("{title}'s answer can't be read."),
             }));
         }
         let mut names = self
@@ -458,7 +477,7 @@ impl Asked {
         match (&input["repository"], &input["remote"]) {
             (Value::String(text), Value::Null) => Repository::parse(text)
                 .map(Asked::Repository)
-                .ok_or_else(|| "`repository` must be owner/name on GitHub.".into()),
+                .ok_or_else(|| NO_REPOSITORY.into()),
             (Value::Null, Value::String(text)) => RepoAddress::parse(text)
                 .map(Asked::Remote)
                 .ok_or_else(|| "`remote` must be the address of the project's remote.".into()),
@@ -470,7 +489,8 @@ impl Asked {
     fn describe(&self) -> String {
         match self {
             Asked::Repository(repository) => {
-                format!("Read {repository} with your GitHub login in this chat")
+                let title = repository.forge().title();
+                format!("Read {repository} with your {title} login in this chat")
             }
             Asked::Remote(address) => format!(
                 "Use {address} as this project's remote from now on: every chat in the project \
@@ -525,9 +545,11 @@ pub(crate) fn clean(text: &str) -> String {
     redact(&out)
 }
 
-/// `text` without GitHub tokens: somebody may have pasted one, or a program
-/// printed it. A token starts with `gh`, a letter for its kind and `_`, or with
-/// `github_`, and has a long part without `_`, which names in code don't.
+/// `text` without tokens of GitHub or GitLab: somebody may have pasted one, or a
+/// program printed it. GitHub's start with `gh`, a letter for the kind and `_`,
+/// or with `github_`, and have a long part without `_`, which names in code
+/// don't. GitLab's start with `gl`, letters for the kind and `-`, and go on with
+/// a long text that has capitals or is all letters and digits.
 fn redact(text: &str) -> String {
     const REMOVED: &str = "[token removed]";
     let in_word = |c: char| c.is_ascii_alphanumeric() || c == '_';
@@ -539,6 +561,17 @@ fn redact(text: &str) -> String {
         });
         short.is_some_and(has_run) || word.strip_prefix("github_").is_some_and(has_run)
     };
+    let is_lab_token = |word: &str, tail: &str| {
+        let kind = word.strip_prefix("gl").unwrap_or_default();
+        let kind_ok = (2..=8).contains(&kind.len()) && kind.bytes().all(|b| b.is_ascii_lowercase());
+        let Some(after) = tail[word.len()..].strip_prefix('-').filter(|_| kind_ok) else {
+            return false;
+        };
+        let end = after.find(|c| !in_word(c) && c != '-');
+        let run = &after[..end.unwrap_or(after.len())];
+        let solid = run.split(['-', '_']).any(|part| part.len() >= 32);
+        run.len() >= 20 && (solid || run.contains(|c: char| c.is_ascii_uppercase()))
+    };
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(at) = rest.find(in_word) {
@@ -547,7 +580,10 @@ fn redact(text: &str) -> String {
         out.push_str(&rest[..at]);
         // Also behind something else, as in `x_gho_…`.
         let mut starts = word.match_indices('g').map(|(at, _)| at);
-        match starts.find(|start| is_token(&word[*start..])) {
+        let found = starts.find(|start| {
+            is_token(&word[*start..]) || is_lab_token(&word[*start..], &tail[*start..])
+        });
+        match found {
             Some(start) => {
                 out.push_str(&word[..start]);
                 out.push_str(REMOVED);
@@ -585,11 +621,11 @@ fn definition(
 fn read_definition() -> ToolDefinition {
     definition(
         GITHUB_TOOL,
-        "Read GitHub",
-        "Reads the project's repository on GitHub with the user's login: pull requests (with \
-         description, reviews and comments), their changes and checks, issues with comments, \
-         Actions runs and their logs. Use it instead of the gh command, which isn't signed in \
-         inside the sandbox. It only reads.",
+        "Read GitHub or GitLab",
+        "Reads the project's repository on GitHub or GitLab with the user's login: pull requests \
+         (merge requests on GitLab; with description, reviews and comments), their changes and \
+         checks, issues with comments, Actions runs or pipelines and their logs. Use it instead \
+         of the gh and glab commands, which aren't signed in inside the sandbox. It only reads.",
         Risk::Read,
         json!({
             "type": "object",
@@ -613,8 +649,9 @@ fn read_definition() -> ToolDefinition {
                 },
                 "repository": {
                     "type": "string",
-                    "description": "owner/name of another repository, which the user must allow \
-                                    first. Leave it out for the project's own."
+                    "description": "Another repository, which the user must allow first: \
+                                    owner/name on GitHub, or the whole address on GitLab \
+                                    (gitlab.com/group/name). Leave it out for the project's own."
                 }
             },
             "required": ["what"]
@@ -637,15 +674,16 @@ fn ask_definition() -> ToolDefinition {
     definition(
         ASK_REPOSITORY_TOOL,
         "Read a repository",
-        "Asks the user to let this chat read another repository on GitHub with their login, or \
-         to confirm the project's remote after it changed. Only when the task needs it.",
+        "Asks the user to let this chat read another repository on GitHub or GitLab with their \
+         login, or to confirm the project's remote after it changed. Only when the task needs it.",
         Risk::Confirmable,
         json!({
             "type": "object",
             "properties": {
                 "repository": {
                     "type": "string",
-                    "description": "owner/name on GitHub, to read in this chat"
+                    "description": "To read in this chat: owner/name on GitHub, or the whole \
+                                    address on GitLab (gitlab.com/group/name)"
                 },
                 "remote": {
                     "type": "string",
@@ -667,7 +705,10 @@ impl Tool for ReadTool {
     }
 
     fn describe(&self, input: &Value) -> String {
-        Ask::parse(input).map_or_else(|_| self.1.title.clone(), |ask| ask.describe())
+        Ask::parse(input).map_or_else(
+            |_| self.1.title.clone(),
+            |ask| ask.describe(self.0.forge(&input["repository"])),
+        )
     }
 
     async fn run(&self, input: Value) -> Result<ToolOutput, ToolError> {
@@ -745,6 +786,28 @@ mod tests {
 
     fn address(text: &str) -> RepoAddress {
         RepoAddress::parse(text).unwrap()
+    }
+
+    #[test]
+    fn a_gitlab_token_goes_nowhere() {
+        let long = "aB3dE6gH9jK2mN5pQ8rS";
+        let hex = "0123456789abcdef".repeat(2);
+        for (kind, rest) in [
+            ("glpat", long.to_owned()),
+            ("glpat", format!("{long}.01.a1b2c3d4e")),
+            ("glrt", format!("t1_{long}")),
+            ("gldt", format!("-{}", &long[..19])),
+            ("glptt", hex),
+        ] {
+            let token = format!("{kind}-{rest}");
+            let text = redact(&format!("x={token}, https://oauth2:{token}@gitlab.com/a"));
+            assert_eq!(
+                text,
+                "x=[token removed], https://oauth2:[token removed]@gitlab.com/a"
+            );
+        }
+        let fine = "glass-and-some-other-long-words glue-2-with-a-long-name glpat-short";
+        assert_eq!(redact(fine), fine);
     }
 
     #[test]

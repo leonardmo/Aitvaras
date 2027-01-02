@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
+use aitvaras_agents::login::{self as cli_login, LoginCli};
 use aitvarasd::daemon::{self, Control, ControlReply, Options};
 use aitvarasd::state::StateDir;
 use aitvarasd::update::{Feed, UpdateKey, built_in_key};
@@ -81,7 +82,7 @@ enum Command {
         #[arg(long, value_name = "NAME", conflicts_with = "account")]
         add: Option<String>,
     },
-    /// Check for the agent CLIs (claude, codex, gh).
+    /// Check for the agent CLIs (claude, codex, gh, glab).
     Probe,
     /// Relay one stdio MCP session to this peer's gateway.
     #[command(hide = true)]
@@ -98,6 +99,7 @@ enum LoginTarget {
     Claude,
     Codex,
     Gh,
+    Glab,
 }
 
 /// Signs an account of an agent in through the service
@@ -113,9 +115,14 @@ fn login(
     let agent = match cli {
         LoginTarget::Claude => ChatAgent::ClaudeCode,
         LoginTarget::Codex => ChatAgent::Codex,
-        LoginTarget::Gh if account.is_none() && add.is_none() => return github_login(),
-        LoginTarget::Gh => {
-            eprintln!("The GitHub CLI has no accounts here.");
+        LoginTarget::Gh if account.is_none() && add.is_none() => {
+            return forge_login(LoginCli::GitHub);
+        }
+        LoginTarget::Glab if account.is_none() && add.is_none() => {
+            return forge_login(LoginCli::GitLab);
+        }
+        LoginTarget::Gh | LoginTarget::Glab => {
+            eprintln!("This CLI has no accounts here.");
             return ExitCode::FAILURE;
         }
     };
@@ -140,15 +147,13 @@ fn login(
     }
 }
 
-/// Runs the GitHub CLI's own login in this terminal, with the environment
+/// Runs the GitHub or GitLab CLI's own login in this terminal, with the environment
 /// the service gives it.
-fn github_login() -> ExitCode {
-    use aitvaras_agents::login::{self, LoginCli};
-    let cli = LoginCli::GitHub;
+fn forge_login(cli: LoginCli) -> ExitCode {
     let parent: Vec<(String, String)> = std::env::vars().collect();
     let path = std::env::var("PATH").ok();
     let home = std::env::var_os("HOME").map(PathBuf::from);
-    let Some(program) = login::locate(cli, path.as_deref(), home.as_deref()) else {
+    let Some(program) = cli_login::locate(cli, path.as_deref(), home.as_deref()) else {
         eprintln!("{} isn't installed (see `aitvarasd probe`).", cli.title());
         return ExitCode::FAILURE;
     };
@@ -156,7 +161,7 @@ fn github_login() -> ExitCode {
     aitvaras_sandbox::spawn::default_signals(&mut command)
         .args(cli.login_args())
         .env_clear()
-        .envs(login::login_env(&parent));
+        .envs(cli_login::login_env(&parent));
     let cleared = aitvaras_sandbox::disclaim::Environment::Cleared;
     let started = aitvaras_sandbox::disclaim::disclaim(&mut command, cleared);
     match started.and_then(|()| command.status()) {

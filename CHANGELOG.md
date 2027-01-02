@@ -9,6 +9,10 @@ Notable changes per release. The format follows
 
 ### Added
 
+- **Agents work with GitLab as with GitHub:** they read issues, merge requests, pipelines
+  and job logs of the project's own repository, fetch from it, and comment, review and
+  push the chat's own branch with your login (`glab`), by the same rules. The sign-in is
+  in Settings beside GitHub's, and `aitvarasd login glab` on a server.
 - **The Android app is part of the releases** as a signed APK, and updates itself:
   Settings, This phone, Version. Android asks once more before it installs. Coming from a
   debug build, it is a new app that has to be paired again; `docs/INSTALL.md` has the

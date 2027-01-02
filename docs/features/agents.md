@@ -320,8 +320,8 @@ The server (or any peer) signs its CLIs in without anyone typing on it
   starts nothing. The terminal shows the link, and takes the pasted code for
   Claude Code (its other link calls back to a browser on the same machine).
   Closing the terminal cancels the sign-in. `aitvarasd accounts` lists the
-  accounts with their sign-in. `aitvarasd login gh` runs the GitHub CLI's own
-  login, which has no accounts here.
+  accounts with their sign-in. `aitvarasd login gh` and `login glab` run the
+  GitHub and GitLab CLIs' own logins, which have no accounts here.
 - **Sign-in state** comes from the CLI's own status command, read like the
   agent setup check: an API-key login shows as "API key", not as signed in.
   A check that can't tell (the CLI's folder can't be cleaned, the CLI doesn't
@@ -343,6 +343,7 @@ The server (or any peer) signs its CLIs in without anyone typing on it
   | Claude Code | `claude auth login` | Opens `BROWSER` with a link whose `redirect_uri` is `http://localhost:<port>/callback` and listens there. The device the user is at listens on the same port on its loopback and relays the callback over the mesh. It stops listening when the sign-in is over. The CLI also prints a page that shows a code to paste: the fallback when the port is taken. |
   | Codex | `codex login --device-auth` | Prints a link and a one-time code; the login finishes in the browser. |
   | GitHub CLI | `gh auth login --web` | The same, with its device code. |
+  | GitLab CLI | `glab auth login --device` | The same, for gitlab.com. For a company's own GitLab, the user runs `glab auth login` there themself. |
 
 - **Relaying a callback.** The device listens on its loopback only while
   the login's window (10 minutes) is open. A request without a `state`
@@ -483,13 +484,13 @@ A small model says in one sentence what a command does (D30). How it looks is in
   can act on. The "Web access" setting takes the tool away.
 - **`aitvaras_web_search`** searches with the service the user set up, for chats
   on Pi only (`local-models.md`, "Web access").
-- **GitHub and the remote (D38, #686).** Five tools, in chats of a project
+- **GitHub and the remote (D38, #686), GitLab too (#687, #688).** Five tools, in chats of a project
   that may write there. Not in a restricted chat without web access: a search
   names what the chat is about.
   - **`aitvaras_github`** reads pull requests with their description, reviews and
     comments, their changes and checks, issues with comments, Actions runs and
-    job logs, and searches issues. 36,000 bytes at a time (`start` continues); a
-    log starts with its end. Each request is one `gh api` GET whose path the core
+    job logs, and searches issues. On GitLab: merge requests, pipelines and CI jobs. 36,000 bytes at a time (`start` continues); a
+    log starts with its end. Each request is one `gh api` or `glab api` GET whose path the core
     builds, so an agent's input is a number, a listed word or a quoted search word.
   - **`aitvaras_git_fetch`** updates `origin/…` and takes no input. It has no card and
     is logged each time: the repository, how many branches moved or why it failed,
@@ -505,30 +506,37 @@ A small model says in one sentence what a command does (D30). How it looks is in
     and Auto. In Full access nothing is asked, and nothing stays allowed after it.
   - **`aitvaras_github_post`** comments on an issue or pull request, or posts a
     review with comments on lines. A review only comments, whatever the agent asks
-    for. Text that hides something (characters that don't show, long gaps) or holds a
+    for. On GitLab an issue and a merge request can have the same number, so the agent
+    says which (`on`), and a line that starts like `/merge` is refused: GitLab itself
+    would carry it out. Text that hides something (characters that don't show, long gaps) or holds a
     token is refused.
   - **`aitvaras_git_push`** pushes the chat's branch to the same name on the
     remote and takes no branch, address or option. The rules are those of the
     Changes view's Push. It runs in a repository of Aitvaras's own like the fetch, so
     no hook or setting of the project's counts, and the objects are hashed again first.
     With `update_from_main` it has GitHub merge the main branch into the branch's
-    open pull request. Without one, the agent fetches, merges and pushes.
+    open pull request. Without one, and on GitLab, which could only rebase it, the agent
+    fetches, merges and pushes.
   - **Who decides about a post or a push** depends on the mode (D38). The core looks up
     the repository, the pull request's commit or the branch's two ends first. The
     card, the reviewer and the call all use that. If the pull request, the branch or
     the remote's address changed since, nothing is sent and the agent hears why.
   - **Nothing is posted twice.** The same text at the same place, from the same chat
     within a day, is refused with the address of the first. When an answer was lost,
-    Aitvaras looks on GitHub first, and posts nothing while it can't tell.
+    Aitvaras looks there first, and posts nothing while it can't tell.
+  - **A review with comments on lines on GitLab** is written as drafts first, which only
+    the user sees, and then published one by one: the request for all of them would
+    publish the user's own drafts, too. If GitLab refuses a draft, all of ours are
+    deleted again. If it stops in the middle, the agent hears which part is there.
   - Each post and push is in the activity log with its target, chat and agent.
-  - Outside GitHub, Aitvaras can't tell which branches are protected. A push to a
+  - Outside GitHub and GitLab, Aitvaras can't tell which branches are protected. A push to a
     branch that is there already then asks every time.
   - **The project's own repository** is the one its remote named before the first
     agent ran there. An agent can change the remote's address, never what
     Aitvaras noted. HTTPS and SSH addresses of the same repository count as the same.
   - A repository that GitHub has under another name now is not followed, nor an
     issue that was transferred to another one.
-    GitHub tokens in the text are replaced, and `gh`'s and git's own errors
+    GitHub and GitLab tokens in the text are replaced, and `gh`'s, `glab`'s and git's own errors
     are never passed on: git quotes files it can't read.
   - On a disk that ignores case, as most Macs have, a fetch fails when the remote
     has two branches that differ only in case. Git itself can't keep both there.
