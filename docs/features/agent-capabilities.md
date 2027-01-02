@@ -99,7 +99,7 @@ Codex 0.172.0: every fixture is recorded inside the sandbox.
 
 | Agent | Own sandbox | What else it needs |
 |---|---|---|
-| Claude Code | `--settings '{"sandbox":{"enabled":false}}'` | `CLAUDE_CODE_TMPDIR`: it uses `/tmp` and ignores `TMPDIR` otherwise. Its login lives in the macOS keychain, so `~/Library/Keychains` is writable (items keep their own access lists). Auto still asks before shell commands. |
+| Claude Code | `--settings '{"sandbox":{"enabled":false}}'` | `CLAUDE_CODE_TMPDIR`: it uses `/tmp` and ignores `TMPDIR` otherwise. Its login lives in the macOS keychain, so `~/Library/Keychains` is writable (their own access lists keep others from reading the items, not from deleting or overwriting the file). No other agent may change that folder, whatever its project is. Auto still asks before shell commands. |
 | Codex | `danger-full-access` (Lockdown keeps `read-only`: its shell is off) | A Plan turn uses the `untrusted` approval policy instead of the read-only sandbox. In Auto it asks nothing; its approval requests come back with Ask (#127). |
 
 ## Tool lockdown
