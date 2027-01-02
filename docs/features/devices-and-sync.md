@@ -270,7 +270,8 @@ Within D51. Any file, from any of the user's devices to any other one.
 - **The tool** is offered in chats that work in a folder, subchats included, and not
   in the Aitvaras chat or to background jobs. Its card says "Send “Report.pdf”
   (2.1 MB) to “Phone”". The device is fixed when the card shows; two devices with the
-  same name are refused with both codes, and the agent names the code.
+  same name are refused with both codes, and the agent names the code. A yes is for this
+  one file: the card offers nothing that lasts.
 - **Which files.** A regular file inside the chat's folder, after following links, up
   to 400 MB. Folders, devices, files with a second hard link and everything agents may
   not read (keys, logins, browser data) are refused as in "Attachments". The file is
@@ -291,19 +292,25 @@ Within D51. Any file, from any of the user's devices to any other one.
   The sender tries again each time it reaches that device, a resting phone included:
   a file is something the phone tells the user about (D9). A phone with "Stay
   connected" off gets it when Aitvaras is opened.
-- **When it can't arrive:** the device doesn't take files, hasn't enough space, runs a
-  version that doesn't know this, or the sender's own copy changed or is gone. The row then says so and isn't tried again by itself,
-  except when that device was the one to update: then once each time it is reached. The user can try again or delete it.
-- **Limits,** so a hacked device can't fill another: one file at a time from each
-  device, at least 1 GB stays free, and at most 50 files of one device wait to be
-  opened; more are refused until the user opened or deleted some.
+- **When it can't arrive,** the row and the agent's answer say why: "“Receive files” is
+  off on Phone", it hasn't enough space, too many files wait there, its version doesn't
+  know this yet, or the sender's own copy changed or is gone. It isn't tried again by
+  itself, except when that device was the one to update: then once each time it is
+  reached. The user can try again or delete it.
+- **Limits,** so neither an agent nor a hacked device can fill a disk:
+  - 400 MB for one file, and one file at a time from each device.
+  - 50 files of one device wait to be opened; more are refused until the user opened or
+    deleted some. On a server, listing them with `aitvarasd files` counts as opening.
+  - 50 files wait on the sender for one device; more are refused there, and the sender is told.
+  - A nearly full disk: 1 GB stays free on both devices. What doesn't fit is refused
+    before anything of it is copied or fetched, and what is there stays.
 - **What the receiver keeps.** The file in `files/` in its state folder, readable by the
   user only and never by agents, until the user deletes it. The name is the sender's
   word: its last part only, without control characters and those that turn the reading
   direction, so "fdp.exe" can't look like "exe.pdf". On a Mac the file is marked as
   downloaded (quarantine), so macOS checks what the user opens from it.
 - **Telling the user.** One notification for each file, "“Report.pdf” from Home server",
-  with the chat's name below it. It never waits for another device that is in use (D41): the
+  with the sender's note below it, or else the chat's name. It never waits for another device that is in use (D41): the
   file is on this one. On a locked phone it says only "A file arrived".
 - **Opening** is the user's click: Quick Look on the Mac, the app the user has for it on
   the phone. A server shows nothing: `aitvarasd files` lists what it got with the
@@ -319,7 +326,8 @@ Within D51. Any file, from any of the user's devices to any other one.
     when the user opens an app package and it is missing, never at the start and never because a
     file arrived. It is the same permission its own updates need. Android may close
     Aitvaras when the answer changes; the file is still there afterwards.
-- **Unpaired:** files that wait for that device are deleted. What came from it stays.
+- **Unpaired:** files that wait for that device are deleted, and nothing more is taken
+  from it, not even a file that was on its way. What came from it before stays.
 - **The log.** On the sender `device.file.send` for the user's and the tool's own entry for
   an agent's, on the receiver `device.file.receive` with file name, size, the other
   device, chat and agent; a refused one too.

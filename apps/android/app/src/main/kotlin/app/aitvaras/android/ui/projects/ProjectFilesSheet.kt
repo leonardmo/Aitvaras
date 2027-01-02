@@ -59,9 +59,13 @@ fun ProjectFilesSheet(session: Session, device: PairedDevice, project: String, n
     var problem by remember { mutableStateOf<String?>(null) }
     var opening by remember { mutableStateOf<String?>(null) }
     var sending by remember { mutableStateOf<ProjectFile?>(null) }
+    var sentTo by remember { mutableStateOf<PairedDevice?>(null) }
     sending?.let { file ->
         // It comes here first: this phone is what sends it on.
-        SendToDevice(session, { sending = null }) { to -> session.fileActions.send(to) { device.core.openProjectFile(project, file.path) } }
+        SendToDevice(session, { sending = null }) { to ->
+            sentTo = to
+            session.fileActions.send(to) { device.core.openProjectFile(project, file.path) }
+        }
     }
     LaunchedEffect(path, hidden) {
         try {
@@ -103,7 +107,7 @@ fun ProjectFilesSheet(session: Session, device: PairedDevice, project: String, n
             }
         }
         if (shown?.truncated == true) TextRow("Only the first files are shown.")
-        session.fileActions.said?.let { TextRow(it) }
+        sentTo?.let { session.fileActions.said(it) }?.let { TextRow(it) }
         SwitchRow("Show hidden files", "", hidden) { hidden = it }
     }
 }

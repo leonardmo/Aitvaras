@@ -71,7 +71,7 @@ class DeviceFilesTest {
         PhoneNotifier(app).post(NotificationRequest("file-ab12-0b5e-2f3c", "“Report.pdf” from Server", "Garden", false, null, false))
         val shown = shadowOf(app.getSystemService(NotificationManager::class.java)).allNotifications.single()
         assertEquals("files", shown.channelId)
-        assertEquals("A file from your devices", shown.publicVersion.extras.getString(android.app.Notification.EXTRA_TITLE))
+        assertEquals("A file arrived", shown.publicVersion.extras.getString(android.app.Notification.EXTRA_TITLE))
         val intent = shadowOf(shown.contentIntent).savedIntent
         assertEquals("ab12" to "0b5e-2f3c", intent.getStringExtra(PhoneNotifier.DEVICE) to intent.getStringExtra(PhoneNotifier.FILE))
         for (other in listOf("device-waiting-a", "file-", "file-ab12", "chat-file-x")) assertNull(FileNotice.of(other))
@@ -87,6 +87,9 @@ class DeviceFilesTest {
         assertTrue(opened.data.toString().startsWith("content://"))
         assertEquals(Intent.FLAG_GRANT_READ_URI_PERMISSION, opened.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION))
         assertNull(session.fileActions.question)
+        // One of no known kind may go to any app.
+        files.view(files.forApps(kept.path, "Makefile"), files.type("Makefile"))
+        assertEquals("*/*", shadowOf(app).nextStartedActivity.type)
     }
 
     /** Attack: a device sends an app package. Nothing starts before the user's click, nor without Android's permission. */

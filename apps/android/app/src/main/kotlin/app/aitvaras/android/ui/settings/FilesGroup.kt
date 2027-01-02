@@ -62,7 +62,7 @@ internal fun FilesGroup(session: Session, device: PairedDevice?, receive: Settin
     Group(title = "Files") {
         receive?.let { row -> Marked(marked) { SwitchRow(row.name, row.hint, SettingValues.bool(row.valueJson) ?: true, online) { change(it.toString()) } } }
         device?.let {
-            ListRow(actions.said ?: "Send a file to ${it.row.name}") {
+            ListRow(actions.said(it) ?: "Send a file to ${it.row.name}") {
                 LineButton("Send File…") {
                     to = it
                     if (!actions.sending) pick.launch(arrayOf("*/*"))

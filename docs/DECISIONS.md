@@ -1929,10 +1929,10 @@ kind of file, sent by the user or by an agent.
   on one that may use it. What arrives, and what is turned down, is in that device's
   activity log with the sending device, chat and agent.
 - **Sending is a change** (`reversibleWrite`): Ask shows a card with the file, its
-  size and the device; Auto asks the reviewer; an exact grant is possible. The
-  sending device copies the file when it is approved, so what arrives is what
-  was approved. An agent can send only files its chat may read, out of the chat's
-  folder.
+  size and the device; Auto asks the reviewer. A yes is for one file;
+  the card offers nothing that lasts. The sending device copies the file when it is
+  approved, so what arrives is what was approved. An agent can send only files its
+  chat may read, out of the chat's folder.
 - **A device that is away gets it later.** The sending device keeps the copy until it
   is delivered, or until the user deletes it. Unpairing deletes it.
 - **Apps go to the system's own installer.** On Android, Open on an app package hands

@@ -319,7 +319,7 @@ async fn a_device_that_takes_no_files_gets_none_until_the_user_tries_again() {
     switch("false").await;
     assert_eq!(
         mac.send(phone, "a.txt", b"hi").await,
-        "Phone doesn't take files."
+        "“Receive files” is off on Phone."
     );
     assert!(phone.here().await.is_empty());
     assert_eq!(phone.on_disk("received") + phone.on_disk("arriving"), 0);
@@ -377,12 +377,11 @@ async fn an_offer_from_a_hostile_device_never_leaves_its_place() {
     net.bring_back(phone.mesh.local_id());
     let id: uuid::Uuid = row.id.parse().unwrap();
     eventually(async || {
-        phone.core.look_for_devices().await;
-        !phone.log("device.file.receive").is_empty()
+        // The Mac finds that its copy changed, and doesn't send it again and again.
+        mac.core.look_for_devices().await;
+        mac.here().await[0].state == FileState::Stuck
     })
     .await;
-    // The Mac finds that its copy changed, and doesn't send it again and again.
-    eventually(async || mac.here().await[0].state == FileState::Stuck).await;
     let reply = mac.raw(phone, offer(id, "b.txt", b"good")).await;
     assert_ne!(reply["type"], "done", "{reply}");
     assert!(phone.here().await.is_empty());
@@ -440,6 +439,25 @@ async fn a_removed_device_sends_and_gets_nothing() {
     let sent = mac.core.send_file(&phone, file.to_str().unwrap()).await;
     assert!(sent.is_err());
     assert_eq!(mac.on_disk("sent"), 0);
+
+    // Nor is anything of it kept that was already on its way.
+    let file = facts(1, &phone);
+    let kept = mac.core.store();
+    let kept = kept.write(move |ctx| device_files::add_received(ctx, &file, "Phone"));
+    assert!(kept.await.is_err());
+    assert!(mac.here().await.is_empty());
+}
+
+fn facts(n: u128, device: &str) -> device_files::FileFacts {
+    device_files::FileFacts {
+        id: uuid::Uuid::from_u128(n),
+        device: device.to_owned(),
+        name: "a".into(),
+        bytes: 1,
+        note: None,
+        chat_title: None,
+        agent: None,
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -455,16 +473,7 @@ async fn one_device_cannot_pile_up_files_on_another() {
         .store()
         .write(move |ctx| {
             for n in 0..50 {
-                let file = device_files::FileFacts {
-                    id: uuid::Uuid::from_u128(n),
-                    device: from.clone(),
-                    name: "a".into(),
-                    bytes: 1,
-                    note: None,
-                    chat_title: None,
-                    agent: None,
-                };
-                assert!(device_files::add_received(ctx, &file, "Mac")?);
+                assert!(device_files::add_received(ctx, &facts(n, &from), "Mac")?);
             }
             Ok(())
         })
@@ -474,6 +483,121 @@ async fn one_device_cannot_pile_up_files_on_another() {
         mac.send(phone, "a.txt", b"hi").await,
         "Too many files wait on Phone. Open or delete some there first."
     );
+}
+
+/// On a server nobody opens a file: who lists them there has seen them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_server_goes_on_taking_files_once_they_were_listed() {
+    let net = MemoryNetwork::new();
+    let peers = group(&net, &["Mac", "Server"]).await;
+    let [mac, server] = peers.as_slice() else {
+        panic!()
+    };
+    let from = mac.id();
+    let store = server.core.store();
+    store
+        .write(move |ctx| {
+            for n in 0..50 {
+                device_files::add_received(ctx, &facts(n, &from), "Mac")?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert_eq!(server.core.list_files().await.unwrap().len(), 50);
+    assert_eq!(mac.send(server, "a.txt", b"hi").await, "Sent to Server.");
+}
+
+/// Nor can an agent fill the device it runs on with files that wait.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn only_so_many_files_wait_for_a_device_that_is_away() {
+    let net = MemoryNetwork::new();
+    let peers = group(&net, &["Mac", "Phone"]).await;
+    let [mac, phone] = peers.as_slice() else {
+        panic!()
+    };
+    net.set_online(phone.mesh.local_id(), false);
+    let to = phone.id();
+    mac.core
+        .store()
+        .write(move |ctx| {
+            for n in 0..50 {
+                assert!(device_files::add_sent(ctx, &facts(n, &to), "")?);
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let file = mac.write("a.txt", b"hi");
+    let sent = mac
+        .core
+        .send_file(&phone.id(), file.to_str().unwrap())
+        .await;
+    let said = sent.unwrap_err().to_string();
+    assert!(said.contains("Too many files wait"), "{said}");
+    assert_eq!(mac.on_disk("sent"), 0);
+}
+
+/// A file that can't get through doesn't hold up the others.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_file_that_fails_holds_up_no_other() {
+    let net = MemoryNetwork::new();
+    let server = peer(&net, 1, "Server").await;
+    let other = stand_in(&net, &server, |body| {
+        let fails = body["offer"]["name"] == "a.txt";
+        let body = if fails {
+            json!({"type": "failed", "message": "It broke off."})
+        } else {
+            json!({"type": "done"})
+        };
+        Some(Response::App { body })
+    })
+    .await;
+    let device = other.local_id().to_hex();
+    for (name, arrives) in [("a.txt", false), ("longer.txt", true)] {
+        let file = server.write(name, name.as_bytes());
+        let sent = server.core.send_file(&device, file.to_str().unwrap()).await;
+        assert_eq!(sent.unwrap().arrived, arrives, "{name}");
+    }
+    let here = server.here().await;
+    assert_eq!(here.len(), 1);
+    assert_eq!(here[0].name, "a.txt");
+}
+
+/// What is deleted while it is being sent isn't called sent, and a file
+/// whose copy is gone can still be deleted.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_file_deleted_on_its_way_is_not_called_sent() {
+    let net = MemoryNetwork::new();
+    let server = peer(&net, 1, "Server").await;
+    let asked = Arc::new(tokio::sync::Notify::new());
+    let heard = asked.clone();
+    let (deleted, go_on) = std::sync::mpsc::channel::<()>();
+    let go_on = std::sync::Mutex::new(go_on);
+    let other = stand_in(&net, &server, move |body| {
+        if body["type"] == "offerFile" {
+            heard.notify_one();
+            let _ = tokio::task::block_in_place(|| go_on.lock().unwrap().recv());
+            return Some(Response::App {
+                body: json!({"type": "failed", "message": "It broke off."}),
+            });
+        }
+        Some(Response::App {
+            body: json!({"type": "done"}),
+        })
+    })
+    .await;
+    let device = other.local_id().to_hex();
+    let file = server.write("a.txt", b"hi");
+    let (core, to) = (server.core.clone(), device.clone());
+    let sending = tokio::spawn(async move { core.send_file(&to, file.to_str().unwrap()).await });
+    asked.notified().await;
+    let row = server.here().await.remove(0);
+    std::fs::remove_dir_all(server.dir.path().join("state/files/sent").join(&row.id)).unwrap();
+    server.core.delete_file(&device, &row.id).await.unwrap();
+    deleted.send(()).unwrap();
+    let sent = sending.await.unwrap();
+    assert!(sent.is_err(), "{sent:?}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -719,7 +843,9 @@ async fn an_agent_sends_only_what_its_chats_folder_has() {
     let work = context.cwd.clone();
     std::os::unix::fs::symlink(work.join("../secret.txt"), work.join("link")).unwrap();
     std::os::unix::fs::symlink(work.join(".."), work.join("up")).unwrap();
-    std::fs::hard_link(work.join("../secret.txt"), work.join("second")).unwrap();
+    // Another file: the second name alone would keep this one's first one in.
+    server.write("other.txt", b"no");
+    std::fs::hard_link(work.join("../other.txt"), work.join("second")).unwrap();
     let outside = work.join("../secret.txt").display().to_string();
     for path in [
         "../secret.txt",
@@ -787,6 +913,8 @@ async fn a_file_that_changes_while_its_card_waits_is_not_sent() {
     server.write("work/a.txt", b"shown");
     let input = json!({"path": "a.txt", "device": "Phone"});
     let fixed = tool.fixed(&input).await.unwrap().unwrap();
+    // A yes is for one file: the card offers nothing that lasts.
+    assert!(!fixed.tool.remembers() && !tool.remembers());
     server.write("work/a.txt", b"other");
     let error = fixed.tool.run(fixed.input).await.unwrap_err().to_string();
     assert!(error.contains("changed"), "{error}");

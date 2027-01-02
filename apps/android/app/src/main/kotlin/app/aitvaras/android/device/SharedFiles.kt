@@ -110,7 +110,7 @@ class SharedFiles(private val context: Context) {
 
     /** Gives [copy], from [forApps], to the app the user has for it. False when there is none. */
     fun view(copy: File, type: String): Boolean {
-        val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri(copy), type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri(copy), if (type == UNKNOWN) "*/*" else type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         return try {
             context.startActivity(view)
             true
@@ -135,7 +135,7 @@ class SharedFiles(private val context: Context) {
 
     /** What the phone's apps are asked to open, from the name alone. */
     fun type(name: String): String = MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase())
-        ?: URLConnection.guessContentTypeFromName(name) ?: "application/octet-stream"
+        ?: URLConnection.guessContentTypeFromName(name) ?: UNKNOWN
 
     /** What Android reads in an app package, or null if it can't. The package's maker chose the words. */
     suspend fun app(file: File): AppPackage? = withContext(Dispatchers.IO) {
@@ -160,6 +160,9 @@ class SharedFiles(private val context: Context) {
     private fun uri(file: File): Uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
 
     companion object {
+        /** No app says it opens this, so Android is asked for every app. */
+        private const val UNKNOWN = "application/octet-stream"
+
         /** The core's own limit for a file. */
         const val MAX_BYTES = 100L * 1024 * 1024
 

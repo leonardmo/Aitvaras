@@ -163,10 +163,26 @@ pub fn unopened_from(conn: &Connection, device: &str) -> Result<u32, StoreError>
         .query_row([device], |row| row.get(0))?)
 }
 
+/// How many files of one device can wait to be opened, and how many can wait
+/// on a device to be sent to one other.
+pub const MAX_WAITING: u32 = 50;
+
 /// Puts a file in line for its device, which must be one of the user's.
-pub fn add_sent(ctx: &mut WriteCtx<'_>, file: &FileFacts, sha256: &str) -> Result<(), StoreError> {
+/// False when too many wait for it.
+pub fn add_sent(
+    ctx: &mut WriteCtx<'_>,
+    file: &FileFacts,
+    sha256: &str,
+) -> Result<bool, StoreError> {
     if devices::standing(ctx.conn(), &file.device)? != Standing::Paired {
         return Err(StoreError::NotFound("device"));
+    }
+    let waiting: u32 = ctx
+        .conn()
+        .prepare_cached("SELECT count(*) FROM sent_files WHERE device = ?1")?
+        .query_row([&file.device], |row| row.get(0))?;
+    if waiting >= MAX_WAITING {
+        return Ok(false);
     }
     let now = ctx.now_ms() as i64;
     ctx.conn().execute(
@@ -186,7 +202,7 @@ pub fn add_sent(ctx: &mut WriteCtx<'_>, file: &FileFacts, sha256: &str) -> Resul
         ],
     )?;
     ctx.changed(Change::Files);
-    Ok(())
+    Ok(true)
 }
 
 /// Says why a file can't arrive, or with `None` that it may be tried again.

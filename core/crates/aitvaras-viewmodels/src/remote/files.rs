@@ -36,10 +36,8 @@ use crate::remote::wire::{AppMessage, PartInfo, Reply};
 const WHOLE: Duration = Duration::from_secs(30 * 60);
 /// How long one piece may take: a phone's network can be slow.
 const PIECE: Duration = Duration::from_secs(60);
-/// What stays free on the device that receives.
+/// What stays free on both devices.
 const KEEPS_FREE: u64 = 1 << 30;
-/// How many files of one device can wait to be opened.
-pub(crate) const MAX_UNOPENED: u32 = 50;
 
 /// A file another device offers.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -97,13 +95,18 @@ fn invalid(message: &str) -> CoreError {
     }
 }
 
+/// Whether `bytes` fit and enough stays free; unknown counts as yes.
+pub(crate) fn has_room(free: Option<u64>, bytes: u64) -> bool {
+    free.is_none_or(|free| free >= bytes.saturating_add(KEEPS_FREE))
+}
+
 /// What speaks against a file, before any of it is fetched.
 fn refused(on: bool, unopened: u32, free: Option<u64>, bytes: u64) -> Option<FileProblem> {
     if !on {
         Some(FileProblem::NotTaken)
-    } else if unopened >= MAX_UNOPENED {
+    } else if unopened >= device_files::MAX_WAITING {
         Some(FileProblem::TooMany)
-    } else if free.is_some_and(|free| free < bytes.saturating_add(KEEPS_FREE)) {
+    } else if !has_room(free, bytes) {
         Some(FileProblem::NoSpace)
     } else {
         None
@@ -111,13 +114,13 @@ fn refused(on: bool, unopened: u32, free: Option<u64>, bytes: u64) -> Option<Fil
 }
 
 #[cfg(unix)]
-fn free_space(folder: &Path) -> Option<u64> {
+pub(crate) fn free_space(folder: &Path) -> Option<u64> {
     let disk = rustix::fs::statvfs(folder).ok()?;
     Some(disk.f_bavail.saturating_mul(disk.f_frsize))
 }
 
 #[cfg(not(unix))]
-fn free_space(_folder: &Path) -> Option<u64> {
+pub(crate) fn free_space(_folder: &Path) -> Option<u64> {
     None
 }
 
@@ -234,7 +237,7 @@ impl Core {
             if let Some(problem) = refused(on, unopened, free, info.bytes) {
                 *lock(&said) = Some(problem);
                 return Err(invalid(match problem {
-                    FileProblem::NotTaken => "This device doesn't take files.",
+                    FileProblem::NotTaken => "“Receive files” is off on this device.",
                     FileProblem::NoSpace => "There isn't enough space.",
                     _ => "Too many files of that device wait to be opened.",
                 }));
@@ -319,8 +322,10 @@ impl Core {
 enum Offered {
     Arrived,
     Problem(FileProblem),
-    /// Not now: the next round tries again.
+    /// Not this time: the next round tries again.
     Later,
+    /// The device can't be reached, so nothing else can be sent either.
+    Away,
 }
 
 impl RemoteClient {
@@ -359,6 +364,10 @@ impl RemoteClient {
         let Ok(Ok(waiting)) = waiting else {
             return;
         };
+        // The small ones first: one that is too much for the connection may
+        // break it off each time, and would hold up all others.
+        let mut waiting = waiting;
+        waiting.sort_by_key(|file| file.file.bytes);
         for file in waiting {
             if file.file.device != of
                 || !matches!(file.problem, None | Some(FileProblem::NeedsUpdate))
@@ -380,6 +389,9 @@ impl RemoteClient {
             };
             match self.offer_file(device, offer).await {
                 Offered::Arrived => {
+                    if let Some(arrived) = lock(&self.awaited_files).get_mut(&id) {
+                        *arrived = true;
+                    }
                     let removed = self
                         .store()
                         .write(move |ctx| device_files::remove_sent(ctx, id))
@@ -398,11 +410,9 @@ impl RemoteClient {
                             .write(move |ctx| device_files::set_problem(ctx, id, Some(problem)))
                             .await;
                     }
-                    if problem == FileProblem::NeedsUpdate {
-                        return;
-                    }
                 }
-                Offered::Later => return,
+                Offered::Later => {}
+                Offered::Away => return,
             }
         }
     }
@@ -462,7 +472,9 @@ impl RemoteClient {
             Err(ProtocolError::Remote(said)) if said.ends_with(super::UNKNOWN_MESSAGE) => {
                 Offered::Problem(FileProblem::NeedsUpdate)
             }
-            Err(_) => Offered::Later,
+            // It answered, or not in time.
+            Err(ProtocolError::Remote(_)) => Offered::Later,
+            Err(_) => Offered::Away,
         }
     }
 
@@ -488,12 +500,12 @@ mod tests {
             Some(FileProblem::NoSpace)
         );
         assert_eq!(
-            refused(true, MAX_UNOPENED, Some(9 * gb), 1),
+            refused(true, device_files::MAX_WAITING, Some(9 * gb), 1),
             Some(FileProblem::TooMany)
         );
         // The switch comes first: a device that takes none says nothing else.
         assert_eq!(
-            refused(false, MAX_UNOPENED, Some(0), 1),
+            refused(false, device_files::MAX_WAITING, Some(0), 1),
             Some(FileProblem::NotTaken)
         );
     }

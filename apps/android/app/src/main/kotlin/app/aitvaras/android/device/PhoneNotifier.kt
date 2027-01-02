@@ -44,7 +44,7 @@ class PhoneNotifier(private val context: Context) : NotificationSink {
         val file = FileNotice.of(notification.id)
         if (file != null) return show(
             notification.id, FILES, notification.title, notification.body,
-            Intent(context, MainActivity::class.java).putExtra(DEVICE, file.device).putExtra(FILE, file.id), locked = "A file from your devices",
+            Intent(context, MainActivity::class.java).putExtra(DEVICE, file.device).putExtra(FILE, file.id), locked = "A file arrived",
         )
         show(notification.id, if (notification.needsYou) NEEDS_YOU else CHATS, notification.title, notification.body, open = null, locked = "News from your devices")
     }

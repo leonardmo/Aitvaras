@@ -187,7 +187,7 @@ core's, the same in both apps.
   files.", "Phone doesn't have enough space.", "Update Aitvaras on Phone first." Then
   the button is **Try Again**. Menu: Delete.
 - More than five rows: the rest behind **Show All**.
-- **The notification** is "“Report.pdf” from Home server", with the chat's name. Pressing
+- **The notification** is "“Report.pdf” from Home server", with the sender's note or else the chat's name. Pressing
   it opens the file, as Open does. Pressing it for a file that is gone opens the
   device's page.
 - **Open on the Mac** shows Quick Look, which has the system's own "Open with". It never

@@ -154,6 +154,8 @@ pub struct RemoteClient {
     pictures: Mutex<HashMap<DeviceId, Arc<tokio::sync::Semaphore>>>,
     /// Files go to each device one after the other.
     pub(super) file_turns: Mutex<HashMap<DeviceId, Arc<tokio::sync::Mutex<()>>>>,
+    /// Files somebody waits for, and whether they arrived.
+    pub(crate) awaited_files: Mutex<HashMap<uuid::Uuid, bool>>,
 }
 
 impl std::fmt::Debug for RemoteClient {
@@ -227,6 +229,7 @@ impl RemoteClient {
             unread: Mutex::default(),
             pictures: Mutex::default(),
             file_turns: Mutex::default(),
+            awaited_files: Mutex::default(),
         })
     }
 

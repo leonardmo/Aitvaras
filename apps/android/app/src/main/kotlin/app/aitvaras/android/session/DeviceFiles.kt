@@ -47,9 +47,11 @@ class FileActions(private val session: Session, private val files: SharedFiles) 
     var question by mutableStateOf<PackageQuestion?>(null)
         private set
 
-    /** What came of sending the last one, in the core's words. */
-    var said by mutableStateOf<String?>(null)
-        private set
+    /** What came of sending the last one, in the core's words, and the device it went to. */
+    private var last by mutableStateOf<Pair<String, String>?>(null)
+
+    fun said(to: PairedDevice): String? = last?.takeIf { it.first == to.id }?.second
+
     var sending by mutableStateOf(false)
         private set
 
@@ -90,18 +92,18 @@ class FileActions(private val session: Session, private val files: SharedFiles) 
 
     fun save(row: FileRow, to: Uri) = session.act { files.save(session.core.openReceivedFile(row.device, row.id), to) }
 
-    fun send(uri: Uri, to: PairedDevice) = sending { files.withCopy(uri, files.name(uri), SharedFiles.MAX_SENT_BYTES, asItIs = true) { session.core.sendFile(to.id, it.path).line } }
+    fun send(uri: Uri, to: PairedDevice) = sending(to) { files.withCopy(uri, files.name(uri), SharedFiles.MAX_SENT_BYTES, asItIs = true) { session.core.sendFile(to.id, it.path).line } }
 
     /** A file that is on this phone already, such as the copy of a project's. */
-    fun send(to: PairedDevice, path: suspend () -> String) = sending { session.core.sendFile(to.id, path()).line }
+    fun send(to: PairedDevice, path: suspend () -> String) = sending(to) { session.core.sendFile(to.id, path()).line }
 
-    private fun sending(work: suspend () -> String) {
+    private fun sending(to: PairedDevice, work: suspend () -> String) {
         if (sending) return
         sending = true
-        said = null
+        last = null
         session.act {
             try {
-                said = work()
+                last = to.id to work()
             } finally {
                 sending = false
             }

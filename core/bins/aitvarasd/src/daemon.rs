@@ -690,7 +690,7 @@ async fn control(command: Control, mesh: &QuicMesh, host: &Host, core: &Core) ->
                 message: error.to_string(),
             },
         },
-        Control::Files => match core.files_here().await {
+        Control::Files => match core.list_files().await {
             Ok(files) => ControlReply::Files { files },
             Err(error) => ControlReply::Error {
                 message: error.to_string(),

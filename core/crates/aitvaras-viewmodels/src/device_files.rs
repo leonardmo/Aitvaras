@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
-use aitvaras_contain::Caught;
+use aitvaras_contain::{Caught, lock};
 use aitvaras_mesh::DeviceId;
 use aitvaras_model::{
     FixedCall, Notification, NotificationKind, Risk, Screening, Tool, ToolDefinition, ToolError,
@@ -30,6 +30,7 @@ use crate::access::plain_name;
 use crate::core::{Core, RemoteDevice};
 use crate::error::CoreError;
 use crate::remote::attachments::{Audited, audited, file_error, hash_hex, on_disk};
+use crate::remote::files::{free_space, has_room};
 use crate::remote::wire::{Action, PartInfo, ScreenSpec};
 use crate::subscription::{Screen, Subscription};
 
@@ -142,20 +143,18 @@ pub(crate) fn file_name(name: &str) -> String {
         .chars()
         .filter(|c| !aitvaras_model::hides(*c))
         .collect();
-    let name = aitvaras_chat::attachments::clean_name(&shown);
-    // 120 characters can be longer than a file's name may be.
-    if name.len() <= 200 {
-        return name;
-    }
-    let (stem, end) = match name.rsplit_once('.') {
-        Some((stem, end)) if end.len() <= 16 => (stem, format!(".{end}")),
-        _ => (name.as_str(), String::new()),
+    // Its end says what it is, so a name that is too long is cut before it.
+    let last = shown.rsplit(['/', '\\']).next().unwrap_or_default();
+    let (stem, end) = match last.trim_end().rsplit_once('.') {
+        Some((stem, end)) if end.len() <= 16 && !stem.is_empty() => (stem, format!(".{end}")),
+        _ => (last, String::new()),
     };
-    let mut cut = 200 - end.len();
-    while !stem.is_char_boundary(cut) {
-        cut -= 1;
+    // At most 120 characters, and no longer than a file's name may be.
+    let mut short: String = stem.chars().take(120 - end.chars().count()).collect();
+    while short.len() > 200 - end.len() {
+        short.pop();
     }
-    format!("{}{end}", &stem[..cut])
+    aitvaras_chat::attachments::clean_name(&format!("{short}{end}"))
 }
 
 /// One line of another device's or an agent's words.
@@ -175,7 +174,7 @@ pub(crate) fn words(text: Option<&str>, max: usize) -> Option<String> {
 
 fn why(problem: FileProblem, device: &str) -> String {
     match problem {
-        FileProblem::NotTaken => format!("{device} doesn't take files."),
+        FileProblem::NotTaken => format!("“Receive files” is off on {device}."),
         FileProblem::NoSpace => format!("{device} doesn't have enough space."),
         FileProblem::TooMany => {
             format!("Too many files wait on {device}. Open or delete some there first.")
@@ -477,13 +476,20 @@ impl Core {
     /// Sends what waits and says how it stands after a short while.
     async fn sent(&self, to: DeviceId, id: Uuid) -> Result<FileSent, CoreError> {
         let client = self.remote_client()?;
+        lock(&client.awaited_files).insert(id, false);
         let sending = client.clone().send_files_now(to);
         let _ = tokio::time::timeout(ARRIVES_WITHIN, sending).await;
+        let arrived = lock(&client.awaited_files).remove(&id).unwrap_or(false);
         let left = self
             .read_blocking(move |conn| device_files::sent_one(conn, id))
             .await?;
         let device = plain_name(&self.device_name(&to));
         Ok(match left {
+            // A round that runs now may have sent it in this moment, so this
+            // doesn't say that it stayed here.
+            None if !arrived => {
+                return Err(invalid("The file was deleted here while it was sent."));
+            }
             None => FileSent {
                 arrived: true,
                 line: format!("Sent to {device}."),
@@ -574,7 +580,14 @@ impl Core {
                     }
                 })
                 .await?;
-            on_disk(move || std::fs::remove_dir_all(folder).map_err(file_error)).await
+            on_disk(move || match std::fs::remove_dir_all(folder) {
+                // Gone already, which may be why it is deleted.
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                    Err(file_error(error))
+                }
+                _ => Ok(()),
+            })
+            .await
         })
         .await?;
         if !waiting {
@@ -605,6 +618,28 @@ impl Core {
             Ok(rows(conn)?.into_iter().map(here).collect())
         })
         .await
+    }
+
+    /// [`Core::files_here`] for a user without a screen here. Listing what
+    /// arrived is how they open it, so it doesn't count as unopened any more.
+    pub async fn list_files(&self) -> Result<Vec<FileHere>, CoreError> {
+        let files = self.files_here().await?;
+        let new: Vec<_> = files
+            .iter()
+            .filter(|file| file.row.state == FileState::New)
+            .map(|file| Ok((file.row.device.clone(), file_id(&file.row.id)?)))
+            .collect::<Result<_, CoreError>>()?;
+        if !new.is_empty() {
+            self.store()
+                .write(move |ctx| {
+                    for (device, id) in &new {
+                        device_files::set_opened(ctx, device, *id)?;
+                    }
+                    Ok(())
+                })
+                .await?;
+        }
+        Ok(files)
     }
 
     /// Deletes one of [`Core::files_here`] by its ID.
@@ -712,8 +747,19 @@ async fn keep(
 ) -> Result<(), CoreError> {
     let dir = folder.sent(id);
     let target = dir.join(&name);
+    let device = to.to_hex();
     let result = async {
-        let info = on_disk(move || copy(open()?, &target)).await?;
+        let info = on_disk(move || {
+            let file = open()?;
+            let bytes = file.metadata().map_err(file_error)?.len();
+            let place = target.parent().ok_or_else(|| invalid("Missing folder."))?;
+            private_folder(place).map_err(file_error)?;
+            if !has_room(free_space(place), bytes) {
+                return Err(invalid("There isn't enough space here to send this file."));
+            }
+            copy(file, &target)
+        })
+        .await?;
         if expected.is_some_and(|expected| expected != info) {
             return Err(invalid(
                 "The file changed after the call was checked, so it wasn't sent. Send it again.",
@@ -721,16 +767,21 @@ async fn keep(
         }
         let facts = FileFacts {
             id,
-            device: to.to_hex(),
+            device,
             name,
             bytes: info.bytes,
             note,
             chat_title: origin.chat_title,
             agent: origin.agent,
         };
-        store
+        let added = store
             .write(move |ctx| device_files::add_sent(ctx, &facts, &info.sha256))
             .await?;
+        if !added {
+            return Err(invalid(
+                "Too many files wait for that device. Delete some on its page first.",
+            ));
+        }
         Ok(())
     }
     .await;
@@ -969,6 +1020,10 @@ impl Tool for SendFile {
     async fn run(&self, _input: Value) -> Result<ToolOutput, ToolError> {
         Err(failed("This call wasn't prepared."))
     }
+
+    fn remembers(&self) -> bool {
+        false
+    }
 }
 
 /// One file for one device.
@@ -996,6 +1051,11 @@ impl Tool for FixedSend {
             size(self.info.bytes),
             self.device
         )
+    }
+
+    /// The yes is for this one file.
+    fn remembers(&self) -> bool {
+        false
     }
 
     async fn run(&self, _input: Value) -> Result<ToolOutput, ToolError> {
@@ -1049,6 +1109,8 @@ mod tests {
         ] {
             assert_eq!(file_name(sent), kept, "{sent:?}");
         }
+        let title = file_name(&format!("{}.pdf", "A long title ".repeat(20)));
+        assert!(title.ends_with(".pdf") && title.len() <= 120, "{title}");
         let long = file_name(&format!("{}.pdf", "ü".repeat(119)));
         assert!(long.len() <= 255, "{}", long.len());
         let emoji = file_name(&format!("{}.pdf", "🐉".repeat(110)));
