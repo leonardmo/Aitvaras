@@ -1911,8 +1911,8 @@ differ between programs and systems and grow old. So approvals rest on limits, a
 - **In the sandbox everything runs at once,** with a snapshot of the project before it. What a command breaks there can be undone, so nobody is asked and nothing waits. Replaces D33's review and D14's list of reads there.
   The snapshot covers Git's own data and ignored files too. **Not covered, and accepted:** an ignored file or folder over 1,000 files or 200 MB, such as installed packages.
 - **Ask and "Only look" need no list either.** The reviewer answers one more question: does it change anything? In Ask a command that doesn't runs, where it can write nothing and reach nothing; every other one is a card. On a server
-  with "Only look" the question comes on top of the effects, and a change is refused for good. Full access asks nothing there, as today.
-- **Full access that stays in the sandbox** (D31: local models, subchats, chats an agent started) still gets a card for everything that is opened.
+  with "Only look" the question comes on top of the effects, and a change is refused for good. Full access outside the sandbox asks nothing there, as today.
+- **Full access that stays in the sandbox** (D31: local models, subchats, chats an agent started) still gets a card for everything that is opened, servers included.
 - **What uses something opened is judged by its effect** (D33's reviewer, one question for any program): loss, leak, secrets, access, something that runs later, foreign code,
   harm to others, something unseen. This replaces D30's fixed list and its warnings by program, and D42's list.
 - **A stop goes to the agent first,** with the reason, as in Claude Code. A card comes when it finds no other way, or after three stops in a row or twenty in a chat. Changes D33's "A block is a card". Every stop

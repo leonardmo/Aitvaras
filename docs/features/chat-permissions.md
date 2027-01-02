@@ -80,12 +80,13 @@ apps included, and accepts that risk. With Aitvaras on that phone, an agent coul
 | The reviewer fails or there is none | a card | a card | – |
 | On a server with "Only look" | a card | the reviewer, by its effect and by whether it changes anything | runs, and is logged |
 
-- **Full access that stays in the sandbox** (local models, subchats, chats an agent started: D31) opens nothing by itself. There the second row is a card, as in Ask.
+- **Full access that stays in the sandbox** (local models, subchats, chats an agent started: D31) opens nothing by itself. There every row but the first works as in Ask, "Only look" included.
 - **"Does it change anything?"** is a question of its own for the reviewer. It replaces the list of reading commands. "Can't tell" counts as a change.
-- **Ask:** a command that changes nothing by this question runs, with nothing writable and no network, so that a wrong answer does no harm, and the agent is told that nothing could be written. Every other one is a card.
+- **Ask:** a command that changes nothing by this question runs, with nothing writable and no network, so that a wrong answer does no harm, and the agent is told that nothing could be written. Aitvaras starts it itself, because a stricter sandbox can't be put
+  around a command inside the chat's own. Every other one is a card.
   Commands allowed for the project before (Pi) keep running without one. Without a reviewer every command is a card, whose For this chat is "All commands in the project's sandbox".
 - **Only look:** the question comes on top of the eight effects below, so printing a password or sending data is stopped there too. A change is refused for good: the agent is told that the user allowed only looking, and neither a card nor
-  Allow next time offers it. Without a reviewer each command is a card, only Once. What really limits it is a login that may only read, and the card says so. In Full access nothing asks, as today (D42).
+  Allow next time offers it. Without a reviewer each command is a card, only Once. What really limits it is a login that may only read, and the card says so. In Full access outside the sandbox nothing asks, as today (D42).
 
 ### In the sandbox: a way back instead of a check
 
