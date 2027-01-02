@@ -222,6 +222,7 @@ async fn restart_during_the_summary() {
     let chat = long_chat(&s, &fake).await;
     s.service.set_agent(chat, CODEX, "m-1", "").await.unwrap();
     s.service.send(chat, "go on").await.unwrap();
+    s.service.send(chat, "second").await.unwrap();
     s.service
         .answer_handover(chat, HandoverAnswer::Send(Choice::Summarize))
         .await
@@ -236,13 +237,8 @@ async fn restart_during_the_summary() {
     assert_eq!(s.chat(chat).status, ChatStatus::Stopped);
     let card = card(&s, chat).unwrap();
     assert!(!card.summarizing && card.failed.is_some(), "{card:?}");
-    let returned = s
-        .service
-        .answer_handover(chat, HandoverAnswer::Cancel)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(returned.text, "go on");
+    // Nobody pressed Stop, so what waits behind the card goes on.
+    cancel_brings_second(&s, chat).await;
 }
 
 /// Rows this version can't read sit before the watermark.
@@ -497,6 +493,7 @@ async fn cancel_after_a_stopped_summary_returns_the_message() {
     assert_eq!(returned.text, "go on");
     // The queue stays as the user's Stop left it.
     assert!(queue_paused(&s, chat));
+    assert_eq!(s.chat(chat).status, ChatStatus::Stopped);
 }
 
 /// As if another device had deleted the chat's project meanwhile.

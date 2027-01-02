@@ -2167,9 +2167,12 @@ async move {
                 }
                 Ok(strangers)
             })?;
-            forget.push(on);
+            // The one it waits for last: until all are gone it goes on
+            // waiting, and the user can stop that again.
             forget.sort_unstable();
             forget.dedup();
+            forget.retain(|device| *device != on);
+            forget.push(on);
             for device in forget {
                 self.forget_here(&device).await?;
             }
@@ -2186,11 +2189,12 @@ async move {
         // One that doesn't belong yet knows only the devices it paired
         // with, trusted or let in to wait: all of them go, or another one's
         // answer makes it wait again, whichever links it pasted.
-        let mut forget = vec![on];
-        forget.extend(mesh.network.pinned());
-        forget.extend(mesh.network.waiting());
+        // The one it waits for goes last, as above.
+        let mut forget = [mesh.network.pinned(), mesh.network.waiting()].concat();
         forget.sort_unstable();
         forget.dedup();
+        forget.retain(|device| *device != on);
+        forget.push(on);
         let mut let_in = false;
         for device in forget {
             let_in |= self.forget_here(&device).await?;

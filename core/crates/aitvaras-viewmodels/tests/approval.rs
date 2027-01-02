@@ -1631,6 +1631,56 @@ async fn stop_waiting_after_joining_elsewhere_forgets_the_one_it_waited_for() {
     assert!(!other.accepts(&server) && !other.accepts(&mac));
 }
 
+/// Stop Waiting forgets several devices, and only the first can be stored:
+/// this one goes on waiting, so the user can stop it again. Without a group
+/// of its own, and in another one by now.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stop_waiting_stored_in_part_goes_on_waiting() {
+    for elsewhere in [false, true] {
+        let net = MemoryNetwork::new();
+        let (server, mac, _phone) = three(&net).await;
+        let other = peer(&net, "Server 2").await;
+        let laptop = peer(&net, "Laptop").await;
+        laptop.core.pair(&server.link()).await.unwrap();
+        laptop.core.pair(&mac.link()).await.unwrap();
+        let asked = [server.mesh.local_id(), mac.mesh.local_id()];
+        for id in asked {
+            net.set_online(id, false);
+        }
+        if elsewhere {
+            laptop.core.pair(&other.link()).await.unwrap();
+            eventually(async || laptop.accepts(&other)).await;
+        }
+        let run = async |sql: &'static str| {
+            let store = laptop.core.store().clone();
+            store
+                .write(move |ctx| Ok(ctx.conn().execute_batch(sql)?))
+                .await
+                .unwrap();
+        };
+        // The list of forgotten devices takes no second one.
+        run("CREATE TRIGGER full BEFORE UPDATE ON meta \
+             WHEN CAST(NEW.value AS TEXT) LIKE '[\"%\",\"%' \
+             BEGIN SELECT RAISE(ABORT, 'full'); END; \
+             CREATE TRIGGER full_too BEFORE INSERT ON meta \
+             WHEN CAST(NEW.value AS TEXT) LIKE '[\"%\",\"%' \
+             BEGIN SELECT RAISE(ABORT, 'full'); END;")
+        .await;
+        laptop.core.stop_waiting().await.unwrap_err();
+        assert!(
+            matches!(laptop.state().await, GroupState::Waiting { .. }),
+            "elsewhere {elsewhere}"
+        );
+        run("DROP TRIGGER full; DROP TRIGGER full_too;").await;
+        laptop.core.stop_waiting().await.unwrap();
+        assert!(!matches!(laptop.state().await, GroupState::Waiting { .. }));
+        for id in &asked {
+            let trust = laptop.mesh.trust();
+            assert!(!trust.is_waiting(id) && !trust.is_pinned(id));
+        }
+    }
+}
+
 /// A server with a new key that waits stops waiting the same way, and
 /// removes nobody.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
