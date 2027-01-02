@@ -47,6 +47,9 @@ class Changes(val chat: String, val device: PairedDevice, private val session: S
     var failed by mutableStateOf(false)
         private set
 
+    /** The notice is about reading the changes, not about an action. */
+    private var readingFailed = false
+
     /** The address of the pull request the last action opened. */
     var opened by mutableStateOf<String?>(null)
         private set
@@ -72,10 +75,10 @@ class Changes(val chat: String, val device: PairedDevice, private val session: S
 
     fun refresh() = session.act(quiet = true) { load() }
 
-    private suspend fun load() = tried {
+    private suspend fun load() = tried(reading = true) {
         val now = device.core.chatChanges(chat)
         // A device that was away is back.
-        if (unavailable != null) say(null)
+        if (readingFailed) say(null)
         view = now
         file?.let { open -> now.files.firstOrNull { it.path == open.path }.let { if (it == null) closeFile() else showDiff(it) } }
     }
@@ -83,7 +86,7 @@ class Changes(val chat: String, val device: PairedDevice, private val session: S
     fun open(row: ChangedFileRow) {
         diff = null
         file = row
-        session.act(quiet = true) { tried { showDiff(row) } }
+        session.act(quiet = true) { tried(reading = true) { showDiff(row) } }
     }
 
     private suspend fun showDiff(row: ChangedFileRow) {
@@ -147,7 +150,7 @@ class Changes(val chat: String, val device: PairedDevice, private val session: S
     private fun act(during: Step, work: suspend () -> String?) {
         before = device.waitingCards.map { it.id }.toSet()
         step = during
-        notice = null
+        say(null)
         opened = null
         session.act(quiet = true) {
             tried { say(work()) }
@@ -159,15 +162,19 @@ class Changes(val chat: String, val device: PairedDevice, private val session: S
     private fun say(text: String?) {
         notice = text
         failed = false
+        readingFailed = false
     }
 
     /** Problems stand on the page, where they belong, and not in the app's error bar. */
-    private suspend fun tried(work: suspend () -> Unit) {
+    private suspend fun tried(reading: Boolean = false, work: suspend () -> Unit) {
         try {
             work()
         } catch (stopped: CancellationException) {
             throw stopped
         } catch (error: Exception) {
+            // What went wrong with an action stays: it may still be done there.
+            if (reading && failed && !readingFailed) return
+            readingFailed = reading
             notice = error.words()
             failed = true
         }

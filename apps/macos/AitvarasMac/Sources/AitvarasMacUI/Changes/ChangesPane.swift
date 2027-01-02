@@ -272,12 +272,6 @@ private struct ChangesEmpty: View {
 private struct ChangesBar: View {
     @Bindable var model: ChangesModel
     let session: AppSession
-    /// The cards that were already waiting when an action started; its own
-    /// is the next one of this chat.
-    @State private var before: Set<String> = []
-    /// Its card was answered; the action runs.
-    @State private var answered = false
-
     var body: some View {
         VStack(alignment: .leading, spacing: AitvarasTokens.Space.s) {
             if let notice = model.notice {
@@ -317,14 +311,14 @@ private struct ChangesBar: View {
             }
         case .waitingForCard(let text):
             // The card waits here, where it was asked for, and in Activity.
-            if let card = session.allApprovals.first(where: { $0.card.chat == model.chat && !before.contains($0.id) }) {
+            if let card = session.allApprovals.first(where: { $0.card.chat == model.chat && !model.before.contains($0.id) }) {
                 ApprovalCardBox(card: card, session: session)
                     .id(card.id)
-                    .onDisappear { answered = true }
+                    .onDisappear { model.answered = true }
             } else {
                 HStack(spacing: AitvarasTokens.Space.sm) {
                     ProgressView().controlSize(.small)
-                    sentence(answered ? "Working…" : text)
+                    sentence(model.answered ? "Working…" : text)
                     Spacer()
                 }
             }
@@ -379,8 +373,8 @@ private struct ChangesBar: View {
     }
 
     private func waitForCard(_ action: @escaping () async -> Void) {
-        before = Set(session.allApprovals.map(\.id))
-        answered = false
+        model.before = Set(session.allApprovals.map(\.id))
+        model.answered = false
         Task { await action() }
     }
 

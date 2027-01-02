@@ -271,4 +271,31 @@ class ChangesTest {
         compose.waitForIdle()
         shows("Pushed fix-login.")
     }
+
+    /** Away for long: that it may still happen stays, and only what reading said goes once the device is back. */
+    @Test
+    fun whatMayStillBeDoneStays() {
+        server.changes = view(ahead = 1u)
+        val changes = open()
+        changes.push()
+        server.gitProblem = CoreException.Unreachable("Home server is offline.")
+        server.gitDone.completeExceptionally(CoreException.Unreachable("Home server is offline. It may still be done there."))
+        compose.waitForIdle()
+        shows("It may still be done there.")
+        server.gitProblem = null
+        changes.refresh()
+        compose.waitForIdle()
+        shows("It may still be done there.")
+        changes.acceptGitState()
+        compose.waitForIdle()
+        compose.onNodeWithText("may still be done", substring = true).assertDoesNotExist()
+        server.gitProblem = CoreException.Unreachable("Home server is offline.")
+        changes.refresh()
+        compose.waitForIdle()
+        shows("Home server is offline.")
+        server.gitProblem = null
+        changes.refresh()
+        compose.waitForIdle()
+        compose.onNodeWithText("is offline", substring = true).assertDoesNotExist()
+    }
 }

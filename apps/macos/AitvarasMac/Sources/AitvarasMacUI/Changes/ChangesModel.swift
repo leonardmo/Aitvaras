@@ -47,6 +47,13 @@ final class ChangesModel {
     /// What the last action did, or why it failed.
     private(set) var notice: String?
     private(set) var failed = false
+    /// The notice is about reading the changes, not about an action.
+    private var readingFailed = false
+    /// The cards that were already waiting when an action started; its own
+    /// is the next one of this chat.
+    var before: Set<String> = []
+    /// Its card was answered; the action runs.
+    var answered = false
     /// The pull request the last action opened.
     private(set) var opened: URL?
 
@@ -88,7 +95,7 @@ final class ChangesModel {
         do {
             let changes = try await core.chatChanges(chatId: chat)
             // A device that was away is back.
-            if unavailable != nil { (notice, failed) = (nil, false) }
+            if readingFailed { (notice, failed, readingFailed) = (nil, false, false) }
             self.changes = changes
             if let selected, !changes.files.contains(where: { $0.path == selected }) { self.selected = nil }
             if self.selected == nil, let first = changes.files.first { await select(first.path) } else if let selected {
@@ -96,7 +103,7 @@ final class ChangesModel {
             }
             if changes.files.isEmpty { diff = [] }
         } catch {
-            report(error)
+            reportReading(error)
         }
     }
 
@@ -107,7 +114,7 @@ final class ChangesModel {
             if selected == path { diff = DiffRow.parse(text) }
         } catch {
             if selected == path { diff = [] }
-            report(error)
+            reportReading(error)
         }
     }
 
@@ -167,6 +174,7 @@ final class ChangesModel {
         step = during
         notice = nil
         opened = nil
+        readingFailed = false
         do {
             notice = try await work()
             failed = false
@@ -177,8 +185,16 @@ final class ChangesModel {
         await refresh()
     }
 
+    /// What went wrong with an action stays: it may still be done there.
+    private func reportReading(_ error: Error) {
+        guard !failed || readingFailed else { return }
+        report(error)
+        readingFailed = true
+    }
+
     private func report(_ error: Error) {
         notice = AppSession.describe(error)
         failed = true
+        readingFailed = false
     }
 }
