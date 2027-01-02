@@ -105,6 +105,7 @@ class SettingsSearchTest {
         settings()
         phone.found = listOf(
             hit("device.updates.check", "Check for updates", SettingsPage.DEVICE, "This device › Updates"),
+            hit("device.updates.automatic", "Update on its own", SettingsPage.DEVICE, "This device › Updates"),
             hit("device.network.port", "Port", SettingsPage.DEVICE, "This device › Network"),
             hit("device.activity.clear", "Clear entries older than", SettingsPage.DEVICE, "This device › Activity"),
             hit("appearance.backdrop", "Sidebar color", SettingsPage.APPEARANCE, "Appearance › Appearance"),
@@ -114,14 +115,14 @@ class SettingsSearchTest {
         )
         val hits = SettingsSearch.hits(session, "x")
         assertEquals(
-            listOf("Clear entries older than" to "This phone › Activity", "Backdrop" to "Settings", "This phone" to "This phone", "Memory" to "Memory"),
+            listOf("Check for updates" to "This phone › Updates", "Clear entries older than" to "This phone › Activity", "Backdrop" to "Settings", "This phone" to "This phone", "Memory" to "Memory"),
             hits.map { it.title to it.place },
         )
-        hits[0].open()
-        assertEquals("phone" to "device.activity.clear", session.settingsPage to session.markedSetting)
         hits[1].open()
+        assertEquals("phone" to "device.activity.clear", session.settingsPage to session.markedSetting)
+        hits[2].open()
         assertEquals(null to "appearance.backdrop", session.settingsPage to session.markedSetting)
-        hits[3].open()
+        hits[4].open()
         assertEquals(Place.Memory, session.place)
         settings("custom")
         assertEquals(1, SettingsSearch.hits(session, "x").count { it.title == "Custom colors" })

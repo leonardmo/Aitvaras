@@ -9,6 +9,10 @@ Notable changes per release. The format follows
 
 ### Added
 
+- **The Android app is part of the releases** as a signed APK, and updates itself:
+  Settings, This phone, Version. Android asks once more before it installs. Coming from a
+  debug build, it is a new app that has to be paired again; `docs/INSTALL.md` has the
+  steps.
 - **Choose the account a subchat runs on:** the start card has a row for each of your
   accounts and names the one it will use. Agents see each account by your name for it,
   with its own limits, and can propose one.

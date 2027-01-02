@@ -353,6 +353,9 @@ export function addPhone(helpers) {
       ${group('May use Home server', setting('This phone', 'Can run chats, change settings and answer questions there.', sw(true)), setting('Mac', 'Can sync and read chat copies, but can’t run anything.', sw(false)))}
       ${group('Updates', setting('Update on its own', 'When no chat is running', sw(true)))}
       <button class="btn destructive ph-unpair">Unpair…</button>`, { caption: 'A device' }),
+    () => page('This phone', '', `${group('', setting('Name', 'Phone', next()))}
+      ${group('Version', setting('Aitvaras 0.4.0', 'Version 0.5.0 is available.', btn('Update to 0.5.0…', 'primary')))}
+      ${group('Updates', setting('Check for updates automatically', 'Once a day', sw(true)), setting('Keep this version', '', sw(false)))}`, { caption: 'This phone', note: 'No “Update on its own”: Android asks before every installation' }),
     () => page('Home server', `<div class="ph-device">${tile('server', 'finished')}<b>Online</b><span>version 0.1.0</span></div>`, `${group('May use Home server', setting('This phone', 'Can sync and read chat copies, but can’t run anything.', sw(false)), `<div class="s-pad"><p>Allow this phone on Mac: Settings → Home server. So a new or hacked device can’t give itself access.</p>${btn('Ask on Mac', 'primary')}</div>`)}`, { caption: 'Not allowed yet', note: 'Names the devices that can say yes' })));
 
   section('phone-problems', 'When something goes wrong', 'A failed start never closes the app: the page says what is wrong and tries again. After a crash the app opens again and says so.', () => set(
