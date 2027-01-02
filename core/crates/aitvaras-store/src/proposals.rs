@@ -1003,7 +1003,10 @@ fn json_holds_a_secret(data: &Value, named: bool) -> bool {
             fields.iter().any(|(name, data)| {
                 let counts = name.to_ascii_lowercase().ends_with("tokens") && data.is_number();
                 let named = named || credential_field(name) || (value_named && name == "value");
-                !counts && json_holds_a_secret(data, named)
+                let login = data
+                    .as_str()
+                    .is_some_and(|data| gives_a_login(&format!("{name}="), Some(data)));
+                !counts && (login || json_holds_a_secret(data, named))
             })
         }
         Value::Array(all) => all.iter().any(|data| json_holds_a_secret(data, named)),
@@ -1026,6 +1029,9 @@ fn words_hold_a_secret(words: impl Iterator<Item = String>) -> bool {
         if is_scheme(scheme)
             && next.is_some_and(|next| (header || !next.starts_with('-')) && is_a_value(next))
         {
+            return true;
+        }
+        if gives_a_login(word, next) {
             return true;
         }
         if let Some(scheme) = word.find("://") {
@@ -1058,6 +1064,34 @@ fn is_a_value(text: &str) -> bool {
         && !names_a_variable(text)
         && !is_scheme(text)
         && !one_of(text, &nothing)
+}
+
+/// Whether `word` is for a user and the user comes with a password:
+/// `--user name:…`, `-u name:…`. Two numbers are a user and a group.
+fn gives_a_login(word: &str, next: Option<&str>) -> bool {
+    let login = |text: &str| {
+        let number = |text: &str| text.chars().all(|c| c.is_ascii_digit());
+        text.split_once(':').is_some_and(|(user, password)| {
+            !user.is_empty() && is_a_value(password) && !(number(user) && number(password))
+        })
+    };
+    // `-uname:…`
+    if let Some(glued) = word.strip_prefix("-u")
+        && login(glued.trim_start_matches('='))
+    {
+        return true;
+    }
+    let (name, own) = match word.split_once(['=', ':']) {
+        Some((name, rest)) => (name, Some(rest).filter(|rest| !rest.is_empty())),
+        None => (word, None),
+    };
+    let name = name.to_ascii_lowercase();
+    let flag = name.starts_with('-');
+    (name == "-u" || name.ends_with("user") || name.ends_with("username"))
+        && match own {
+            Some(own) => login(own),
+            None => (flag || word.len() > name.len()) && next.is_some_and(login),
+        }
 }
 
 /// Whether `word` names a credential, and it or the word after it has the

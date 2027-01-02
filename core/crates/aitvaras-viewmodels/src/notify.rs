@@ -49,12 +49,18 @@ struct Halted {
 }
 
 impl Halted {
-    fn of(store: &Store, core: &Weak<Core>, notification: &Notification) -> Option<Self> {
+    fn of(
+        store: &Store,
+        core: &Weak<Core>,
+        notification: &Notification,
+        stuck: bool,
+    ) -> Option<Self> {
         let chat = notification.chat?;
         if !notification.id.starts_with("stuck-") {
             return None;
         }
-        let (stuck, status) = now(store, core, chat)?;
+        let (still, status) = now(store, core, chat)?;
+        let stuck = stuck || still;
         Some(Halted {
             chat,
             stuck,
@@ -95,7 +101,7 @@ fn post(
     }
     notification.silent |= !on(store, id::NOTIFICATIONS_SOUND);
     let halted = core.and_then(|core| {
-        let halted = Halted::of(store, core, &notification)?;
+        let halted = Halted::of(store, core, &notification, false)?;
         Some((core, notification.id.clone(), halted))
     });
     app.notify(notification);
@@ -147,11 +153,15 @@ impl Notifier for ChosenNotifier {
         let (store, app) = (self.store.clone(), Arc::clone(&self.app));
         let runtime = core.runtime().clone();
         let when = core.time_to_notify(None);
+        // Read at once: the chat may go on before the rest is.
+        let stuck = notification
+            .chat
+            .is_some_and(|chat| core.chats().live(chat).stuck.is_some());
         let core = Arc::downgrade(&core);
         runtime.spawn(async move {
             let (read, of) = (store.clone(), core.clone());
             let before = tokio::task::spawn_blocking(move || {
-                let halted = Halted::of(&read, &of, &notification);
+                let halted = Halted::of(&read, &of, &notification, stuck);
                 (notification, halted)
             });
             let Ok((notification, halted)) = before.await else {

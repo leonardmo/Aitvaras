@@ -326,7 +326,7 @@ fn a_servers_line_and_address_hold_no_credential() {
             headers: vec![],
         })
     };
-    let lines: [&[&str]; 47] = [
+    let lines: [&[&str]; 54] = [
         &["--api-key", "made-up"],
         &["--api-key=made-up"],
         &["-token", "made-up"],
@@ -380,6 +380,13 @@ fn a_servers_line_and_address_hold_no_credential() {
         &["--api-key", "MADE_UP_KEY1"],
         &["--password", "MADEUP"],
         &["--api-key", "made_up"],
+        &["--user", "name:made-up"],
+        &["--proxy-user=name:made-up"],
+        &["-u", "name:made-up"],
+        &["-uname:made-up"],
+        &["run", "-e", "DB_USER=name:made-up", "example/server"],
+        &["--config", r#"{"user":"name:made-up"}"#],
+        &["-c", "fetch --user 'name:made-up'"],
         &["--password", "$ecret-made-up"],
         &["--token", "12345678"],
         &["-c", "example-server --api-key \"made-up\""],
@@ -393,7 +400,7 @@ fn a_servers_line_and_address_hold_no_credential() {
     }
     let command = stage(&store, chat, "command", local("TOKEN=made-up server", &[]));
     assert!(matches!(command, Err(StoreError::Refused(_))));
-    let fine: [&[&str]; 29] = [
+    let fine: [&[&str]; 32] = [
         &["-y", "@example/server@1.2", "--stdio"],
         &["--key-file", "./key.pem", "--token-path=./token"],
         &["--credentials", "/home/user/key.json"],
@@ -417,6 +424,9 @@ fn a_servers_line_and_address_hold_no_credential() {
             r#"{"servers":[{"name":"monkey","command":"npx"}]}"#,
         ],
         &["-c", "{ export TOKEN=\"$TOKEN\"; example-server; }"],
+        &["--user", "1000:1000"],
+        &["--user", "name:${PASSWORD}"],
+        &["--user", "name", "-u", "--port", "host:8080"],
         &["--max-tokens", "4096"],
         &["--auth-type", "none"],
         &["--api-key-env", "API_KEY"],
