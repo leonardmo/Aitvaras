@@ -58,6 +58,8 @@ struct ToolLauncher {
     commands: std::sync::atomic::AtomicBool,
     /// Launches run on a model that can't call tools.
     without_tools: std::sync::atomic::AtomicBool,
+    /// The chat gets a notice about its tools, before it has its agent.
+    notice: std::sync::atomic::AtomicBool,
 }
 
 impl ToolLauncher {
@@ -111,7 +113,10 @@ impl Launcher for ToolLauncher {
         let opened = gateway.open(&spec, kind, chat, commands);
         let agent = FakeAgent::new();
         let (entry, connection, missing_tools) = match opened {
-            Ok((entry, connection)) => (Some(entry), Some(connection), None),
+            Ok((entry, connection)) => {
+                let notice = self.notice.load(Ordering::SeqCst);
+                (Some(entry), Some(connection), notice.then(|| "test".into()))
+            }
             Err(reason) => (None, None, Some(reason)),
         };
         self.launches.lock().unwrap().push((agent.clone(), entry));
@@ -857,6 +862,50 @@ async fn another_chats_token_is_refused() {
     t.s.service.shutdown().await;
     refused(&ask_socket, &ask_token).await;
     refused(&full_socket, &full_token).await;
+}
+
+/// Quitting comes when a start has its tools but not its agent yet: it waits
+/// for the rest of the start and ends both.
+#[tokio::test(flavor = "multi_thread")]
+async fn quitting_in_the_middle_of_a_start_ends_the_agent_and_its_tools() {
+    let t = tools().await;
+    t.launcher.notice.store(true, Ordering::SeqCst);
+    let slow = t.launcher.slow.lock().await;
+    t.s.service
+        .start_chat(ProjectId::GENERAL, CLAUDE, "hello")
+        .await
+        .unwrap();
+    common::poll("the launch", || {
+        t.launcher.starting.load(Ordering::SeqCst) == 1
+    })
+    .await;
+    // Nothing is written from here on, so the start stays at its notice.
+    let (go_on, wait) = std::sync::mpsc::channel::<()>();
+    let (blocked, is_blocked) = tokio::sync::oneshot::channel();
+    let store = t.s.store.clone();
+    let writer = tokio::spawn(async move {
+        store
+            .write(move |_| {
+                let _ = blocked.send(());
+                let _ = wait.recv();
+                Ok(())
+            })
+            .await
+    });
+    is_blocked.await.unwrap();
+    drop(slow);
+    common::poll("the tools", || t.launcher.launched() == 1).await;
+    let moment = std::time::Duration::from_millis(200);
+    tokio::time::sleep(moment).await;
+    let service = t.s.service.clone();
+    let quit = tokio::spawn(async move { service.shutdown().await });
+    tokio::time::sleep(moment).await;
+    drop(go_on);
+    writer.await.unwrap().unwrap();
+    quit.await.unwrap();
+    assert!(t.launcher.agent(0).shut_down.load(Ordering::SeqCst));
+    let (socket, token) = t.launcher.access(0);
+    refused(&socket, &token).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
