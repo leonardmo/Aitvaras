@@ -349,6 +349,27 @@ class NewChatChoiceTest {
         assertEquals("back after a restart", ChatAgent.PI, after.newChat!!.agent)
     }
 
+    /** The device it was picked on no longer counts, the one it is written for does. */
+    @Test
+    fun aDraftMovedToAnotherDeviceStaysLocalThere() {
+        val servers = listOf(modelServer(serverModel("a")))
+        val session = session(listOf(account("claude")), listOf(account("claude")), servers)
+        session.startNewChat("general")
+        val chat = session.on("a")
+        chat.chooseLocal("server/a")
+        chat.draft = "Plan"
+        session.on("b")
+        assertEquals("local on b", ChatAgent.PI, chat.agent)
+        phone.remotes["b"]!!.details!!.onPatches(listOf(DevicePatch.Reset(session.devices.first { it.id == "b" }.details!!.copy(modelServers = emptyList()))))
+        assertEquals("b lost its server", ChatAgent.PI, chat.agent)
+
+        // The same after a restart.
+        session.drafts.flush()
+        val after = session(listOf(account("claude")), listOf(account("claude")))
+        after.startNewChat("general")
+        assertEquals(Triple("b", "Plan", ChatAgent.PI), after.newChat!!.run { Triple(device?.id, draft, agent) })
+    }
+
     /** Another project was chosen while it started: after a failed start it is still for a local model. */
     @Test
     fun aFailedStartKeepsWhatItsTextWasWrittenFor() {

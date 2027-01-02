@@ -879,7 +879,7 @@ impl AitvarasCore {
             .await
     }
 
-    /// End Now: the chat goes back to the mode it had before Full access.
+    /// End Full access: the chat goes back to the mode it had before Full access.
     pub async fn end_full_access(&self, chat_id: String) -> Result<(), CoreError> {
         let core = self.core.clone();
         self.run(async move { core.end_full_access(&chat_id).await })
@@ -2523,7 +2523,7 @@ impl RemoteCore {
             .await
     }
 
-    /// End Now, on the device that runs the chat.
+    /// End Full access, on the device that runs the chat.
     pub async fn end_full_access(&self, chat_id: String) -> Result<(), CoreError> {
         let client = self.remote.clone();
         self.run(async move { client.end_full_access(&chat_id).await })

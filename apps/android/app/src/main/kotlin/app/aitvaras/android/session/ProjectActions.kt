@@ -43,8 +43,20 @@ class ProjectActions(private val session: Session, private val main: CoroutineSc
         private set
     private var deleting = false
 
-    fun open(id: String) {
+    /** The chat its page was opened from, which Back leads to. */
+    private var backTo: Pair<PairedDevice?, String>? = null
+
+    /** [from] is the open chat, which would cover the page. */
+    fun open(id: String, from: OpenChat? = null) {
+        backTo = from?.let { it.device to it.id }
+        if (from != null) session.closeChat()
         page = id
+    }
+
+    /** The user goes back from a project's page: to the chat, if it is still there. */
+    fun back() {
+        val (device, chat) = backTo.also { close() } ?: return
+        if (if (device == null) session.copy(chat) != null else device in session.devices && device.chat(chat) != null) session.open(device, chat)
     }
 
     fun startNew() {
@@ -61,6 +73,7 @@ class ProjectActions(private val session: Session, private val main: CoroutineSc
     }
 
     fun close() {
+        backTo = null
         page = null
     }
 
@@ -142,7 +155,7 @@ class ProjectActions(private val session: Session, private val main: CoroutineSc
                         main.launch { deletion = ProjectDeletion(cardId, projectName, memoryCount) }
                     }
                 })
-                if (gone) page = null
+                if (gone) close()
             } finally {
                 deletion = null
                 deleting = false

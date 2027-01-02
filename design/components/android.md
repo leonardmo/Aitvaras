@@ -251,7 +251,7 @@ The one entry for everything the user wants done.
   stays greyed without a name. **A tap on the glyph** opens the chat's menu, and
   so does a long press on the title, as on a row of the list. A copy has neither.
   **A cogwheel** before find opens the project's settings, because there is no hovering
-  over a project here. No line or bar: the transcript fades out
+  over a project here; the chat slides away for them, and Back leads to it again. No line or bar: the transcript fades out
   beneath it. The chats it continues or that continue it are links under it.
   **Outside the sandbox** is a chip under the title, as long as it applies, and
   so is **Local models only** (`shell-and-sidebar.md`, "Chat header"). A tap on

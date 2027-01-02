@@ -63,7 +63,7 @@ class NewChat(
     /** The choice, as the device can run it: never on an agent nobody set up there, nor on local models it doesn't have. */
     val agent
         get() = when {
-            LocalModels.runs(chosenAgent, chosenModel, (localOn ?: heldOn).let { it != null && it == device?.id }, device?.details) -> ChatAgent.PI
+            LocalModels.runs(chosenAgent, chosenModel, device?.id.let { it != null && (it == localOn || it == heldOn) }, device?.details) -> ChatAgent.PI
             chosenAgent != ChatAgent.PI && (instead == null || accounts.any { it.agent == chosenAgent }) -> chosenAgent
             else -> instead?.agent ?: ChatAgent.CLAUDE_CODE
         }
@@ -350,8 +350,11 @@ class NewChat(
     /** Its choices, for after Android ended the app. */
     val saved: SavedPick
         get() {
-            val home = if (onLocalDefault && parent == null) modelHome else localOn
-            val model = if (onLocalDefault && home == null) "" else chosenModel
+            // Picked on one device and written for another: the model belongs to the first, the text to the second.
+            val moved = localOn != null && localOn != device?.id && heldOn != null && heldOn == device?.id
+            val home = if (moved) heldOn else if (onLocalDefault && parent == null) modelHome else localOn
+            val there = device?.details?.modelServers.orEmpty().any { server -> server.models.any { it.choice == chosenModel } }
+            val model = if (moved && !there) "" else if (onLocalDefault && home == null) "" else chosenModel
             return SavedPick(project.newChatPlace.project, device?.id, touched || onLocalDefault, chosenAgent.name, chosenAccount, model, chosenEffort, home, own.mode(agent)?.takeIf { it != ChatMode.FULL_ACCESS }?.name)
         }
 

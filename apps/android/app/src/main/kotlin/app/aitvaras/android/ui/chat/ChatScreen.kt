@@ -215,7 +215,7 @@ private fun Header(session: Session, chat: OpenChat, modifier: Modifier) {
                 openMenu = { menu = true }.takeIf { can }, rename = { renaming = true }.takeIf { can && summary?.state != ChatState.MOVING },
             )
             val project = summary?.let { chat -> session.projects.rows.firstOrNull { it.id == chat.projectId } }
-            if (project != null) GlassAction(R.drawable.sym_settings, "Settings of ${project.name}", null) { session.projectActions.open(project.id) }
+            if (project != null) GlassAction(R.drawable.sym_settings, "Settings of ${project.name}", null) { session.projectActions.open(project.id, chat) }
             GlassAction(R.drawable.sym_search, "Find in chat", null) { if (chat.finds) chat.endFind() else chat.find() }
         }
         Column(Modifier.padding(start = (T.Control.touch + T.Space.sm) * 2)) {

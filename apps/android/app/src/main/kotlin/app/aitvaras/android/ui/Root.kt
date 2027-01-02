@@ -270,7 +270,7 @@ private fun BackHandlers(session: Session, drag: ChatDrag) {
     BackHandler(session.place != Place.Chats) { session.show(Place.Chats) }
     if (session.search != null) BackHandler { session.endSearch() }
     if (session.settingsPage != null) BackHandler { session.settingsPage = null }
-    if (session.projectActions.page != null) BackHandler { session.projectActions.close() }
+    if (session.projectActions.page != null) BackHandler { session.projectActions.back() }
     if (session.newChat != null) BackHandler { session.backFromNewChat() }
     val chat = session.chat ?: return
     if (chat.finds) BackHandler { chat.endFind() } else ChatBack(chat, drag)
