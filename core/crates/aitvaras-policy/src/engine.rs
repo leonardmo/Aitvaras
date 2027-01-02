@@ -742,7 +742,10 @@ impl Engine {
                 || (((stricter && is_effect) || left_outside) && !scoped_grant)
         };
 
-        let hash = definition.hash();
+        let hash = match tool.grant_scope() {
+            Some(scope) => definition.hash().within(&scope),
+            None => definition.hash(),
+        };
         // A grant matters only where the mode would ask.
         let could_ask =
             decide(mode, definition.risk, false, false, Review::NotReviewed) == Verdict::Ask;

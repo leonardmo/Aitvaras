@@ -55,6 +55,7 @@ workflow's list) or in this one:
 ^scripts/(check|test|ci)-
 ^scripts/(rules-regression|security-paths|install-hooks|configure-github)\.sh$
 ^core/crates/[^/]+/migrations/
+^scripts/(check-word-lists\.py|word-lists\.txt)$
 ```
 
 `scripts/check-reviewed.sh` reads this block (one extended regular expression

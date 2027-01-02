@@ -5,6 +5,7 @@ import app.aitvaras.android.device.MicrophoneException
 import app.aitvaras.android.device.MicrophoneProblem
 import java.util.Collections
 import kotlinx.coroutines.CompletableDeferred
+import uniffi.aitvaras_viewmodels.ToolMarkKind
 import uniffi.aitvaras_ffi.ActivityClearListener
 import uniffi.aitvaras_ffi.AppUpdateListener
 import uniffi.aitvaras_ffi.AitvarasCore
@@ -77,6 +78,19 @@ internal class SilentWindow : WindowScreenSubscription(NoHandle) {
 
 /** A device that sends only what the test tells it to. */
 internal class SilentRemote : RemoteCore(NoHandle) {
+    /** New keys for MCP servers this device got; it refuses them until it takes them. */
+    val keys = mutableListOf<List<String>>()
+    var takesKeys = false
+    override suspend fun replaceMcpSecret(serverId: String, setting: String, value: String) {
+        if (!takesKeys) throw IllegalStateException("x")
+        keys += listOf(serverId, setting, value)
+    }
+
+    override suspend fun addMcpKey(serverId: String, value: String) {
+        if (!takesKeys) throw IllegalStateException("x")
+        keys += listOf(serverId, value)
+    }
+
     var chats: ChatsListener? = null
     var details: DeviceListener? = null
     var projects: ProjectsListener? = null
@@ -264,6 +278,20 @@ internal class SilentCore : AitvarasCore(NoHandle) {
         serverProblem?.let { throw it }
         servers += input
         return input.name
+    }
+    val marked = mutableListOf<List<Any>>()
+    override suspend fun setMcpToolMark(serverId: String, tool: String, mark: ToolMarkKind, definition: String) {
+        marked += listOf(serverId, tool, mark, definition)
+    }
+    val readdressed = mutableListOf<Pair<String, String>>()
+    override suspend fun setMcpServerAddress(serverId: String, address: String): String {
+        serverProblem?.let { throw it }
+        readdressed += serverId to address
+        return "new"
+    }
+    val removed = mutableListOf<String>()
+    override suspend fun deleteMcpServer(serverId: String) {
+        removed += serverId
     }
     override suspend fun setMcpServerOn(serverId: String, projectId: String, on: Boolean) {
         switched += Triple(serverId, projectId, on)

@@ -7,10 +7,20 @@ import SwiftUI
 struct McpServersPage: View {
     let model: SettingsModel
     var projects: [ProjectRow] = []
-    @State private var removing: McpServerRow?
+    var devices: [PairedDevice] = []
+    @State private var opened: String?
     @State private var adding = false
 
     var body: some View {
+        if let server = model.mcpServers.rows.first(where: { $0.id == opened }) {
+            ServerPage(server: server, model: model, devices: devices) { opened = $0 }
+                .id(server.id)
+        } else {
+            list
+        }
+    }
+
+    private var list: some View {
         VStack(alignment: .leading, spacing: AitvarasTokens.Space.xl) {
             HStack {
                 PageTitle("MCP servers")
@@ -21,45 +31,23 @@ struct McpServersPage: View {
             if model.mcpServers.rows.isEmpty {
                 Text("No servers yet. Add one, or ask an agent to connect one.")
                     .foregroundStyle(AitvarasTokens.Color.Text.secondary)
-            }
-            ForEach(model.mcpServers.rows, id: \.id) { server in
-                SettingsGroup(title: server.name) {
-                    SettingsRow(label: server.target, hint: kind(server)) {
-                        Button("Remove…") { removing = server }
-                            .buttonStyle(.plain)
-                            .foregroundStyle(AitvarasTokens.Color.Text.link)
-                    }
-                    if server.kind == .http { HostedServerRow(server: server, model: model) }
-                    ForEach(server.projects, id: \.projectId) { project in
-                        SettingsRow(label: project.projectName) {
-                            Toggle(project.projectName, isOn: Binding(
-                                get: { project.on },
-                                set: { model.setServer(server, on: $0, in: project.projectId) }))
-                                .toggleStyle(.aitvaras)
-                                .labelsHidden()
+            } else {
+                SettingsGroup(title: "Set up once, for every agent on every device") {
+                    ForEach(model.mcpServers.rows, id: \.id) { server in
+                        Button { opened = server.id } label: {
+                            SettingsRow(label: server.name, hint: "\(server.target)\n\(ServerWords.places(server))") {
+                                Image(systemName: "chevron.right")
+                                    .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                                    .accessibilityHidden(true)
+                            }
+                            .contentShape(.rect)
                         }
+                        .buttonStyle(.plain)
                     }
                 }
             }
         }
-        .sheet(isPresented: $adding) { AddServerSheet(model: model, projects: projects) }
-        .confirmationDialog(
-            "Remove \(removing?.name ?? "")?",
-            isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
-            presenting: removing
-        ) { server in
-            Button("Remove", role: .destructive) { model.deleteServer(server) }
-        } message: { _ in
-            Text("Agents can no longer use it on any of your devices.")
-        }
-    }
-
-    private func kind(_ server: McpServerRow) -> String {
-        var parts = [server.kind == .http ? "URL" : "Command"]
-        if server.unencrypted { parts.append("not encrypted") }
-        if server.runsLocallyOnly { parts.append("this device only") }
-        if !server.secretSettings.isEmpty { parts.append("secrets: \(server.secretSettings.joined(separator: ", "))") }
-        return parts.joined(separator: ", ")
+        .sheet(isPresented: $adding) { AddServerSheet(model: model, projects: projects) { opened = $0 } }
     }
 }
 

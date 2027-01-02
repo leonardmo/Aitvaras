@@ -230,6 +230,18 @@ fn url_security(url: &str) -> Option<UrlSecurity> {
     is_private(ip).then_some(UrlSecurity::PlainPrivate)
 }
 
+/// Whether two valid server addresses lead to the same place: a key for one
+/// may go to the other. Only the path may differ. It compares the text, so
+/// what a parser could read in two ways counts as another place.
+pub fn same_host(a: &str, b: &str) -> bool {
+    let place = |url: &str| {
+        let (scheme, rest) = url.split_once("://")?;
+        let authority = rest.split(['/', '?', '#', '\\']).next()?;
+        (!authority.is_empty()).then(|| format!("{scheme}://{authority}").to_ascii_lowercase())
+    };
+    place(a).is_some_and(|place_a| Some(place_a) == place(b))
+}
+
 /// The host of `rest` (a URL after its scheme), without port or path.
 fn host(rest: &str) -> Option<&str> {
     let authority = rest.split(['/', '?', '#']).next()?;
@@ -267,6 +279,39 @@ fn is_v6_link_local(v6: Ipv6Addr) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Attack: an address that only looks like the old one must not get its
+    /// key.
+    #[test]
+    fn only_the_path_may_change_under_a_key() {
+        let old = "https://mcp.example.com/a";
+        for same in [
+            "https://mcp.example.com/b",
+            "https://MCP.example.com",
+            "https://mcp.example.com?x",
+            "https://mcp.example.com\\@evil.example.net/a",
+        ] {
+            assert!(same_host(old, same), "{same}");
+            let read = url::Url::parse(same).unwrap();
+            assert_eq!(read.host_str(), Some("mcp.example.com"), "{same}");
+        }
+        for other in [
+            "http://mcp.example.com/a",
+            "https://mcp.example.com:8443/a",
+            "https://mcp.example.com.evil.example.net/a",
+            "https://mcp.example.com@evil.example.net/a",
+            "https://mcp.example.com:x@evil.example.net/a",
+            "https://user@mcp.example.com/a",
+            "https://mcp.example.com\t.evil.example.net/a",
+            "https://m\u{441}p.example.com/a",
+            "https:///evil.example.net/a",
+            "https:evil.example.net/a",
+            "",
+        ] {
+            assert!(!same_host(old, other), "{other}");
+        }
+        assert!(!same_host("", ""));
+    }
 
     fn http(url: &str) -> McpServerDefinition {
         McpServerDefinition {
