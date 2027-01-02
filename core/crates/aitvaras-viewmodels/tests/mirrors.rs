@@ -306,12 +306,17 @@ fn list_unsigned(
     Ok(())
 }
 
-/// Waits until `done` holds; 10 s at most.
-async fn eventually(mut done: impl FnMut() -> bool) {
+/// Waits until `done` holds; 10 s at most. Says which wait ran out.
+#[track_caller]
+fn eventually(mut done: impl FnMut() -> bool) -> impl Future<Output = ()> {
+    let waits = std::panic::Location::caller();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-    while !done() {
-        assert!(tokio::time::Instant::now() < deadline, "timed out");
-        tokio::time::sleep(Duration::from_millis(5)).await;
+    async move {
+        while !done() {
+            let now = tokio::time::Instant::now();
+            assert!(now < deadline, "timed out at {waits}");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
     }
 }
 
@@ -3282,7 +3287,16 @@ async fn messages_follow_a_moved_chat_unless_they_may_have_arrived() {
         let here = |c: &_| chats::get(c, chat);
         eventually(|| laptop.store().read(here).unwrap().is_some()).await;
         net.bring_back(mac.mesh.local_id());
-        mac.core.pull_mirrors().await.unwrap();
+        // The Mac itself still takes the others for offline for a moment,
+        // and its next own look is a minute away.
+        let old = server.id();
+        let moved = || mac.mirror(chat).is_some_and(|copy| copy.head.owner != old);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        while !moved() && tokio::time::Instant::now() < deadline {
+            mac.core.pull_mirrors().await.unwrap();
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(moved(), "the Mac doesn't know of the move");
 
         let said = || {
             let length = laptop.store().read(here).unwrap().unwrap().rows;

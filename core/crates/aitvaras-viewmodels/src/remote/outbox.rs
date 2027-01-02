@@ -422,6 +422,15 @@ impl RemoteClient {
         }
     }
 
+    /// This device heard of chats that changed elsewhere: what waits for one
+    /// that moved or was deleted doesn't stay until the next round.
+    pub(crate) async fn chats_learned(&self) {
+        let waits = read(self.store(), turns::outbox_waiting).await;
+        if waits.is_ok_and(|waits| !waits.is_empty()) {
+            self.kick.notify_one();
+        }
+    }
+
     /// Sends what waits after a chat that moved, and gives up what can't
     /// reach its chat any more, also while its device is away.
     pub(crate) async fn settle_kept(&self) {

@@ -255,14 +255,14 @@ one version to maintain (#225).
 
 Project chats pick up what the folder defines: instructions files, skills,
 commands, subagents, hooks and MCP servers. The setup page shows them with
-their source file. Aitvaras never writes the agent's own config or the
-repository for this. Repo-defined MCP servers need an approval on first use
+their source file. Aitvaras never writes the agent's own config for this, and
+in the repository only one thing: a skill the user approved on its card (below). Repo-defined MCP servers need an approval on first use
 per revision.
 
 **An agent adds or changes a skill by asking** (#195). The folders a CLI loads
 skills from are read-only in the sandbox, because whatever is in them runs in
 every later chat. So an agent proposes the skill like any other change (D16,
-`write_skill`), and Aitvaras writes the file after the yes:
+`write_skill`), and Aitvaras writes the file after the yes, in no other way:
 
 - The card shows the whole text as it is, and for a skill that is there already
   which lines come and go. It says so when the skill's header sets more than its
