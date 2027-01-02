@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
@@ -413,9 +414,10 @@ internal fun OutputLines(output: TerminalOutput, label: String, follows: Boolean
                 Modifier.fillMaxSize().semantics { contentDescription = label; isTraversalGroup = true }.pointerInput(tapped) { detectTapGestures { tapped() } },
                 list, contentPadding = PaddingValues(T.Space.sm), reverseLayout = true, verticalArrangement = Arrangement.Top,
             ) {
-                items(lines.size, key = { (output.first + (lines.size - 1 - it).toULong()).toLong() }) { index ->
-                    val at = lines.size - 1 - index
-                    if (at in lines.indices) OutputLine(lines[at], output.cursor?.takeIf { it.line == output.first + at.toULong() }, cell, focused)
+                // By the number a line has in the whole output, which stays when older lines go.
+                val last = output.first + lines.size.toULong() - 1uL
+                itemsIndexed(lines.asReversed(), key = { index, _ -> (last - index.toULong()).toLong() }) { index, line ->
+                    OutputLine(line, output.cursor?.takeIf { it.line == last - index.toULong() }, cell, focused)
                 }
             }
         }

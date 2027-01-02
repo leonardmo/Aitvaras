@@ -48,6 +48,7 @@ public final class TranscriptListController: NSObject {
 
     private let request: (WindowRequest) -> Void
     private var lastRequest: WindowRequest
+    private let signals = MainSignals()
     /// How much of the bottom the composer floats over.
     public var bottomInset: CGFloat = 0 {
         didSet {
@@ -162,15 +163,9 @@ public final class TranscriptListController: NSObject {
             guard let self, let row = self.row(ofSeq: seq) else { return nil }
             return layout(ofRow: row).fields
         }
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(boundsChanged),
-            name: NSView.boundsDidChangeNotification, object: scroll.contentView)
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(resized),
-            name: NSView.frameDidChangeNotification, object: scroll.contentView)
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(chatSizeChanged),
-            name: Appearance.chatSizeChanged, object: nil)
+        signals.hear(NSView.boundsDidChangeNotification, from: scroll.contentView) { [weak self] in self?.boundsChanged() }
+        signals.hear(NSView.frameDidChangeNotification, from: scroll.contentView) { [weak self] in self?.resized() }
+        signals.hear(Appearance.chatSizeChanged) { [weak self] in self?.chatSizeChanged() }
     }
 
     // MARK: Patches
@@ -779,7 +774,7 @@ public final class TranscriptListController: NSObject {
     }
 
     /// The viewport changed size. Never the user leaving the bottom.
-    @objc private func resized(_ note: Notification) {
+    private func resized() {
         let size = scrollView.contentView.bounds.size
         let widthChanged = size.width != lastViewportSize.width
         // Heights are still those of the old width here. Only another width
@@ -840,7 +835,7 @@ public final class TranscriptListController: NSObject {
     /// ⌘+ / ⌘− / ⌘0: every row in the window is measured again in the new
     /// size. The row at the top stays at the top (or the end stays in
     /// view while following), like a resize.
-    @objc func chatSizeChanged(_ note: Notification?) {
+    private func chatSizeChanged() {
         let anchor = state.isFollowing ? nil : captureAnchor()
         reading = nil
         heights.removeAll()
@@ -858,9 +853,9 @@ public final class TranscriptListController: NSObject {
         }
     }
 
-    @objc private func boundsChanged(_ note: Notification) {
+    private func boundsChanged() {
         if scrollView.contentView.bounds.size != lastViewportSize {
-            resized(note)
+            resized()
             return
         }
         if adjusting == 0 {

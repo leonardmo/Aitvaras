@@ -32,10 +32,10 @@ struct ConnectSection: View {
     var body: some View {
         VStack(spacing: 14) {
             ListedServersCard(servers: ["tracker", "local-files"], answer: { _ in })
-            ForEach(Self.steps.indices, id: \.self) { index in
+            ForEach(Array(Self.steps.enumerated()), id: \.offset) { index, step in
                 ConnectCard(
                     name: "Tracker", address: "https://mcp.example.com/mcp", place: "Website, on all your devices",
-                    headers: index == 0 ? ["X-Region: eu"] : [], step: Self.steps[index], device: "Home server", actions: ConnectActions(decline: .init(title: "Not Now") {}))
+                    headers: index == 0 ? ["X-Region: eu"] : [], step: step, device: "Home server", actions: ConnectActions(decline: .init(title: "Not Now") {}))
             }
             ConfigurationProposalCard(proposal: Self.unfinished, target: nil, kept: nil)
         }

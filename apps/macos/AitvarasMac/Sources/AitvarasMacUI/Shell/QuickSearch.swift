@@ -99,6 +99,8 @@ struct QuickSearch: View {
     @ViewBuilder
     private var results: some View {
         let hits = hits
+        // The chats come first, then the messages.
+        let firstMessage = hits.first { $0.seq != nil }?.id
         VStack(alignment: .leading, spacing: AitvarasTokens.Space.xxs) {
             if let error = finder.error {
                 Text(error).foregroundStyle(AitvarasTokens.Color.Text.secondary).padding(AitvarasTokens.Space.sm)
@@ -110,7 +112,7 @@ struct QuickSearch: View {
                 ScrollView {
                     VStack(spacing: AitvarasTokens.Space.xxs) {
                         ForEach(Array(hits.enumerated()), id: \.element.id) { index, hit in
-                            if index == 0 || (hit.seq == nil) != (hits[index - 1].seq == nil) {
+                            if index == 0 || hit.id == firstMessage {
                                 GroupTitle(hit.seq == nil ? "Chats" : "Messages")
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }

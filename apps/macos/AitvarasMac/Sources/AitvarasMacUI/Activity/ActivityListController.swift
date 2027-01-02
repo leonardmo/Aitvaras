@@ -59,6 +59,7 @@ public final class ActivityListController: NSObject {
     /// Decides which day is "Today"; a test sets its own.
     var now: () -> Date = { .now }
     private var lastRequest: WindowRequest
+    private let signals = MainSignals()
     private var bySeq: [UInt64: ActivityRow] = [:]
     /// Inside the controller's own scroll or table update.
     private var adjusting = 0
@@ -105,14 +106,8 @@ public final class ActivityListController: NSObject {
         table.dataSource = self
         table.delegate = self
         table.onUserKey = { [weak self] in self?.userScrolled() }
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(boundsChanged),
-            name: NSView.boundsDidChangeNotification, object: scroll.contentView
-        )
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(resized),
-            name: NSView.frameDidChangeNotification, object: scroll.contentView
-        )
+        signals.hear(NSView.boundsDidChangeNotification, from: scroll.contentView) { [weak self] in self?.boundsChanged() }
+        signals.hear(NSView.frameDidChangeNotification, from: scroll.contentView) { [weak self] in self?.resized() }
         // "Today" becomes "Yesterday", or another time zone has other days.
         for name in [Notification.Name.NSCalendarDayChanged, .NSSystemTimeZoneDidChange] {
             NotificationCenter.default.addObserver(self, selector: #selector(dayChanged), name: name, object: nil)
@@ -249,16 +244,16 @@ public final class ActivityListController: NSObject {
 
     /// The viewport changed size (a window resize, a card above appearing).
     /// That is never the user leaving the top.
-    @objc private func resized(_ note: Notification) {
+    private func resized() {
         lastViewportSize = scrollView.contentView.bounds.size
         if state.isFollowing {
             adjust { setTop(0) }
         }
     }
 
-    @objc private func boundsChanged(_ note: Notification) {
+    private func boundsChanged() {
         if scrollView.contentView.bounds.size != lastViewportSize {
-            resized(note)
+            resized()
             return
         }
         if adjusting == 0 {

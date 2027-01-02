@@ -39,6 +39,7 @@ import app.aitvaras.android.session.TerminalOutput
 import app.aitvaras.android.ui.AitvarasTheme
 import app.aitvaras.android.ui.chat.LINE_END
 import app.aitvaras.android.ui.chat.MarkdownView
+import app.aitvaras.android.ui.chat.OutputLines
 import app.aitvaras.android.ui.chat.RowActions
 import app.aitvaras.android.ui.chat.TerminalFrame
 import app.aitvaras.android.ui.chat.TerminalKeyView
@@ -500,6 +501,27 @@ class CommandsTest {
             assertEquals(listOf("npm test" to 4uL), remote.clicks.map { it.command to it.seq })
             assertEquals(listOf(4uL), asked)
         }
+    }
+
+    @Test
+    fun theLinesStayInOrderAlsoWhenThereAreFewer() {
+        val output = TerminalOutput()
+        output.apply(listOf(reset("one", "two", "three")))
+        compose.setContent { AitvarasTheme(dark = false) { OutputLines(output, "Output", true, {}, false, { _, _ -> }, {}) } }
+        fun top(text: String) = compose.onNode(hasText(text, substring = true)).fetchSemanticsNode().boundsInRoot.top
+        assertTrue(top("one") < top("two") && top("two") < top("three"))
+
+        // The oldest go, and the newest are written anew.
+        output.apply(listOf(TerminalPatch.Trim(1uL), TerminalPatch.Lines(2uL, listOf(line("four"), line("five")))))
+        compose.waitForIdle()
+        compose.onNode(hasText("one", substring = true)).assertDoesNotExist()
+        compose.onNode(hasText("three", substring = true)).assertDoesNotExist()
+        assertTrue(top("two") < top("four") && top("four") < top("five"))
+
+        output.apply(listOf(reset("six")))
+        compose.waitForIdle()
+        compose.onNode(hasText("six", substring = true)).assertExists()
+        compose.onNode(hasText("five", substring = true)).assertDoesNotExist()
     }
 
     @Test
