@@ -1225,18 +1225,6 @@ impl ChatService {
             .write(move |ctx| backends::acknowledged(ctx, chat, &text))
             .await;
     }
-
-    /// Remembers the context window the running CLI reported for its model.
-    pub(super) async fn remember_window(&self, session: &Session, window: u64) {
-        let Some((model, _)) = lock(&session.launched_model).clone() else {
-            return;
-        };
-        let agent = session.backend.name();
-        let _ = self
-            .store
-            .write(move |ctx| backends::save_window(ctx, &agent, &model, window))
-            .await;
-    }
 }
 
 /// A slash command alone ("/compact", "/status now"), not a message that
