@@ -155,6 +155,11 @@ struct ChatNode: Identifiable {
 }
 
 extension ChatSummary {
+    /// Whether it works in the project's own folder, also while it waits for the user.
+    func worksInFolder(of project: String) -> Bool {
+        projectId == project && worktree == nil && !archived && (state == .running || state == .needsYou)
+    }
+
     var signal: ChatSignal { ChatSignal(state: state, proposalWaits: proposalWaits, stuck: stuck != nil) }
 }
 

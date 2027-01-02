@@ -221,7 +221,7 @@ pub fn check_worker_move(conn: &rusqlite::Connection, chat: ChatId) -> Result<()
             "Answer the subchat's start card, or wait for its start, before moving this chat.",
         ));
     }
-    // Move does not yet carry a pinned model and the parent.
+    // Move does not yet carry the parent.
     if crate::subchats::parent(conn, chat)?.is_some() {
         return Err(StoreError::Refused(
             "A subchat stays on the device it was started on.",

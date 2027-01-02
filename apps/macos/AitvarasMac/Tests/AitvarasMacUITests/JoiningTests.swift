@@ -94,6 +94,55 @@ final class JoiningTests: XCTestCase {
         return (first, second, third)
     }
 
+    /// A new chat on another Mac starts with its files and in its own
+    /// worktree; refused, the message and its files stay (#467).
+    func testANewChatElsewhereTakesItsFilesAlong() async throws {
+        let first = try await mac("First")
+        let second = try await mac("Second")
+        let paired = await second.session.pair(link: try await link(from: first))
+        XCTAssertEqual(paired, .paired, second.session.lastError ?? "")
+        let me = try XCTUnwrap(second.session.deviceId)
+        try await until("that it can ask") {
+            second.session.devices.first?.details?.access.first { $0.device == me }?.ask == .canAsk
+        }
+        let used = try XCTUnwrap(second.session.devices.first)
+        let place = Place.device(used.id)
+        await second.session.askAccess(to: place)
+        try await until("the card") { first.session.accessAsks.count == 1 }
+        await first.session.answer(try XCTUnwrap(first.session.accessAsks.first), allowed: true)
+        try await until("the yes") { used.takesChats }
+
+        let file = directory.appendingPathComponent("notes.txt")
+        try Data("remember the milk".utf8).write(to: file)
+        let draft = second.session.drafts[.newChat(project: nil)]
+        draft.text = "Read it"
+        second.session.attach(files: [file], to: draft)
+        try await until("the file") { draft.ready.count == 1 }
+        func start(worktree: Bool) async -> Bool {
+            await second.session.startChat(
+                from: draft, in: nil, on: place, agent: .claudeCode, text: draft.text, mode: nil, worktree: worktree,
+                attachments: draft.ready, model: nil, effort: nil, account: nil)
+        }
+        // General has no repository there, so no worktree either.
+        let refused = await start(worktree: true)
+        XCTAssertFalse(refused)
+        XCTAssertNotNil(second.session.lastError)
+        XCTAssertEqual(draft.text, "Read it")
+        XCTAssertEqual(draft.ready.count, 1)
+        XCTAssertTrue(first.session.chats.rows.isEmpty)
+
+        second.session.lastError = nil
+        let started = await start(worktree: false)
+        XCTAssertTrue(started, second.session.lastError ?? "")
+        XCTAssertTrue(draft.staged.isEmpty)
+        try await until("the chat on the first Mac") { first.session.chats.rows.count == 1 }
+        let id = try XCTUnwrap(first.session.chats.rows.first).id
+        first.session.select(.chat(id, on: .mac))
+        try await until("its file there") {
+            first.session.openChat?.transcript.window.rows.contains { "\($0)".contains("notes.txt") } == true
+        }
+    }
+
     /// One press on the new Mac and one confirmation on a Mac that may
     /// (#624): the request, its card, a cancelled check, and the yes.
     func testAMacAsksToUseAnotherAndIsLetInThere() async throws {

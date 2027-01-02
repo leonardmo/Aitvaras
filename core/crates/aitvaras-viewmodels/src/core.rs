@@ -2144,23 +2144,63 @@ async move {
                 message: "This device isn't waiting for an OK.".into(),
             });
         };
+        let (me, its) = (mesh.network.local_id().to_hex(), on.to_hex());
+        let (member, same_group) = self.store.read(move |conn| {
+            let paired = devices::standing(conn, &its)? == devices::Standing::Paired;
+            Ok((belongs(conn, &me)?, paired))
+        })?;
+        if member && !same_group {
+            // In a group through another device by now: the one it waited
+            // for is none of that group, nor are others of its group that it
+            // paired with, and their keys would let them in. Those that wait
+            // for a yes in this device's own group stay.
+            let known = [mesh.network.pinned(), mesh.network.waiting()].concat();
+            let mut forget = self.store.read(move |conn| {
+                let asking = accepted::waiting(conn)?;
+                let mut strangers = Vec::new();
+                for device in known {
+                    let hex = device.to_hex();
+                    if devices::standing(conn, &hex)? == devices::Standing::Unknown
+                        && !asking.iter().any(|w| w.mesh_id == hex)
+                    {
+                        strangers.push(device);
+                    }
+                }
+                Ok(strangers)
+            })?;
+            // The one it waits for last: until all are gone it goes on
+            // waiting, and the user can stop that again.
+            forget.sort_unstable();
+            forget.dedup();
+            forget.retain(|device| *device != on);
+            forget.push(on);
+            for device in forget {
+                self.forget_here(&device).await?;
+            }
+            return Ok(());
+        }
+        if member {
+            // It belongs with that device anyway, so only the waiting ends.
+            let on = on.to_hex();
+            self.store
+                .write(move |ctx| crate::remote::join::stop_waiting_for(ctx, &on))
+                .await?;
+            return Ok(());
+        }
         // One that doesn't belong yet knows only the devices it paired
         // with, trusted or let in to wait: all of them go, or another one's
         // answer makes it wait again, whichever links it pasted.
-        let me = mesh.network.local_id().to_hex();
-        let mut forget = vec![on];
-        let member = self.store.read(move |conn| belongs(conn, &me))?;
-        if !member {
-            forget.extend(mesh.network.pinned());
-            forget.extend(mesh.network.waiting());
-        }
+        // The one it waits for goes last, as above.
+        let mut forget = [mesh.network.pinned(), mesh.network.waiting()].concat();
         forget.sort_unstable();
         forget.dedup();
+        forget.retain(|device| *device != on);
+        forget.push(on);
         let mut let_in = false;
         for device in forget {
             let_in |= self.forget_here(&device).await?;
         }
-        if let_in && !member {
+        if let_in {
             return Err(CoreError::Invalid {
                 message: "This device was let in just now, so it doesn't wait any more.".into(),
             });

@@ -17593,6 +17593,11 @@ data class QueuedMessage (
      * `into_turn`.
      */
     var `fitsTurn`: kotlin.Boolean = false 
+    , 
+    /**
+     * How many files go with it. 0 from an older peer.
+     */
+    var `files`: kotlin.UInt = 0U 
     
 ){
     
@@ -17616,6 +17621,7 @@ public object FfiConverterTypeQueuedMessage: FfiConverterRustBuffer<QueuedMessag
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterUInt.read(buf),
         )
     }
 
@@ -17626,7 +17632,8 @@ public object FfiConverterTypeQueuedMessage: FfiConverterRustBuffer<QueuedMessag
             FfiConverterOptionalString.allocationSize(value.`waitingOn`) +
             FfiConverterBoolean.allocationSize(value.`undelivered`) +
             FfiConverterBoolean.allocationSize(value.`intoTurn`) +
-            FfiConverterBoolean.allocationSize(value.`fitsTurn`)
+            FfiConverterBoolean.allocationSize(value.`fitsTurn`) +
+            FfiConverterUInt.allocationSize(value.`files`)
     )
 
     override fun write(value: QueuedMessage, buf: ByteBuffer) {
@@ -17637,6 +17644,7 @@ public object FfiConverterTypeQueuedMessage: FfiConverterRustBuffer<QueuedMessag
             FfiConverterBoolean.write(value.`undelivered`, buf)
             FfiConverterBoolean.write(value.`intoTurn`, buf)
             FfiConverterBoolean.write(value.`fitsTurn`, buf)
+            FfiConverterUInt.write(value.`files`, buf)
     }
 }
 
@@ -18314,7 +18322,8 @@ public object FfiConverterTypeSettingRow: FfiConverterRustBuffer<SettingRow> {
  */
 data class SettingsSearchHit (
     /**
-     * The setting to jump to; `None` for a page.
+     * The setting to jump to; `None` for a page and for a group the apps
+     * fill themselves, which `place` names after the page.
      */
     var `settingId`: kotlin.String?
     , 
@@ -18328,6 +18337,11 @@ data class SettingsSearchHit (
      * "Chats › New chats", for the result's second line.
      */
     var `place`: kotlin.String
+    , 
+    /**
+     * Only a device that runs agents has it: a phone opens it on one of those.
+     */
+    var `runsAgents`: kotlin.Boolean = false 
     
 ){
     
@@ -18349,6 +18363,7 @@ public object FfiConverterTypeSettingsSearchHit: FfiConverterRustBuffer<Settings
             FfiConverterTypeSettingsPage.read(buf),
             FfiConverterTypeSettingsGroup.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -18357,7 +18372,8 @@ public object FfiConverterTypeSettingsSearchHit: FfiConverterRustBuffer<Settings
             FfiConverterString.allocationSize(value.`title`) +
             FfiConverterTypeSettingsPage.allocationSize(value.`page`) +
             FfiConverterTypeSettingsGroup.allocationSize(value.`group`) +
-            FfiConverterString.allocationSize(value.`place`)
+            FfiConverterString.allocationSize(value.`place`) +
+            FfiConverterBoolean.allocationSize(value.`runsAgents`)
     )
 
     override fun write(value: SettingsSearchHit, buf: ByteBuffer) {
@@ -18366,6 +18382,7 @@ public object FfiConverterTypeSettingsSearchHit: FfiConverterRustBuffer<Settings
             FfiConverterTypeSettingsPage.write(value.`page`, buf)
             FfiConverterTypeSettingsGroup.write(value.`group`, buf)
             FfiConverterString.write(value.`place`, buf)
+            FfiConverterBoolean.write(value.`runsAgents`, buf)
     }
 }
 

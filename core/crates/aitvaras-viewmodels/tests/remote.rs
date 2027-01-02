@@ -3971,6 +3971,83 @@ async fn a_message_from_another_device_replaces_only_a_retired_model() {
     assert_eq!(model_of(&server, &chat), "new-2");
 }
 
+/// Cancel on the server's over-budget card, from the Mac: the message leaves
+/// the queue, and the Mac knew that a file goes with it, which stays on the
+/// server (#356).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cancel_from_another_device_knows_of_the_files_that_stay() {
+    use aitvaras_viewmodels::{ChatState, HandoverChoice, TurnAction};
+
+    let (server, mac, _net) = pair(None, Duration::from_secs(60)).await;
+    let remote = mac.core.on(&device(1).to_hex()).unwrap();
+    *server.launcher.models.lock().unwrap() = vec![ModelInfo {
+        id: "m-1".into(),
+        aliases: Vec::new(),
+        name: "m-1".into(),
+        description: String::new(),
+        efforts: Vec::new(),
+        default_effort: None,
+        default: true,
+        more: false,
+    }];
+    for agent in [ChatAgent::ClaudeCode, ChatAgent::Codex] {
+        server.core.refresh_agent_models(agent).await.unwrap();
+    }
+    let chat = remote
+        .start_chat(&general(), ChatAgent::ClaudeCode, &"x".repeat(4_000))
+        .await
+        .unwrap();
+    let mirror = TranscriptMirror::new();
+    let _sub = remote.subscribe_transcript(&chat, TAIL, mirror.clone());
+    let live = || mirror.window().live;
+    server.launcher.latest().await.end_turn();
+    mirror
+        .deliveries
+        .until(|| live().is_some_and(|l| l.state != ChatState::Running))
+        .await;
+    server
+        .core
+        .store()
+        .write(|ctx| aitvaras_store::backends::save_window(ctx, "codex", "m-1", 2_000))
+        .await
+        .unwrap();
+    remote
+        .set_chat_agent(&chat, ChatAgent::Codex, "m-1", "")
+        .await
+        .unwrap();
+    let file = mac
+        .core
+        .stage_attachment_data("notes.txt", b"notes".to_vec())
+        .await
+        .unwrap();
+    remote
+        .send_message_with(&chat, "Now the shed", &[file.id])
+        .await
+        .unwrap();
+    let card = || live().and_then(|l| l.handover).and_then(|h| h.card);
+    mirror
+        .deliveries
+        .until(|| card().is_some() && live().is_some_and(|l| !l.queue.is_empty()))
+        .await;
+    let waiting = live().unwrap().queue[0].clone();
+    assert_eq!(card().unwrap().queued, Some(waiting.id));
+    assert_eq!((waiting.text.as_str(), waiting.files), ("Now the shed", 1));
+
+    remote
+        .turn_action(
+            &chat,
+            TurnAction::Handover {
+                choice: HandoverChoice::Cancel,
+            },
+        )
+        .await
+        .unwrap();
+    mirror
+        .deliveries
+        .until(|| card().is_none() && live().is_some_and(|l| l.queue.is_empty()))
+        .await;
+}
+
 /// Sent while the server was offline, where no other model can be picked
 /// (so the Mac doesn't hold Send): it waits, then runs once on the CLI's
 /// default.

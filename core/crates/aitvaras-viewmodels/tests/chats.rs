@@ -2119,6 +2119,8 @@ async fn cancel_on_the_card_restages_the_attachments() {
         })
         .await;
 
+    // An app on another device says from this that the file stays here.
+    assert_eq!(mirror.window().live.unwrap().queue[0].files, 1);
     let returned = core
         .answer_handover(&chat, HandoverChoice::Cancel)
         .await

@@ -593,6 +593,86 @@ async fn a_linked_folder_chat_moves_with_its_mode_and_a_catch_up() {
     }
 }
 
+/// The chat goes on with its model, effort and the kind it follows, as far
+/// as the other device's CLI offers them: else with the newest of the kind,
+/// else with that CLI's default.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_chats_model_moves_along_as_far_as_the_other_device_has_it() {
+    let model = |id: &str, kind: Option<&str>, efforts: &[&str]| aitvaras_agents::ModelInfo {
+        id: id.into(),
+        aliases: kind.map(Into::into).into_iter().collect(),
+        name: id.into(),
+        description: String::new(),
+        efforts: efforts.iter().map(|e| (*e).into()).collect(),
+        default_effort: efforts.first().map(|e| (*e).into()),
+        default: false,
+        more: false,
+    };
+    let here = vec![
+        model("other", None, &["low"]),
+        model("big-1", Some("big"), &["low", "high"]),
+    ];
+    for (there, expected) in [
+        (here.clone(), ("big-1", "high", "big")),
+        // An effort it doesn't have there is that model's own.
+        (
+            vec![
+                model("other", None, &[]),
+                model("big-1", Some("big"), &["low"]),
+            ],
+            ("big-1", "low", "big"),
+        ),
+        (
+            vec![
+                model("other", None, &["low"]),
+                model("big-2", Some("big"), &["low", "high"]),
+                model("big-1", None, &["low", "high"]),
+            ],
+            ("big-1", "high", "big"),
+        ),
+        (
+            vec![
+                model("other", None, &[]),
+                model("big-2", Some("big"), &["low", "high"]),
+            ],
+            ("big-2", "high", "big"),
+        ),
+        (vec![model("other", None, &["low"])], ("", "", "")),
+        (Vec::new(), ("", "", "")),
+    ] {
+        let (server, mac, _net, project) = pair().await;
+        linked(&mac, &server, &project).await;
+        for (peer, models) in [(&mac, &here), (&server, &there)] {
+            peer.launcher.models.lock().unwrap().clone_from(models);
+            let _ = peer.core.refresh_agent_models(ChatAgent::ClaudeCode).await;
+        }
+        let chat = chat_on(&mac, &project).await;
+        mac.core
+            .set_chat_model(&chat, "big-1", "high")
+            .await
+            .unwrap();
+        let started = mac
+            .core
+            .move_chat(&chat, &server.id(), MoveOptions::default())
+            .await
+            .unwrap();
+        assert_eq!(started, MoveStarted::Moved);
+        eventually(|| server.owns(&chat)).await;
+        let id: ChatId = chat.parse().unwrap();
+        let (record, kind) = server
+            .store()
+            .read(move |conn| Ok((chats::get(conn, id)?, chats::model_kind(conn, id)?)))
+            .unwrap();
+        let record = record.unwrap();
+        let ids: Vec<&str> = there.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(
+            (record.model.as_str(), record.effort.as_str(), kind.as_str()),
+            expected,
+            "where it offers {ids:?}"
+        );
+    }
+}
+
 /// The chat's queue and wake-ups move with it (chat.md, "Queue",
 /// "Wake-ups and schedules"); the source keeps none of them.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -2614,7 +2694,7 @@ async fn chats_and_downloads_wait_for_a_git_move_that_is_arriving() {
     moving.abort();
 }
 
-/// The folder is emptied when a Move fails, so its code is downloaded.
+/// What the Move wrote goes again when it fails, so the code is downloaded.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_chat_that_waited_for_a_move_that_failed_starts_with_the_downloaded_code() {
     let (server, mac, _net, project) = pair_with(Duration::from_secs(5)).await;
@@ -2663,9 +2743,9 @@ async fn a_chat_that_waited_for_a_move_that_failed_starts_with_the_downloaded_co
     moving.await.unwrap().unwrap_err();
     server.mesh.rules.lock().unwrap().clear();
     eventually(|| !server.arriving(&chat)).await;
-    // The Mac still has the code, so the server gets it from there.
-    // A busy folder is looked at again every 10 seconds.
-    within(Duration::from_secs(30), || queued(&server) == 0).await;
+    // The Mac still has the code, so the server gets it from there, as soon
+    // as the Move ended: a busy folder is only looked at every 10 seconds.
+    within(Duration::from_secs(8), || queued(&server) == 0).await;
     eventually(|| server.launcher.launched() == launched + 1).await;
     assert!(target.join("app.txt").exists());
 }
@@ -3681,6 +3761,40 @@ async fn no_chat_starts_in_a_folder_that_a_move_may_empty_again() {
     assert!(target.join("mine.txt").exists());
     assert!(!target.join(".git").exists());
     eventually(|| queued_in(&server, &other) == 0).await;
+}
+
+/// A repository somebody put in the place of the Move's isn't taken away
+/// when the Move fails, so a chat can start in it at once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_chat_starts_in_a_clone_that_replaced_the_moves_repository() {
+    let (server, mac, _net, project, chat, target) = new_git_project().await;
+    server.mesh.fail("moveReady", false, 1);
+    server.mesh.fail("moveOutcome", false, 100_000);
+    let moving = {
+        let (core, chat, to) = (mac.core.clone(), chat.clone(), server.id());
+        tokio::spawn(async move { core.move_chat(&chat, &to, MoveOptions::default()).await })
+    };
+    eventually(|| target.join(".git").exists() && server.moves(Role::Target) == [MoveState::Ready])
+        .await;
+    std::fs::remove_dir_all(&target).unwrap();
+    let repo = mac.dir.path().join("repo");
+    git(
+        server.dir.path(),
+        &[
+            "clone",
+            "-q",
+            &repo.to_string_lossy(),
+            &target.to_string_lossy(),
+        ],
+    );
+    let other = server
+        .core
+        .start_chat(&project, ChatAgent::ClaudeCode, "Look around")
+        .await
+        .unwrap();
+    eventually(|| queued_in(&server, &other) == 0).await;
+    assert!(server.arriving(&chat), "the Move isn't through yet");
+    moving.abort();
 }
 
 /// A turn that works in the empty folder keeps it: a Move would replace the

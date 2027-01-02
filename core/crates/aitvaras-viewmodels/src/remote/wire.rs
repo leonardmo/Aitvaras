@@ -476,6 +476,21 @@ pub struct MoveOffer {
     /// Its subchats with their devices (#595).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub subchats: Vec<(aitvaras_model::ChatId, String)>,
+    /// What it runs on; the target takes it if its own CLI offers it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<MovedModel>,
+}
+
+/// The model of a moving chat (#637).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MovedModel {
+    pub model: String,
+    #[serde(default)]
+    pub effort: String,
+    /// The kind it follows ("opus"); empty for one version.
+    #[serde(default)]
+    pub kind: String,
 }
 
 /// A wake-up that moves with its chat.

@@ -66,7 +66,11 @@ issues from that app that are still wanted.
       line per left-out stretch, then every file touched in the chat, then
       the newest messages filling the rest), **Send everything** (only
       while it fits in 75 % of a known window), and **Cancel** (the message
-      goes back into the editor, with its attachments). A slash command
+      goes back into the editor, with its attachments; from a card on
+      another device only the text does, and the app says that the files
+      stayed there; what waits behind it goes on, also after a summary
+      that failed, whose CLI ended or didn't start, but not after the
+      user's Stop). A slash command
       sent alone (`/compact`, not a message that starts with a path) never
       raises it: it runs on the agent the chat still runs on, and the
       switch waits for the next message.
@@ -262,7 +266,10 @@ issues from that app that are still wanted.
     followed, not fixed. The project remembers the name, so its next chats
     start on whatever the CLI offers under it then; a chat keeps its model and
     offers "Switch to" the newer one once, with "Keep" to stay
-    (`design/components/composer.md`, "Newer model"). A model without such a
+    (`design/components/composer.md`, "Newer model"). A moved chat keeps its
+    model, its effort and the name it follows, as far as the other device's
+    CLI offers them: without that model it starts on the newest of its name
+    there, else on the CLI's default. A local model stays behind. A model without such a
     name is one version and stays. A device whose CLI is older than another
     device's and lacks a model that one names says "<device> needs a <CLI>
     update for <model>" in the picker. Switching the agent
@@ -557,7 +564,7 @@ issues from that app that are still wanted.
     wait with the message in the sender's outbox. A remote message can carry
     up to 32 attachments totaling 400 MiB.
   - A new chat on another device can start with attachments and in its own
-    worktree (the phone does; the Mac app not yet). The owner fetches the
+    worktree. The owner fetches the
     files first, checks again that the other device may use it, and then makes
     the chat. A start it refuses leaves neither a chat nor a worktree, and the
     files stay with the message being written. A chat whose agent then can't
@@ -1358,7 +1365,7 @@ tokens, and the agent doesn't see them.
   Deleting a subchat leaves the parent.
 - **Move.** The parent can move between turns once no start is waiting. Its
   subchats stay under it. A subchat stays on the device it was started on until
-  Move can carry its pinned model.
+  Move can carry its parent.
 - **Continue Here** from a copy of a subchat makes a normal chat.
 
 Only the user can replace a subchat's model after it is retired.

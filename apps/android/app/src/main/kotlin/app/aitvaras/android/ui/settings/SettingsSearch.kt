@@ -33,13 +33,14 @@ internal object SettingsSearch {
         val place = when {
             hit.settingId in backdrop -> "Settings"
             hit.settingId == SETUP -> "${builds(session)?.name} › $group"
+            hit.runsAgents -> "${runner(session)?.row?.name} › $group"
             phone -> listOf("This phone", group).filter { it.isNotEmpty() }.joinToString(" › ")
             else -> hit.place
         }
         val title = when {
             hit.settingId == MotionScale.SETTING -> "Always play animations"
             hit.settingId == Backdrop.SETTING -> "Backdrop"
-            hit.page == SettingsPage.DEVICE && hit.settingId == null -> "This phone"
+            hit.page == SettingsPage.DEVICE && hit.settingId == null && group.isEmpty() -> "This phone"
             else -> hit.title
         }
         Hit(title, place) { open(session, hit) }
@@ -50,8 +51,16 @@ internal object SettingsSearch {
     /** Only a project with a repository has builds, so never General. */
     private fun builds(session: Session) = session.projects.rows.firstOrNull { it.storage == ProjectStorage.Git }
 
+    /** Agents don't run on the phone: what belongs to them is on the page of the first device this phone may use. */
+    private fun runner(session: Session) = session.devices.firstOrNull { it.takesChats }
+
     private fun shows(session: Session, hit: SettingsSearchHit): Boolean {
-        val id = hit.settingId ?: return true
+        val id = hit.settingId ?: return when {
+            hit.runsAgents -> runner(session) != null
+            // The one group without a setting of the core that the phone has itself, once it knows its speech model.
+            " › " in hit.place -> session.dictation.view?.model != null
+            else -> true
+        }
         return when {
             id == SETUP -> builds(session) != null
             hit.page == SettingsPage.PROJECT || id == ACTIVITY || id == Backdrop.SETTING -> true
@@ -62,6 +71,7 @@ internal object SettingsSearch {
     }
 
     private fun open(session: Session, hit: SettingsSearchHit) {
+        if (hit.runsAgents) return runner(session)?.let(session::showDevice) ?: Unit
         when (hit.page) {
             // Each project has its own; General's page shows them all.
             SettingsPage.PROJECT -> (if (hit.settingId == SETUP) builds(session) else session.projects.rows.firstOrNull { it.isGeneral })?.let { session.projectActions.open(it.id) }

@@ -8,6 +8,7 @@ import app.aitvaras.android.session.Session
 import app.aitvaras.android.ui.DockFace
 import app.aitvaras.android.ui.chat.AccountChoice
 import app.aitvaras.android.session.holding
+import app.aitvaras.android.session.worksInFolder
 import java.io.File
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -634,5 +635,20 @@ class NewChatChoiceTest {
         assertEquals(emptyList<ChatModel>(), AccountChoice(listOf(first, work), "codex@work").models)
         assertEquals("a removed account", emptyList<ChatModel>(), AccountChoice(listOf(work), "codex").models)
         assertNull("the device named no accounts", AccountChoice(emptyList(), "codex").models)
+    }
+
+    /** Then a new chat there gets its own worktree by default. */
+    @Test
+    fun aChatThatWaitsForTheUserStillWorksInTheFolder() {
+        fun chat(state: ChatState, archived: Boolean = false) = ChatSummary(
+            id = "a", projectId = "p", title = "a", glyph = "chat", archived = archived, agentTitle = "Codex", state = state, unseen = false, updatedMs = 1uL,
+            mode = ChatMode.ASK, sandboxed = true, continuedFrom = null, continuedAs = emptyList(), worktree = null,
+        )
+        for (state in listOf(ChatState.RUNNING, ChatState.NEEDS_YOU)) {
+            assertEquals(true, chat(state).worksInFolder("p"))
+            assertEquals(false, chat(state).worksInFolder("other"))
+            assertEquals(false, chat(state, archived = true).worksInFolder("p"))
+        }
+        assertEquals(false, chat(ChatState.SEEN).worksInFolder("p"))
     }
 }

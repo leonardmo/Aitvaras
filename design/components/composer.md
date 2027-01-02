@@ -23,8 +23,8 @@ Carry-over: #35.
   (below, "Dictation"). While a turn runs: Stop (40 pt secondary), and Send after it once
   there is text (below, "Sending during a turn"). Send's room is kept free before Stop until
   then, so typing never changes the chips or the usage.
-- **Own worktree:** in a new chat of a git project, a chip that is on or off,
-  gone once the chat started.
+- **Own worktree:** in a new chat of a git project, on any device, a chip that
+  is on or off, gone once the chat started.
 - **Full access, no time limit:** the Mode chip says exactly that and has a
   second part, an x that ends it with one click ("End Full access"). The x
   stays when the chips drop their labels.
@@ -141,7 +141,8 @@ concentric with the panel's: the Mac popover's 20 pt minus the padding gives
 for meaning: only a risky choice has one. One-column panels have no heading (the
 chip says what they are); arrow keys and Return work in them.
 
-- **Device:** this Mac and the paired ones; offline ones greyed. In a git project also the Own worktree switch.
+- **Device:** this Mac and the paired ones; offline ones greyed, and one that
+  doesn't let this device in says "Not allowed". In a git project also the Own worktree switch.
 - **Model:** three columns divided by lines: agent, model, effort. The panel has
   one fixed size (five rows tall), so it doesn't jump while choosing; a longer
   list scrolls in its column. An agent row ends in its usage as a small capsule
