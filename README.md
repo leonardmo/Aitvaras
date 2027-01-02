@@ -164,7 +164,7 @@ with ARMv8.2's dot product instructions.
 | | |
 | --- | --- |
 | ✅ **Mac app and server** | Chats and subchats, git, memory, moving between devices, local models of your own model server |
-| 🧪 **Android app** | Chats, approvals, memory, projects and settings; in releases after 0.3.1 |
+| 🧪 **Android app** | Chats, approvals, memory, projects and settings; a signed APK in every release |
 | 🚧 **In progress** | Installing local models and updating Claude Code and Codex from the app |
 | 🔜 **Next** | One chat across all projects, calendars and mail, voice |
 | 🗺️ **Later** | Meeting transcription, Windows and Linux desktop, iOS |
