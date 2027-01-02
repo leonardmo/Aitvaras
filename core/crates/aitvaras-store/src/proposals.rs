@@ -1067,33 +1067,37 @@ fn is_a_value(text: &str) -> bool {
 }
 
 /// Whether `word` is for a user and the user comes with a password:
-/// `--user name:…`, `-u name:…`. A user and a group look alike: one with the
-/// user's own name, and one in lower-case letters or a number after a number.
+/// `--user name:…`, `-u name:…`. After those two a user and a group look alike:
+/// one with the user's own name, and one in lower-case letters or a number after
+/// a number.
 fn gives_a_login(word: &str, next: Option<&str>) -> bool {
-    let login = |text: &str| {
+    let login = |text: &str, groups: bool| {
         let number = |text: &str| text.chars().all(|c| c.is_ascii_digit());
         let letters = |text: &str| text.chars().all(|c| c.is_ascii_lowercase());
         text.split_once(':').is_some_and(|(user, password)| {
-            let group = user == password
-                || (number(user) && (number(password) || letters(password)))
+            let group = groups
+                && (user == password
+                    || (number(user) && (number(password) || letters(password))))
                 // `$(id -u):$(id -g)`: what a command says.
                 || password.starts_with("$(");
             !user.is_empty() && is_a_value(password) && !group
         })
     };
-    // `-uname:…`
-    if let Some(glued) = word.strip_prefix("-u")
-        && login(glued.trim_start_matches('='))
-    {
-        return true;
-    }
-    // `-su name:…`, short options in one.
-    let short = word
-        .strip_prefix('-')
-        .and_then(|options| options.strip_suffix('u'))
-        .is_some_and(|options| options.chars().all(|c| c.is_ascii_alphabetic()));
-    if short && next.is_some_and(login) {
-        return true;
+    for (option, groups) in [('u', true), ('U', false)] {
+        let options = word.strip_prefix('-').unwrap_or_default();
+        // `-uname:…`
+        if let Some(glued) = options.strip_prefix(option)
+            && login(glued.trim_start_matches('='), groups)
+        {
+            return true;
+        }
+        // `-su name:…`, short options in one.
+        let short = options
+            .strip_suffix(option)
+            .is_some_and(|others| others.chars().all(|c| c.is_ascii_alphabetic()));
+        if short && next.is_some_and(|next| login(next, groups)) {
+            return true;
+        }
     }
     let (name, own) = match word.split_once(['=', ':']) {
         Some((name, rest)) => (name, Some(rest).filter(|rest| !rest.is_empty())),
@@ -1105,6 +1109,7 @@ fn gives_a_login(word: &str, next: Option<&str>) -> bool {
         // `--env=DB_USER=name:…`
         return flag && own.is_some_and(|rest| rest.contains('=') && gives_a_login(rest, next));
     }
+    let login = |text: &str| login(text, name.trim_start_matches('-') == "user");
     match own {
         Some(own) => login(own),
         None => (flag || word.len() > name.len()) && next.is_some_and(login),

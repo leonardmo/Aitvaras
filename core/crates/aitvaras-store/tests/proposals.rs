@@ -326,7 +326,7 @@ fn a_servers_line_and_address_hold_no_credential() {
             headers: vec![],
         })
     };
-    let lines: [&[&str]; 58] = [
+    let lines: [&[&str]; 62] = [
         &["--api-key", "made-up"],
         &["--api-key=made-up"],
         &["-token", "made-up"],
@@ -384,6 +384,11 @@ fn a_servers_line_and_address_hold_no_credential() {
         &["--proxy-user=name:made-up"],
         &["-u", "name:made-up"],
         &["-uname:made-up"],
+        &["-U", "name:made-up"],
+        &["-Uname:made-up"],
+        // Nothing but a login has the same name twice here.
+        &["--proxy-user", "admin:admin"],
+        &["run", "-e", "DB_USER=postgres:postgres", "example/server"],
         &["-su", "name:made-up"],
         &["-u", "12345:Made0up"],
         &["run", "--env=DB_USER=name:made-up", "example/server"],

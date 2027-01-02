@@ -1010,3 +1010,27 @@ async fn quitting_ends_an_agent_that_still_starts() {
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     assert_eq!(gate.inner.launched(), 0, "the start went on");
 }
+
+/// While an agent starts outside the sandbox, the chat already says so, also
+/// once the user picked Pi, which stays inside, for the next turn.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_that_still_starts_shows_where_it_will_run() {
+    let gate = GatedLauncher::new();
+    let s = setup(gate.clone()).await;
+    gate.allow(1);
+    let (chat, first) = running(&s, &gate.inner).await;
+    first.end_turn();
+    wait_status(&s, chat, ChatStatus::Idle).await;
+    (s.service
+        .set_mode(chat, aitvaras_model::Mode::FullAccess)
+        .await)
+        .unwrap();
+    let service = Arc::clone(&s.service);
+    let sending = tokio::spawn(async move { service.send(chat, "outside").await });
+    poll("the launch", || gate.waiting.load(Ordering::SeqCst) == 2).await;
+    assert_eq!(s.service.sandbox(&s.chat(chat)), (false, None));
+    (s.service.set_agent(chat, AgentKind::Pi, "", "").await).unwrap();
+    assert_eq!(s.service.sandbox(&s.chat(chat)), (false, Some(true)));
+    gate.open();
+    sending.await.unwrap().unwrap();
+}
