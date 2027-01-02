@@ -22,6 +22,7 @@ import uniffi.aitvaras_viewmodels.AgentCopy
 import uniffi.aitvaras_viewmodels.ApprovalsListener
 import uniffi.aitvaras_viewmodels.AttachmentKind
 import uniffi.aitvaras_viewmodels.AttachmentView
+import uniffi.aitvaras_viewmodels.ChangesView
 import uniffi.aitvaras_viewmodels.ChatAgent
 import uniffi.aitvaras_viewmodels.ChatDraft
 import uniffi.aitvaras_viewmodels.ChatMode
@@ -54,6 +55,7 @@ import uniffi.aitvaras_viewmodels.PackageInstaller
 import uniffi.aitvaras_viewmodels.PermissionsListener
 import uniffi.aitvaras_viewmodels.ProjectRow
 import uniffi.aitvaras_viewmodels.ProjectsListener
+import uniffi.aitvaras_viewmodels.PullRequestDraft
 import uniffi.aitvaras_viewmodels.SendTiming
 import uniffi.aitvaras_viewmodels.SettingsListener
 import uniffi.aitvaras_viewmodels.SettingsSearchHit
@@ -123,6 +125,17 @@ internal class SilentRemote : RemoteCore(NoHandle) {
     override suspend fun outdatedAgent(agent: ChatAgent) = outdated?.takeIf { it.stays || it.version !in hidden }
     override suspend fun hideOutdatedAgent(agent: ChatAgent, version: String) { hidden += version }
 
+    /** The servers a project's `.mcp.json` lists there, and each answer to the offer. */
+    var listed = emptyList<String>()
+    var listedProblem: Exception? = null
+    val offerAnswers = mutableListOf<Boolean>()
+    override suspend fun listedServers(chat: String) = listed
+    override suspend fun answerListedServers(chat: String, review: Boolean) {
+        listedProblem?.let { throw it }
+        offerAnswers += review
+        listed = emptyList()
+    }
+
     /** Each chat deleted there, with whether it is stopped first. */
     val deleted = mutableListOf<Pair<String, Boolean>>()
     override suspend fun deleteChat(chatId: String, stop: Boolean) { deleted += chatId to stop }
@@ -147,6 +160,40 @@ internal class SilentRemote : RemoteCore(NoHandle) {
     }
 
     override suspend fun sendMessage(chatId: String, text: String) { messages += chatId to text }
+
+    /** What the Changes page is told, and what it did there. An action waits for [gitDone]. */
+    var changes: ChangesView? = null
+    var gitProblem: Exception? = null
+    val git = mutableListOf<String>()
+    val gitDone = CompletableDeferred<String>()
+    override suspend fun chatChanges(chatId: String): ChangesView {
+        gitProblem?.let { throw it }
+        return changes!!
+    }
+    override suspend fun chatDiff(chatId: String, path: String) = "--- a/$path\n+++ b/$path\n@@ -3,2 +3,2 @@\n keep\n-old $path\n+new $path\n"
+    override suspend fun commitChanges(chatId: String, message: String, paths: List<String>): String {
+        git += "commit $message $paths"
+        return gitDone.await()
+    }
+    override suspend fun discardChanges(chatId: String, paths: List<String>) {
+        git += "discard $paths"
+        gitDone.await()
+    }
+    override suspend fun pushChatBranch(chatId: String): String {
+        git += "push"
+        return gitDone.await()
+    }
+    override suspend fun pullRequestPreview(chatId: String) = PullRequestDraft("Fix login", "It was broken.", "main", "fix-login", true)
+    override suspend fun openPullRequest(chatId: String, request: PullRequestDraft): String {
+        git += "request ${request.title} into ${request.base}"
+        return gitDone.await()
+    }
+    var recreateFails: Exception? = null
+    override suspend fun recreateWorktree(chatId: String) {
+        git += "recreate"
+        recreateFails?.let { throw it }
+    }
+    override suspend fun acceptGitState(chatId: String) { git += "accept" }
 
     /** Each card the user said no to. */
     val denied = mutableListOf<String>()

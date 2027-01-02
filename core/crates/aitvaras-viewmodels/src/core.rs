@@ -16,6 +16,7 @@ pub mod subchats;
 pub mod work;
 pub mod workers;
 
+use crate::remote::changes::GitAct;
 use crate::remote::client::run_subscription;
 use crate::remote::outbox::KeptMerge;
 use crate::turn_flow::SendTiming;
@@ -51,7 +52,7 @@ use crate::accounts::{AgentPick, AgentsListener, AgentsView};
 use crate::activity::{ActivityListener, ActivityScreen, ActivitySearch, WindowRequest};
 use crate::approvals::ApprovalsPatch;
 use crate::approvals::{ApprovalsListener, ApprovalsScreen};
-use crate::changes::{ChangesView, PullRequestDraft, WorktreeRemovalResult};
+use crate::changes::{ChangesView, PullRequestDraft, WorktreeAction, WorktreeRemovalResult};
 use crate::chats::ChatsPatch;
 use crate::chats::{
     ChatAgent, ChatDraft, ChatMode, ChatModel, ChatsListener, ChatsScreen, DraftPick, DraftPlace,
@@ -3099,12 +3100,7 @@ async move {
         chat: Option<(ChatId, Option<uuid::Uuid>)>,
     ) -> Result<ToolOutput, CoreError> {
         let id = InvocationId::new(self.store.ids().as_ref());
-        let mut reference = requested_by.map(|device| {
-            format!(
-                "request from device {}",
-                device.to_hex().chars().take(12).collect::<String>()
-            )
-        });
+        let mut reference = requested_by.map(asked_by);
         if let Some((_, Some(id))) = chat {
             reference = Some(match reference {
                 Some(peer) => format!("{peer}, message {id}"),
@@ -4393,15 +4389,57 @@ async move {
             .await?)
     }
 
+    /// What the user does in the Changes view on `device`. All of it passes
+    /// the policy here, with that device in the activity log.
+    pub(crate) async fn git_act_for(
+        &self,
+        chat: &str,
+        act: GitAct,
+        device: &DeviceId,
+    ) -> Result<String, CoreError> {
+        let chat = chat_id(chat)?;
+        let asked = Some(asked_by(device));
+        Ok(match act {
+            GitAct::Commit { message, paths } => {
+                self.chats.commit_for(chat, &message, paths, asked).await?
+            }
+            GitAct::Discard { paths } => {
+                self.chats.discard_for(chat, paths, asked).await?;
+                String::new()
+            }
+            GitAct::Push => self.chats.push_for(chat, asked).await?,
+            GitAct::OpenPullRequest { request } => {
+                self.chats
+                    .open_pull_request_for(chat, request.into(), asked)
+                    .await?
+            }
+            GitAct::AcceptGitState | GitAct::RecreateWorktree => {
+                let recreate = act == GitAct::RecreateWorktree;
+                self.worktree_action(chat, recreate, Some(device)).await?;
+                String::new()
+            }
+        })
+    }
+
+    async fn worktree_action(
+        &self,
+        chat: ChatId,
+        recreate: bool,
+        device: Option<&DeviceId>,
+    ) -> Result<(), CoreError> {
+        let action = Arc::new(WorktreeAction::new(self.chats.clone(), chat, recreate));
+        crate::mcp_sign_in::run_for_user_in(self, action, device, Some(chat)).await
+    }
+
     /// The user accepts git's state for the chat's worktree (a branch
     /// switched or rebased by hand).
     pub async fn accept_git_state(&self, chat: &str) -> Result<(), CoreError> {
-        Ok(self.chats.accept_git_state(chat_id(chat)?).await?)
+        self.worktree_action(chat_id(chat)?, false, None).await
     }
 
     /// "Recreate from branch" for a chat whose worktree is gone.
     pub async fn recreate_worktree(&self, chat: &str) -> Result<(), CoreError> {
-        Ok(self.chats.recreate_worktree(chat_id(chat)?).await?)
+        self.worktree_action(chat_id(chat)?, true, None).await
     }
 
     /// Removes the chat's worktree (on archive). Without `confirmed` only a
@@ -5632,6 +5670,12 @@ fn card_id(id: &str) -> Result<CardId, CoreError> {
         .map_err(|_| CoreError::not_found("approval card"))
 }
 
+/// What the activity log says about a call that another device made.
+pub(crate) fn asked_by(device: &DeviceId) -> String {
+    let id: String = device.to_hex().chars().take(12).collect();
+    format!("request from device {id}")
+}
+
 pub(crate) fn chat_id(id: &str) -> Result<ChatId, CoreError> {
     id.parse().map_err(|_| CoreError::not_found("chat"))
 }
@@ -6305,6 +6349,24 @@ impl RemoteDevice {
             }
             None => Ok(()),
         }
+    }
+
+    /// [`Core::listed_servers`] of a chat there: its project's folder is
+    /// there, and so are the servers' commands.
+    pub async fn listed_servers(&self, chat: &str) -> Result<Vec<String>, CoreError> {
+        let chat = chat.to_owned();
+        let asked = Action::ListedServers { chat };
+        match self.act(asked).await? {
+            Reply::ListedServers { names } => Ok(names),
+            _ => Err(unexpected()),
+        }
+    }
+
+    /// [`Core::answer_listed_servers`] there. The cards come with the chat.
+    pub async fn answer_listed_servers(&self, chat: &str, review: bool) -> Result<(), CoreError> {
+        let chat = chat.to_owned();
+        self.done(Action::AnswerListedServers { chat, review })
+            .await
     }
 
     /// Keeps a chat there on its model's version ([`Core::keep_chat_model`]).

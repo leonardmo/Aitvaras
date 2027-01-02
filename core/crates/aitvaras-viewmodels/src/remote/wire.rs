@@ -861,6 +861,19 @@ pub enum Action {
     CreateProjectFolder {
         project: String,
     },
+    /// The Changes view of a chat there.
+    Changes {
+        action: super::changes::ChangesAction,
+    },
+    /// The servers a chat's project lists in its `.mcp.json` there, while
+    /// nobody answered the offer to look at them.
+    ListedServers {
+        chat: String,
+    },
+    AnswerListedServers {
+        chat: String,
+        review: bool,
+    },
     /// How much room a project's build caches take there (D31).
     ProjectCacheSize {
         project: String,
@@ -1108,6 +1121,12 @@ pub enum Reply {
     },
     CacheSize {
         bytes: u64,
+    },
+    ListedServers {
+        names: Vec<String>,
+    },
+    Changes {
+        reply: super::changes::ChangesReply,
     },
     ActivityHits {
         search: crate::ActivitySearch,

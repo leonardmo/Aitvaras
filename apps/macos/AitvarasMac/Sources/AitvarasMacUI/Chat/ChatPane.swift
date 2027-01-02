@@ -14,9 +14,6 @@ struct ChatPane: View {
     @State private var paneHeight: CGFloat = 0
     @State private var barHeight: CGFloat = 0
     @State private var dropping = false
-    /// The Changes view instead of the chat, and its state.
-    @State private var showingChanges = false
-    @State private var changes: ChangesModel?
 
     /// Files can be dropped while the composer is there.
     private var takesFiles: Bool { openMirror == nil && !projectUnavailable && summary?.takesMessages != false }
@@ -35,12 +32,12 @@ struct ChatPane: View {
             if let summary, let worktree = summary.worktree, worktree.gone, openMirror == nil, !projectUnavailable,
                let chat = session.openChat {
                 GitBar(text: "This chat's worktree is gone. Its branch \(worktree.branch) is still there.") {
-                    Button("Recreate from Branch") { session.recreateWorktree(of: chat.id) }
+                    Button("Recreate from Branch") { session.recreateWorktree(of: chat.id, on: chat.place) }
                         .buttonStyle(.aitvaras(.primary))
                 }
             }
             WithTerminal(commands: terminal?.commands, chat: terminal?.chat) {
-                if displaysChanges, let changes {
+                if displaysChanges, let changes = session.changes {
                     ChangesPane(model: changes, session: session)
                         .task(id: summary?.state) { await changes.refresh() }
                 } else {
@@ -54,11 +51,7 @@ struct ChatPane: View {
             set: { session.attachmentPreview = $0 }
         ))
         .onChange(of: session.find.focusRequest) {
-            if session.find.focusRequest > 0 { showingChanges = false }
-        }
-        .onChange(of: session.selection) { clearChanges() }
-        .onChange(of: hasChanges) { _, available in
-            if !available { clearChanges() }
+            if session.find.focusRequest > 0 { session.showsChanges = false }
         }
     }
 
@@ -71,16 +64,11 @@ struct ChatPane: View {
         return (commands, id)
     }
 
-    private var displaysChanges: Bool { hasChanges && showingChanges }
+    private var displaysChanges: Bool { hasChanges && session.showsChanges }
 
-    private func clearChanges() {
-        showingChanges = false
-        changes = nil
-    }
-
-    /// Git projects' chats on this Mac have a Changes view.
+    /// Git projects' chats have a Changes view, on whichever device they run.
     private var hasChanges: Bool {
-        guard openMirror == nil, let chat = session.openChat, chat.place == .mac, let summary else { return false }
+        guard openMirror == nil, session.openChat != nil, let summary else { return false }
         return session.projects.rows.first { $0.id == summary.projectId }?.storage == .git
     }
 
@@ -275,13 +263,8 @@ struct ChatPane: View {
                 }
                 if hasChanges {
                     let view = Binding(
-                        get: { showingChanges },
-                        set: { (show: Bool) in
-                            if show, changes?.chat != session.openChat?.id, let chat = session.openChat {
-                                changes = ChangesModel(chat: chat.id, core: session.core)
-                            }
-                            showingChanges = show
-                        })
+                        get: { session.showsChanges },
+                        set: { session.showsChanges = $0 })
                     SegmentedControl(label: "View", options: [(false, "Chat"), (true, "Changes")], selection: view)
                         .fixedSize()
                         .help("⌘⇧C")
@@ -550,8 +533,7 @@ private struct TranscriptArea: View {
     let showsCards: Bool
     let project: String?
     /// Servers the project's `.mcp.json` lists, while the user hasn't
-    /// answered that offer. Only for chats on this Mac: the file and its
-    /// commands are on the device the chat runs on.
+    /// answered that offer.
     @State private var offered: [String] = []
     @State private var outdated: OutdatedAgent?
 
@@ -608,8 +590,7 @@ private struct TranscriptArea: View {
     }
 
     private func answerOffer(_ review: Bool) async throws {
-        guard case .mac(let core) = chat.target else { return }
-        _ = try await core.answerListedServers(chat: chat.id, review: review)
+        try await chat.target.answerListedServers(chat: chat.id, review: review)
         offered = []
     }
 
@@ -631,10 +612,11 @@ private struct TranscriptArea: View {
             }
         }
         .animation(Motion.allowsMovement ? AitvarasTokens.Spring.snappy : .linear(duration: AitvarasTokens.Duration.fast), value: follow.isFollowing)
-        .task {
+        .task(id: device?.isCurrent) {
+            guard !chat.isMirror, device?.isCurrent != false else { return offered = [] }
             // A file that can't be read is no offer.
-            guard case .mac(let core) = chat.target, !chat.isMirror else { return }
-            offered = (try? await core.listedServers(chat: chat.id)) ?? []
+            let listed = (try? await chat.target.listedServers(chat: chat.id)) ?? []
+            if !Task.isCancelled { offered = listed }
         }
         .task(id: outdatedAsk) {
             let ask = outdatedAsk

@@ -12,6 +12,8 @@ import app.aitvaras.android.session.Session
 import app.aitvaras.android.ui.AitvarasTheme
 import app.aitvaras.android.session.Transcript
 import app.aitvaras.android.ui.chat.DecisionCards
+import app.aitvaras.android.ui.chat.countedBelow
+import uniffi.aitvaras_viewmodels.CoreException
 import app.aitvaras.android.ui.settings.AgentInstall
 import app.aitvaras.android.ui.settings.AgentVersions
 import app.aitvaras.android.ui.chat.ModelChip
@@ -188,5 +190,37 @@ class AgentVersionsTest {
         // The device is away: its page couldn't update it now.
         phone.devices.onPatches(listOf(DevicesPatch.Reset(listOf(DeviceRow("server", "Home server", true, DeviceLink.OFFLINE, null, false, null, true)))))
         compose.onNodeWithText("Claude Code on Home server is too old").assertDoesNotExist()
+    }
+
+    /** A project's own list (mcp-servers.md): offered once, as on the Mac. A failed answer leaves the offer. */
+    @Test
+    fun aProjectsOwnServersAreOfferedOnce() {
+        val title = "This project lists 2 MCP servers"
+        phone.remote.listed = listOf("files", "tracker")
+        val transcript = Transcript { }
+        compose.setContent { AitvarasTheme(dark = false) { DecisionCards(session, device, "c", transcript, emptyList()) } }
+        compose.onNodeWithText(title).assertIsDisplayed()
+        compose.onNodeWithText("files, tracker").assertIsDisplayed()
+        assertEquals(1, countedBelow(device, "c", transcript, emptyList()).size)
+
+        fun link(link: DeviceLink) = phone.devices.onPatches(listOf(DevicesPatch.Reset(listOf(DeviceRow("server", "Home server", true, link, null, false, null, true)))))
+        link(DeviceLink.OFFLINE)
+        compose.onNodeWithText(title).assertDoesNotExist()
+        link(DeviceLink.ONLINE)
+        compose.onNodeWithText(title).assertIsDisplayed()
+
+        phone.remote.listedProblem = CoreException.Unreachable("Home server is offline.")
+        compose.onNodeWithText("Not Now").performClick()
+        compose.waitForIdle()
+        assertEquals("Home server is offline.", session.lastError)
+        compose.onNodeWithText(title).assertIsDisplayed()
+
+        phone.remote.listedProblem = null
+        compose.mainClock.advanceTimeBy(8_100)
+        compose.onNodeWithText("Review").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(true), phone.remote.offerAnswers)
+        compose.onNodeWithText(title).assertDoesNotExist()
+        assertEquals(0, countedBelow(device, "c", transcript, emptyList()).size)
     }
 }
