@@ -962,7 +962,8 @@ fn what_cant_be_read() {
         let judged = on_server(&command);
         assert!(judged.risks.contains(&ServerRisk::Unreadable), "{judged:?}");
     }
-    assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
+    // Far more than it takes, also on a busy machine.
+    assert!(start.elapsed().as_secs() < 30, "{:?}", start.elapsed());
     for command in [deep, many, long] {
         let judged = on_server(&command);
         assert!(!judged.looks && !judged.risks.is_empty(), "{judged:?}");

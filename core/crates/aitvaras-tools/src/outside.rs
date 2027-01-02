@@ -5,7 +5,8 @@
 //! outside it. The call always shows a card, in every mode including Full
 //! access, can't be granted for later (`always_asks`), and goes into the
 //! activity log like every effect (D14). Launches that never leave the
-//! sandbox (background jobs, the Aitvaras chat) don't get the tool.
+//! sandbox (background jobs, the Aitvaras chat) don't get the tool. One that
+//! has no sandbox gets it only to hear that ([`ALREADY_OUTSIDE`]).
 //!
 //! The command runs with `/bin/sh -c` in the launch's project folder, as
 //! the user, but disclaimed like every agent process: never under
@@ -81,11 +82,24 @@ fn input_schema() -> Value {
     })
 }
 
-/// The tool as the agent sees it.
-pub(crate) fn exposed() -> McpTool {
+/// What the tool says, and answers, in a launch that runs outside the
+/// sandbox itself. It stays listed there: a resumed agent remembers it from
+/// another mode, and a missing tool tells it nothing. It runs nothing, so
+/// every command goes the way the chat's mode decides.
+pub(crate) const ALREADY_OUTSIDE: &str = "Not needed now, and runs nothing: this chat is in \
+     Full access and your own commands already run outside Aitvaras's sandbox, with the user's \
+     files and network. Run the command with your own shell tool.";
+
+/// The tool as the agent sees it. `outside`: its launch has no sandbox.
+pub(crate) fn exposed(outside: bool) -> McpTool {
     let mut tool = McpTool::default();
     tool.name = RUN_OUTSIDE.into();
-    tool.description = Some(description().into());
+    let text = if outside {
+        ALREADY_OUTSIDE
+    } else {
+        description()
+    };
+    tool.description = Some(text.into());
     tool.input_schema = Arc::new(input_schema().as_object().cloned().unwrap_or_default());
     let mut hints = ToolAnnotations::new();
     hints.read_only_hint = Some(false);

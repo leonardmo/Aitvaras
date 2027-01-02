@@ -295,7 +295,7 @@ fn stop_actions(
     let Ok(row) = serde_json::from_str::<Row>(&stored.json) else {
         return Ok(None);
     };
-    let reason = match &row {
+    let mut reason = match &row {
         Row::Marker(marker @ (Marker::Stopped(_) | Marker::StoppedWithoutAnswer)) => {
             crate::transcript::describe(marker).0
         }
@@ -307,6 +307,10 @@ fn stop_actions(
             let auto = triggers.iter().find(
                 |t| matches!(t.kind, TriggerKind::AutoContinue { after_seq } if after_seq == seq),
             );
+            // Newer figures may have named another limit since the stop.
+            if let Some(limit) = auto.and_then(|t| t.limit.as_deref()) {
+                reason = crate::transcript::limit_reached(Some(limit));
+            }
             let current = parse_agent(&record.agent).ok();
             Some(UsageLimitOptions {
                 auto_continue: auto.is_some(),

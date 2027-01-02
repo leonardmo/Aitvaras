@@ -2261,6 +2261,44 @@ async fn running_outside_the_sandbox_always_asks_and_is_logged() {
     }
 }
 
+/// A launch without a sandbox keeps the tool, as its agent may remember it
+/// from another mode: the answer says that its own commands run outside
+/// already. It runs nothing, in whatever mode the chat is by then, and the
+/// aggregated call is no way round that.
+#[tokio::test(flavor = "multi_thread")]
+async fn outside_the_sandbox_the_tool_only_says_that_it_isnt_needed() {
+    for mode in [Mode::FullAccess, Mode::Auto] {
+        let s = setup().await;
+        let agent = s
+            .connect_full(Some(s.project), s.workdir.path(), mode, |spec| {
+                spec.policy = PermissionPolicy::FullAccess;
+                spec.unsandboxed = true;
+            })
+            .await;
+        let tools = agent.client.list_all_tools().await.unwrap();
+        let tool = tools.iter().find(|tool| tool.name == "run_outside_sandbox");
+        let description = tool.unwrap().description.clone().unwrap();
+        assert!(description.contains("already run outside"), "{description}");
+        let command = json!({ "command": "touch escaped", "reason": "r" });
+        let result = tokio::time::timeout(
+            Duration::from_secs(5),
+            call(&agent.client, "run_outside_sandbox", command.clone()),
+        )
+        .await
+        .expect("answered at once, without a card");
+        assert_eq!(result.is_error, Some(true), "the command didn't run");
+        assert!(
+            text(&result).contains("your own shell tool"),
+            "{}",
+            text(&result)
+        );
+        let through = json!({ "name": "run_outside_sandbox", "arguments": command });
+        call(&agent.client, "call_tool", through).await;
+        assert!(!s.workdir.path().join("escaped").exists());
+        assert!(s.store.read(approvals::pending).unwrap().is_empty());
+    }
+}
+
 /// "Always allow" grants nothing: the next call asks again.
 #[tokio::test(flavor = "multi_thread")]
 async fn running_outside_the_sandbox_cant_be_granted() {
