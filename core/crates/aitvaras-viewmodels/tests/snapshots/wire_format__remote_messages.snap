@@ -19,7 +19,8 @@ expression: messages
     "type": "subscribe",
     "sub": 2,
     "screen": {
-      "type": "device"
+      "type": "device",
+      "gitlab": true
     }
   },
   {

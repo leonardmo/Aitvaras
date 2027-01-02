@@ -566,7 +566,12 @@ pub enum ScreenSpec {
         chat: String,
         window: WindowRequest,
     },
-    Device,
+    Device {
+        /// The viewer knows GitLab's sign-in. An older one can't read a page
+        /// with it (`SignInCli::GitLab`).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        gitlab: bool,
+    },
     /// The device's subchats of a chat, wherever that is (#595).
     Subchats {
         parent: String,

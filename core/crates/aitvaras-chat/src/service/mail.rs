@@ -132,3 +132,116 @@ impl ChatService {
             .await;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use aitvaras_model::conversation::{Draft, Kind, grants};
+    use aitvaras_policy::ToolRegistry;
+    use aitvaras_testkit::{ManualClock, RecordingNotifier, SequentialIds};
+
+    use super::*;
+
+    /// No agent is needed here.
+    #[derive(Debug)]
+    struct NoAgent;
+
+    #[async_trait::async_trait]
+    impl Launcher for NoAgent {
+        async fn launch(
+            &self,
+            kind: AgentKind,
+            _cwd: &std::path::Path,
+            _start: SessionStart,
+            _mode: LaunchMode,
+        ) -> Result<Arc<dyn Agent>, crate::LaunchError> {
+            Err(crate::LaunchError::NotInstalled(kind))
+        }
+    }
+
+    /// The chat got another session while the message waited for the old
+    /// one's lock (#587): the new one counts its place, so the next row
+    /// doesn't take it.
+    #[tokio::test]
+    async fn a_message_that_waited_goes_to_the_chats_new_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(aitvaras_store::StoreConfig {
+            path: dir.path().join("t.sqlite"),
+            clock: ManualClock::new(),
+            ids: SequentialIds::new(),
+            readers: 2,
+        })
+        .unwrap();
+        let notifier = RecordingNotifier::new();
+        let engine = Engine::new(store.clone(), ToolRegistry::new(), notifier);
+        let service = ChatService::new(
+            store.clone(),
+            engine,
+            Arc::new(NoAgent),
+            dir.path().join("workspace"),
+            SequentialIds::new(),
+        );
+        let ids = store.ids();
+        let [source, chat] = [(); 2].map(|()| ChatId::new(ids.as_ref()));
+        let (project, permission) = store
+            .write(move |ctx| {
+                let project = ctx.create_project("Example")?.id;
+                for id in [source, chat] {
+                    let new = aitvaras_store::chats::NewChat::by_user(id, project, "claude", "c");
+                    chats::create(ctx, &new)?;
+                }
+                ctx.set_grant(&grants(project, source, chat)[0], true)?;
+                let found = conversation::permission(ctx.conn(), project, source, chat, None)?;
+                Ok((project, found.unwrap()))
+            })
+            .await
+            .unwrap();
+        let message = Message {
+            id: ids.new_uuid(),
+            project,
+            source,
+            draft: Draft {
+                chat,
+                kind: Kind::Info,
+                text: "the build is green".into(),
+                reply_to: None,
+                wake_on_receipt: false,
+                topic: None,
+            },
+            permission,
+            status: Status::Delivered,
+            reported: false,
+            dispatched: true,
+        };
+
+        let record = service.record(chat).await.unwrap();
+        let old = service.session(&record, AgentKind::Claude);
+        let held = old.state.lock().await;
+        let users = Arc::strong_count(&old);
+        let storing = tokio::spawn({
+            let (service, message) = (service.clone(), message.clone());
+            async move { service.store_message(chat, message, false).await }
+        });
+        // It has the old session now, and waits for its lock.
+        tokio::time::timeout(std::time::Duration::from_secs(20), async {
+            while Arc::strong_count(&old) == users {
+                tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+            }
+        })
+        .await
+        .unwrap();
+        let new = ChatService::new_session(&record, old.backend.clone());
+        lock(&service.sessions).insert(chat, new.clone());
+        drop(held);
+        storing.await.unwrap().unwrap();
+
+        let stored = store
+            .read(|conn| conversation::find(conn, chat, message.id))
+            .unwrap();
+        assert!(stored.is_some());
+        let length = async |session: &Session| {
+            let state = session.state.lock().await;
+            state.base + state.transcript.rows().len() as u64
+        };
+        assert_eq!((length(&old).await, length(&new).await), (0, 1));
+    }
+}

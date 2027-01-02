@@ -4,6 +4,8 @@
 
 #![allow(clippy::unwrap_used)]
 
+#[path = "github/lab.rs"]
+mod lab;
 #[path = "github/write.rs"]
 mod write;
 
@@ -107,6 +109,9 @@ async fn world(origin: &str) -> World {
     let gh = root.join("gh");
     std::fs::write(&gh, GH).unwrap();
     std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let glab = root.join("glab");
+    std::fs::write(&glab, lab::GLAB).unwrap();
+    std::fs::set_permissions(&glab, std::fs::Permissions::from_mode(0o755)).unwrap();
     std::fs::write(
         fake.join("repos_alex_site"),
         json!({ "full_name": "Alex/Site" }).to_string(),
@@ -154,8 +159,8 @@ async fn world(origin: &str) -> World {
         engine,
         tools: Vec::new(),
     };
-    let tools =
-        GitHubTools::new(w.store.clone(), w.engine.clone(), Git::new()).with_gh(Gh::at(gh, env));
+    let tools = GitHubTools::new(w.store.clone(), w.engine.clone(), Git::new())
+        .with_gh(Gh::at(gh, env).with_glab(glab));
     let spec = w.spec();
     let context = LaunchContext::new(&spec, "claude", Some(chat), Some(project), state)
         .with_commands(Some(w.commands()));
