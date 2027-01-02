@@ -3046,7 +3046,9 @@ async fn deleted_project_ends_messages(archived: bool) {
     assert_eq!((kept(chat).len(), kept(other).len()), (2, 2));
     let given_up = kept(other)[0].id;
     mac.store()
-        .write(move |ctx| turns::outbox_give_up(ctx, other, given_up))
+        .write(move |ctx| {
+            turns::outbox_give_up(ctx, other, given_up, turns::Gone::Project, "Server")
+        })
         .await
         .unwrap();
 
@@ -3069,13 +3071,13 @@ async fn deleted_project_ends_messages(archived: bool) {
         .set_project_mirrors(&general, ProjectMirrors::Off)
         .await
         .unwrap();
-    eventually(|| kept(chat).iter().all(|message| message.undelivered)).await;
+    eventually(|| kept(chat).iter().all(|message| message.gone.is_some())).await;
     // The one behind it went out, so it was passed over, not only late.
     eventually(|| kept(other).len() == 1).await;
     assert_eq!(kept(other)[0].text, "Given up");
-    // Only a deleted project ends a message as one. This one was tried
-    // before "Elsewhere", whose chat is newer.
-    assert!(!kept(deleted)[0].undelivered);
+    // Each says what is gone.
+    assert_eq!(kept(deleted)[0].gone, Some(turns::Gone::Chat));
+    assert_eq!(kept(chat)[0].gone, Some(turns::Gone::Project));
     let left = kept(chat);
     let texts: Vec<&str> = left.iter().map(|message| message.text.as_str()).collect();
     assert_eq!(texts, ["First", "Second"], "nothing is lost");
@@ -3119,6 +3121,226 @@ async fn deleted_project_ends_messages(archived: bool) {
     assert!(kept(chat).is_empty());
     assert!(!files.exists());
     screen.deliveries.until(|| shown().is_empty()).await;
+}
+
+/// The messages a device couldn't deliver, as its app lists them.
+#[derive(Debug, Default)]
+struct Undelivered(std::sync::Mutex<Vec<aitvaras_viewmodels::UndeliveredRow>>);
+
+impl aitvaras_viewmodels::UndeliveredListener for Undelivered {
+    fn on_undelivered(&self, messages: Vec<aitvaras_viewmodels::UndeliveredRow>) {
+        *self.0.lock().unwrap() = messages;
+    }
+}
+
+impl Undelivered {
+    fn lines(&self) -> Vec<(String, String)> {
+        let rows = self.0.lock().unwrap();
+        rows.iter()
+            .map(|row| (row.text.clone(), row.line.clone()))
+            .collect()
+    }
+}
+
+/// Keeps `text` for `chat` of `owner`, which is away.
+async fn keep_for(peer: &Peer, owner: &Peer, chat: ChatId, text: &str, files: &[String]) {
+    let remote = peer.core.on(&owner.id()).unwrap();
+    eventually_async(async || {
+        remote
+            .send_message_with(&chat.to_string(), text, files)
+            .await
+            .is_ok()
+    })
+    .await;
+}
+
+/// The chat is deleted while its device is away from the Mac (#494): the
+/// message ends where the user sees it, with its text, and Delete takes its
+/// file along.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_message_for_a_deleted_chat_is_listed_until_the_user_deletes_it() {
+    let (server, mac, _phone, net, project) = three().await;
+    let chat = server.chat(&project, "Garden", vec![user("Hi")]).await;
+    mac.core.pull_mirrors().await.unwrap();
+    eventually(|| mac.mirror(chat).is_some()).await;
+    let list = Arc::new(Undelivered::default());
+    let _open = mac.core.subscribe_undelivered(list.clone());
+
+    net.set_online(server.mesh.local_id(), false);
+    let data = b"kept".to_vec();
+    let file = mac.core.stage_attachment_data("a.txt", data).await.unwrap();
+    keep_for(&mac, &server, chat, "Water it", &[file.id]).await;
+    assert!(list.lines().is_empty(), "it only waits");
+    server
+        .store()
+        .write(move |ctx| mirrors::delete_own(ctx, chat))
+        .await
+        .unwrap();
+    net.bring_back(server.mesh.local_id());
+    mac.core.pull_mirrors().await.unwrap();
+    eventually(|| !list.lines().is_empty()).await;
+    let line = "For “Garden” on Server: the chat was deleted or moved".to_owned();
+    assert_eq!(list.lines(), [("Water it".to_owned(), line)]);
+
+    let row = list.0.lock().unwrap()[0].clone();
+    assert_eq!(row.files, 1);
+    let files = mac.dir.path().join("attachments/outbox").join(&row.id);
+    assert!(files.is_dir());
+    mac.core.delete_undelivered(&row.id).await.unwrap();
+    eventually(|| list.lines().is_empty() && !files.exists()).await;
+    assert!(mac.core.delete_undelivered(&row.id).await.is_err());
+}
+
+/// Unpaired: nothing goes to that device any more, and the text stays.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_message_for_a_removed_device_is_listed_with_its_name() {
+    let (server, mac, _phone, net, project) = three().await;
+    let chat = server.chat(&project, "Garden", vec![user("Hi")]).await;
+    let list = Arc::new(Undelivered::default());
+    let _open = mac.core.subscribe_undelivered(list.clone());
+    net.set_online(server.mesh.local_id(), false);
+    keep_for(&mac, &server, chat, "First", &[]).await;
+    keep_for(&mac, &server, chat, "Second", &[]).await;
+    mac.core.unpair(&server.id()).await.unwrap();
+    eventually(|| list.lines().len() == 2).await;
+    let line = "For a chat on Server: the device was removed".to_owned();
+    assert_eq!(
+        list.lines(),
+        [
+            ("Second".to_owned(), line.clone()),
+            ("First".to_owned(), line)
+        ]
+    );
+}
+
+/// A chat that moved while messages waited: they follow it in order to the
+/// device its old one signed it over to. One that may have arrived already
+/// doesn't, so the agent never gets it twice.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn messages_follow_a_moved_chat_unless_they_may_have_arrived() {
+    use aitvaras_store::turns;
+    for tried in [false, true] {
+        let (server, mac, _phone, net, project) = three().await;
+        let laptop = peer(&net, 4, "Laptop").await;
+        laptop
+            .core
+            .pair(&server.mesh.open_pairing().encode())
+            .await
+            .unwrap();
+        approving::let_in(&mac.core, &laptop.core).await;
+        approving::may_use_each_other(&[&server.core, &mac.core, &laptop.core]).await;
+        laptop
+            .core
+            .pair(&mac.mesh.open_pairing().encode())
+            .await
+            .unwrap();
+        let p: ProjectId = project.parse().unwrap();
+        eventually(|| {
+            let known = |c: &_| aitvaras_store::ops::get_project(c, p);
+            laptop.store().read(known).unwrap().is_some()
+        })
+        .await;
+        mac.core
+            .set_project_storage(&project, ProjectStorage::LinkedFolder)
+            .await
+            .unwrap();
+        for peer in [&server, &laptop] {
+            let dir = peer.dir.path().join("site");
+            std::fs::create_dir_all(&dir).unwrap();
+            let dir = Some(dir.to_string_lossy().into());
+            peer.core.set_project_folder(&project, dir).await.unwrap();
+        }
+        let chat = server.chat(&project, "Garden", vec![user("Hi")]).await;
+        mac.core.pull_mirrors().await.unwrap();
+        eventually(|| mac.mirror(chat).is_some()).await;
+        let list = Arc::new(Undelivered::default());
+        let _open = mac.core.subscribe_undelivered(list.clone());
+
+        // The Mac is away from both while the chat moves.
+        net.set_online(mac.mesh.local_id(), false);
+        keep_for(&mac, &server, chat, "First", &[]).await;
+        keep_for(&mac, &server, chat, "Second", &[]).await;
+        let (from, to) = (server.id(), laptop.id());
+        let kept = |device: &str| {
+            mac.store()
+                .read(|conn| turns::outbox(conn, device, Some(chat)))
+                .unwrap()
+        };
+        if tried {
+            for message in kept(&from) {
+                mac.store()
+                    .write(move |ctx| turns::outbox_tried(ctx, message.id, true))
+                    .await
+                    .unwrap();
+            }
+        }
+        server
+            .core
+            .move_chat(&chat.to_string(), &to, MoveOptions::default())
+            .await
+            .unwrap();
+        let here = |c: &_| chats::get(c, chat);
+        eventually(|| laptop.store().read(here).unwrap().is_some()).await;
+        net.bring_back(mac.mesh.local_id());
+        mac.core.pull_mirrors().await.unwrap();
+
+        let said = || {
+            let length = laptop.store().read(here).unwrap().unwrap().rows;
+            let rows = laptop
+                .store()
+                .read(|conn| chats::range(conn, chat, 1, length))
+                .unwrap();
+            let all: String = rows.iter().map(|row| row.json.as_str()).collect();
+            let queued = laptop.store().read(|c| turns::queue(c, chat)).unwrap();
+            let queued: String = queued.iter().map(|q| q.text.as_str()).collect();
+            format!("{all}{queued}")
+        };
+        if tried {
+            eventually(|| list.lines().len() == 2).await;
+            assert!(!said().contains("First"), "{}", said());
+            continue;
+        }
+        eventually(|| kept(&from).is_empty() && kept(&to).is_empty()).await;
+        let said = said();
+        let (first, second) = (said.find("First"), said.find("Second"));
+        assert!(first.is_some() && first < second, "{said}");
+        assert!(list.lines().is_empty());
+    }
+}
+
+/// Attack: a paired device claims a chat to get the messages waiting for it.
+/// Without the signed handover they stay for the chat's own device.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_claimed_chat_gets_none_of_the_waiting_messages() {
+    use aitvaras_store::turns;
+    let (server, mac, phone, net, project) = three().await;
+    let chat = server.chat(&project, "Garden", vec![user("Hi")]).await;
+    mac.core.pull_mirrors().await.unwrap();
+    eventually(|| mac.mirror(chat).is_some()).await;
+    net.set_online(server.mesh.local_id(), false);
+    keep_for(&mac, &server, chat, "Only for the server", &[]).await;
+
+    let p: ProjectId = project.parse().unwrap();
+    phone
+        .store()
+        .write(move |ctx| {
+            chats::create(ctx, &NewChat::by_user(chat, p, "claude", "Garden"))?;
+            mirrors::set_hops(ctx, chat, 1)
+        })
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        mac.core.pull_mirrors().await.unwrap();
+        mac.core.look_for_devices().await;
+    }
+    let kept = |device: &str| {
+        let read = |c: &_| turns::outbox(c, device, Some(chat));
+        mac.store().read(read).unwrap()
+    };
+    assert_eq!(kept(&server.id()).len(), 1);
+    assert!(kept(&phone.id()).is_empty());
+    let queued = phone.store().read(|c| turns::queue(c, chat)).unwrap();
+    assert!(queued.is_empty());
 }
 
 /// A message arrived, but its answer was lost: the device that sent it

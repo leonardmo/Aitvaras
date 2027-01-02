@@ -61,6 +61,7 @@ pub mod repositories;
 pub mod restricted;
 pub mod servers;
 pub mod settings;
+pub mod skill_text;
 mod store;
 pub mod subchats;
 pub mod turns;

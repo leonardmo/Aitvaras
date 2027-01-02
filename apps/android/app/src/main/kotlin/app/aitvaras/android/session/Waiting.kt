@@ -16,7 +16,7 @@ enum class WaitingWay(val title: String) {
  * that runs. [card]: the handover card that is up; everything waits for its answer. The cases are in design/turns.json, "waiting".
  */
 fun QueuedMessage.note(working: Boolean, paused: Boolean = false, card: HandoverCardView? = null, archived: Boolean = false): String? = when {
-    undelivered -> "Not delivered: the project was deleted"
+    undelivered -> "Not delivered: ${undeliveredWhy ?: "the project was deleted"}"
     waitingOn != null -> if (archived) "Queued until you unarchive this chat" else "Queued, delivers when $waitingOn is online"
     held -> "Editing"
     working && card != null -> if (card.summarizing) "Sends when the summary is written" else "Waits for your answer"

@@ -219,6 +219,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0055_trigger_limit",
         include_str!("../migrations/0055_trigger_limit.sql"),
     ),
+    (
+        "0057_undelivered_why",
+        include_str!("../migrations/0057_undelivered_why.sql"),
+    ),
 ];
 
 /// The schema version this build creates and understands.

@@ -41,6 +41,9 @@ export const caution = (text) => `<div class="ask-risk">${ic('shieldAlert', 14)}
 // A change of a value reads as one thing: what it is, then old → new.
 const changes = (rows) => `<div class="ask-changes">${rows.map(([what, old, now]) => `<div class="ask-change"><span>${what}</span><div><s>${old}</s>${ic('arrowRight', 13)}<b>${now}</b></div></div>`).join('')}</div>`;
 
+// A skill's whole text; of a change also the lines that go.
+const skillText = (file, lines) => `<div class="ask-sent"><div><span>${file}</span><p class="ask-skill">${lines.map(([sign, text]) => `<code class="${{ '+': 'added', '−': 'removed' }[sign] ?? ''}"><i>${sign}</i>${text}</code>`).join('')}</p></div></div><span class="label">New chats in this project use it.</span>`;
+
 // A thing that will be added: its icon, its name and where it lives.
 const thing = (iconName, name, where, extra = '') => `<div class="ask-thing"><span class="svc-icon">${ic(iconName, 17)}</span><div class="ask-title"><b>${name}</b><code>${where}</code></div>${extra}</div>`;
 
@@ -74,6 +77,7 @@ export const cardsView = (ui, { lbl, resolved, memoryLines }) => {
   ${card('plan', 'Plan', '<ul class="steps"><li class="pending"><span class="mark"></span>Replace the fixed wait with the merged event</li><li class="pending"><span class="mark"></span>Add a 5 s timeout with a clear message</li><li class="pending"><span class="mark"></span>Run the test 20 times on CI</li></ul>', btn('Keep planning') + btn('Approve plan', 'primary'), { sub: '3 steps' })}
   ${card('wrench', 'Change 2 settings', changes([['Default agent', 'Local', 'Claude'], ['Effort', 'Low', 'Medium']]), approve(), { sub: 'Proposed by Claude' })}
   ${card('wrench', 'Change 2 settings', changes([['Mode for new chats', 'Ask', 'Auto'], ['Full access ends after', '60 minutes', 'Never']]) + caution('Chats could run commands without asking, for as long as they like'), approve(), { tone: 'risk', sub: 'Proposed by Claude' })}
+  ${card('wrench', 'Change the skill “release-notes”?', skillText('.claude/skills/release-notes/SKILL.md', [['', '---'], ['', 'name: release-notes'], ['', 'description: Writes the release notes'], ['+', 'allowed-tools: Bash(git log:*)'], ['', '---'], ['−', 'List the merged changes.'], ['+', 'Group the merged changes by what they mean for users.']]) + caution('Its header also sets allowed-tools, which can let it use tools or run commands without asking.'), approve())}
   ${card('plus', 'Add an MCP server', `${thing('calendar', 'Calendar', 'calendar-mcp --read-only')}<div class="icon-pick"><span class="label">Icon</span>${picks.map((n, i) => `<button class="pick ${i === 0 ? 'on' : ''}" title="Use this icon">${ic(n)}</button>`).join('')}</div>`, approve(), { sub: 'For all projects' })}
   ${card('plus', 'Add an MCP server', `${thing('globe', 'Issue tracker', 'mcp.example.com')}<label class="ask-option own">${ic('lock', 16)}<input type="password" placeholder="Key (only you see it)" aria-label="Key"></label>`, approve(), { sub: 'For Website' })}
   ${card('globe', 'Connect to registry.example.com', '', allow(), { sub: 'New to this project' })}

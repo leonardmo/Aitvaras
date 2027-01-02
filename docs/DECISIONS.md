@@ -1255,6 +1255,8 @@ readable diff that the user approves or rejects.
   applies without the user's approval.
 - Whenever an agent can do part of a setup itself, it does, and the user's
   job becomes reviewing.
+- **A project's skills are proposed too.** A skill tells later chats what to do, so its
+  card shows the whole text or what changes in it, and a yes writes exactly that.
 - Credentials enter only through secure fields or OAuth. Agents never see
   them.
 

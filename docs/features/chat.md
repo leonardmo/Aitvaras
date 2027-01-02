@@ -514,10 +514,19 @@ issues from that app that are still wanted.
     Each carries its ID, so a
     resend after a lost answer never sends twice. Only Delete works on a
     message waiting here. A message the other device would refuse (over
-    the size limit) isn't kept, so it can't hold up the ones behind it. If
-    the chat's project was deleted meanwhile, the message shows as "Not
-    delivered: the project was deleted" and isn't sent again. Delete removes
-    it.
+    the size limit) isn't kept, so it can't hold up the ones behind it.
+  - **A message that can't arrive any more** ends as "Not delivered" with why:
+    the project was deleted, the chat was deleted or moved, or the device isn't
+    one of the user's any more (#494). It isn't sent again, a notification says
+    so once, and it waits in Activity under "Not delivered" with Copy and
+    Delete, since its chat may not be there to open.
+    - When the chat moved to another device, the message follows only if this
+      device can prove where it went: each handover in its copy of the chat is
+      signed by the device that gave it away. A paired device's word isn't
+      enough, since the message would then go to whoever claims the chat.
+    - A message that may have arrived before the connection broke doesn't
+      follow: the chat would get it twice. It ends as "Not delivered" too.
+    - A server keeps no such messages: nobody writes on it.
   - Sent messages can't be edited. A wrong message is fixed by Stop and
     sending the right one.
 - **Attachments**, screenshots first:

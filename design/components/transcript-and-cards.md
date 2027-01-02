@@ -122,6 +122,7 @@ belongs to, never across a gap.
 | Something added | a well with its icon, its name and, in mono below, its address or command; alternative icons under it |
 | Branch or commit | from → to, as two chips |
 | Text sent in the user's name | one well per text, whole: never cut, never rendered, and what doesn't show in it spelled out ("⟨U+202E⟩"). Where it belongs in `text.footnote` above it ("src/sync.rs, line 40") |
+| Skill | its file in `text.footnote`, then one well with the whole text in mono: never cut, never rendered, what doesn't show in it spelled out. Changing one, the lines that come and go as in the Changes view, with their sign. Below: "New chats in this project use it." |
 | Options | one well per option, with a radio mark; picked: selection tint and a 1.5 pt focus ring |
 | Own text ("Something else…", a key) | the well itself is the field: glyph, then the text, centered. Never a box inside a box |
 
@@ -138,6 +139,7 @@ A **well** is `surface.cardWell`, `radius.sm`.
 | Plan: the steps as a pending step list | Keep planning (secondary), Approve plan (primary) |
 | Question: options, and "Something else…" | Answer (primary) |
 | Proposal: what changes or is added; a secret only the user sees; what gets less secure as a risk strip | Reject (secondary), Approve (primary) |
+| Skill: "Add the skill “release-notes”?" or "Change the skill “release-notes”?"; with other changes in the same request it is one of them, and the title stays the proposal's | Reject (secondary), Approve (primary) |
 | Memory: one quiet line in the turn's details (Saved, Changed, Moved to trash) with Undo; in Ask an approval card first; the full card shows the fact and where it came from | Forget (plain), Edit (secondary) |
 | Result: what changed, then file chips | none |
 | Start a subchat: the reason as the secondary line, then the brief as the well itself, editable, and chips for device, agent with model and effort (the composer's picker), permissions and Own worktree | Don't start (secondary), Start (primary) |

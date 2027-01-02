@@ -462,7 +462,8 @@
     {"name": "After a stopped or failed turn", "working": false, "message": {}, "note": null, "buttons": ["Send now"]},
     {"name": "While it is edited", "working": true, "message": {"held": true, "fitsTurn": true}, "note": "Editing", "buttons": []},
     {"name": "Kept while its device is offline", "working": true, "message": {"waitingOn": "Home server"}, "note": "Queued, delivers when Home server is online", "buttons": []},
-    {"name": "Its project was deleted", "working": false, "message": {"waitingOn": "Home server", "undelivered": true}, "note": "Not delivered: the project was deleted", "buttons": []}
+    {"name": "Its project was deleted", "working": false, "message": {"waitingOn": "Home server", "undelivered": true, "undeliveredWhy": "the project was deleted"}, "note": "Not delivered: the project was deleted", "buttons": []},
+    {"name": "Its device is gone", "working": false, "message": {"waitingOn": "Home server", "undelivered": true, "undeliveredWhy": "the device isn't one of yours any more"}, "note": "Not delivered: the device isn't one of yours any more", "buttons": []}
   ],
   "handed": [
     {

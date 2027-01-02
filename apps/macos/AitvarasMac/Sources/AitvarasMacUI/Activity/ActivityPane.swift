@@ -39,6 +39,9 @@ struct ActivityPane: View {
             if !session.allApprovals.isEmpty {
                 ApprovalCardsView(session: session, title: "Waiting for you")
             }
+            if !session.undelivered.isEmpty {
+                UndeliveredList(rows: session.undelivered) { session.deleteUndelivered($0) }
+            }
             ZStack(alignment: .bottomTrailing) {
                 if let list {
                     // A list is one scroll view, so another log is another view.

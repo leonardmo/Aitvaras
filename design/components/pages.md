@@ -9,6 +9,12 @@ settings page, with the title and search in the header.
 
 - **Waiting for you** first: the approval cards in full, so they can be answered
   here.
+- **Not delivered** next, while there is any: messages the user wrote to another
+  device's chat that can't reach it any more (docs/features/chat.md, "Queue").
+  Each has up to three lines of its text, how many files it had, for which chat and
+  device and why ("For “Plan the week” on Home server: the chat was deleted or
+  moved"), then **Copy** and **Delete**. They stay until deleted. The notification
+  about one leads here.
 - Then one line per action, the newest first, in a group for each day ("Today",
   "Yesterday", "Monday, December 14"; they change at midnight and with
   the time zone, also while the page is open): outcome tile, what, below it which chat,

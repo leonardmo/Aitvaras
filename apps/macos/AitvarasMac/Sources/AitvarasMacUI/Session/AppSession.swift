@@ -13,6 +13,8 @@ public final class AppSession {
     let search: ChatFinder
     public let projects = KeyedList<ProjectsPatch>()
     public let approvals = KeyedList<ApprovalsPatch>()
+    /// Messages that can't reach their chat any more (pages.md, "Activity").
+    public var undelivered: [UndeliveredRow] = []
     public let chats = KeyedList<ChatsPatch>()
     /// Other devices' chats kept here as read-only copies (D11).
     public let mirrors = KeyedList<MirrorsPatch>()
@@ -234,6 +236,9 @@ public final class AppSession {
             guard let self else { return }
             projects.apply($0)
             markLoaded(.projects)
+        }))
+        subscriptions.append(core.subscribeUndelivered(listener: UndeliveredFeed { [weak self] in
+            self?.undelivered = $0
         }))
         subscriptions.append(core.subscribeApprovals(listener: PatchFeed<ApprovalsPatch> { [weak self] in
             guard let self else { return }

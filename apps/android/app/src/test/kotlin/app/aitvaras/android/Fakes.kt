@@ -62,6 +62,7 @@ import uniffi.aitvaras_viewmodels.SettingsSearchHit
 import uniffi.aitvaras_viewmodels.SignInCli
 import uniffi.aitvaras_viewmodels.SubchatsListener
 import uniffi.aitvaras_viewmodels.TranscriptListener
+import uniffi.aitvaras_viewmodels.UndeliveredListener
 import uniffi.aitvaras_viewmodels.UpdateTo
 import uniffi.aitvaras_viewmodels.WaitingPlace
 import uniffi.aitvaras_viewmodels.WaitingView
@@ -473,6 +474,7 @@ internal class SilentCore : AitvarasCore(NoHandle) {
     override fun subscribeMcpServers(listener: McpServersListener) = SilentSubscription().also { mcpServers = listener }
     override fun subscribeMemories(filter: MemoryFilter, listener: MemoryListener) = MemoryScreenSubscription(NoHandle)
     var mirrors: MirrorsListener? = null
+    override fun subscribeUndelivered(listener: UndeliveredListener) = SilentSubscription()
     override fun subscribeMirrors(listener: MirrorsListener) = SilentSubscription().also { mirrors = listener }
     override fun subscribeMirrorTranscript(chatId: String, window: WindowRequest, listener: TranscriptListener) = SilentWindow()
     override fun subscribePermissions(listener: PermissionsListener) = SilentSubscription()

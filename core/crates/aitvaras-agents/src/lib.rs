@@ -32,6 +32,7 @@ pub mod pi_release;
 pub mod probe;
 mod registries;
 pub mod sandbox;
+pub mod skills;
 pub mod steps;
 pub mod transcript;
 mod transport;

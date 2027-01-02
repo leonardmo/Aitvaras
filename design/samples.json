@@ -30,6 +30,7 @@
       "question": "A question, one answer picked",
       "plan": "A plan",
       "proposal": "Configuration changes",
+      "skill": "A skill an agent wants to change",
       "handover": "Catch-up over budget",
       "start-subchat": "A subchat to start",
       "start-states": "A subchat that waits for its device, started or couldn't",

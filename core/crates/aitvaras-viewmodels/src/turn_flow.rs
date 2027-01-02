@@ -67,12 +67,15 @@ pub struct QueuedMessage {
     /// that device's name ("Queued, delivers when ‹device› is online").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waiting_on: Option<String>,
-    /// Kept on this device, but it won't go out any more: the device that
-    /// runs the chat answered that the chat's project was deleted. Only
-    /// Delete works on it.
+    /// Kept on this device, but it won't go out any more: its chat, project
+    /// or device is gone. Only Delete works on it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub undelivered: bool,
+    /// Why, for the user: "the project was deleted".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub undelivered_why: Option<String>,
     /// For the running turn: the agent gets it at its next step.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
@@ -248,6 +251,7 @@ pub(crate) fn load(
             held: q.held,
             waiting_on: None,
             undelivered: false,
+            undelivered_why: None,
             into_turn: q.into_turn && takes(""),
             files: u32::try_from(q.attachments.len()).unwrap_or(u32::MAX),
         })

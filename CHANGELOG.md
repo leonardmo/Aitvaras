@@ -13,6 +13,11 @@ Notable changes per release. The format follows
   Settings, This phone, Version. Android asks once more before it installs. Coming from a
   debug build, it is a new app that has to be paired again; `docs/INSTALL.md` has the
   steps.
+- **Agents can ask to add a skill:** the card shows the whole text, and for a change
+  which lines come and go. Aitvaras writes it into the project after your yes.
+- **Messages that can't be delivered** to a deleted chat or a removed device no
+  longer wait for ever: they are in Activity with the reason, to copy or delete, and
+  a notification says so. One for a chat that moved follows it to its new device.
 - **Choose the account a subchat runs on:** the start card has a row for each of your
   accounts and names the one it will use. Agents see each account by your name for it,
   with its own limits, and can propose one.

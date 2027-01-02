@@ -258,3 +258,21 @@ commands, subagents, hooks and MCP servers. The setup page shows them with
 their source file. Aitvaras never writes the agent's own config or the
 repository for this. Repo-defined MCP servers need an approval on first use
 per revision.
+
+**An agent adds or changes a skill by asking** (#195). The folders a CLI loads
+skills from are read-only in the sandbox, because whatever is in them runs in
+every later chat. So an agent proposes the skill like any other change (D16,
+`write_skill`), and Aitvaras writes the file after the yes:
+
+- The card shows the whole text as it is, and for a skill that is there already
+  which lines come and go. It says so when the skill's header sets more than its
+  name and description, or when it has commands that run as soon as it is used.
+- Only for the agent's own project, in the folder its chat works in, and for its
+  own kind of agent: `.claude/skills` or `.agents/skills`. It is a change in the
+  working copy like any other, to commit or to discard.
+- A text whose header Aitvaras can't read for sure is refused, as is one with
+  hidden characters or over 12 KB. Nothing is written through a link, and
+  nothing once the file is no longer the one the card compared with.
+- Not in Lockdown. Chats that run already keep the skills they started with.
+- Skills for every project, and skills that come with more files, stay the
+  user's own to install.

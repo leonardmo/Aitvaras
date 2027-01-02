@@ -39,7 +39,10 @@ class PhoneNotifier(private val context: Context) : NotificationSink {
 
     /** What this phone's own core says, such as a device that waits to join. */
     override fun post(notification: NotificationRequest) =
-        show(notification.id, if (notification.needsYou) NEEDS_YOU else CHATS, notification.title, notification.body, open = null, locked = "News from your devices")
+        show(notification.id, if (notification.needsYou) NEEDS_YOU else CHATS, notification.title, notification.body, page(notification.id), locked = "News from your devices")
+
+    /** A message that couldn't be delivered is kept in Activity. */
+    private fun page(id: String) = if (id.startsWith("undelivered-")) Intent(context, MainActivity::class.java).putExtra(ACTIVITY, true) else null
 
     override fun takeDown(id: String) = manager.cancel(id, 0)
 
@@ -115,6 +118,7 @@ class PhoneNotifier(private val context: Context) : NotificationSink {
     companion object {
         const val DEVICE = "device"
         const val CHAT = "chat"
+        const val ACTIVITY = "activity"
         private const val NEEDS_YOU = "needs-you-2"
         private const val CHATS = "chats-2"
         private const val NUMBER = "number"

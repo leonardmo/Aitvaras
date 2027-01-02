@@ -174,6 +174,8 @@ fun ActivityScreen(session: Session, clock: () -> Long = System::currentTimeMill
                 }
             }
         }
+        val kept = session.undelivered
+        if (kept.isNotEmpty()) item(key = "undelivered") { UndeliveredGroup(kept) { session.deleteUndelivered(it) } }
         if (others.isNotEmpty()) item(key = "device") {
             Group { ListRow("Log of", symbol = device?.row?.symbol ?: R.drawable.sym_mobile, onClick = { choosing = true }) { Next(device?.row?.name ?: "This phone") } }
         }

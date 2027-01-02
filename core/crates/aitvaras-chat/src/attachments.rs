@@ -162,6 +162,13 @@ impl Attachments {
         self.stage(name, data)
     }
 
+    /// Stages a file this store kept itself ([`Self::keep_outgoing`]).
+    pub fn stage_kept(&self, path: &Path) -> Result<AttachmentRef, AttachmentError> {
+        let name = path.file_name().ok_or(AttachmentError::NotFound)?;
+        let file = std::fs::File::open(path).map_err(storage)?;
+        self.stage(clean_name(&name.to_string_lossy()), file)
+    }
+
     /// Stages a verified mesh download using the local attachment rules.
     pub fn stage_download(
         &self,

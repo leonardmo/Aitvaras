@@ -10,6 +10,7 @@ use std::{
     },
 };
 
+use aitvaras_agents::{AgentKind, skills};
 use aitvaras_model::StoredMark;
 use aitvaras_model::settings::{REGISTRY, SettingKind, ValueType};
 use aitvaras_model::{
@@ -22,6 +23,7 @@ use aitvaras_store::mcp::McpServerRecord;
 use aitvaras_store::proposals::{
     self, Asks, ChangeRequest, Decision, Proposal, ServerCheck, Status, Transport,
 };
+use aitvaras_store::skill_text::{LineChange, SkillCard};
 use aitvaras_store::{Change, Store, StoreError, activity, mcp, ops, settings};
 use aitvaras_tools::{AitvarasTool, Gateway, LaunchContext, McpSecrets};
 use serde::{Deserialize, Serialize};
@@ -61,6 +63,11 @@ impl AitvarasTool for ConfigurationTool {
         let project = launch.project?;
         let chat = launch.chat?;
         let input = launch.state.borrow().turn.clone();
+        // Not for a launch that writes nowhere: Lockdown and background jobs.
+        let skills = launch
+            .writing()
+            .and(aitvaras_chat::parse_agent(&launch.agent).ok())
+            .map(|agent| (launch.cwd.clone(), agent));
         let provenance = Provenance {
             chat: Some(chat),
             agent: Some(launch.agent.clone()),
@@ -72,9 +79,9 @@ impl AitvarasTool for ConfigurationTool {
             (
                 CONFIGURATION_PROPOSAL_TOOL,
                 "Draft a configuration proposal",
-                "Change Aitvaras's settings, projects, permissions, MCP servers and model servers. This is the only way: your CLI's own setup (/mcp, claude mcp add, codex mcp, its config files) doesn't reach Aitvaras chats, so never send the user to a terminal or a slash command for it. When asked to connect a service or add an MCP server, find its address and submit it here. Submit all requested changes together in one proposal. Only the user can approve this card. Continue the conversation while it waits. Use aitvaras_read_settings for setting IDs, values and project IDs. Use null to reset a setting. If each new worktree of the project needs the same setup first, such as installing dependencies, propose the setting project.setup.command. The user signs in to a hosted server in the browser: its card has Connect and then Sign In, and once it is connected you are told and can use its tools. The card asks for a key only if the server has no browser sign-in, so don't ask the user for one; if you know which header or environment fields its key goes into, supply their names. Use public_value only for known public configuration. Never put credentials into arguments or URLs.",
+                "Change Aitvaras's settings, projects, permissions, MCP servers and model servers. This is the only way: your CLI's own setup (/mcp, claude mcp add, codex mcp, its config files) doesn't reach Aitvaras chats, so never send the user to a terminal or a slash command for it. When asked to connect a service or add an MCP server, find its address and submit it here. Submit all requested changes together in one proposal. Only the user can approve this card. Continue the conversation while it waits. Use aitvaras_read_settings for setting IDs, values and project IDs. Use null to reset a setting. If each new worktree of the project needs the same setup first, such as installing dependencies, propose the setting project.setup.command. The user signs in to a hosted server in the browser: its card has Connect and then Sign In, and once it is connected you are told and can use its tools. The card asks for a key only if the server has no browser sign-in, so don't ask the user for one; if you know which header or environment fields its key goes into, supply their names. Use public_value only for known public configuration. Never put credentials into arguments or URLs. To add a skill to this project or change one, propose write_skill: its folder is read-only for you.",
                 Risk::ReversibleWrite,
-                proposal_schema(),
+                proposal_schema(skills.is_some()),
             )
         } else {
             (
@@ -92,6 +99,7 @@ impl AitvarasTool for ConfigurationTool {
             provenance,
             secrets: self.secrets.clone(),
             workspace: self.workspace.clone(),
+            skills,
             submit: self.submit,
         }))
     }
@@ -115,7 +123,7 @@ fn definition(
     }
 }
 
-fn proposal_schema() -> Value {
+fn proposal_schema(skills: bool) -> Value {
     // The Rust types independently enforce the wire format, including
     // unknown fields. Tool clients vary in how strictly they use the schema.
     let fields = json!({"type": "array", "items": {"type": "object", "required": ["name"],
@@ -158,7 +166,7 @@ fn proposal_schema() -> Value {
             "properties": {"kind": {"const": "projects"}, "projects": {"type": "array", "items": {"type": "string"}}}}
        ]}
     }});
-    json!({
+    let mut schema = json!({
         "type": "object",
         "required": ["changes"],
         "additionalProperties": false,
@@ -188,7 +196,17 @@ fn proposal_schema() -> Value {
                 add_mcp_server
             ]}}
         }
-    })
+    });
+    if skills && let Some(kinds) = schema["properties"]["changes"]["items"]["oneOf"].as_array_mut()
+    {
+        kinds.push(json!({"type": "object", "required": ["kind", "project", "name", "content"], "additionalProperties": false,
+            "description": "Add a skill to the current project for your kind of agent, or replace the one with this name. The user reads the whole text. New chats load it once they approve.",
+            "properties": {"kind": {"const": "write_skill"}, "project": {"type": "string"},
+                "name": {"type": "string", "description": "1 to 64 lowercase letters, digits and hyphens."},
+                "content": {"type": "string", "maxLength": aitvaras_store::skill_text::MAX_SKILL_BYTES,
+                    "description": "The whole SKILL.md: a header of plain `key: value` lines between two lines of ---, with the same name and a description, then the instructions."}}}));
+    }
+    schema
 }
 
 #[derive(Debug)]
@@ -199,6 +217,8 @@ struct ConfigurationCall {
     provenance: Provenance,
     secrets: Arc<dyn McpSecrets>,
     workspace: PathBuf,
+    /// The folder the chat works in, and for which agent its skills are.
+    skills: Option<(PathBuf, AgentKind)>,
     submit: bool,
 }
 
@@ -212,6 +232,69 @@ struct Submission {
 #[serde(deny_unknown_fields)]
 struct ReadSettings {
     project: Option<ProjectId>,
+}
+
+impl ConfigurationCall {
+    /// Where the skill `name` goes, and the text that is there now.
+    async fn skill(&self, name: String) -> Result<(String, String, Option<String>), ToolError> {
+        let (folder, agent) = self
+            .skills
+            .clone()
+            .ok_or_else(|| ToolError::InvalidInput("This chat can't add a skill.".to_owned()))?;
+        if !skills::is_name(&name) {
+            return Err(ToolError::InvalidInput(
+                "Name the skill with 1 to 64 lowercase letters, digits and hyphens.".into(),
+            ));
+        }
+        let shown = (
+            folder.display().to_string(),
+            agent.skill_file(&name).display().to_string(),
+        );
+        let before = tokio::task::spawn_blocking(move || skills::read(&folder, agent, &name))
+            .await
+            .map_err(|_| ToolError::Failed("Reading the skill stopped.".into()))?
+            .map_err(|error| {
+                ToolError::Failed(format!("The project's skills can't be changed: {error}."))
+            })?;
+        Ok((shown.0, shown.1, before))
+    }
+}
+
+/// The skills of a proposal: with `check`, whether each can still be written
+/// as the card showed it, else writes them.
+pub(crate) fn write_skills(proposal: &Proposal, check: bool) -> Result<(), CoreError> {
+    let invalid = |message: String| CoreError::Invalid { message };
+    for request in &proposal.requests {
+        let ChangeRequest::WriteSkill {
+            name,
+            content,
+            before,
+            folder,
+            ..
+        } = request
+        else {
+            continue;
+        };
+        let agent = proposal.provenance.agent.as_deref().unwrap_or_default();
+        let agent = aitvaras_chat::parse_agent(agent).map_err(|_| CoreError::not_found("agent"))?;
+        let folder = Path::new(folder);
+        if !check {
+            skills::write(folder, agent, name, content, before.as_deref()).map_err(|error| {
+                invalid(format!(
+                    "Approved, but the skill {name} wasn't written: {error}."
+                ))
+            })?;
+            continue;
+        }
+        let now = skills::read(folder, agent, name)
+            .map_err(|error| invalid(format!("The skill {name} can't be written: {error}.")))?;
+        if now != *before {
+            return Err(invalid(format!(
+                "The skill {name} changed meanwhile. Reject this and ask for it again."
+            )));
+        }
+    }
+    Ok(())
 }
 
 #[async_trait::async_trait]
@@ -252,6 +335,16 @@ impl Tool for ConfigurationCall {
                         crate::permissions::entry(&self.store, &self.workspace, *project, command)
                             .await?;
                     (*command, *folder) = (entry.command, entry.folder);
+                }
+                if let ChangeRequest::WriteSkill {
+                    name,
+                    file,
+                    before,
+                    folder,
+                    ..
+                } = change
+                {
+                    (*folder, *file, *before) = self.skill(name.clone()).await?;
                 }
                 if let ChangeRequest::AllowHost { host, .. } = change {
                     *host = aitvaras_tools::network::host_name(host).ok_or_else(|| {
@@ -339,6 +432,61 @@ pub struct ProposalChangeView {
     pub warning: Option<String>,
     /// For a hosted server, what its card shows instead of the lines above.
     pub connect: Option<ProposalConnectView>,
+    /// For a skill, its text instead of `before` and `after`.
+    #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub skill: Option<ProposalSkillView>,
+}
+
+/// A skill an agent wants to add to its project or change (#195).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct ProposalSkillView {
+    pub name: String,
+    /// Its file in the project.
+    pub file: String,
+    pub replaces: bool,
+    pub lines: Vec<ProposalSkillLine>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
+pub struct ProposalSkillLine {
+    pub change: SkillLineChange,
+    pub text: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+#[serde(rename_all = "camelCase")]
+pub enum SkillLineChange {
+    Same,
+    Added,
+    Removed,
+}
+
+impl From<SkillCard> for ProposalSkillView {
+    fn from(skill: SkillCard) -> Self {
+        ProposalSkillView {
+            name: skill.name,
+            file: skill.file,
+            replaces: skill.replaces,
+            lines: skill
+                .lines
+                .into_iter()
+                .map(|line| ProposalSkillLine {
+                    change: match line.change {
+                        LineChange::Same => SkillLineChange::Same,
+                        LineChange::Added => SkillLineChange::Added,
+                        LineChange::Removed => SkillLineChange::Removed,
+                    },
+                    text: line.text,
+                })
+                .collect(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -649,6 +797,7 @@ impl From<Proposal> for ProposalView {
                         location: connect.location,
                         headers: connect.headers,
                     }),
+                    skill: change.skill.map(Into::into),
                 })
                 .collect(),
         }
@@ -1313,6 +1462,113 @@ mod tests {
         .unwrap()
         .unwrap();
         serde_json::from_str(&line).unwrap()
+    }
+
+    /// A skill (#195) is written where the card says and as it says, only
+    /// after the yes, and only while that is still what it replaces.
+    #[tokio::test]
+    async fn a_skill_is_written_once_the_user_approves_what_the_card_shows() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = crate::CoreConfig::new(dir.path().join("test.sqlite"));
+        config.agents = crate::AgentSource::Disabled;
+        let secrets: Arc<dyn McpSecrets> = Arc::new(StoredMcpSecrets(Arc::new(
+            aitvaras_mesh::MemorySecretStore::new(),
+        )));
+        config.mcp_secrets = Some(secrets.clone());
+        let core = crate::Core::open(config, Arc::new(NoNotifier))
+            .await
+            .unwrap();
+        let store = core.store();
+        let site = dir.path().join("site");
+        std::fs::create_dir(&site).unwrap();
+        let chat = ChatId::new(store.ids().as_ref());
+        let (project, other) = store
+            .write(move |ctx| {
+                let project = ctx.create_project("Site")?.id;
+                let other = ctx.create_project("Shop")?.id;
+                chats::create(ctx, &NewChat::by_user(chat, project, "claude", "Go"))?;
+                Ok((project, other))
+            })
+            .await
+            .unwrap();
+        let tool = |writes: bool| {
+            let (_mode, state) = tokio::sync::watch::channel(CallState {
+                mode: Mode::FullAccess,
+                turn: Some(uuid::Uuid::new_v4().to_string()),
+            });
+            let mut spec = LaunchSpec::new(&site, Profile::default_home("example"));
+            spec.unsandboxed = writes;
+            spec.policy = aitvaras_agents::PermissionPolicy::FullAccess;
+            if !writes {
+                spec.policy = aitvaras_agents::PermissionPolicy::Lockdown;
+            }
+            let launch = LaunchContext::new(&spec, "claude", Some(chat), Some(project), state);
+            let [_, submit] = ConfigurationTool::all(store, &secrets, dir.path());
+            submit.for_launch(&launch).unwrap()
+        };
+        let text = |rest: &str| format!("---\nname: tidy\ndescription: Tidies\n---\n\n{rest}\n");
+        let change = |project: ProjectId, rest: &str| {
+            json!({"changes": [{"kind": "write_skill", "project": project, "name": "tidy",
+                "content": text(rest), "file": "../elsewhere", "folder": "/", "before": "x"}]})
+        };
+        // Lockdown isn't offered it, and can't do it anyway.
+        let locked = tool(false);
+        assert!(
+            !locked
+                .definition()
+                .input_schema
+                .to_string()
+                .contains("write_skill")
+        );
+        assert!(locked.run(change(project, "One")).await.is_err());
+        let open = tool(true);
+        assert!(
+            open.definition()
+                .input_schema
+                .to_string()
+                .contains("write_skill")
+        );
+        assert!(
+            open.run(change(other, "One")).await.is_err(),
+            "another project"
+        );
+
+        let file = site.join(".claude/skills/tidy/SKILL.md");
+        let card = || {
+            let mut waiting = store
+                .read(move |conn| proposals::waiting(conn, chat))
+                .unwrap();
+            waiting.remove(0)
+        };
+        open.run(change(project, "One")).await.unwrap();
+        let first = card();
+        let shown = first.diff[0].skill.clone().unwrap();
+        // Whatever the agent said about where it goes and what is there.
+        assert_eq!(shown.file, ".claude/skills/tidy/SKILL.md");
+        assert!(!shown.replaces);
+        let lines: Vec<_> = shown.lines.iter().map(|line| line.text.as_str()).collect();
+        assert_eq!(lines.join("\n") + "\n", text("One"));
+        assert!(!file.exists(), "nothing before the answer");
+        core.decide_proposal(&first.id.to_string(), 1, true, vec![])
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), text("One"));
+
+        // Changed while the card waits: the yes was for something else.
+        tool(true).run(change(project, "Two")).await.unwrap();
+        let second = card();
+        assert!(second.diff[0].skill.as_ref().unwrap().replaces);
+        std::fs::write(&file, "the user's own").unwrap();
+        let id = second.id.to_string();
+        let refused = core.decide_proposal(&id, 1, true, vec![]).await;
+        assert!(
+            format!("{refused:?}").contains("changed meanwhile"),
+            "{refused:?}"
+        );
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "the user's own");
+        assert_eq!(card().id, second.id, "it still waits");
+        core.decide_proposal(&id, 1, false, vec![]).await.unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "the user's own");
     }
 
     /// An agent can only propose an entry of the list (#543). The card shows

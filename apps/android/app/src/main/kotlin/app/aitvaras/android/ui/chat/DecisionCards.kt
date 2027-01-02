@@ -371,7 +371,7 @@ internal fun Proposal(session: Session, core: RemoteCore, proposal: ProposalView
     AskCard(
         R.drawable.sym_tune,
         // Declined, it is a line in the turn's details; accepted, it stays only while a server needs the user.
-        if (pending) "Change your configuration?" else if (proposal.waits) "Finish setting up" else "All set up",
+        if (pending) proposal.question else if (proposal.waits) "Finish setting up" else "All set up",
         if (pending && proposal.revision > 1u) "The previous values changed. Review this update." else null,
         if (proposal.waits) CardTone.NeedsYou else CardTone.Quiet,
         if (pending) listOf(
@@ -382,7 +382,7 @@ internal fun Proposal(session: Session, core: RemoteCore, proposal: ProposalView
         ready = !pending || proposal.fields.none { credentials[it].isNullOrEmpty() },
         body = {
             Column(verticalArrangement = Arrangement.spacedBy(T.Space.md)) {
-                if (pending) for (change in proposal.changes) Changed(change)
+                if (pending) for (change in proposal.changes) change.skill?.let { SkillText(it, change.warning, named = proposal.changes.size > 1) } ?: Changed(change)
                 for (server in proposal.servers) key(server.id, server.status) { ServerReview(session, core, proposal.id, server) }
                 if (pending) for (field in proposal.fields) SecretField("${field.server}: ${field.field}", credentials[field].orEmpty()) { credentials[field] = it }
             }
@@ -392,6 +392,13 @@ internal fun Proposal(session: Session, core: RemoteCore, proposal: ProposalView
 
 /** The hosted server a proposal is about, when it is about nothing else and wasn't turned down: it gets the connect card. */
 internal val ProposalView.connects: ProposalConnectView? get() = changes.singleOrNull()?.connect.takeIf { status != "rejected" }
+
+/** What the card asks. A skill alone is asked for by its name. */
+internal val ProposalView.question: String
+    get() {
+        val skill = changes.singleOrNull()?.skill ?: return "Change your configuration?"
+        return if (skill.replaces) "Change the skill “${skill.name}”?" else "Add the skill “${skill.name}”?"
+    }
 
 /** What the card is called at each step (mcp-servers.md, "The connect card"). */
 internal fun ProposalView.connectTitle(name: String): String {

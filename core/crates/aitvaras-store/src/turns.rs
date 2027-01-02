@@ -801,16 +801,54 @@ pub fn was_delivered(conn: &Connection, id: Uuid) -> Result<bool, StoreError> {
 
 // MARK: Outbox for chats on other devices
 
+/// Why a kept message can't reach its chat any more.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Gone {
+    /// The chat's project was deleted.
+    Project,
+    /// The chat was deleted, or moved to a device that isn't known here.
+    Chat,
+    /// Its device isn't one of the user's any more.
+    Device,
+}
+
+impl Gone {
+    fn as_str(self) -> &'static str {
+        match self {
+            Gone::Project => "project",
+            Gone::Chat => "chat",
+            Gone::Device => "device",
+        }
+    }
+
+    fn parse(text: &str) -> Self {
+        match text {
+            "project" => Gone::Project,
+            "device" => Gone::Device,
+            _ => Gone::Chat,
+        }
+    }
+}
+
 /// A message for a chat another device runs, waiting here while that
 /// device is offline.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Outgoing {
     pub id: Uuid,
+    /// The device it waits for (hex).
+    pub device: String,
     pub chat: ChatId,
     pub text: String,
     pub attachments: Vec<Uuid>,
-    /// That device can't take it any more, so it isn't sent again.
-    pub undelivered: bool,
+    /// Set once it can't go there any more: it stays, and isn't sent again.
+    pub gone: Option<Gone>,
+    /// The chat's title when the message was written, if it was known.
+    pub chat_title: Option<String>,
+    /// Its device's name when the message was given up.
+    pub device_name: Option<String>,
+    pub created_ms: i64,
+    /// Sent once without an answer, so it may have arrived.
+    pub tried: bool,
     /// Not into a running turn: the user chose "Send after this turn".
     pub after_turn: bool,
 }
@@ -839,12 +877,14 @@ pub fn outbox_add_with(
     after_turn: bool,
 ) -> Result<(), StoreError> {
     let now = ctx.now_ms() as i64;
+    let title = crate::mirrors::get(ctx.conn(), chat)?.map(|copy| copy.head.title);
     ctx.conn().execute(
-        "INSERT INTO remote_outbox (id, device, chat, pos, text, created_ms, attachments, after_turn) \
+        "INSERT INTO remote_outbox \
+         (id, device, chat, pos, text, created_ms, attachments, after_turn, chat_title) \
          VALUES (?1, ?2, ?3, \
                  (SELECT coalesce(max(pos), 0) + 1 FROM remote_outbox \
                   WHERE device = ?2 AND chat = ?3), \
-                 ?4, ?5, ?6, ?7)",
+                 ?4, ?5, ?6, ?7, ?8)",
         params![
             id.as_bytes().as_slice(),
             device,
@@ -853,6 +893,7 @@ pub fn outbox_add_with(
             now,
             serde_json::to_string(attachments)?,
             after_turn,
+            title,
         ],
     )?;
     ctx.changed(Change::Chat(chat));
@@ -877,35 +918,115 @@ pub fn outbox(
     device: &str,
     chat: Option<ChatId>,
 ) -> Result<Vec<Outgoing>, StoreError> {
-    let mut statement = conn.prepare_cached(
-        "SELECT id, chat, text, attachments, undelivered, after_turn FROM remote_outbox \
-         WHERE device = ?1 AND (?2 IS NULL OR chat = ?2) ORDER BY chat, pos",
-    )?;
     let chat = chat.map(|c| c.as_bytes().to_vec());
-    let mut rows = statement.query(params![device, chat])?;
+    outgoing(
+        conn,
+        "WHERE device = ?1 AND (?2 IS NULL OR chat = ?2) ORDER BY chat, pos",
+        params![device, chat],
+    )
+}
+
+/// What waits for any device and may still go out.
+pub fn outbox_waiting(conn: &Connection) -> Result<Vec<Outgoing>, StoreError> {
+    outgoing(conn, "WHERE undelivered = 0 ORDER BY device, chat, pos", [])
+}
+
+/// The messages that can't reach their chat any more, the newest first.
+pub fn undelivered(conn: &Connection) -> Result<Vec<Outgoing>, StoreError> {
+    outgoing(
+        conn,
+        "WHERE undelivered = 1 ORDER BY created_ms DESC, pos DESC, id",
+        [],
+    )
+}
+
+fn outgoing(
+    conn: &Connection,
+    which: &str,
+    params: impl rusqlite::Params,
+) -> Result<Vec<Outgoing>, StoreError> {
+    let mut statement = conn.prepare_cached(&format!(
+        "SELECT id, device, chat, text, attachments, undelivered, problem, chat_title, \
+         device_name, created_ms, after_turn, tried FROM remote_outbox {which}"
+    ))?;
+    let mut rows = statement.query(params)?;
     let mut out = Vec::new();
     while let Some(row) = rows.next()? {
         let id: Vec<u8> = row.get(0)?;
-        let chat: Vec<u8> = row.get(1)?;
+        let chat: Vec<u8> = row.get(2)?;
+        let problem: Option<String> = row.get(6)?;
         out.push(Outgoing {
             id: uuid(&id, "outbox message id")?,
+            device: row.get(1)?,
             chat: chat_id(&chat)?,
-            text: row.get(2)?,
-            attachments: serde_json::from_str(&row.get::<_, String>(3)?)?,
-            undelivered: row.get(4)?,
-            after_turn: row.get(5)?,
+            text: row.get(3)?,
+            attachments: serde_json::from_str(&row.get::<_, String>(4)?)?,
+            gone: row
+                .get::<_, bool>(5)?
+                .then(|| Gone::parse(problem.as_deref().unwrap_or_default())),
+            chat_title: row.get(7)?,
+            device_name: row.get(8)?,
+            created_ms: row.get(9)?,
+            after_turn: row.get(10)?,
+            tried: row.get(11)?,
         });
     }
     Ok(out)
 }
 
 /// The message can't be delivered any more: it stays, and isn't sent again.
-pub fn outbox_give_up(ctx: &mut WriteCtx<'_>, chat: ChatId, id: Uuid) -> Result<(), StoreError> {
-    ctx.conn().execute(
-        "UPDATE remote_outbox SET undelivered = 1 WHERE id = ?1 AND chat = ?2",
-        params![id.as_bytes().as_slice(), chat.as_bytes().as_slice()],
+/// `device_name`: what to call its device once that is gone too. False when
+/// it wasn't there or was given up before.
+pub fn outbox_give_up(
+    ctx: &mut WriteCtx<'_>,
+    chat: ChatId,
+    id: Uuid,
+    why: Gone,
+    device_name: &str,
+) -> Result<bool, StoreError> {
+    let changed = ctx.conn().execute(
+        "UPDATE remote_outbox SET undelivered = 1, problem = ?3, device_name = ?4 \
+         WHERE id = ?1 AND chat = ?2 AND undelivered = 0",
+        params![
+            id.as_bytes().as_slice(),
+            chat.as_bytes().as_slice(),
+            why.as_str(),
+            device_name
+        ],
     )?;
-    ctx.changed(Change::Chat(chat));
+    if changed == 1 {
+        ctx.changed(Change::Chat(chat));
+        ctx.changed(Change::Undelivered);
+    }
+    Ok(changed == 1)
+}
+
+/// Whether the message may have arrived although no answer came.
+pub fn outbox_tried(ctx: &mut WriteCtx<'_>, id: Uuid, tried: bool) -> Result<(), StoreError> {
+    ctx.conn().execute(
+        "UPDATE remote_outbox SET tried = ?2 WHERE id = ?1",
+        params![id.as_bytes().as_slice(), tried],
+    )?;
+    Ok(())
+}
+
+/// `chat` runs on `to` now: what waits for it on `from` waits for `to`, in
+/// the same order, after what already does.
+pub fn outbox_follow(
+    ctx: &mut WriteCtx<'_>,
+    chat: ChatId,
+    from: &str,
+    to: &str,
+) -> Result<(), StoreError> {
+    let moved = ctx.conn().execute(
+        "UPDATE remote_outbox SET device = ?3, pos = pos + \
+             (SELECT coalesce(max(pos), 0) FROM remote_outbox WHERE device = ?3 AND chat = ?1) \
+         WHERE chat = ?1 AND device = ?2 AND undelivered = 0",
+        params![chat.as_bytes().as_slice(), from, to],
+    )?;
+    if moved > 0 {
+        ctx.changed(Change::Chat(chat));
+    }
     Ok(())
 }
 
@@ -918,6 +1039,7 @@ pub fn outbox_remove(ctx: &mut WriteCtx<'_>, chat: ChatId, id: Uuid) -> Result<b
     )?;
     if removed == 1 {
         ctx.changed(Change::Chat(chat));
+        ctx.changed(Change::Undelivered);
     }
     Ok(removed == 1)
 }
