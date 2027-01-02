@@ -128,7 +128,7 @@ def swift_lists(code):
         names = re.match(r"\{\s*(?:\[[^\]]*\]\s*)?\(?\s*(\w+)\s*(?:,\s*(\w+))?[^{}\n]*?\bin\b", closure)
         name = names[1] if names else "$0"
         zipped = re.search(r"\bzip\(", source)
-        if zipped:
+        if zipped and ".enumerated()" not in source:
             # The half that holds the numbers, if one does.
             halves = call(source, zipped.end() - 1)[0]
             first = first_argument(halves)
@@ -164,7 +164,8 @@ def kotlin_lists(code):
             bad = True
         else:
             counts = re.match(r"\s*(?:count\s*=|\d)", source) or re.search(size, whole)
-            bad = counts and looks_up(closure, name)
+            # A position is a number: states[row.id] is a look-up by the item.
+            bad = counts and looks_up(re.sub(r"(?<![\w.$])" + re.escape(name) + r"\.[a-z]\w*", "", closure), name)
         if bad:
             yield found.start()
 
