@@ -57,7 +57,6 @@ import app.aitvaras.android.ui.PageSearch
 import app.aitvaras.android.ui.PlacePage
 import app.aitvaras.android.ui.Sheet
 import app.aitvaras.android.ui.Symbol
-import app.aitvaras.android.ui.Today
 import app.aitvaras.android.ui.TypeRole
 import app.aitvaras.android.ui.age
 import app.aitvaras.android.ui.chat.ExplainBlock
@@ -73,6 +72,8 @@ import app.aitvaras.android.ui.rememberToday
 import app.aitvaras.android.ui.settings.symbol
 import app.aitvaras.tokens.AitvarasTokens as T
 import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Date
 import java.util.Locale
@@ -152,7 +153,8 @@ fun ActivityScreen(session: Session, clock: () -> Long = System::currentTimeMill
 
     var searching by rememberSaveable { mutableStateOf(false) }
     val today = rememberToday(clock)
-    val days = remember(rows, today) { rows.groupBy { ActivityWords.day(it.createdMs.toLong(), today) } }
+    // By date: the titles change at midnight, and the rows below stay as they are.
+    val days = remember(rows, today.zone) { rows.groupBy { ActivityWords.date(it.createdMs.toLong(), today.zone) } }
     PlacePage("Activity", {
         IconAction(R.drawable.sym_search, "Search activity", size = 22.dp) {
             if (searching) query = ""
@@ -204,7 +206,7 @@ fun ActivityScreen(session: Session, clock: () -> Long = System::currentTimeMill
                     }
                 }
             }
-            for ((day, inside) in days) group("day $day", day, inside, { it.seq.toLong() }) { entry ->
+            for ((day, inside) in days) group("day $day", ActivityWords.day(day, today.day), inside, { it.seq.toLong() }) { entry ->
                 Entry(entry, entry.seq == target, theirs?.explaining(entry.seq), theirs?.let { session.explain(it.device, entry) })
             }
         }
@@ -283,15 +285,13 @@ object ActivityWords {
     }
 
     /** "Today", "Yesterday", "Monday, December 14". */
-    fun day(ms: Long, now: Today, locale: Locale = Locale.getDefault()): String {
-        val day = Instant.ofEpochMilli(ms).atZone(now.zone).toLocalDate()
-        val today = now.day
-        return when (day) {
-            today -> "Today"
-            today.minusDays(1) -> "Yesterday"
-            else -> day.format(DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, if (day.year == today.year) "EEEEMMMMd" else "yMMMMd"), locale))
-        }
+    fun day(day: LocalDate, today: LocalDate, locale: Locale = Locale.getDefault()): String = when (day) {
+        today -> "Today"
+        today.minusDays(1) -> "Yesterday"
+        else -> day.format(DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, if (day.year == today.year) "EEEEMMMMd" else "yMMMMd"), locale))
     }
+
+    fun date(ms: Long, zone: ZoneId): LocalDate = Instant.ofEpochMilli(ms).atZone(zone).toLocalDate()
 
     /** The log's rows by their number; everything else in the list has a key of another kind. */
     fun seq(key: Any): ULong? = (key as? String)?.takeIf { it.startsWith("day ") }?.substringAfterLast(' ')?.toULongOrNull()

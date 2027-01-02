@@ -3,6 +3,7 @@ package app.aitvaras.android
 import android.content.Intent
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import app.aitvaras.android.device.PhoneNotifier
 import app.aitvaras.android.device.SharedFiles
 import app.aitvaras.android.session.Session
@@ -64,6 +65,30 @@ class DayChangeTest {
     }
 
     @Test
+    fun anEntryStaysOpenOverMidnight() {
+        var now = ms(23, 59)
+        session.activity.apply(listOf(ActivityPatch.Reset(listOf(row(1uL, ms(12, 0), "make test")), 1uL, 0uL)))
+        compose.setContent { AitvarasTheme(dark = false) { ActivityScreen(session) { now } } }
+        compose.onNodeWithText("Entry 1").performClick()
+        compose.onNodeWithText("make test", substring = true).assertExists()
+
+        now = ms(0, 0, day = 23)
+        system(Intent.ACTION_TIME_TICK)
+        compose.onNodeWithText("Yesterday").assertExists()
+        compose.onNodeWithText("make test", substring = true).assertExists()
+    }
+
+    @Test
+    fun theUserSetsTheClock() {
+        var now = ms(12, 0)
+        session.activity.apply(listOf(ActivityPatch.Reset(listOf(row(1uL, ms(12, 0))), 1uL, 0uL)))
+        compose.setContent { AitvarasTheme(dark = false) { ActivityScreen(session) { now } } }
+        now = ms(12, 0, day = 23)
+        system(Intent.ACTION_TIME_CHANGED)
+        compose.onNodeWithText("Yesterday").assertExists()
+    }
+
+    @Test
     fun anotherTimeZoneHasAnotherDay() {
         session.activity.apply(listOf(ActivityPatch.Reset(listOf(row(1uL, ms(23, 30))), 1uL, 0uL)))
         compose.setContent { AitvarasTheme(dark = false) { ActivityScreen(session) { ms(0, 30, day = 23) } } }
@@ -74,5 +99,5 @@ class DayChangeTest {
         compose.onNodeWithText("Today").assertExists()
     }
 
-    private fun row(seq: ULong, at: Long) = ActivityRow(seq, "id-$seq", "Bash", "Entry $seq", null, emptyList(), ActivityOutcome.SUCCEEDED, "Ran", null, null, at.toULong())
+    private fun row(seq: ULong, at: Long, detail: String? = null) = ActivityRow(seq, "id-$seq", "Bash", "Entry $seq", detail, emptyList(), ActivityOutcome.SUCCEEDED, "Ran", null, null, at.toULong())
 }

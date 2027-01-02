@@ -1,7 +1,6 @@
 package app.aitvaras.android
 
 import androidx.compose.ui.graphics.Color
-import app.aitvaras.android.ui.Today
 import app.aitvaras.android.ui.activity.ActivityWords
 import app.aitvaras.android.ui.chats.QuickHits
 import app.aitvaras.android.ui.chats.around
@@ -75,7 +74,7 @@ class QuickHitsTest {
     fun activityIsGroupedByTheDayOfThePhone() {
         val zone = ZoneId.of("Europe/Berlin")
         fun ms(month: Int, day: Int, hour: Int, year: Int = 2026) = LocalDateTime.of(year, month, day, hour, 0).atZone(zone).toInstant().toEpochMilli()
-        fun day(at: Long) = ActivityWords.day(at, Today(LocalDate.of(2026, 12, 22), zone), Locale.US)
+        fun day(at: Long) = ActivityWords.day(ActivityWords.date(at, zone), LocalDate.of(2026, 12, 22), Locale.US)
         assertEquals("Today", day(ms(12, 22, 0)))
         assertEquals("Yesterday", day(ms(12, 21, 23)))
         assertEquals("Sunday, December 20", day(ms(12, 20, 12)))
@@ -84,8 +83,8 @@ class QuickHitsTest {
 
     @Test
     fun onlyRowsOfTheLogHaveANumber() {
-        assertEquals(41uL, ActivityWords.seq("day Sunday, December 20 41"))
-        assertNull(ActivityWords.seq("day Today title"))
+        assertEquals(41uL, ActivityWords.seq("day 2026-12-20 41"))
+        assertNull(ActivityWords.seq("day 2026-12-20 title"))
         assertNull(ActivityWords.seq("hits 41"))
         assertNull(ActivityWords.seq(41L))
     }
