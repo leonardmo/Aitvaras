@@ -35,6 +35,8 @@ Notable changes per release. The format follows
   downloaded on each device, with Clear, on the Mac and on the phone.
 - **Allow Command for a server's folder:** a command for chats on Pi can be allowed for
   a project whose folder is only on another device, now also from the phone.
+- **A new chat on another device from the Mac** can start with files and in its own
+  worktree, as from the phone.
 - **Changes of chats on other devices:** the Changes view with diff, Commit, Discard,
   Push and pull requests now works for chats on a server or another Mac, and on the
   phone, which also shows the branch of a chat's own worktree.
@@ -107,6 +109,17 @@ Notable changes per release. The format follows
   shows the device as removed, a device you unpair while it lets this one in isn't
   removed for all your devices, and when Stop Waiting can't be stored, the device says
   so and goes on waiting.
+- **A chat you move keeps its model** and effort where the other device has them, or
+  takes the newest of the same kind there. Until now it went on with the default one.
+- **A Move that fails deletes only what it brought.** What you or a program put into the
+  new folder meanwhile stays.
+- **Cancel on an agent switch** that waits for your choice also lets the messages behind
+  it go on. For a chat on another device, a line says that the message's files stayed
+  there.
+- **Settings search finds** Agents, Agent versions, Model servers, Web search and
+  Dictation.
+- **Android:** opening the app counts as being there at once, so other devices hold back
+  their notifications also right after a cold start.
 - **"No sign of life" leaves the Notification Center** once the chat goes on or you
   stop it.
 - **Quitting while an agent starts** ends that agent too.

@@ -86,6 +86,7 @@ import uniffi.aitvaras_viewmodels.ProjectStorage
 import uniffi.aitvaras_viewmodels.ProjectStatus
 import uniffi.aitvaras_viewmodels.ProjectsListener
 import uniffi.aitvaras_viewmodels.ProjectsPatch
+import uniffi.aitvaras_viewmodels.QueuedMessage
 import uniffi.aitvaras_viewmodels.SettingRow
 import uniffi.aitvaras_viewmodels.SettingsListener
 import uniffi.aitvaras_viewmodels.SettingsPatch
@@ -196,12 +197,14 @@ class Session(
     val sending = mutableStateMapOf<String, Unit>()
     var startingChat by mutableStateOf(false)
 
-    /** Answers "Catch-up over budget". Cancel puts the waiting message back into the editor. */
+    /** Answers "Catch-up over budget". Cancel puts the waiting message back into the editor; its files stay on the device (#356). */
     fun answerHandover(device: PairedDevice, chat: String, live: TranscriptLive, choice: HandoverChoice) {
-        val waiting = waitingText(live)
+        val waiting = waitingMessage(live)
         act {
             device.core.turnAction(chat, TurnAction.Handover(choice))
-            if (choice == HandoverChoice.CANCEL && waiting != null) drafts[DraftPlace.Chat(chat)].prepend(waiting)
+            if (choice != HandoverChoice.CANCEL || waiting == null) return@act
+            if (waiting.text.isNotEmpty()) drafts[DraftPlace.Chat(chat)].prepend(waiting.text)
+            filesStayed(waiting.files, device.row.name)?.let { lastError = it }
         }
     }
 
@@ -736,9 +739,16 @@ class Session(
             else -> devices.dropLast(1).joinToString(", ") + ", and ${devices.last()}"
         }?.let { "Couldn't reach $it. Subchats there may still run." }
 
-        /** The text of the message the card is about. */
-        fun waitingText(live: TranscriptLive): String? =
-            live.handover?.card?.queued?.let { id -> live.queue.firstOrNull { it.id == id }?.text }?.takeIf { it.isNotEmpty() }
+        /** The message the card is about. */
+        fun waitingMessage(live: TranscriptLive): QueuedMessage? =
+            live.handover?.card?.queued?.let { id -> live.queue.firstOrNull { it.id == id } }
+
+        /** The editor got a message back from [device], but not its files. */
+        fun filesStayed(files: UInt, device: String): String? = when (files) {
+            0u -> null
+            1u -> "The message's file stayed on $device. Add it again to send it."
+            else -> "The message's $files files stayed on $device. Add them again to send them."
+        }
 
         /** What was typed since stays, below. */
         fun putBack(text: String, draft: String) = if (text.isEmpty() || draft.isEmpty()) text + draft else "$text\n$draft"

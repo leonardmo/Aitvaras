@@ -308,13 +308,18 @@ impl Screen for SettingsScreen {
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct SettingsSearchHit {
-    /// The setting to jump to; `None` for a page.
+    /// The setting to jump to; `None` for a page and for a group the apps
+    /// fill themselves, which `place` names after the page.
     pub setting_id: Option<String>,
     pub title: String,
     pub page: SettingsPage,
     pub group: SettingsGroup,
     /// "Chats › New chats", for the result's second line.
     pub place: String,
+    /// Only a device that runs agents has it: a phone opens it on one of those.
+    #[serde(default)]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub runs_agents: bool,
 }
 
 /// Settings and pages matching `query` (rule 8: search finds every
@@ -329,6 +334,15 @@ pub fn search(query: &str) -> Vec<SettingsSearchHit> {
                 page: def.place.page.into(),
                 group: def.place.page.group().into(),
                 place: format!("{} › {}", def.place.page.title(), def.place.group),
+                runs_agents: false,
+            },
+            SearchHit::Group(group) => SettingsSearchHit {
+                setting_id: None,
+                title: group.title.to_owned(),
+                page: group.page.into(),
+                group: group.page.group().into(),
+                place: format!("{} › {}", group.page.title(), group.title),
+                runs_agents: group.runs_agents,
             },
             SearchHit::Page(page) => SettingsSearchHit {
                 setting_id: None,
@@ -336,6 +350,7 @@ pub fn search(query: &str) -> Vec<SettingsSearchHit> {
                 page: page.into(),
                 group: page.group().into(),
                 place: page.title().to_owned(),
+                runs_agents: false,
             },
         })
         .collect()

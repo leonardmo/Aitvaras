@@ -15233,6 +15233,10 @@ public struct QueuedMessage: Equatable, Hashable {
      * `into_turn`.
      */
     public var fitsTurn: Bool
+    /**
+     * How many files go with it. 0 from an older peer.
+     */
+    public var files: UInt32
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -15255,7 +15259,10 @@ public struct QueuedMessage: Equatable, Hashable {
         /**
          * The running turn can take it: "Send in between". Not once it is
          * `into_turn`.
-         */fitsTurn: Bool = false) {
+         */fitsTurn: Bool = false, 
+        /**
+         * How many files go with it. 0 from an older peer.
+         */files: UInt32 = UInt32(0)) {
         self.id = id
         self.text = text
         self.held = held
@@ -15263,6 +15270,7 @@ public struct QueuedMessage: Equatable, Hashable {
         self.undelivered = undelivered
         self.intoTurn = intoTurn
         self.fitsTurn = fitsTurn
+        self.files = files
     }
 
     
@@ -15287,7 +15295,8 @@ public struct FfiConverterTypeQueuedMessage: FfiConverterRustBuffer {
                 waitingOn: FfiConverterOptionString.read(from: &buf), 
                 undelivered: FfiConverterBool.read(from: &buf), 
                 intoTurn: FfiConverterBool.read(from: &buf), 
-                fitsTurn: FfiConverterBool.read(from: &buf)
+                fitsTurn: FfiConverterBool.read(from: &buf), 
+                files: FfiConverterUInt32.read(from: &buf)
         )
     }
 
@@ -15299,6 +15308,7 @@ public struct FfiConverterTypeQueuedMessage: FfiConverterRustBuffer {
         FfiConverterBool.write(value.undelivered, into: &buf)
         FfiConverterBool.write(value.intoTurn, into: &buf)
         FfiConverterBool.write(value.fitsTurn, into: &buf)
+        FfiConverterUInt32.write(value.files, into: &buf)
     }
 }
 
@@ -16206,7 +16216,8 @@ public func FfiConverterTypeSettingRow_lift(_ buf: RustBuffer) throws -> Setting
  */
 public struct SettingsSearchHit: Equatable, Hashable {
     /**
-     * The setting to jump to; `None` for a page.
+     * The setting to jump to; `None` for a page and for a group the apps
+     * fill themselves, which `place` names after the page.
      */
     public var settingId: String?
     public var title: String
@@ -16216,21 +16227,30 @@ public struct SettingsSearchHit: Equatable, Hashable {
      * "Chats › New chats", for the result's second line.
      */
     public var place: String
+    /**
+     * Only a device that runs agents has it: a phone opens it on one of those.
+     */
+    public var runsAgents: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
     public init(
         /**
-         * The setting to jump to; `None` for a page.
+         * The setting to jump to; `None` for a page and for a group the apps
+         * fill themselves, which `place` names after the page.
          */settingId: String?, title: String, page: SettingsPage, group: SettingsGroup, 
         /**
          * "Chats › New chats", for the result's second line.
-         */place: String) {
+         */place: String, 
+        /**
+         * Only a device that runs agents has it: a phone opens it on one of those.
+         */runsAgents: Bool = false) {
         self.settingId = settingId
         self.title = title
         self.page = page
         self.group = group
         self.place = place
+        self.runsAgents = runsAgents
     }
 
     
@@ -16253,7 +16273,8 @@ public struct FfiConverterTypeSettingsSearchHit: FfiConverterRustBuffer {
                 title: FfiConverterString.read(from: &buf), 
                 page: FfiConverterTypeSettingsPage.read(from: &buf), 
                 group: FfiConverterTypeSettingsGroup.read(from: &buf), 
-                place: FfiConverterString.read(from: &buf)
+                place: FfiConverterString.read(from: &buf), 
+                runsAgents: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -16263,6 +16284,7 @@ public struct FfiConverterTypeSettingsSearchHit: FfiConverterRustBuffer {
         FfiConverterTypeSettingsPage.write(value.page, into: &buf)
         FfiConverterTypeSettingsGroup.write(value.group, into: &buf)
         FfiConverterString.write(value.place, into: &buf)
+        FfiConverterBool.write(value.runsAgents, into: &buf)
     }
 }
 

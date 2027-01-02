@@ -82,6 +82,14 @@ pub struct QueuedMessage {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub fits_turn: bool,
+    /// How many files go with it. 0 from an older peer.
+    #[serde(default, skip_serializing_if = "no_files")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub files: u32,
+}
+
+fn no_files(files: &u32) -> bool {
+    *files == 0
 }
 
 /// What the stopped row offers. Present only while the chat's last row is
@@ -241,6 +249,7 @@ pub(crate) fn load(
             waiting_on: None,
             undelivered: false,
             into_turn: q.into_turn && takes(""),
+            files: u32::try_from(q.attachments.len()).unwrap_or(u32::MAX),
         })
         .collect();
     // Stopped or failed, or a turn there that the agent started, or Continue

@@ -207,12 +207,9 @@ enum ChatTarget: @unchecked Sendable {
                 projectId: project, agent: agent, text: text, mode: mode, worktree: worktree, attachments: attachments,
                 model: model, effort: effort, account: account)
         case .device(let r):
-            guard attachments.isEmpty else {
-                throw AttachmentRefused("A new chat on another device starts without attachments. Send them in its next message.")
-            }
             return try await r.startChatWith(
                 projectId: project, agent: agent, text: text, mode: mode, model: model, effort: effort,
-                account: account)
+                account: account, worktree: worktree, attachments: attachments)
         }
     }
 

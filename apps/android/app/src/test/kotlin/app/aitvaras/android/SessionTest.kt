@@ -35,10 +35,17 @@ class SessionTest {
 
     @Test
     fun theMessageTheCardIsAboutComesBack() {
-        assertEquals("Second", Session.waitingText(live(HandoverCardView("b", null, false, null))))
-        assertNull(Session.waitingText(live(HandoverCardView("gone", null, false, null))))
-        assertNull(Session.waitingText(live(HandoverCardView(null, null, false, null))))
-        assertNull(Session.waitingText(live(null)))
+        assertEquals("Second", Session.waitingMessage(live(HandoverCardView("b", null, false, null)))?.text)
+        assertNull(Session.waitingMessage(live(HandoverCardView("gone", null, false, null))))
+        assertNull(Session.waitingMessage(live(HandoverCardView(null, null, false, null))))
+        assertNull(Session.waitingMessage(live(null)))
+    }
+
+    @Test
+    fun filesThatStayedOnTheDeviceAreSaid() {
+        assertNull(Session.filesStayed(0u, "Server"))
+        assertEquals("The message's file stayed on Server. Add it again to send it.", Session.filesStayed(1u, "Server"))
+        assertEquals("The message's 2 files stayed on Server. Add them again to send them.", Session.filesStayed(2u, "Server"))
     }
 
     @Test
