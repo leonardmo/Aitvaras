@@ -95,7 +95,8 @@ Decisions: D1, D5, D7, D8, D9, D11.
     for the others, also after it's let in, and it can pair with that
     device again later. It takes back its own introduction of a device that
     isn't in yet, here and in the log, so that one stays out until the user
-    pairs it again. What counts is how the device stands when the
+    pairs it again. Its own copy of that introduction counts nowhere that log
+    has reached; only a hacked device that belongs could write it there again. What counts is how the device stands when the
     removal is stored. One that is let in at that moment keeps the other
     device and says so, and the user can remove it again for all devices.
   - Nothing a removed device signed counts for a key that isn't in yet: a

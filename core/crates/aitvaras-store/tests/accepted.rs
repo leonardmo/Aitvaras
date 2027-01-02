@@ -760,6 +760,10 @@ fn a_forgotten_key_stays_out() {
         assert!(arrive(&later, &[]).is_empty());
         assert!(!accepts(&later, NEW));
 
+        // Nor does the old record count here when it is written again.
+        let old = record(Introduce, NEW, Screen, SERVER, 5);
+        assert!(arrive(&server, &[old]).is_empty());
+
         // Paired here again, it counts again.
         let again = record(Introduce, NEW, Screen, SERVER, 9);
         server

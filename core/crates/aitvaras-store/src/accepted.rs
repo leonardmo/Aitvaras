@@ -411,6 +411,20 @@ fn admits(all: &[(Accepted, bool)], records: &[Signed]) -> Option<(DeviceRole, S
     None
 }
 
+/// Whether the one who signed `record` took it back
+/// ([`WriteCtx::set_forgotten`]), as far as this device's log says. The key
+/// it's about may still have a copy.
+pub fn taken_back(conn: &Connection, record: &Signed) -> Result<bool, StoreError> {
+    let value: Option<String> = conn
+        .query_row(
+            "SELECT value FROM registers WHERE kind = 'toolMark' AND entity = ?1 AND field = ?2",
+            params![record_entity(record).as_bytes().as_slice(), field::SIGNED],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(value.as_deref() == Some("null"))
+}
+
 /// The entity ID of a signed record in the op log: what it says about
 /// which key, and who signed it.
 fn record_entity(record: &Signed) -> Uuid {
@@ -549,6 +563,9 @@ impl WriteCtx<'_> {
     /// this device also takes back what it signed.
     pub fn set_forgotten(&mut self, device: &str, forgotten: bool) -> Result<(), StoreError> {
         let device = device.to_ascii_lowercase();
+        if forgotten {
+            self.take_back(&device)?;
+        }
         let mut all = self::forgotten(self.conn())?;
         if all.contains(&device) == forgotten {
             return Ok(());
@@ -557,7 +574,6 @@ impl WriteCtx<'_> {
             if all.len() >= MAX_GROUP {
                 all.remove(0);
             }
-            self.take_back(&device)?;
             all.push(device);
         } else {
             all.retain(|d| *d != device);
@@ -789,6 +805,10 @@ impl WriteCtx<'_> {
             }
             out
         };
+        // Whoever brings back what this device signed for a key it forgot.
+        let (me, forgotten) = (meta(self.conn(), OWN)?, forgotten(self.conn())?);
+        candidates
+            .retain(|r| me.as_deref() != Some(r.signer.as_str()) || !forgotten.contains(&r.key));
         let mut accepted_now = Vec::new();
         loop {
             // Only what an accepted device signed is checked and kept.

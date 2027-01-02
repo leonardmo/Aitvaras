@@ -429,6 +429,7 @@ impl Joiner {
                         && record.kind != RecordKind::Role
                         && accepted::accepted(ctx.conn(), &record.signer)?.is_some()
                         && devices::standing(ctx.conn(), &record.signer)? != Standing::Removed
+                        && !accepted::taken_back(ctx.conn(), record)?
                         && record.holds(&check)
                     {
                         ctx.record_signed(record)?;

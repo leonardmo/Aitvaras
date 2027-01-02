@@ -1221,19 +1221,16 @@ async fn a_forgotten_waiting_key_stops_waiting() {
     assert!(server.waiting().await.is_empty());
 }
 
-/// Unpaired right after the last device with a screen: what the server said
-/// for it before doesn't let it in again.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn an_unpaired_key_stays_out_of_a_server_left_alone() {
-    let net = MemoryNetwork::new();
-    let (server, mac) = two(&net).await;
-    let laptop = peer(&net, "Laptop").await;
+/// A server whose last screen was unpaired, and right after it a laptop that
+/// still waited there.
+async fn left_alone(net: &MemoryNetwork) -> (Peer, Peer) {
+    let (server, mac) = two(net).await;
+    let laptop = peer(net, "Laptop").await;
     laptop.core.pair(&server.link()).await.unwrap();
     eventually(async || !server.waiting().await.is_empty()).await;
-    let id = laptop.mesh.local_id();
     // Both as `unpair` does it, in one write: a round between the two lets
     // the laptop in, and then `unpair` says so instead of Ok.
-    server.mesh.revoke(&id);
+    server.mesh.revoke(&laptop.mesh.local_id());
     let (gone, forgotten) = (mac.id(), laptop.id());
     let store = server.core.store();
     let unpaired = store.write(move |ctx| {
@@ -1241,11 +1238,50 @@ async fn an_unpaired_key_stays_out_of_a_server_left_alone() {
         ctx.set_forgotten(&forgotten, true)
     });
     unpaired.await.unwrap();
-    for _ in 0..50 {
+    (server, laptop)
+}
+
+/// What the server said for a device before it was unpaired doesn't let it
+/// in again, also after a restart.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_unpaired_key_stays_out_of_a_server_left_alone() {
+    let net = MemoryNetwork::new();
+    let (mut server, laptop) = left_alone(&net).await;
+    let id = laptop.mesh.local_id();
+    for round in 0..50 {
+        if round == 25 {
+            server = server.restart(&net).await;
+        }
         assert!(!server.accepts(&laptop), "let in again");
         assert!(!server.mesh.trust().is_pinned(&id), "trusted again");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+}
+
+/// The unpaired device still has a copy of what the server signed. Shown to
+/// another device, it doesn't count as a second device's word: a yes is
+/// needed there, as for any new one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_unpaired_device_cant_bring_back_its_introduction() {
+    let net = MemoryNetwork::new();
+    let (server, laptop) = left_alone(&net).await;
+    let phone = peer(&net, "Phone").await;
+    phone.core.pair(&server.link()).await.unwrap();
+    eventually(async || server.accepts(&phone) && phone.accepts(&server)).await;
+    let tablet = peer(&net, "Tablet").await;
+    tablet.core.pair(&server.link()).await.unwrap();
+    let_in(&phone.core, &tablet.core).await;
+    for device in [&server, &phone, &tablet, &phone] {
+        device.catch_up().await;
+    }
+    phone.core.pair(&laptop.link()).await.unwrap();
+    nobody_accepts(&[&server, &phone, &tablet], &laptop.id()).await;
+    eventually(async || {
+        tablet.catch_up().await;
+        !tablet.waiting().await.is_empty()
+    })
+    .await;
+    let_in(&tablet.core, &laptop.core).await;
 }
 
 /// A key forgotten on a device counts again once it pairs there again.
