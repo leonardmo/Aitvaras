@@ -7,6 +7,8 @@ Notable changes per release. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2027-01-02
+
 ### Added
 
 - **Agents work with GitLab as with GitHub:** they read issues, merge requests, pipelines
@@ -19,6 +21,10 @@ Notable changes per release. The format follows
   package on the phone goes to Android's own installer after you confirmed it. Each
   device has a switch, **Receive files**, and a server lists its files with
   `aitvarasd files`.
+- **Your servers, asked once:** an agent works on one of your servers after one yes for
+  the chat or the project, not one for every command. The yes is bound to the server's
+  identity, and a changed one asks you again. Deleting, restarting and passwords still
+  ask or go to the reviewer, and the chat lists its servers with End.
 - **The Android app is part of the releases** as a signed APK, and updates itself:
   Settings, This phone, Version. Android asks once more before it installs. Coming from a
   debug build, it is a new app that has to be paired again; `docs/INSTALL.md` has the
@@ -62,6 +68,10 @@ Notable changes per release. The format follows
   address and keep its key, give any of your devices its key, a Linux server too, and set
   each tool to Reads, Changes or Critical. A server that moves to another host never gets
   the old key, sign-in or Always allow.
+- **Local models whose size isn't known** can be picked: the next message loads the
+  model and checks.
+- **The phone catches up with the Mac:** a chat has Compact Now, Copy message, drawn
+  formulas and the ways out of a usage limit.
 - **A chat says when it continues by itself:** "Continues by itself at 14:30" or
   "Waiting for a subchat" above the message field, with Don't Continue. "Don't Start by
   Itself" in the chat's menu turns it off. New on the phone.
@@ -91,6 +101,11 @@ Notable changes per release. The format follows
 - **Activity on the Mac** starts with the newest, grouped by day, as on the phone. A
   denied action no longer looks like a failed one.
 - An answered plan is one line; Show opens its text.
+- **Deleting a chat** asks once in a dialog where you are, not with a card in Activity,
+  and stops a running chat first.
+- **A subchat's task and "Continue where you stopped."** are quiet lines now, not
+  messages that look like yours.
+- The card that starts a subchat has the same model picker as the message box.
 - Devices in the Mac's Settings show their state and how many chats run.
 - The dialog that deletes a memory for good says which one.
 - A tool you marked Critical stays Critical when its server changes it.
@@ -171,6 +186,8 @@ Notable changes per release. The format follows
 - **"No sign of life" leaves the Notification Center** once the chat goes on or you
   stop it.
 - **Quitting while an agent starts** ends that agent too.
+- **A new chat starts on the account you used last** in its project, not always on the
+  agent's first one.
 - **With a local model picked for the next message,** a chat in Full access says that
   the next turn runs in the sandbox, and leaves Full access when the turn ends.
 - **Local models that can't call tools** are no longer told to use Aitvaras's tools.
@@ -187,6 +204,12 @@ Notable changes per release. The format follows
 - **An agent in the sandbox can't read the password files of Postgres and MySQL** in your
   home folder. A command that needs them goes through one you approve outside the
   sandbox.
+- **Mac:** Codex and Pi can't change the folder with your saved passwords, also when a
+  chat's project is your whole home folder.
+- **Linux:** when a command ends, the programs it left in the background end too, and a
+  command in the sandbox can't read the arguments of your other programs.
+- **Removing a device also ends what it was introduced with,** so that it can't come back
+  through another device.
 - **An agent that proposes an MCP server leaves more fields for you to fill in:** every
   one whose name sounds like a credential, such as `APIKEY` or `PGPASSWORD`, and an
   address with a login in it.
