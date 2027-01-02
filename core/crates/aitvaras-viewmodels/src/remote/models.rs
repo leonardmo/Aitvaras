@@ -378,7 +378,10 @@ mod tests {
             .collect()
         };
         // A Mac: its app names none.
-        assert_eq!(named(vec![], logins.clone()), ["claude", "codex", "gh"]);
+        assert_eq!(
+            named(vec![], logins.clone()),
+            ["claude", "codex", "gh", "glab"]
+        );
         // A server's own probe counts.
         assert_eq!(
             named(vec![tool("claude", true, vec![])], logins),

@@ -71,7 +71,7 @@ pub const CONFIGURATION_PROPOSAL_TOOL: &str = "aitvaras_propose_configuration";
 /// The gateway's tool that reads a public web page.
 pub const OPEN_PAGE_TOOL: &str = "aitvaras_open_page";
 
-/// The gateway's tools for the user's GitHub and git login (#686): reading
+/// The gateway's tools for the user's GitHub, GitLab and git login (#686): reading
 /// a repository, fetching its branches, and asking the user for one.
 pub const GITHUB_TOOL: &str = "aitvaras_github";
 pub const GIT_FETCH_TOOL: &str = "aitvaras_git_fetch";

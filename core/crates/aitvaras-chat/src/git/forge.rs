@@ -11,7 +11,7 @@ use super::{GitError, Repo, failed, in_its_folder, output};
 const MAX_TITLE_BYTES: usize = 256;
 const MAX_BODY_BYTES: usize = 64 * 1024;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ForgeKind {
     GitHub,
     GitLab,
@@ -22,6 +22,21 @@ impl ForgeKind {
         match self {
             ForgeKind::GitHub => "gh",
             ForgeKind::GitLab => "glab",
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            ForgeKind::GitHub => "GitHub",
+            ForgeKind::GitLab => "GitLab",
+        }
+    }
+
+    /// What it calls a pull request.
+    pub fn request(self) -> &'static str {
+        match self {
+            ForgeKind::GitHub => "pull request",
+            ForgeKind::GitLab => "merge request",
         }
     }
 }

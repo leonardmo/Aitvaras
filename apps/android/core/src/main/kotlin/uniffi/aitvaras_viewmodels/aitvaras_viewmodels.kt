@@ -12194,7 +12194,7 @@ data class ApprovalCardView (
     var `command`: kotlin.Boolean = false 
     , 
     /**
-     * For a post on GitHub or a push: shown in place of `detail`, with
+     * For a post on GitHub or GitLab, or a push: shown in place of `detail`, with
      * `title` saying what happens ("Comment on pull request 12").
      */
     var `publish`: PublishView? = null 
@@ -17834,7 +17834,7 @@ public object FfiConverterTypePublishText: FfiConverterRustBuffer<PublishText> {
 
 
 /**
- * A post on GitHub or a push (#686), to be shown whole: what stands here is
+ * A post on GitHub or GitLab, or a push (#686), to be shown whole: what stands here is
  * what is sent.
  */
 data class PublishView (
@@ -27533,7 +27533,8 @@ enum class SignInCli {
     
     CLAUDE_CODE,
     CODEX,
-    GIT_HUB;
+    GIT_HUB,
+    GIT_LAB;
 
     
 

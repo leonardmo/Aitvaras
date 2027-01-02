@@ -69,7 +69,7 @@ apps included, and accepts that risk. With Aitvaras on that phone, an agent coul
 - **The sandbox first.** When nothing of this task has failed inside, Aitvaras sends the agent back without a card.
 - **Turned down means turned down:** no second card for the same until the user writes again.
 - **Who can't ask:** the Aitvaras chat, background jobs, and restricted chats without web access. A chat that becomes restricted later
-  can't use what it had, and the view says "Paused".
+  can't use what it had, and the view says "Paused". Having read mail alone isn't this: what then goes off is in [accounts.md](accounts.md), "Free search", and the chat can still ask.
 
 ## What happens to a command
 

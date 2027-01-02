@@ -13,6 +13,7 @@
 //! - **Codex** (`codex login --device-auth`) prints a device link and a
 //!   one-time code; the login finishes in the browser.
 //! - **GitHub CLI** (`gh auth login --web`) the same, with its device code.
+//! - **GitLab CLI** (`glab auth login --device`) the same.
 //!
 //! The one-time code, the callback and pasted codes are never stored or
 //! logged; the CLI keeps its tokens in its own store.
@@ -39,16 +40,23 @@ pub enum LoginCli {
     ClaudeCode,
     Codex,
     GitHub,
+    GitLab,
 }
 
 impl LoginCli {
-    pub const ALL: [LoginCli; 3] = [LoginCli::ClaudeCode, LoginCli::Codex, LoginCli::GitHub];
+    pub const ALL: [LoginCli; 4] = [
+        LoginCli::ClaudeCode,
+        LoginCli::Codex,
+        LoginCli::GitHub,
+        LoginCli::GitLab,
+    ];
 
     pub fn title(self) -> &'static str {
         match self {
             LoginCli::ClaudeCode => "Claude Code",
             LoginCli::Codex => "Codex",
             LoginCli::GitHub => "GitHub CLI",
+            LoginCli::GitLab => "GitLab CLI",
         }
     }
 
@@ -57,6 +65,7 @@ impl LoginCli {
             LoginCli::ClaudeCode => "claude",
             LoginCli::Codex => "codex",
             LoginCli::GitHub => "gh",
+            LoginCli::GitLab => "glab",
         }
     }
 
@@ -66,7 +75,7 @@ impl LoginCli {
         match self {
             LoginCli::ClaudeCode => Some("curl -fsSL https://claude.ai/install.sh | bash"),
             LoginCli::Codex => Some("npm install -g @openai/codex"),
-            LoginCli::GitHub => None,
+            LoginCli::GitHub | LoginCli::GitLab => None,
         }
     }
 
@@ -76,6 +85,7 @@ impl LoginCli {
             LoginCli::ClaudeCode => "https://code.claude.com/docs/en/setup",
             LoginCli::Codex => "https://github.com/openai/codex",
             LoginCli::GitHub => "https://github.com/cli/cli#installation",
+            LoginCli::GitLab => "https://gitlab.com/gitlab-org/cli#installation",
         }
     }
 
@@ -83,7 +93,7 @@ impl LoginCli {
         match self {
             LoginCli::ClaudeCode => Some(AgentKind::Claude),
             LoginCli::Codex => Some(AgentKind::Codex),
-            LoginCli::GitHub => None,
+            LoginCli::GitHub | LoginCli::GitLab => None,
         }
     }
 
@@ -103,17 +113,28 @@ impl LoginCli {
                 "https",
                 "--skip-ssh-key",
             ],
+            LoginCli::GitLab => &[
+                "auth",
+                "login",
+                "--device",
+                "--hostname",
+                "gitlab.com",
+                "--git-protocol",
+                "https",
+                "--setup-git-credential-helper",
+            ],
         }
     }
 
     /// The command that says whether it's signed in. Its output is
     /// classified like the agent setup check (`probe`), so an API key
-    /// shows as one; `gh` answers by exit code.
+    /// shows as one; `gh` and `glab` answer by exit code.
     pub fn status_args(self) -> &'static [&'static str] {
         match self {
             LoginCli::ClaudeCode => &["auth", "status", "--json"],
             LoginCli::Codex => &["login", "status"],
             LoginCli::GitHub => &["auth", "status", "--hostname", "github.com"],
+            LoginCli::GitLab => &["auth", "status", "--hostname", "gitlab.com"],
         }
     }
 
@@ -123,14 +144,14 @@ impl LoginCli {
         match self {
             LoginCli::ClaudeCode => Some(&["auth", "logout"]),
             LoginCli::Codex => Some(&["logout"]),
-            LoginCli::GitHub => None,
+            LoginCli::GitHub | LoginCli::GitLab => None,
         }
     }
 
     /// Whether the user finishes by entering a code shown on this device
     /// (a device-code login) rather than by a callback.
     pub fn uses_device_code(self) -> bool {
-        matches!(self, LoginCli::Codex | LoginCli::GitHub)
+        matches!(self, LoginCli::Codex | LoginCli::GitHub | LoginCli::GitLab)
     }
 }
 
@@ -453,13 +474,16 @@ pub fn read_line(cli: LoginCli, line: &str, prompt: &mut LoginPrompt) -> bool {
                         prompt.fallback_link = Some(link);
                     }
                 }
-                LoginCli::Codex | LoginCli::GitHub => {
+                LoginCli::Codex | LoginCli::GitHub | LoginCli::GitLab => {
                     if prompt.link.is_none() {
                         prompt.link = Some(link);
                     }
                 }
             }
-        } else if cli.uses_device_code() && prompt.device_code.is_none() && is_device_code(token) {
+        } else if cli.uses_device_code()
+            && prompt.device_code.is_none()
+            && (is_device_code(token) || (cli == LoginCli::GitLab && is_gitlab_code(&line, token)))
+        {
             prompt.device_code = Some(token.to_owned());
         }
     }
@@ -516,6 +540,17 @@ fn is_device_code(token: &str) -> bool {
                 .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
     };
     part(a, 4, 4) && part(b, 4, 6) && token.chars().any(|c| c.is_ascii_digit())
+}
+
+/// GitLab's codes have no dash, so only where `glab` says that it is one.
+fn is_gitlab_code(line: &str, token: &str) -> bool {
+    line.trim_end()
+        .strip_suffix(token)
+        .is_some_and(|before| before.trim_end().ends_with("code:"))
+        && (6..=12).contains(&token.len())
+        && token
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
 }
 
 fn strip_ansi(line: &str) -> String {
@@ -693,5 +728,23 @@ mod tests {
         assert!(!is_device_code("abcd-1234"));
         assert!(!is_device_code("ABC-1234"));
         assert!(!is_device_code("ABCD-1234567"));
+    }
+
+    #[test]
+    fn a_gitlab_code_and_link_are_read() {
+        let mut prompt = LoginPrompt::default();
+        for line in [
+            "First copy your one-time code: 12AB34CD",
+            "Then open this URL on any device to authorize: https://gitlab.com/oauth/device",
+            "Waiting for authorization...",
+        ] {
+            read_line(LoginCli::GitLab, line, &mut prompt);
+        }
+        assert_eq!(prompt.device_code.as_deref(), Some("12AB34CD"));
+        assert_eq!(
+            prompt.link.as_deref(),
+            Some("https://gitlab.com/oauth/device")
+        );
+        assert!(!is_gitlab_code("Waiting for WORDS", "WORDS"));
     }
 }

@@ -13,6 +13,10 @@ Notable changes per release. The format follows
   the chat, its project and your own words (Settings, Dictation, and on each project's
   page). A changed word is underlined, says what was heard and can be undone. It all
   happens on your device.
+- **Agents work with GitLab as with GitHub:** they read issues, merge requests, pipelines
+  and job logs of the project's own repository, fetch from it, and comment, review and
+  push the chat's own branch with your login (`glab`), by the same rules. The sign-in is
+  in Settings beside GitHub's, and `aitvarasd login glab` on a server.
 - **Files between your devices:** an agent or you can send any file to another of your
   devices: a PDF, a picture, an app build. It arrives with a notification that opens it,
   also later when the device was away. Nothing opens or installs by itself: an app
