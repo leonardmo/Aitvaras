@@ -575,6 +575,22 @@ async fn an_older_device_gets_the_file_after_its_update() {
     eventually(async || server.here().await.is_empty()).await;
 }
 
+/// A phone in a pocket syncs rarely, but a file for it is news.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_resting_phone_gets_its_file_at_once() {
+    let net = MemoryNetwork::new();
+    let peers = group(&net, &["Server", "Phone"]).await;
+    let [server, phone] = peers.as_slice() else {
+        panic!()
+    };
+    phone.core.set_resting(true);
+    let id = phone.mesh.local_id();
+    eventually(async || server.mesh.resting().borrow().contains(&id)).await;
+    server.send(phone, "a.txt", b"hi").await;
+    eventually(async || phone.here().await.len() == 1).await;
+    assert!(server.mesh.resting().borrow().contains(&id));
+}
+
 /// Attack: a device that offers many files at once and never sends them.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn one_file_at_a_time_from_each_device() {
@@ -727,6 +743,34 @@ async fn an_agent_sends_only_what_its_chats_folder_has() {
     }
     assert_eq!(phone.here().await.len(), 1);
     assert!(server.here().await.is_empty());
+}
+
+/// A name two devices share picks neither; the code of one picks that one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_agent_never_guesses_between_devices_of_one_name() {
+    let net = MemoryNetwork::new();
+    let peers = group(&net, &["Server", "Phone", "Phone"]).await;
+    let [server, one, two] = peers.as_slice() else {
+        panic!()
+    };
+    let context = launch(server, PermissionPolicy::Auto, false);
+    let tool = SendFileTool::new(&server.core)
+        .for_launch(&context)
+        .unwrap();
+    server.write("work/a.txt", b"hi");
+    let said = call(&tool, json!({"path": "a.txt", "device": "Phone"}))
+        .await
+        .unwrap_err();
+    let code = aitvaras_store::accepted::short_code(&two.id());
+    assert!(
+        said.contains("Several devices") && said.contains(&code),
+        "{said}"
+    );
+    call(&tool, json!({"path": "a.txt", "device": code}))
+        .await
+        .unwrap();
+    eventually(async || two.here().await.len() == 1).await;
+    assert!(one.here().await.is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
