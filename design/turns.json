@@ -3,13 +3,13 @@
     {
       "name": "A subchat's task starts a turn like a question",
       "rows": [
-        { "seq": 1, "item": "handed", "activity": { "below": 2 } },
+        { "seq": 1, "item": "handed", "activity": { "below": 3 } },
         { "seq": 2, "item": "tool", "details": true },
         { "seq": 3, "item": "answer" },
         { "seq": 4, "item": "handed" },
         { "seq": 5, "item": "tool", "details": true }
       ],
-      "shown": ["1", "turn 1", "3", "4"]
+      "shown": ["1", "3", "turn 1", "4"]
     },
     {
       "name": "While it works, only the question and the panel show",
@@ -45,25 +45,25 @@
       "waiting": ["1 of 2", "2 of 2"]
     },
     {
-      "name": "A proposal the user turned down stays in the chat, above the panel",
+      "name": "A proposal the user turned down stays in the chat, above the answer",
       "rows": [
-        { "seq": 1, "item": "user", "activity": { "below": 4 } },
+        { "seq": 1, "item": "user", "activity": { "below": 5 } },
         { "seq": 2, "item": "tool", "details": true },
         { "seq": 3, "item": "tool" },
         { "seq": 4, "item": "tool", "details": true },
         { "seq": 5, "item": "answer" }
       ],
-      "shown": ["1", "3", "turn 1", "5"],
+      "shown": ["1", "3", "5", "turn 1"],
       "details": [1]
     },
     {
       "name": "A turn whose only call is a declined proposal has no Details button",
       "rows": [
-        { "seq": 1, "item": "user", "activity": { "below": 2, "hasDetails": false } },
+        { "seq": 1, "item": "user", "activity": { "below": 3, "hasDetails": false } },
         { "seq": 2, "item": "tool" },
         { "seq": 3, "item": "answer" }
       ],
-      "shown": ["1", "2", "turn 1", "3"],
+      "shown": ["1", "2", "3", "turn 1"],
       "details": []
     },
     {
@@ -77,27 +77,27 @@
       "waiting": [null]
     },
     {
-      "name": "After the turn the answer is below the summary, and each turn has its own details",
+      "name": "After the turn the box is below the whole answer, and each turn has its own details",
       "rows": [
-        { "seq": 1, "item": "user", "activity": { "below": 2 } },
+        { "seq": 1, "item": "user", "activity": { "below": 3 } },
         { "seq": 2, "item": "tool", "details": true },
         { "seq": 3, "item": "answer" },
-        { "seq": 4, "item": "user", "activity": { "below": 6 } },
+        { "seq": 4, "item": "user", "activity": { "below": 7 } },
         { "seq": 5, "item": "tool", "details": true },
         { "seq": 6, "item": "tool", "details": true },
         { "seq": 7, "item": "answer" }
       ],
       "open": [4],
-      "shown": ["1", "turn 1", "3", "4", "5", "6", "turn 4", "7"]
+      "shown": ["1", "3", "turn 1", "4", "5", "6", "7", "turn 4"]
     },
     {
       "name": "A turn that starts above the window keeps its name",
       "rows": [
-        { "seq": 40, "item": "tool", "details": true, "activity": { "first": 12, "below": 41 } },
+        { "seq": 40, "item": "tool", "details": true, "activity": { "first": 12, "below": 42 } },
         { "seq": 41, "item": "tool", "details": true },
         { "seq": 42, "item": "answer" }
       ],
-      "shown": ["turn 12", "42"]
+      "shown": ["42", "turn 12"]
     },
     {
       "name": "A panel whose place is after the window doesn't show",
@@ -118,28 +118,40 @@
       "shown": ["1", "turn 2", "4"]
     },
     {
-      "name": "The note of a turn an outage cut off stays between it and the turn that goes on",
+      "name": "The note of a turn an outage cut off stays between its box and the turn that goes on",
       "rows": [
-        { "seq": 1, "item": "user", "activity": { "below": 2 } },
+        { "seq": 1, "item": "user", "activity": { "below": 3 } },
         { "seq": 2, "item": "tool", "details": true },
         { "seq": 3, "item": "answer" },
         { "seq": 4, "item": "reconnected" },
         { "seq": 5, "item": "user", "activity": { "below": 5 } }
       ],
-      "shown": ["1", "turn 1", "3", "4", "5", "turn 5"]
+      "shown": ["1", "3", "turn 1", "4", "5", "turn 5"]
+    },
+    {
+      "name": "An answer that is all in the box leaves no empty row, also with a memory saved after it",
+      "rows": [
+        { "seq": 1, "item": "user", "activity": { "below": 4 } },
+        { "seq": 2, "item": "tool", "details": true },
+        { "seq": 3, "item": "answer", "grouped": true },
+        { "seq": 4, "item": "tool", "details": true }
+      ],
+      "shown": ["1", "turn 1"],
+      "details": [1]
     }
   ],
   "summary": [
     {
       "name": "Files with their total, checks and commands",
       "phase": "finished",
-      "narration": "Finished: the test waits for the event.",
+      "narration": "The test waits for the event.",
       "worked": 104,
       "commands": 7,
       "files": 2,
       "changes": [["sync_test.rs", 14, 6], ["sync_events.rs", 3, 0]],
       "checks": [["cargo test sync", true]],
-      "title": "Finished",
+      "title": "In short",
+      "color": "green",
       "said": "The test waits for the event.",
       "meta": "7 commands  1:44",
       "facts": ["files 2 files changed +17 −6", "file sync_test.rs +14 −6", "file sync_events.rs +3 −0", "passed cargo test sync: passed"]
@@ -157,6 +169,7 @@
       "steps": [["Read it", "done"], ["Summarize", "pending"]],
       "memories": 1,
       "title": "Failed",
+      "color": "neutral",
       "said": null,
       "meta": "1 command  62:30",
       "facts": [
@@ -175,6 +188,7 @@
       "steps": [["1", "active"], ["2", "pending"], ["3", "pending"], ["4", "pending"], ["5", "pending"]],
       "memories": 3,
       "title": "Stopped",
+      "color": "neutral",
       "said": null,
       "meta": "0:07",
       "facts": [
@@ -182,6 +196,43 @@
         "failed e: failed", "passed a: passed", "passed b: passed", "unknown 2 more checks",
         "open Not done: 1", "open Not done: 2", "open Not done: 3", "open 2 more steps not done", "memory 3 memories changed"
       ]
+    },
+    {
+      "name": "Something is open",
+      "phase": "finished",
+      "narration": "Two files are missing.",
+      "worked": 7,
+      "files": 0,
+      "open": true,
+      "title": "In short",
+      "color": "amber",
+      "said": "Two files are missing.",
+      "meta": "0:07",
+      "facts": []
+    },
+    {
+      "name": "With nothing to say, the head is all",
+      "phase": "finished",
+      "worked": 7,
+      "commands": 1,
+      "files": 0,
+      "title": "Finished",
+      "color": "green",
+      "said": null,
+      "meta": "1 command  0:07",
+      "facts": []
+    },
+    {
+      "name": "Without words, the facts are in short",
+      "phase": "finished",
+      "worked": 7,
+      "files": 0,
+      "memories": 1,
+      "title": "In short",
+      "color": "green",
+      "said": null,
+      "meta": "0:07",
+      "facts": ["memory 1 memory changed"]
     }
   ],
   "stuck": [
@@ -392,6 +443,13 @@
     {"name": "Started, with its title", "state": "started", "subchat": "Check the migration", "title": "Started: Check the migration", "button": "Open", "waits": false},
     {"name": "Started, and not in the list yet", "state": "started", "title": "Started a subchat", "button": "Open", "waits": false},
     {"name": "It couldn't start", "state": "failed", "title": "Couldn't start. Its device, account or model may no longer be available", "button": "Dismiss", "waits": false}
+  ],
+  "limits": [
+    {"name": "Today: the time alone", "reason": "5-hour limit reached", "now": "2027-01-01T18:10:00Z", "resets": "2027-01-01T20:01:30Z", "title": "5-hour limit reached. It resets at 8:01 PM."},
+    {"name": "Another day: the day too", "reason": "Weekly limit reached", "now": "2027-01-01T18:10:00Z", "resets": "2027-01-08T15:01:30Z", "title": "Weekly limit reached. It resets on Friday, January 8 at 3:01 PM."},
+    {"name": "A few hours on, but after midnight", "reason": "5-hour limit reached", "now": "2027-01-01T22:10:00Z", "resets": "2027-01-02T01:05:30Z", "title": "5-hour limit reached. It resets on Saturday, January 2 at 1:05 AM."},
+    {"name": "Nobody knows when", "reason": "Usage limit reached", "now": "2027-01-01T18:10:00Z", "resets": null, "title": "Usage limit reached. It isn't known when it resets."},
+    {"name": "From an older device", "reason": "", "now": "2027-01-01T18:10:00Z", "resets": null, "title": "Usage limit reached. It isn't known when it resets."}
   ],
   "waiting": [
     {"name": "Sent while the agent works", "working": true, "message": {"fitsTurn": true}, "note": "Sends when the turn is done", "buttons": ["Send in between", "Interrupt now"]},

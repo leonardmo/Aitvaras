@@ -4,10 +4,11 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
+use std::time::Duration;
 
 use aitvaras_model::{
-    DefinitionHash, Grant, InvocationId, ProjectId, Provenance, Risk, StoredMark, Tool,
-    ToolDefinition, Trigger,
+    ConnectProblem, DefinitionHash, Grant, InvocationId, ProjectId, Provenance, Risk, StoredMark,
+    Tool, ToolDefinition, Trigger,
 };
 use aitvaras_policy::{CallResult, CallReview, Engine, ReviewVerdict, StopReason, ToolCall};
 use aitvaras_store::mcp::{self, McpServerRecord};
@@ -23,7 +24,7 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::launch::{self, GivenUp, Launch, LaunchContext, LaunchRegistration, Launches};
-use crate::oauth::{self, Prompt, SignInError, SignInState, SignIns};
+use crate::oauth::{self, Prompt, SignInError, SignInOffer, SignInState, SignIns};
 use crate::own::AitvarasTool;
 use crate::secrets::McpSecrets;
 use crate::session::Session;
@@ -93,8 +94,12 @@ impl NoEntry {
     }
 }
 
+/// How long a server may take to say whether it has a sign-in.
+pub const ASK_WITHIN: Duration = Duration::from_secs(20);
+
 /// One tool the gateway offers a launch right now.
 pub(crate) struct Entry {
+    pub(crate) server: uuid::Uuid,
     pub(crate) definition: ToolDefinition,
     pub(crate) exposed: McpTool,
     pub(crate) upstream_name: String,
@@ -226,6 +231,45 @@ impl Gateway {
                 )
             })
             .collect())
+    }
+
+    /// Whether a server has a sign-in in the browser, asked for at most
+    /// [`ASK_WITHIN`]. The caller must authorize the connection.
+    pub async fn sign_in_offer(&self, record: &McpServerRecord, folder: &Path) -> SignInOffer {
+        // What is saved counts whatever the server says right now.
+        if self.inner.sign_ins.has_saved(record) {
+            return SignInOffer::Yes;
+        }
+        let known = self.sign_ins().borrow().get(&record.id).cloned();
+        if let Some(SignInState::SignedIn | SignInState::Waiting(_)) = known {
+            return SignInOffer::Yes;
+        }
+        if self.inner.sign_ins.refused_app(record) {
+            return SignInOffer::No;
+        }
+        let asked = async {
+            // Its refusal can name where the sign-in is. Only the server's own
+            // words count as an answer: a page in its place can be anything.
+            let answered = match self.check_server(record, folder).await {
+                Ok(_) => true,
+                Err(error) => matches!(
+                    error.problem(),
+                    ConnectProblem::SignInNeeded
+                        | ConnectProblem::KeyMissing
+                        | ConnectProblem::KeyRefused
+                        | ConnectProblem::Error
+                        | ConnectProblem::TooManyTools
+                        | ConnectProblem::ToolListTooLong
+                ),
+            };
+            match self.inner.sign_ins.offer(record).await {
+                SignInOffer::No if !answered => SignInOffer::Unknown,
+                offer => offer,
+            }
+        };
+        tokio::time::timeout(ASK_WITHIN, asked)
+            .await
+            .unwrap_or(SignInOffer::Unknown)
     }
 
     /// Starts a browser sign-in to one of the user's servers and waits for
@@ -623,6 +667,7 @@ impl Inner {
                     definition.always_asks = true;
                 }
                 Entry {
+                    server: record.id,
                     exposed: exposed(&definition, tool),
                     definition,
                     upstream_name: tool.name.to_string(),
@@ -638,14 +683,18 @@ impl Inner {
 
     /// A tool the server changed loses its grants for the old definition
     /// in this project (#53). Only this project: the same server can define
-    /// a tool differently in another project's folder. Checked once per
+    /// a tool differently in another project's folder. So does one of an
+    /// earlier server with this name. Checked once per
     /// project, tool and definition.
     async fn retire_stale_grants(&self, project: ProjectId, entries: &[Entry]) {
         let changed: Vec<(String, DefinitionHash)> = {
             let retired = self.lock_retired();
             entries
                 .iter()
-                .map(|e| (e.definition.name.clone(), e.definition.hash()))
+                .map(|e| {
+                    let grants = e.definition.hash().within(&e.server.to_string());
+                    (e.definition.name.clone(), grants)
+                })
                 .filter(|(name, hash)| retired.get(&(project, name.clone())) != Some(hash))
                 .collect()
         };
@@ -720,6 +769,7 @@ impl Inner {
         }
         let tool = Arc::new(UpstreamTool::new(
             definition,
+            entry.server,
             entry.upstream_name.clone(),
             entry.upstream.clone(),
         ));

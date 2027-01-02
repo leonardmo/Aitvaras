@@ -392,8 +392,6 @@ struct Session {
     /// Held from Send's status check until the turn is marked running, so
     /// two Sends at once start one turn.
     sending: Arc<tokio::sync::Mutex<()>>,
-    /// When the usage window resets (Unix seconds), as the agent last said.
-    last_reset: Mutex<Option<u64>>,
     /// `ScheduleWakeup` calls waiting for their result, by call ID: a
     /// wake-up is stored only once the CLI accepted it.
     wakeup_calls: Mutex<HashMap<String, serde_json::Value>>,
@@ -508,6 +506,8 @@ impl LiveMode {
 /// token, socket and calls.
 struct Tools {
     connection: LaunchConnection,
+    /// [`Launched::told_tools`].
+    told: bool,
     /// What each call runs under: the launch's mode and the current turn.
     state: watch::Sender<CallState>,
     /// The chat already said that the CLI couldn't connect.
@@ -1801,9 +1801,12 @@ impl ChatService {
             self.note_repository(&session, record.id, record.project)
                 .await;
         }
-        // The agent has a carried message already, under this ID.
+        // The agent has a carried message already, under this ID. One that
+        // ended just now took it along, and a new process passes over an ID
+        // its session has seen.
         let input = start
             .carried
+            .filter(|_| session.agent().is_some())
             .unwrap_or_else(|| InputId(self.input_ids.new_uuid()));
         let turn = {
             let mut state = session.state.lock().await;
@@ -1879,7 +1882,7 @@ impl ChatService {
             }
             turn
         };
-        if start.carried.is_some() && session.agent().is_some() {
+        if start.carried == Some(input) && session.agent().is_some() {
             return Ok(());
         }
         let mut turn_input = TurnInput::text(input, text);
@@ -1987,6 +1990,8 @@ impl ChatService {
             self.stop_approvals(session, None).await;
             let _ = self.set_status(chat, ChatStatus::Failed, None).await;
         }
+        // Not while a message is stored through it (`store_message`).
+        let _state = session.state.lock().await;
         let mut sessions = lock(&self.sessions);
         if sessions
             .get(&chat)
@@ -2553,7 +2558,7 @@ impl ChatService {
     /// whether the next turn will, where that differs: the sandbox changes
     /// only with the process (D14).
     pub fn sandbox(&self, record: &ChatRecord) -> (bool, Option<bool>) {
-        let next = record.sandboxed();
+        let next = record.sandboxed_next();
         let running = lock(&self.sessions)
             .get(&record.id)
             .and_then(|session| *lock(&session.launched))
@@ -2561,6 +2566,8 @@ impl ChatService {
         let now = match running {
             Some(false) => false,
             Some(true) if record.status.is_active() => true,
+            // Its agent still starts, with what the turn began with.
+            None if record.status.is_active() => record.sandboxed(),
             _ => next,
         };
         (now, (now != next).then_some(next))
@@ -2893,6 +2900,9 @@ impl ChatService {
                 let _ = events.await;
             }
             self.stop_approvals(&session, None).await;
+            // An agent that still starts ends itself (`attach`), or is here
+            // by then, with its tools.
+            drop(session.launching.lock().await);
             // Its servers would outlive the app, too.
             let tools = lock(&session.tools).take();
             if let Some(tools) = tools {
@@ -2940,8 +2950,8 @@ impl ChatService {
             // agent waits here and then uses that agent.
             let _launching = session.launching.lock().await;
             // Before the check: a Stop from here on finds this launch's.
-            *lock(&session.launch_stopped) = CancellationToken::new();
-            if !session.is_current(turn) {
+            *lock(&session.launch_stopped) = self.closing.child_token();
+            if !session.is_current(turn) || self.closing.is_cancelled() {
                 return;
             }
             let web = self.web_access().await;
@@ -3003,10 +3013,11 @@ impl ChatService {
             return;
         }
         turn_input.catch_up = self.catch_up(&session).await;
-        let instructions = turn_input
-            .facts
-            .take()
-            .filter(|_| lock(&session.tools).is_some());
+        let instructions = turn_input.facts.take().filter(|_| {
+            lock(&session.tools)
+                .as_ref()
+                .is_some_and(|tools| tools.told)
+        });
         turn_input.facts = match (self.facts(&session), instructions) {
             (Some(facts), Some(instructions)) => Some(format!("{facts}\n{instructions}")),
             (facts, instructions) => facts.or(instructions),
@@ -3165,16 +3176,22 @@ impl ChatService {
             .flatten()
     }
 
-    /// The fact line every turn starts with: where the agent runs.
+    /// The fact line every turn starts with: where the agent runs, and in
+    /// which mode.
     fn facts(&self, session: &Session) -> Option<String> {
-        let facts = match (self.context.get(), lock(&session.cwd).clone()) {
+        let context = self.context.get();
+        let facts = match (context, lock(&session.cwd).clone()) {
             (Some(context), Some(cwd)) => context.facts(&cwd),
             _ => None,
         };
-        match (facts, lock(&session.worktree_note).clone()) {
-            (Some(facts), Some(note)) => Some(format!("{facts} {note}")),
-            (facts, note) => facts.or(note),
-        }
+        let worktree = lock(&session.worktree_note).clone();
+        let launched = context.and_then(|_| *lock(&session.launched));
+        let mode = launched.map(|launched| {
+            let mode = session.call_mode(self.store.now_ms());
+            crate::launcher::mode_note(mode, launched.sandboxed())
+        });
+        let parts: Vec<String> = [facts, worktree, mode].into_iter().flatten().collect();
+        (!parts.is_empty()).then(|| parts.join(" "))
     }
 
     /// Ends the chat's agent and its event loop between turns; the next turn
@@ -3298,12 +3315,17 @@ impl ChatService {
             agent,
             connection,
             missing_tools,
+            told_tools,
             local,
-        } = self
-            .launcher
-            .launch_chat(session.kind, &launch_cwd, start, mode, &launch)
-            .await
-            .map_err(|error| error.to_string())?;
+        } = tokio::select! {
+            launched = self
+                .launcher
+                .launch_chat(session.kind, &launch_cwd, start, mode, &launch) => {
+                launched.map_err(|error| error.to_string())?
+            }
+            // Quitting: the process of a launch that is dropped ends.
+            () = self.closing.cancelled() => return Err("Aitvaras is closing.".into()),
+        };
         if let Some(connection) = connection {
             let cards = self
                 .runtime
@@ -3318,6 +3340,7 @@ impl ChatService {
             let state = session.state.lock().await;
             *lock(&session.tools) = Some(Tools {
                 connection,
+                told: told_tools,
                 state: calls,
                 said_missing: false,
                 cards,
@@ -3512,6 +3535,26 @@ impl ChatService {
                     origin: TurnOrigin::Autonomous(_)
                 }
             );
+            let event = match event {
+                AgentEvent::TurnUnread { inputs } => {
+                    let state = session.state.lock().await;
+                    // Its message may have been taken back before a turn
+                    // here began with it. What runs now is another one.
+                    if !state.edit_turn.as_ref().is_some_and(|turn| {
+                        inputs.iter().any(|input| turn.input == input.0.to_string())
+                    }) {
+                        continue;
+                    }
+                    // The user sends it again with Retry.
+                    AgentEvent::TurnEnded {
+                        inputs: Vec::new(),
+                        outcome: TurnOutcome::Interrupted,
+                        without_answer: false,
+                        fork_point: None,
+                    }
+                }
+                event => event,
+            };
             let ended_turn = matches!(event, AgentEvent::TurnEnded { .. });
             // A moment the running turn may take what it couldn't before.
             let steers = matches!(
@@ -3675,6 +3718,7 @@ impl ChatService {
         event: AgentEvent,
     ) -> bool {
         let chat = session.chat;
+        let event = self.with_its_limit(session, event).await;
         let mode = session.call_mode(self.store.now_ms());
         if let AgentEvent::InputAccepted { input }
         | AgentEvent::Message {
@@ -3771,16 +3815,15 @@ impl ChatService {
                 return false;
             }
             AgentEvent::RateLimit(limit) => {
-                if let Some(resets_at) = limit.resets_at {
-                    *lock(&session.last_reset) = Some(resets_at);
-                }
                 if !limit.limits.is_empty() {
                     let (agent, limits) = (session.backend.name(), limit.limits.clone());
-                    // The figures are only shown: a failed write costs the
-                    // turn nothing.
+                    // A failed write costs the turn nothing.
                     let _ = self
                         .store
-                        .write(move |ctx| usage::record(ctx, &agent, limits))
+                        .write(move |ctx| {
+                            usage::record(ctx, &agent, limits)?;
+                            flow::replan(ctx, &agent)
+                        })
                         .await;
                 }
                 session.state.lock().await.transcript.apply(&event);
@@ -5096,7 +5139,6 @@ impl ChatService {
             turn: AtomicU64::new(0),
             launching: tokio::sync::Mutex::new(()),
             sending: Arc::new(tokio::sync::Mutex::new(())),
-            last_reset: Mutex::new(None),
             wakeup_calls: Mutex::new(HashMap::new()),
             flag_reviews: Arc::new(tokio::sync::Semaphore::new(FLAG_REVIEWS)),
             naming: tokio::sync::Mutex::new(()),

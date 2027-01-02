@@ -16,6 +16,7 @@ use rusqlite::Connection;
 use tokio::sync::{broadcast, oneshot};
 
 use crate::error::StoreError;
+use crate::history;
 use crate::replication::sync_wall_limit;
 use crate::store::{Change, ClockHandle, WriteCtx, encode_timestamp};
 
@@ -24,6 +25,9 @@ const MAX_BATCH: usize = 256;
 /// Recheck wall time at least this often while ops are quarantined. The
 /// system clock can jump while the writer is waiting on a monotonic timer.
 const MAX_RETRY_WAIT: Duration = Duration::from_secs(30);
+/// The pause before each step of the history index's backlog, for writes
+/// that come one after the other.
+const INDEX_PAUSE: Duration = Duration::from_millis(10);
 
 type JobFn = Box<dyn FnOnce(&mut WriteCtx<'_>) -> Result<Box<dyn Any + Send>, StoreError> + Send>;
 type Reply = oneshot::Sender<Result<Box<dyn Any + Send>, StoreError>>;
@@ -53,7 +57,22 @@ impl Writer {
 
     pub(crate) fn run(mut self) {
         let mut retry_at = self.retry_at();
+        let mut behind = history::behind(&self.state.conn).unwrap_or(false);
         loop {
+            let retries = retry_at.is_some_and(|at| at <= Instant::now());
+            if behind && !retries {
+                match self.jobs.recv_timeout(INDEX_PAUSE) {
+                    Ok(job) => retry_at = self.commit_with(job, retry_at),
+                    Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                    // After a failure the rest waits for the next start.
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        behind = history::catch_up(&mut self.state.conn)
+                            .and_then(|()| history::behind(&self.state.conn))
+                            .unwrap_or(false);
+                    }
+                }
+                continue;
+            }
             let first = match retry_at {
                 Some(at) if at <= Instant::now() => Err(mpsc::RecvTimeoutError::Timeout),
                 Some(at) => self
@@ -83,16 +102,24 @@ impl Writer {
                     continue;
                 }
             };
-            let mut batch = vec![first];
-            while batch.len() < MAX_BATCH {
-                match self.jobs.try_recv() {
-                    Ok(job) => batch.push(job),
-                    Err(_) => break,
-                }
+            retry_at = self.commit_with(first, retry_at);
+        }
+    }
+
+    /// Commits `first` and the jobs that wait behind it. Returns when to
+    /// look at the quarantine again.
+    fn commit_with(&mut self, first: Job, retry_at: Option<Instant>) -> Option<Instant> {
+        let mut batch = vec![first];
+        while batch.len() < MAX_BATCH {
+            match self.jobs.try_recv() {
+                Ok(job) => batch.push(job),
+                Err(_) => break,
             }
-            if self.commit(batch) {
-                retry_at = self.retry_at();
-            }
+        }
+        if self.commit(batch) {
+            self.retry_at()
+        } else {
+            retry_at
         }
     }
 
@@ -145,7 +172,7 @@ impl Writer {
 
         let committed = self
             .persist_clock(clock_used)
-            .and_then(|()| crate::history::refresh(&self.state.conn))
+            .and_then(|()| history::refresh(&self.state.conn))
             .and_then(|()| {
                 self.state
                     .conn

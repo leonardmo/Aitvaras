@@ -161,6 +161,8 @@ impl SubchatsScreen {
                 stuck: None,
                 total,
                 files_here: false,
+                asks: false,
+                places: None,
             };
             if let Some(activity) = turns.current(&now) {
                 since_ms = activity.started_ms;

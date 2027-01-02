@@ -302,6 +302,17 @@ export function addPhone(helpers) {
     () => phone(`${term({ head: `<span class="spin-dot"></span><b>Running</b>${btn('Stop')}`, time: '0:12', place: false, out: question, keys: termKeys(true) })}${keyboard()}`, { caption: 'Typing', note: 'The output keeps the room; Ctrl holds for the next key', attrs: 'data-keys' }),
     () => phone(term({ head: `${ic('wifiOff', 18)}<b>Home server can’t be reached. What runs there goes on.</b>`, time: '2:31', cmd: 'sudo apt upgrade', out: '<div>Unpacking website-tools (2.4) …</div>', foot: btn('Stop') }), { caption: 'Its device is away' })));
 
+  const changed = (letter, name, dir, cls = '') => `<div class="setting"><span class="s-change ${cls}">${letter}</span><span class="text">${name}${dir ? `<span class="hint">${dir}</span>` : ''}</span>${ic('chevronRight', 17)}</div>`;
+  const diffRow = (cls, n, text) => `<div class="s-dl ph-dl ${cls}"><span class="ln">${n}</span><span class="sg">${{ add: '+', del: '−' }[cls] ?? ''}</span><span>${text}</span></div>`;
+  const changesPage = (title, sub, body, foot) => `<div class="ph-term"><div class="ph-term-head"><button class="btn plain icon-only" aria-label="Back">${ic('chevronLeft', 20)}</button><span class="ph-text"><b>${title}</b><span class="dim">${sub}</span></span></div>${body}<span class="grow"></span>${foot}</div>`;
+  const inBranch = (n) => `${n} in aitvaras/chat-7f3a`;
+  const commitFoot = `<div class="ph-well">Wait for the merged event</div><div class="ph-term-foot">${btn('Discard…', 'destructive')}${btn('Commit', 'primary')}</div>`;
+  section('phone-changes', 'Changes', 'The files a chat changed, on the device it runs on. A chip with the branch opens the page; a file opens its diff.', () => set(
+    () => phone(changesPage('Changes', inBranch('3 files'), `${changed('M', 'sync_test.rs', 'src/sync')}${changed('N', 'timeout.rs', 'src/sync')}${changed('M', 'ci.yml', '')}`, commitFoot), { caption: 'The files' }),
+    () => phone(changesPage('sync_test.rs', 'src/sync', `<div class="s-diff">${diffRow('', 41, 'async fn merges_both_logs() {')}${diffRow('del', 42, '    sleep(Duration::from_millis(200)).await;')}${diffRow('add', 42, '    timeout(FIVE_SECONDS, sync.merged()).await.expect("the logs never merged");')}${diffRow('', 43, '    assert_eq!(log.entries().len(), 3);')}</div>`, commitFoot), { caption: 'One file', note: 'Long lines break' }),
+    () => phone(changesPage('Changes', 'aitvaras/chat-7f3a', '<div class="ph-empty"><h2>Everything is committed</h2><p>aitvaras/chat-7f3a is 1 commit ahead of origin.</p></div>', `<p class="dim">1 commit to push</p><div class="ph-term-foot">${btn('Push…')}${btn('Create Pull Request…', 'primary')}</div>`), { caption: 'Committed' }),
+    () => phone(changesPage('Changes', '', `<div class="ph-empty"><h2>Can’t show the changes</h2><p>Home server is offline.</p>${btn('Try Again', 'primary')}</div>`, ''), { caption: 'Its device is away' })));
+
   const fileChip = (name, sub, iconName) => `<span class="ph-file">${ic(iconName, 18)}<span><b>${name}</b><span>${sub}</span></span><button aria-label="Remove">${ic('x', 14)}</button></span>`;
   section('phone-composer', 'Composer', 'One line until you type. Then it grows upward with the model, and Send turns Dusk. In a running chat Send becomes Stop.', () => set(
     () => chat({ ...samples.week, state: null }, bodies.week(), { caption: 'One line' }),

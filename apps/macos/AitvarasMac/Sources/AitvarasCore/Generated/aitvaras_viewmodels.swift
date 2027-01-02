@@ -8077,6 +8077,11 @@ public struct ChangesView: Equatable, Hashable {
      * The forge whose CLI can open a request, if `origin` is on one.
      */
     public var forge: ForgeName?
+    /**
+     * Changed files that `files` leaves out: another device sends only as
+     * many as one message takes. Commit takes them too, Discard doesn't.
+     */
+    public var moreFiles: UInt32
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -8100,7 +8105,11 @@ public struct ChangesView: Equatable, Hashable {
          */pushRefusal: String?, 
         /**
          * The forge whose CLI can open a request, if `origin` is on one.
-         */forge: ForgeName?) {
+         */forge: ForgeName?, 
+        /**
+         * Changed files that `files` leaves out: another device sends only as
+         * many as one message takes. Commit takes them too, Discard doesn't.
+         */moreFiles: UInt32 = UInt32(0)) {
         self.folder = folder
         self.inWorktree = inWorktree
         self.branch = branch
@@ -8111,6 +8120,7 @@ public struct ChangesView: Equatable, Hashable {
         self.disagreement = disagreement
         self.pushRefusal = pushRefusal
         self.forge = forge
+        self.moreFiles = moreFiles
     }
 
     
@@ -8138,7 +8148,8 @@ public struct FfiConverterTypeChangesView: FfiConverterRustBuffer {
                 files: FfiConverterSequenceTypeChangedFileRow.read(from: &buf), 
                 disagreement: FfiConverterOptionString.read(from: &buf), 
                 pushRefusal: FfiConverterOptionString.read(from: &buf), 
-                forge: FfiConverterOptionTypeForgeName.read(from: &buf)
+                forge: FfiConverterOptionTypeForgeName.read(from: &buf), 
+                moreFiles: FfiConverterUInt32.read(from: &buf)
         )
     }
 
@@ -8153,6 +8164,7 @@ public struct FfiConverterTypeChangesView: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.disagreement, into: &buf)
         FfiConverterOptionString.write(value.pushRefusal, into: &buf)
         FfiConverterOptionTypeForgeName.write(value.forge, into: &buf)
+        FfiConverterUInt32.write(value.moreFiles, into: &buf)
     }
 }
 
@@ -11359,6 +11371,10 @@ public struct McpServerRow: Equatable, Hashable {
     public var unencrypted: Bool
     public var runsLocallyOnly: Bool
     /**
+     * Only the device that shows it has it; no other one knows it.
+     */
+    public var onlyHere: Bool
+    /**
      * On in projects that don't switch it off.
      */
     public var allProjects: Bool
@@ -11372,10 +11388,10 @@ public struct McpServerRow: Equatable, Hashable {
      */
     public var secretSettings: [String]
     /**
-     * The user's marks, by tool name. Tools without a mark use the one
-     * their annotations give.
+     * The tools the user marked, by name. Those without a mark use the one
+     * their annotations give; only a device that connects knows them.
      */
-    public var marks: [ToolMarkView]
+    public var marks: [McpToolRow]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -11388,6 +11404,9 @@ public struct McpServerRow: Equatable, Hashable {
          * Plain HTTP on this device or the home network.
          */unencrypted: Bool, runsLocallyOnly: Bool, 
         /**
+         * Only the device that shows it has it; no other one knows it.
+         */onlyHere: Bool, 
+        /**
          * On in projects that don't switch it off.
          */allProjects: Bool, 
         /**
@@ -11398,15 +11417,16 @@ public struct McpServerRow: Equatable, Hashable {
          * the secret store.
          */secretSettings: [String], 
         /**
-         * The user's marks, by tool name. Tools without a mark use the one
-         * their annotations give.
-         */marks: [ToolMarkView]) {
+         * The tools the user marked, by name. Those without a mark use the one
+         * their annotations give; only a device that connects knows them.
+         */marks: [McpToolRow]) {
         self.id = id
         self.name = name
         self.kind = kind
         self.target = target
         self.unencrypted = unencrypted
         self.runsLocallyOnly = runsLocallyOnly
+        self.onlyHere = onlyHere
         self.allProjects = allProjects
         self.projects = projects
         self.secretSettings = secretSettings
@@ -11435,10 +11455,11 @@ public struct FfiConverterTypeMcpServerRow: FfiConverterRustBuffer {
                 target: FfiConverterString.read(from: &buf), 
                 unencrypted: FfiConverterBool.read(from: &buf), 
                 runsLocallyOnly: FfiConverterBool.read(from: &buf), 
+                onlyHere: FfiConverterBool.read(from: &buf), 
                 allProjects: FfiConverterBool.read(from: &buf), 
                 projects: FfiConverterSequenceTypeMcpProjectSwitch.read(from: &buf), 
                 secretSettings: FfiConverterSequenceString.read(from: &buf), 
-                marks: FfiConverterSequenceTypeToolMarkView.read(from: &buf)
+                marks: FfiConverterSequenceTypeMcpToolRow.read(from: &buf)
         )
     }
 
@@ -11449,10 +11470,11 @@ public struct FfiConverterTypeMcpServerRow: FfiConverterRustBuffer {
         FfiConverterString.write(value.target, into: &buf)
         FfiConverterBool.write(value.unencrypted, into: &buf)
         FfiConverterBool.write(value.runsLocallyOnly, into: &buf)
+        FfiConverterBool.write(value.onlyHere, into: &buf)
         FfiConverterBool.write(value.allProjects, into: &buf)
         FfiConverterSequenceTypeMcpProjectSwitch.write(value.projects, into: &buf)
         FfiConverterSequenceString.write(value.secretSettings, into: &buf)
-        FfiConverterSequenceTypeToolMarkView.write(value.marks, into: &buf)
+        FfiConverterSequenceTypeMcpToolRow.write(value.marks, into: &buf)
     }
 }
 
@@ -11607,6 +11629,89 @@ public func FfiConverterTypeMcpSignIn_lift(_ buf: RustBuffer) throws -> McpSignI
 #endif
 @Sendable public func FfiConverterTypeMcpSignIn_lower(_ value: McpSignIn) -> RustBuffer {
     return FfiConverterTypeMcpSignIn.lower(value)
+}
+
+
+/**
+ * One tool on a server's page.
+ */
+public struct McpToolRow: Equatable, Hashable {
+    public var tool: String
+    /**
+     * What applies now.
+     */
+    public var mark: ToolMarkKind
+    /**
+     * The server changed the tool since the user marked it.
+     */
+    public var changed: Bool
+    /**
+     * Which version of the tool this is. A new mark counts for it only.
+     */
+    public var definition: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(tool: String, 
+        /**
+         * What applies now.
+         */mark: ToolMarkKind, 
+        /**
+         * The server changed the tool since the user marked it.
+         */changed: Bool, 
+        /**
+         * Which version of the tool this is. A new mark counts for it only.
+         */definition: String) {
+        self.tool = tool
+        self.mark = mark
+        self.changed = changed
+        self.definition = definition
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension McpToolRow: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMcpToolRow: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> McpToolRow {
+        return
+            try McpToolRow(
+                tool: FfiConverterString.read(from: &buf), 
+                mark: FfiConverterTypeToolMarkKind.read(from: &buf), 
+                changed: FfiConverterBool.read(from: &buf), 
+                definition: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: McpToolRow, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.tool, into: &buf)
+        FfiConverterTypeToolMarkKind.write(value.mark, into: &buf)
+        FfiConverterBool.write(value.changed, into: &buf)
+        FfiConverterString.write(value.definition, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMcpToolRow_lift(_ buf: RustBuffer) throws -> McpToolRow {
+    return try FfiConverterTypeMcpToolRow.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeMcpToolRow_lower(_ value: McpToolRow) -> RustBuffer {
+    return FfiConverterTypeMcpToolRow.lower(value)
 }
 
 
@@ -15128,6 +15233,10 @@ public struct QueuedMessage: Equatable, Hashable {
      * `into_turn`.
      */
     public var fitsTurn: Bool
+    /**
+     * How many files go with it. 0 from an older peer.
+     */
+    public var files: UInt32
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -15150,7 +15259,10 @@ public struct QueuedMessage: Equatable, Hashable {
         /**
          * The running turn can take it: "Send in between". Not once it is
          * `into_turn`.
-         */fitsTurn: Bool = false) {
+         */fitsTurn: Bool = false, 
+        /**
+         * How many files go with it. 0 from an older peer.
+         */files: UInt32 = UInt32(0)) {
         self.id = id
         self.text = text
         self.held = held
@@ -15158,6 +15270,7 @@ public struct QueuedMessage: Equatable, Hashable {
         self.undelivered = undelivered
         self.intoTurn = intoTurn
         self.fitsTurn = fitsTurn
+        self.files = files
     }
 
     
@@ -15182,7 +15295,8 @@ public struct FfiConverterTypeQueuedMessage: FfiConverterRustBuffer {
                 waitingOn: FfiConverterOptionString.read(from: &buf), 
                 undelivered: FfiConverterBool.read(from: &buf), 
                 intoTurn: FfiConverterBool.read(from: &buf), 
-                fitsTurn: FfiConverterBool.read(from: &buf)
+                fitsTurn: FfiConverterBool.read(from: &buf), 
+                files: FfiConverterUInt32.read(from: &buf)
         )
     }
 
@@ -15194,6 +15308,7 @@ public struct FfiConverterTypeQueuedMessage: FfiConverterRustBuffer {
         FfiConverterBool.write(value.undelivered, into: &buf)
         FfiConverterBool.write(value.intoTurn, into: &buf)
         FfiConverterBool.write(value.fitsTurn, into: &buf)
+        FfiConverterUInt32.write(value.files, into: &buf)
     }
 }
 
@@ -16101,7 +16216,8 @@ public func FfiConverterTypeSettingRow_lift(_ buf: RustBuffer) throws -> Setting
  */
 public struct SettingsSearchHit: Equatable, Hashable {
     /**
-     * The setting to jump to; `None` for a page.
+     * The setting to jump to; `None` for a page and for a group the apps
+     * fill themselves, which `place` names after the page.
      */
     public var settingId: String?
     public var title: String
@@ -16111,21 +16227,30 @@ public struct SettingsSearchHit: Equatable, Hashable {
      * "Chats › New chats", for the result's second line.
      */
     public var place: String
+    /**
+     * Only a device that runs agents has it: a phone opens it on one of those.
+     */
+    public var runsAgents: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
     public init(
         /**
-         * The setting to jump to; `None` for a page.
+         * The setting to jump to; `None` for a page and for a group the apps
+         * fill themselves, which `place` names after the page.
          */settingId: String?, title: String, page: SettingsPage, group: SettingsGroup, 
         /**
          * "Chats › New chats", for the result's second line.
-         */place: String) {
+         */place: String, 
+        /**
+         * Only a device that runs agents has it: a phone opens it on one of those.
+         */runsAgents: Bool = false) {
         self.settingId = settingId
         self.title = title
         self.page = page
         self.group = group
         self.place = place
+        self.runsAgents = runsAgents
     }
 
     
@@ -16148,7 +16273,8 @@ public struct FfiConverterTypeSettingsSearchHit: FfiConverterRustBuffer {
                 title: FfiConverterString.read(from: &buf), 
                 page: FfiConverterTypeSettingsPage.read(from: &buf), 
                 group: FfiConverterTypeSettingsGroup.read(from: &buf), 
-                place: FfiConverterString.read(from: &buf)
+                place: FfiConverterString.read(from: &buf), 
+                runsAgents: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -16158,6 +16284,7 @@ public struct FfiConverterTypeSettingsSearchHit: FfiConverterRustBuffer {
         FfiConverterTypeSettingsPage.write(value.page, into: &buf)
         FfiConverterTypeSettingsGroup.write(value.group, into: &buf)
         FfiConverterString.write(value.place, into: &buf)
+        FfiConverterBool.write(value.runsAgents, into: &buf)
     }
 }
 
@@ -17475,6 +17602,10 @@ public struct TurnActivity: Equatable, Hashable {
      * Different files edited.
      */
     public var files: UInt32
+    /**
+     * The newest sentence, or the agent's words in the box of a turn that is
+     * over. Without Markdown's marks.
+     */
     public var narration: String?
     /**
      * The end of the model's reasoning summary, while it streams.
@@ -17534,6 +17665,16 @@ public struct TurnActivity: Equatable, Hashable {
      * is no Details button.
      */
     public var hasDetails: Bool
+    /**
+     * `narration` and `thinking` with their formatting: paragraphs and list
+     * items only, each link with its host. An older peer sends none.
+     */
+    public var said: [MdBlock]
+    public var thought: [MdBlock]
+    /**
+     * The turn is over, and something in it is open or waits for the user.
+     */
+    public var `open`: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -17552,7 +17693,11 @@ public struct TurnActivity: Equatable, Hashable {
          */calls: UInt32, 
         /**
          * Different files edited.
-         */files: UInt32, narration: String?, 
+         */files: UInt32, 
+        /**
+         * The newest sentence, or the agent's words in the box of a turn that is
+         * over. Without Markdown's marks.
+         */narration: String?, 
         /**
          * The end of the model's reasoning summary, while it streams.
          */thinking: String?, 
@@ -17596,7 +17741,14 @@ public struct TurnActivity: Equatable, Hashable {
         /**
          * Whether any of the turn's rows is among its details. Without one there
          * is no Details button.
-         */hasDetails: Bool = true) {
+         */hasDetails: Bool = true, 
+        /**
+         * `narration` and `thinking` with their formatting: paragraphs and list
+         * items only, each link with its host. An older peer sends none.
+         */said: [MdBlock] = [], thought: [MdBlock] = [], 
+        /**
+         * The turn is over, and something in it is open or waits for the user.
+         */`open`: Bool = false) {
         self.phase = phase
         self.panel = panel
         self.steps = steps
@@ -17618,6 +17770,9 @@ public struct TurnActivity: Equatable, Hashable {
         self.memories = memories
         self.stuck = stuck
         self.hasDetails = hasDetails
+        self.said = said
+        self.thought = thought
+        self.`open` = `open`
     }
 
     
@@ -17656,7 +17811,10 @@ public struct FfiConverterTypeTurnActivity: FfiConverterRustBuffer {
                 warned: FfiConverterOptionString.read(from: &buf), 
                 memories: FfiConverterUInt32.read(from: &buf), 
                 stuck: FfiConverterOptionTypeTurnStuck.read(from: &buf), 
-                hasDetails: FfiConverterBool.read(from: &buf)
+                hasDetails: FfiConverterBool.read(from: &buf), 
+                said: FfiConverterSequenceTypeMdBlock.read(from: &buf), 
+                thought: FfiConverterSequenceTypeMdBlock.read(from: &buf), 
+                open: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -17682,6 +17840,9 @@ public struct FfiConverterTypeTurnActivity: FfiConverterRustBuffer {
         FfiConverterUInt32.write(value.memories, into: &buf)
         FfiConverterOptionTypeTurnStuck.write(value.stuck, into: &buf)
         FfiConverterBool.write(value.hasDetails, into: &buf)
+        FfiConverterSequenceTypeMdBlock.write(value.said, into: &buf)
+        FfiConverterSequenceTypeMdBlock.write(value.thought, into: &buf)
+        FfiConverterBool.write(value.`open`, into: &buf)
     }
 }
 
@@ -22351,7 +22512,7 @@ public func FfiConverterTypeMarkerTone_lift(_ buf: RustBuffer) throws -> MarkerT
 
 public enum McpConnection: Equatable, Hashable {
     
-    case connected(tools: UInt32
+    case connected(tools: [McpToolRow]
     )
     /**
      * Its page is ready to open: see `subscribe_mcp_sign_ins`.
@@ -22389,7 +22550,7 @@ public struct FfiConverterTypeMcpConnection: FfiConverterRustBuffer {
         let variant: Int32 = try readInt(&buf)
         switch variant {
         
-        case 1: return .connected(tools: try FfiConverterUInt32.read(from: &buf)
+        case 1: return .connected(tools: try FfiConverterSequenceTypeMcpToolRow.read(from: &buf)
         )
         
         case 2: return .signIn
@@ -22410,7 +22571,7 @@ public struct FfiConverterTypeMcpConnection: FfiConverterRustBuffer {
         
         case let .connected(tools):
             writeInt(&buf, Int32(1))
-            FfiConverterUInt32.write(tools, into: &buf)
+            FfiConverterSequenceTypeMcpToolRow.write(tools, into: &buf)
             
         
         case .signIn:
@@ -31083,6 +31244,31 @@ fileprivate struct FfiConverterSequenceTypeMcpSignIn: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeMcpSignIn.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeMcpToolRow: FfiConverterRustBuffer {
+    typealias SwiftType = [McpToolRow]
+
+    public static func write(_ value: [McpToolRow], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeMcpToolRow.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [McpToolRow] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [McpToolRow]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeMcpToolRow.read(from: &buf))
         }
         return seq
     }

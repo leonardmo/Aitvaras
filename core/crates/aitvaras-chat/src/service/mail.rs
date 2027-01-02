@@ -16,13 +16,21 @@ impl ChatService {
         let service = self.clone();
         self.runtime
             .spawn(async move {
-                let record = service.record(chat).await?;
-                let session = service.session(&record, parse_agent(&record.agent)?);
-                let admits = match restricted && chat != message.source {
-                    true => Some(service.admits(&record).await),
-                    false => None,
+                let (mut session, mut admits);
+                let mut state = loop {
+                    let record = service.record(chat).await?;
+                    session = service.session(&record, parse_agent(&record.agent)?);
+                    admits = match restricted && chat != message.source {
+                        true => Some(service.admits(&record).await),
+                        false => None,
+                    };
+                    let state = session.state.lock().await;
+                    // Replaced while this waited: on the old one, the new
+                    // one's next row would take the message's place.
+                    if service.is_current(&session) {
+                        break state;
+                    }
                 };
-                let mut state = session.state.lock().await;
                 service.flush(&session, &mut state).await?;
                 let length = state.base + state.transcript.rows().len() as u64;
                 let stored = message.clone();

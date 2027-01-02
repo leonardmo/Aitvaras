@@ -33,6 +33,9 @@ class Transcript(private val request: (WindowRequest) -> Unit) {
         private set
     val hasLoaded get() = live != null
 
+    /** The servers the project's `.mcp.json` lists, while nobody answered the offer to look at them. */
+    var listedServers by mutableStateOf<List<String>>(emptyList())
+
     /** Set when a patch didn't fit; the next reset repairs it. */
     var outOfSync = false
         private set
@@ -55,6 +58,18 @@ class Transcript(private val request: (WindowRequest) -> Unit) {
 
     fun toggleDetails(turn: ULong) {
         openDetails = if (turn in openDetails) openDetails - turn else openDetails + turn
+    }
+
+    /** The keys of a turn's details that show, oldest first: those above its answer, if there are any. */
+    fun workOf(turn: ULong): List<Any> {
+        if (turn !in openDetails) return emptyList()
+        val before = entries.takeWhile { (it as? Placed.Panel)?.turn != turn }
+        // The row with the activity is the turn's first.
+        val from = before.indexOfLast { it is Placed.Row && it.row.activity != null }
+        val rows = before.drop(maxOf(from, 0)).filterIsInstance<Placed.Row>()
+        val answer = rows.indexOfLast { !it.row.details }
+        val above = rows.take(maxOf(answer, 0)).filter { it.row.details }
+        return above.ifEmpty { rows.filter { it.row.details } }.map { it.key }
     }
 
     val hasOlder get() = rows.isNotEmpty() && rows.first().seq > 1uL

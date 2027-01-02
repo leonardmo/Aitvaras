@@ -108,12 +108,12 @@ object AitvarasMotion {
             val terminalLinesOffsetY = Track(Value.Named("lineHeight"), Value.Number(0f), 0, Drive.Spring(AitvarasTokens.Spring.quick))
             val terminalNewLineOpacity = Track(Value.Number(0f), Value.Number(1f), 0, Drive.Curve(AitvarasTokens.Duration.standard, AitvarasTokens.Easing.out))
         }
-        /** The run finished: tint, green bar and summary. */
+        /** The run finished: tint, green bar, and the box below the answer. */
         object Finish {
             val panelTintOpacity = Track(Value.Number(0f), Value.Number(1f), 0, Drive.Curve(AitvarasTokens.Duration.slow, AitvarasTokens.Easing.standard))
             val progressDoneOpacity = Track(Value.Number(0f), Value.Number(1f), 0, Drive.Curve(AitvarasTokens.Duration.slow, AitvarasTokens.Easing.standard))
             val stageSummaryOpacity = Track(Value.Number(0f), Value.Number(1f), 0, Drive.Curve(AitvarasTokens.Duration.slow, AitvarasTokens.Easing.out))
-            /** the agent's summary below the panel, rising 6 pt */
+            /** the box below the answer, rising 6 pt */
             val transcriptSummaryOpacity = Track(Value.Number(0f), Value.Number(1f), 0, Drive.Spring(AitvarasTokens.Spring.smooth))
         }
         /** A reasoning summary line appears on the thinking stage. */

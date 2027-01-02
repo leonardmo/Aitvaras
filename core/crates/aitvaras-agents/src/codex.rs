@@ -29,6 +29,7 @@ use crate::launch::{
     SET_CHAT_TITLE_TOOL, TOKEN_ENV,
 };
 use crate::link::{Link, Out, Protocol};
+use crate::steps;
 use crate::transport::Transport;
 
 pub static CAPABILITIES: CapabilityTable = CapabilityTable::new("Codex", support);
@@ -290,6 +291,7 @@ impl CodexAdapter {
     pub fn new(transport: Arc<dyn Transport>, spec: LaunchSpec) -> Self {
         let protocol = CodexProtocol {
             policy: spec.policy,
+            process: uuid::Uuid::new_v4(),
             first_turn_context_pending: spec.first_turn_context.is_some(),
             ..CodexProtocol::default()
         };
@@ -298,6 +300,14 @@ impl CodexAdapter {
             spec,
             next_id: AtomicU64::new(1),
         }
+    }
+
+    /// Names this process `process`, for a recording that is the same every
+    /// time.
+    #[must_use]
+    pub fn with_process(self, process: uuid::Uuid) -> Self {
+        self.link.with(|protocol| protocol.process = process);
+        self
     }
 
     /// The models Codex offers (#282): every page of `model/list`. A page
@@ -843,13 +853,8 @@ impl Agent for CodexAdapter {
                 p.turn.as_ref().and_then(|turn| turn.id.clone()),
             )
         });
-        let id: Value = request
-            .0
-            .parse::<u64>()
-            .map(Value::from)
-            .unwrap_or_else(|_| json!(request.0));
         self.link
-            .send(&json!({ "id": id, "result": result }))
+            .send(&json!({ "id": pending.id, "result": result }))
             .await?;
         self.link.emit([AgentEvent::RequestResolved {
             id: request.clone(),
@@ -947,6 +952,8 @@ enum PendingKind {
 
 #[derive(Clone, Debug)]
 struct PendingRequest {
+    /// As Codex named it, to answer under.
+    id: Value,
     kind: PendingKind,
     call: Option<String>,
     params: Value,
@@ -954,9 +961,13 @@ struct PendingRequest {
 
 #[derive(Debug, Default)]
 struct Turn {
+    steps: steps::Watch,
     id: Option<String>,
     accepted: Vec<InputId>,
     after_tool: bool,
+    /// It gave an answer since the last tool result, apart from changes to a
+    /// memory. Codex marks what is only a progress note.
+    said: bool,
     failure: Option<FailureKind>,
     usage_limit: Option<Option<u64>>,
     interrupted: bool,
@@ -986,6 +997,9 @@ struct CodexProtocol {
     pending: Vec<(InputId, u64)>,
     compaction: Option<InputId>,
     requests: HashMap<String, PendingRequest>,
+    /// In front of Codex's own request numbers, which start again with each
+    /// process: an answer meant for an earlier one names nothing here.
+    process: uuid::Uuid,
     denied: HashMap<String, String>,
     items: HashMap<String, Value>,
     completed_items: HashSet<String>,
@@ -997,6 +1011,10 @@ struct CodexProtocol {
     reasoning_part: Option<(String, u64)>,
     completed_turns: HashSet<String>,
 }
+
+/// The ids of the requests the protocol sends by itself.
+const LIMITS_ID: &str = "aitvaras-limits";
+const REMINDER_ID: &str = "aitvaras-steps";
 
 const TOOL_ITEMS: &[&str] = &[
     "commandExecution",
@@ -1088,11 +1106,15 @@ impl CodexProtocol {
         });
     }
 
+    fn request_key(&self, id: &Value) -> String {
+        match id {
+            Value::String(id) => format!("{}:{id}", self.process),
+            other => format!("{}:{other}", self.process),
+        }
+    }
+
     fn server_request(&mut self, id: &Value, method: &str, params: &Value, out: &mut Out) {
-        let key = match id {
-            Value::String(id) => id.clone(),
-            other => other.to_string(),
-        };
+        let key = self.request_key(id);
         let refuse = |out: &mut Out| {
             out.frames.push(
                 json!({ "id": id, "error": { "code": -32601, "message": "Unsupported request" } }),
@@ -1187,6 +1209,7 @@ impl CodexProtocol {
         self.requests.insert(
             key.clone(),
             PendingRequest {
+                id: id.clone(),
                 kind,
                 call: call.clone(),
                 params: params.clone(),
@@ -1197,6 +1220,24 @@ impl CodexProtocol {
             call,
             kind: event,
         });
+    }
+
+    /// Counts an action. Once the plan fell behind, the agent reads a note
+    /// with its next request; it starts no turn and shows nowhere.
+    fn remind_of_steps(&mut self, out: &mut Out) {
+        let (Some(turn), Some(thread)) = (&mut self.turn, &self.thread) else {
+            return;
+        };
+        turn.steps.acted();
+        if turn.steps.take() {
+            out.frames.push(json!({
+                "id": REMINDER_ID, "method": "thread/inject_items",
+                "params": { "threadId": thread, "items": [{
+                    "type": "message", "role": "developer",
+                    "content": [{ "type": "input_text", "text": steps::REMINDER }],
+                }] },
+            }));
+        }
     }
 
     fn item_started(&mut self, item: &Value, out: &mut Out) {
@@ -1223,6 +1264,7 @@ impl CodexProtocol {
             if kind == "commandExecution" && !self.completed_items.contains(id) {
                 self.running.insert(id.to_owned());
             }
+            self.remind_of_steps(out);
             let (name, input) = tool_view(item);
             out.events.push(AgentEvent::ToolStarted {
                 call: id.to_owned(),
@@ -1249,6 +1291,7 @@ impl CodexProtocol {
                     && !text.trim().is_empty()
                 {
                     turn.after_tool = false;
+                    turn.said = !commentary;
                     if !commentary {
                         turn.last_text = Some(text.clone());
                     }
@@ -1265,6 +1308,7 @@ impl CodexProtocol {
                 let text = item["text"].as_str().unwrap_or_default().to_owned();
                 if let Some(turn) = &mut self.turn {
                     turn.after_tool = false;
+                    turn.said = true;
                     turn.last_text = Some(text.clone());
                 }
                 out.events.push(AgentEvent::Message {
@@ -1368,7 +1412,9 @@ impl CodexProtocol {
                     _ => ToolStatus::Succeeded,
                 };
                 if let Some(turn) = &mut self.turn {
-                    turn.after_tool = true;
+                    let (name, input) = tool_view(item);
+                    turn.said &= steps::keeps_answer(&name, &input);
+                    turn.after_tool = !turn.said;
                 }
                 let output = item
                     .pointer("/result/content")
@@ -1383,6 +1429,27 @@ impl CodexProtocol {
                 });
             }
             _ => {}
+        }
+    }
+
+    /// The answer to `account/rateLimits/read`: every limit by its id, or
+    /// from an older CLI only the account's. An error says nothing new.
+    fn rate_limits_read(&mut self, result: &Value, out: &mut Out) {
+        match result["rateLimitsByLimitId"].as_object() {
+            Some(all) if !all.is_empty() => {
+                for snapshot in all.values() {
+                    self.rate_limits_said(snapshot, out);
+                }
+            }
+            _ => self.rate_limits_said(&result["rateLimits"], out),
+        }
+    }
+
+    fn rate_limits_said(&mut self, snapshot: &Value, out: &mut Out) {
+        for limit in rate_limits(snapshot) {
+            let known = std::mem::take(&mut self.limits);
+            self.limits = known.updated(limit.limits.clone(), 0);
+            out.events.push(AgentEvent::RateLimit(limit));
         }
     }
 
@@ -1419,6 +1486,16 @@ impl CodexProtocol {
                         limit: reached.map(UsageLimit::stop_name),
                     }
                 };
+                // The error seldom says which limit it was, and the figures
+                // are from before the last request. The answer comes as
+                // newer ones.
+                if let (Some(None), _) | (None, Some(None)) =
+                    (usage_limit(error), current.usage_limit)
+                {
+                    out.frames.push(json!({
+                        "id": LIMITS_ID, "method": "account/rateLimits/read", "params": null
+                    }));
+                }
                 match (usage_limit(error), current.usage_limit, current.failure) {
                     (Some(resets_at), ..) => limit(resets_at),
                     (None, Some(resets_at), _) => limit(resets_at),
@@ -1453,6 +1530,7 @@ impl CodexProtocol {
             self.requests.insert(
                 id.clone(),
                 PendingRequest {
+                    id: Value::Null,
                     kind: PendingKind::Plan,
                     call: None,
                     params: Value::Null,
@@ -1494,6 +1572,11 @@ impl Protocol for CodexProtocol {
         let method = frame["method"].as_str().map(String::from);
         let params = &frame["params"];
         match (frame.get("id"), method) {
+            (Some(id), None) if id == LIMITS_ID => {
+                self.rate_limits_read(&frame["result"], out);
+            }
+            // A CLI that can't take it goes on without.
+            (Some(id), None) if id == REMINDER_ID => {}
             (Some(id), None) => {
                 if let Some(thread) = frame["result"]["thread"]["id"].as_str() {
                     self.named = Some(thread.to_owned());
@@ -1641,7 +1724,7 @@ impl CodexProtocol {
                 }
             }
             "turn/plan/updated" => {
-                let steps = params["plan"]
+                let steps: Vec<PlanStep> = params["plan"]
                     .as_array()
                     .into_iter()
                     .flatten()
@@ -1657,6 +1740,9 @@ impl CodexProtocol {
                         })
                     })
                     .collect();
+                if let Some(turn) = &mut self.turn {
+                    turn.steps.listed(&steps);
+                }
                 out.events.push(AgentEvent::PlanUpdated { steps });
             }
             "thread/tokenUsage/updated" => {
@@ -1689,11 +1775,7 @@ impl CodexProtocol {
                 }
             }
             "account/rateLimits/updated" => {
-                for limit in rate_limits(params) {
-                    let known = std::mem::take(&mut self.limits);
-                    self.limits = known.updated(limit.limits.clone(), 0);
-                    out.events.push(AgentEvent::RateLimit(limit));
-                }
+                self.rate_limits_said(&params["rateLimits"], out);
             }
             "error" => {
                 if params["willRetry"] == true {
@@ -1722,10 +1804,7 @@ impl CodexProtocol {
                 }
             }
             "serverRequest/resolved" => {
-                let key = match &params["requestId"] {
-                    Value::String(id) => id.clone(),
-                    other => other.to_string(),
-                };
+                let key = self.request_key(&params["requestId"]);
                 if self.requests.remove(&key).is_some() {
                     out.events
                         .push(AgentEvent::RequestResolved { id: RequestId(key) });
@@ -1872,8 +1951,7 @@ fn failure_kind(error: &Value) -> FailureKind {
 
 /// One event per window. `limitId` says whose they are: the account's, or
 /// those of a single model.
-fn rate_limits(params: &Value) -> impl Iterator<Item = RateLimit> + '_ {
-    let snapshot = &params["rateLimits"];
+fn rate_limits(snapshot: &Value) -> impl Iterator<Item = RateLimit> + '_ {
     let model = snapshot["limitId"]
         .as_str()
         .filter(|id| *id != "codex")
@@ -1919,10 +1997,9 @@ mod tests {
     use super::*;
 
     fn limits(rate_limits_frame: Value) -> UsageLimits {
-        rate_limits(&json!({ "rateLimits": rate_limits_frame }))
-            .fold(UsageLimits::default(), |all, limit| {
-                all.updated(limit.limits, 0)
-            })
+        rate_limits(&rate_limits_frame).fold(UsageLimits::default(), |all, limit| {
+            all.updated(limit.limits, 0)
+        })
     }
 
     #[test]
@@ -2008,6 +2085,134 @@ mod tests {
             }),
             "either could be it"
         );
+    }
+
+    /// #683, with Codex's own word for a progress note.
+    #[test]
+    fn an_answer_before_a_saved_memory_is_the_answer() {
+        for (phase, tool, without) in [
+            (json!("final_answer"), "aitvaras_memory_save", false),
+            (Value::Null, "aitvaras_memory_update", false),
+            (json!("commentary"), "aitvaras_memory_save", true),
+            (Value::Null, "aitvaras_memory_find", true),
+        ] {
+            let mut protocol = CodexProtocol {
+                turn: Some(Turn::default()),
+                ..CodexProtocol::default()
+            };
+            let mut out = Out::default();
+            let says =
+                json!({ "id": "a", "type": "agentMessage", "text": "Done.", "phase": phase });
+            protocol.item_completed(&says, &mut out);
+            let call = json!({ "id": "b", "type": "mcpToolCall", "server": "aitvaras",
+                "tool": tool, "arguments": {}, "status": "completed" });
+            protocol.item_completed(&call, &mut out);
+            assert_eq!(protocol.turn.unwrap().after_tool, without, "{tool} {phase}");
+        }
+    }
+
+    #[test]
+    fn a_plan_that_fell_behind_is_reminded_of_without_a_turn() {
+        let mut protocol = CodexProtocol {
+            thread: Some("t".into()),
+            turn: Some(Turn::default()),
+            ..Default::default()
+        };
+        let mut calls = 0;
+        let mut act = |protocol: &mut CodexProtocol, actions: u32| {
+            let mut out = Out::default();
+            for _ in 0..actions {
+                calls += 1;
+                protocol.on_frame(
+                    json!({ "method": "item/started", "params": { "threadId": "t", "item": {
+                        "type": "commandExecution", "id": format!("c{calls}"), "command": "ls",
+                    } } }),
+                    &mut out,
+                );
+            }
+            out.frames
+        };
+        assert!(act(&mut protocol, 30).is_empty(), "it has no plan");
+        let plan = json!({ "method": "turn/plan/updated", "params": { "threadId": "t", "plan": [
+            { "step": "Read", "status": "inProgress" },
+        ] } });
+        protocol.on_frame(plan, &mut Out::default());
+        assert!(act(&mut protocol, 9).is_empty());
+        let sent = act(&mut protocol, 1);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0]["method"], "thread/inject_items");
+        assert_eq!(sent[0]["params"]["threadId"], "t");
+        for answer in [
+            json!({ "result": {} }),
+            json!({ "error": { "code": -32601 } }),
+        ] {
+            let mut answer = answer;
+            answer["id"] = sent[0]["id"].clone();
+            let mut out = Out::default();
+            protocol.on_frame(answer, &mut out);
+            assert!(out.events.is_empty() && out.responses.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_stop_that_names_no_reset_asks_for_new_figures() {
+        let asks = |error: Value| {
+            let mut protocol = CodexProtocol {
+                turn: Some(Turn::default()),
+                ..Default::default()
+            };
+            let mut out = Out::default();
+            protocol.on_frame(
+                json!({ "method": "turn/completed", "params": { "turn": {
+                    "status": "failed", "error": error,
+                } } }),
+                &mut out,
+            );
+            (protocol, out)
+        };
+        let (_, named) = asks(json!({
+            "codexErrorInfo": "usageLimitExceeded", "data": null, "resetsAt": 5,
+        }));
+        assert!(named.frames.is_empty());
+        let (_, other) = asks(json!({ "codexErrorInfo": "serverOverloaded" }));
+        assert!(other.frames.is_empty());
+        let (mut protocol, out) = asks(json!({ "codexErrorInfo": "usageLimitExceeded" }));
+        assert_eq!(out.frames.len(), 1);
+        assert_eq!(out.frames[0]["method"], "account/rateLimits/read");
+        let mut heard = |answer: Value| {
+            let mut frame = answer;
+            frame["id"] = out.frames[0]["id"].clone();
+            let mut out = Out::default();
+            protocol.on_frame(frame, &mut out);
+            assert!(out.responses.is_empty());
+            let titles: Vec<String> = out
+                .events
+                .into_iter()
+                .filter_map(|event| match event {
+                    AgentEvent::RateLimit(limit) => Some(limit.limits.limits[0].title()),
+                    _ => None,
+                })
+                .collect();
+            titles
+        };
+        let window = |minutes: u64| json!({ "usedPercent": 100, "windowDurationMins": minutes, "resetsAt": 5 });
+        let account =
+            json!({ "limitId": "codex", "primary": window(300), "secondary": window(10_080) });
+        let spark = json!({ "limitId": "other", "limitName": "Spark", "primary": window(300) });
+        assert_eq!(
+            heard(json!({ "result": {
+                "rateLimits": account, "rateLimitsByLimitId": { "codex": account, "other": spark },
+            } })),
+            ["5 hours", "Week", "Spark, 5 hours"]
+        );
+        let old = json!({ "result": { "rateLimits": account } });
+        assert_eq!(heard(old), ["5 hours", "Week"]);
+        for garbage in [
+            json!({ "error": { "code": -32601, "message": "unknown" } }),
+            json!({ "result": { "rateLimits": "soon", "rateLimitsByLimitId": [1] } }),
+        ] {
+            assert!(heard(garbage).is_empty());
+        }
     }
 
     #[test]

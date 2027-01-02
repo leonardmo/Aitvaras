@@ -117,7 +117,7 @@ class NewChat(
 
     /** On as soon as another chat of the project already works in its folder there, until the user says otherwise. */
     var worktree: Boolean
-        get() = offersWorktree && (ownWorktree ?: (device?.chats?.rows.orEmpty().any { it.projectId == project.id && it.worktree == null && !it.archived && it.state == ChatState.RUNNING }))
+        get() = offersWorktree && (ownWorktree ?: (device?.chats?.rows.orEmpty().any { it.worksInFolder(project.id) }))
         set(on) {
             ownWorktree = on
         }
@@ -435,3 +435,7 @@ class NewChat(
         }
     }
 }
+
+/** Whether it works in the project's own folder, also while it waits for the user. */
+internal fun ChatSummary.worksInFolder(project: String) =
+    projectId == project && worktree == null && !archived && (state == ChatState.RUNNING || state == ChatState.NEEDS_YOU)

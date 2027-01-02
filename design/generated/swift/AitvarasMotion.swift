@@ -119,12 +119,12 @@ public enum AitvarasMotion {
             public static let terminalNewLineOpacity = Track(target: "terminal.newLine", property: .opacity, from: .number(0), to: .number(1), delay: 0, animation: .timingCurve(AitvarasTokens.Easing.out, duration: AitvarasTokens.Duration.standard))
             public static let all = Choreography(name: "activity.terminalLine", motionClass: .agent, tracks: [terminalLinesOffsetY, terminalNewLineOpacity])
         }
-        /// The run finished: tint, green bar and summary.
+        /// The run finished: tint, green bar, and the box below the answer.
         public enum Finish {
             public static let panelTintOpacity = Track(target: "panel.tint", property: .opacity, from: .number(0), to: .number(1), delay: 0, animation: .timingCurve(AitvarasTokens.Easing.standard, duration: AitvarasTokens.Duration.slow))
             public static let progressDoneOpacity = Track(target: "progress.done", property: .opacity, from: .number(0), to: .number(1), delay: 0, animation: .timingCurve(AitvarasTokens.Easing.standard, duration: AitvarasTokens.Duration.slow))
             public static let stageSummaryOpacity = Track(target: "stage.summary", property: .opacity, from: .number(0), to: .number(1), delay: 0, animation: .timingCurve(AitvarasTokens.Easing.out, duration: AitvarasTokens.Duration.slow))
-            /// the agent's summary below the panel, rising 6 pt
+            /// the box below the answer, rising 6 pt
             public static let transcriptSummaryOpacity = Track(target: "transcript.summary", property: .opacity, from: .number(0), to: .number(1), delay: 0, animation: AitvarasTokens.Spring.smooth)
             public static let all = Choreography(name: "activity.finish", motionClass: .agent, tracks: [panelTintOpacity, progressDoneOpacity, stageSummaryOpacity, transcriptSummaryOpacity])
         }

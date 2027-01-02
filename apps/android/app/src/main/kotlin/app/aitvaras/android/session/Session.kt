@@ -82,9 +82,11 @@ import uniffi.aitvaras_viewmodels.PairingOffer
 import uniffi.aitvaras_viewmodels.PermissionsListener
 import uniffi.aitvaras_viewmodels.PermissionsPatch
 import uniffi.aitvaras_viewmodels.ProjectRow
+import uniffi.aitvaras_viewmodels.ProjectStorage
 import uniffi.aitvaras_viewmodels.ProjectStatus
 import uniffi.aitvaras_viewmodels.ProjectsListener
 import uniffi.aitvaras_viewmodels.ProjectsPatch
+import uniffi.aitvaras_viewmodels.QueuedMessage
 import uniffi.aitvaras_viewmodels.SettingRow
 import uniffi.aitvaras_viewmodels.SettingsListener
 import uniffi.aitvaras_viewmodels.SettingsPatch
@@ -142,6 +144,7 @@ class Session(
         private set
 
     fun show(place: Place) {
+        wanted = null
         closeChat()
         endSearch()
         projectActions.close()
@@ -194,12 +197,14 @@ class Session(
     val sending = mutableStateMapOf<String, Unit>()
     var startingChat by mutableStateOf(false)
 
-    /** Answers "Catch-up over budget". Cancel puts the waiting message back into the editor. */
+    /** Answers "Catch-up over budget". Cancel puts the waiting message back into the editor; its files stay on the device (#356). */
     fun answerHandover(device: PairedDevice, chat: String, live: TranscriptLive, choice: HandoverChoice) {
-        val waiting = waitingText(live)
+        val waiting = waitingMessage(live)
         act {
             device.core.turnAction(chat, TurnAction.Handover(choice))
-            if (choice == HandoverChoice.CANCEL && waiting != null) drafts[DraftPlace.Chat(chat)].prepend(waiting)
+            if (choice != HandoverChoice.CANCEL || waiting == null) return@act
+            if (waiting.text.isNotEmpty()) drafts[DraftPlace.Chat(chat)].prepend(waiting.text)
+            filesStayed(waiting.files, device.row.name)?.let { lastError = it }
         }
     }
 
@@ -229,6 +234,28 @@ class Session(
             val commands = chat.commands ?: return null
             return commands.panels[chat.id]?.let { Triple(commands, chat.id, it) }
         }
+
+    /** The Changes page that was opened last. */
+    private var lastChanges by mutableStateOf<Changes?>(null)
+    private var showsChanges by mutableStateOf(false)
+
+    /** The Changes page of the open chat, while it shows. */
+    val changes: Changes? get() = lastChanges?.takeIf { showsChanges && it.chat == chat?.id }
+
+    /** Git projects' chats have changes. A copy has none. */
+    fun hasChanges(chat: OpenChat) =
+        chat.device != null && projects.rows.firstOrNull { it.id == chat.summary?.projectId }?.storage == ProjectStorage.Git
+
+    /** The same chat's page goes on where it was. */
+    fun openChanges(chat: OpenChat) {
+        val device = chat.device ?: return
+        if (lastChanges?.let { it.chat == chat.id && it.device === device } != true) lastChanges = Changes(chat.id, device, this)
+        showsChanges = true
+    }
+
+    fun closeChanges() {
+        showsChanges = false
+    }
 
     /** Every chat this phone can show, newest first. */
     val allChats: List<ChatOnDevice>
@@ -273,6 +300,7 @@ class Session(
     fun closeChat() {
         val closing = chat ?: return
         chat = null
+        closeChanges()
         drafts.flush()
         main.launch { closing.close() }
     }
@@ -391,6 +419,7 @@ class Session(
 
     /** Without a [project] it goes on with what is written already, or starts on the project used last. */
     fun startNewChat(project: String? = null) {
+        wanted = null
         val rows = byUse(projects.rows, allChats)
         val row = rows.firstOrNull { it.id == project } ?: rows.firstOrNull { it.newChatPlace == newPlace && drafts.waits(it.newChatPlace) }
             ?: rows.firstOrNull { drafts.waits(it.newChatPlace) } ?: rows.firstOrNull() ?: return
@@ -710,9 +739,16 @@ class Session(
             else -> devices.dropLast(1).joinToString(", ") + ", and ${devices.last()}"
         }?.let { "Couldn't reach $it. Subchats there may still run." }
 
-        /** The text of the message the card is about. */
-        fun waitingText(live: TranscriptLive): String? =
-            live.handover?.card?.queued?.let { id -> live.queue.firstOrNull { it.id == id }?.text }?.takeIf { it.isNotEmpty() }
+        /** The message the card is about. */
+        fun waitingMessage(live: TranscriptLive): QueuedMessage? =
+            live.handover?.card?.queued?.let { id -> live.queue.firstOrNull { it.id == id } }
+
+        /** The editor got a message back from [device], but not its files. */
+        fun filesStayed(files: UInt, device: String): String? = when (files) {
+            0u -> null
+            1u -> "The message's file stayed on $device. Add it again to send it."
+            else -> "The message's $files files stayed on $device. Add them again to send them."
+        }
 
         /** What was typed since stays, below. */
         fun putBack(text: String, draft: String) = if (text.isEmpty() || draft.isEmpty()) text + draft else "$text\n$draft"

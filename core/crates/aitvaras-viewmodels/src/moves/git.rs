@@ -583,25 +583,110 @@ pub(crate) async fn receive(
                     run(command, "init").await?;
                 }
             }
-            // The folder is replaced, and emptied if the Move fails.
+            // The folder is replaced, and what the Move wrote goes again if
+            // it fails.
             if in_use.await {
                 return Err(GitError::Refused(WORKS_THERE.into()));
             }
+            // Before it is in place, so the app's end in between loses nothing.
+            mark_made(staging.path(), id).await?;
             staging.settle().await.map_err(refused)?;
             true
         }
     };
     if let Err(error) = fetch_bundle(folder, id, bundle).await {
-        drop_received(folder, id, created).await;
+        drop_received(folder, id).await;
         return Err(error);
     }
     Ok(created)
 }
 
+/// In the `.git` of a repository that a Move made: which Move, and how the
+/// repository was then ([`own_parts`]). A clone that somebody put in its
+/// place has none.
+const MADE: &str = "aitvaras-move";
+
+/// What people change in a repository without touching a file or a commit:
+/// branches, tags, settings, hooks and its own ignore list. Remote branches
+/// don't count: fetching isn't work.
+async fn own_parts(folder: &Path) -> Option<String> {
+    let mut command = git(folder);
+    command.args(["for-each-ref", "--format=%(objectname) %(refname)"]);
+    let refs = answer(command).await?;
+    let mut parts = Vec::new();
+    for line in refs.split(|byte| *byte == b'\n') {
+        let name = line.splitn(2, |byte| *byte == b' ').nth(1).unwrap_or(b"");
+        if !name.starts_with(b"refs/remotes/") && !name.starts_with(b"refs/aitvaras/") {
+            parts.extend_from_slice(line);
+            parts.push(b'\n');
+        }
+    }
+    let repository = folder.join(".git");
+    let files = tokio::task::spawn_blocking(move || {
+        let mut files = vec![repository.join("config")];
+        for name in ["hooks", "info"] {
+            match std::fs::read_dir(repository.join(name)) {
+                Ok(entries) => {
+                    for entry in entries {
+                        files.push(entry?.path());
+                    }
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+        }
+        files.sort();
+        for file in files {
+            let name = file.strip_prefix(&repository).unwrap_or(&file);
+            parts.extend_from_slice(name.as_os_str().as_encoded_bytes());
+            parts.push(0);
+            // A link or a folder somebody put there has no content here.
+            match std::fs::symlink_metadata(&file)?.is_file() {
+                true => {
+                    parts.extend_from_slice(super::sha256_hex(&std::fs::read(&file)?).as_bytes())
+                }
+                false => parts.extend_from_slice(b"other"),
+            }
+            parts.push(b'\n');
+        }
+        Ok::<_, std::io::Error>(super::sha256_hex(&parts))
+    });
+    files.await.ok()?.ok()
+}
+
+/// Notes in the repository at `folder` that the Move `id` made it.
+async fn mark_made(folder: &Path, id: &uuid::Uuid) -> Result<(), GitError> {
+    let parts = own_parts(folder)
+        .await
+        .ok_or_else(|| GitError::Refused("The new repository can't be read.".into()))?;
+    tokio::fs::write(folder.join(".git").join(MADE), format!("{id}\n{parts}\n"))
+        .await
+        .map_err(|error| GitError::Refused(format!("Can't write the repository: {error}")))
+}
+
+/// How the repository was when the Move `id` made it; `None` if another or
+/// nobody's Move did.
+async fn made_as(folder: &Path, id: &uuid::Uuid) -> Option<String> {
+    let note = tokio::fs::read_to_string(folder.join(".git").join(MADE)).await;
+    let note = note.ok()?;
+    let (by, parts) = note.trim_end().split_once('\n')?;
+    (by == id.to_string()).then(|| parts.to_owned())
+}
+
+/// Whether the Move `id` made the repository at `folder`.
+pub(crate) async fn made(folder: &Path, id: &uuid::Uuid) -> bool {
+    made_as(folder, id).await.is_some()
+}
+
+/// The Move committed: the repository is the user's like any other.
+async fn forget_made(folder: &Path) {
+    let _ = tokio::fs::remove_file(folder.join(".git").join(MADE)).await;
+}
+
 /// Takes back what [`receive`] did: the incoming ref, and the repository if
 /// this Move created it and nobody worked in it since.
-pub(crate) async fn drop_received(folder: &Path, id: &uuid::Uuid, created: bool) {
-    if created && take_back(folder, id).await {
+pub(crate) async fn drop_received(folder: &Path, id: &uuid::Uuid) {
+    if take_back(folder, id).await {
         return;
     }
     let mut command = git(folder);
@@ -631,6 +716,12 @@ async fn take_back(folder: &Path, id: &uuid::Uuid) -> bool {
     let Folder::Repo { .. } = inspect(folder).await else {
         return false;
     };
+    let Some(made_as) = made_as(folder, id).await else {
+        return false;
+    };
+    if own_parts(folder).await != Some(made_as) {
+        return false;
+    }
     let ask = |args: &'static [&'static str]| {
         let mut command = git(folder);
         command.args(args);
@@ -790,6 +881,7 @@ pub(crate) async fn apply_as(
     let mut command = git(folder);
     command.args(["update-ref", "-d", &incoming]);
     let _ = ok(command).await;
+    forget_made(folder).await;
     Ok(name)
 }
 
@@ -834,6 +926,7 @@ pub(crate) async fn incoming_branch(
     let mut command = git(folder);
     command.args(["update-ref", "-d", &incoming]);
     let _ = ok(command).await;
+    forget_made(folder).await;
     Ok(name)
 }
 
@@ -1005,7 +1098,9 @@ mod tests {
         sh(&from, &["commit", "-q", "-m", "first"]);
         sh(dir.path(), &["clone", "-q", "from", "at"]);
         let at = dir.path().join("at");
-        drop_received(&at, &uuid::Uuid::from_u128(7), true).await;
+        let id = uuid::Uuid::from_u128(7);
+        mark_made(&at, &id).await.unwrap();
+        drop_received(&at, &id).await;
         assert_eq!(std::fs::read_dir(&at).unwrap().count(), 0);
     }
 
@@ -1034,9 +1129,28 @@ mod tests {
         let no_repository: Work = |at| std::fs::remove_dir_all(at.join(".git")).unwrap();
         let finder: Work = |at| std::fs::write(at.join(".DS_Store"), "").unwrap();
         let folder: Work = |at| std::fs::create_dir(at.join("sub/mine")).unwrap();
+        // Work that is only in the repository.
+        let tag: Work = |at| sh(at, &["tag", "mine", "FETCH_HEAD"]);
+        let branch: Work = |at| sh(at, &["branch", "mine"]);
+        let setting: Work = |at| sh(at, &["config", "user.name", "Mine"]);
+        let hook: Work = |at| {
+            std::fs::create_dir_all(at.join(".git/hooks")).unwrap();
+            std::fs::write(at.join(".git/hooks/pre-commit"), "exit 0").unwrap();
+        };
+        let exclude: Work = |at| {
+            std::fs::create_dir_all(at.join(".git/info")).unwrap();
+            std::fs::write(at.join(".git/info/exclude"), "mine").unwrap();
+        };
+        // No work: it looked for news.
+        let fetched: Work = |at| sh(at, &["fetch", "-q"]);
+        // The user's own clone in the place of the Move's.
+        let replaced: Work = |at| {
+            std::fs::remove_dir_all(at).unwrap();
+            sh(at.parent().unwrap(), &["clone", "-q", "from", "at"]);
+        };
         // With the branch from a remote or alone, what is left at the end.
         let all = [".git", ".gitignore", "a.txt", "sub"].as_slice();
-        let cases: [(Work, bool, &[&str]); 16] = [
+        let cases: [(Work, bool, &[&str]); 24] = [
             (nothing, true, &[]),
             (finder, true, &[".DS_Store"]),
             (folder, true, &["sub"]),
@@ -1052,6 +1166,14 @@ mod tests {
             (hidden, true, all),
             (worktree, true, all),
             (module, true, all),
+            (tag, true, all),
+            (branch, true, all),
+            (setting, true, all),
+            (hook, true, all),
+            (exclude, true, all),
+            (fetched, true, &[]),
+            (replaced, true, all),
+            (tag, false, &[".git"]),
             (halfway, true, &[]),
             (no_repository, true, &[".gitignore", "a.txt", "sub"]),
             (nothing, false, &[]),
@@ -1078,12 +1200,13 @@ mod tests {
             }
             let id = uuid::Uuid::from_u128(7);
             let main = format!("main:{}", incoming_ref(&id));
+            mark_made(&at, &id).await.unwrap();
             sh(&at, &["fetch", "-q", "../from", &main]);
             work(&at);
             // As if the app had ended while it deleted the repository.
             let aside = dir.path().join(format!(".aitvaras-download-{id}"));
             std::fs::create_dir_all(aside.join("objects")).unwrap();
-            drop_received(&at, &id, true).await;
+            drop_received(&at, &id).await;
             assert!(!aside.exists(), "case {n}");
             let mut found: Vec<_> = std::fs::read_dir(&at)
                 .unwrap()
@@ -1097,6 +1220,22 @@ mod tests {
                 assert!(!ok(command).await, "case {n}");
             }
         }
+    }
+
+    /// A Move into a repository that an earlier Move made takes back only
+    /// its own ref when it fails.
+    #[tokio::test]
+    async fn a_failed_move_leaves_what_another_move_made() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path().join("at");
+        sh(dir.path(), &["init", "-q", "at"]);
+        let [earlier, failed] = [7, 8].map(uuid::Uuid::from_u128);
+        mark_made(&at, &earlier).await.unwrap();
+        assert!(made(&at, &earlier).await && !made(&at, &failed).await);
+        drop_received(&at, &failed).await;
+        assert!(at.join(".git").exists());
+        drop_received(&at, &earlier).await;
+        assert!(!at.join(".git").exists());
     }
 
     /// A branch name comes from another device's mirror head: nothing in

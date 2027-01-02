@@ -141,7 +141,7 @@ A **well** is `surface.cardWell`, `radius.sm`.
 | Memory: one quiet line in the turn's details (Saved, Changed, Moved to trash) with Undo; in Ask an approval card first; the full card shows the fact and where it came from | Forget (plain), Edit (secondary) |
 | Result: what changed, then file chips | none |
 | Start a subchat: the reason as the secondary line, then the brief as the well itself, editable, and chips for device, agent with model and effort (the composer's picker), permissions and Own worktree | Don't start (secondary), Start (primary) |
-| Catch-up over budget, below the waiting message: "Codex hasn't seen 212 messages (about 80k tokens), more than the 50k it takes at once." | Cancel (plain; the message goes back into the editor), Shorten (secondary), Send everything (secondary; only when it fits), Summarize with Claude Code (primary; greyed with its reason when that agent can't run) |
+| Catch-up over budget, below the waiting message: "Codex hasn't seen 212 messages (about 80k tokens), more than the 50k it takes at once." | Cancel (plain; the message goes back into the editor, with its files when the chat runs on this device; else a line says: "The message's 2 files stayed on Home server. Add them again to send them."), Shorten (secondary), Send everything (secondary; only when it fits), Summarize with Claude Code (primary; greyed with its reason when that agent can't run) |
 
 **An outdated agent.** A quiet card (neutral tile with the update glyph, no
 count) below the other cards of a chat whose device has an outdated Claude Code
@@ -208,7 +208,7 @@ Once decided, a card collapses into a quiet **resolved line**: a check glyph and
 
 | Line begins with | When | Glyph |
 |---|---|---|
-| Allowed, Answered, Approved (a plan) | the user said yes or answered | check |
+| Allowed, Answered, Approved (a plan) | the user said yes or answered; "Allowed" also when the chat's mode, the reviewer or an Always allow let it run without asking | check |
 | Denied, Not approved (a plan) | the user said no | cross |
 | No longer waiting | the agent went on or stopped before an answer | clock |
 

@@ -665,6 +665,7 @@ public final class AppSession {
         self.selection = selection
         if selection.isChat { lastChat = selection }
         attachmentPreview = nil
+        if let changes, !changes.stays(with: selection) { closeChanges() }
         let previous = openChat
         openChat = nil
         if let previous { Task { await previous.close() } }
@@ -975,22 +976,26 @@ public final class AppSession {
     }
 
     /// The agent, model and effort from the chat's next turn; another
-    /// agent there catches up on what it missed (#282).
-    func setModel(_ choice: ModelChoice, for chat: OpenChat) async {
+    /// agent there catches up on what it missed (#282). False when it was
+    /// refused (the reason is in `lastError`): the chat stays on what it has.
+    @discardableResult
+    func setModel(_ choice: ModelChoice, for chat: OpenChat) async -> Bool {
         let row = summary(of: chat.id, on: chat.place)
-        if let row, row.agent != choice.agent || row.model != choice.model {
-            contextSizes.changed(chat.id, working: row.state == .running || row.state == .needsYou)
-        }
         do {
             try await chat.target.setAgent(
                 chat: chat.id, agent: choice.agent, model: choice.model, effort: choice.effort,
                 account: choice.account)
+            if let row, row.agent != choice.agent || row.model != choice.model {
+                contextSizes.changed(chat.id, working: row.state == .running || row.state == .needsYou)
+            }
             // What a subchat runs on is for its own task.
             if let row, row.parent == nil {
                 await remember(choice, in: row.projectId, on: chat.place, instead: row)
             }
+            return true
         } catch {
             lastError = Self.describe(error)
+            return false
         }
     }
 
@@ -1103,13 +1108,48 @@ public final class AppSession {
         }
     }
 
-    func recreateWorktree(of chat: String) {
-        perform { try await $0.recreateWorktree(chatId: chat) }
+    func recreateWorktree(of chat: String, on place: Place) {
+        guard let git = git(on: place) else { return }
+        perform { _ in try await git.recreateWorktree(chatId: chat) }
     }
 
-    /// The composer's default for "Work in a worktree".
-    func suggestsWorktree(in project: String) async -> Bool {
-        (try? await core.suggestsWorktree(projectId: project)) ?? false
+    /// The Changes view of the open chat. It stays while the chat's device is
+    /// away and its copy is open: an action goes on there, and its result and
+    /// the message being written belong to the chat.
+    private(set) var changes: ChangesModel?
+    /// The Changes view instead of the chat.
+    var showsChanges: Bool {
+        get { changes != nil && changesInFront }
+        set {
+            if newValue, changes == nil, let chat = openChat, let git = git(on: chat.place) {
+                changes = ChangesModel(chat: chat.id, place: chat.place, core: git)
+            }
+            changesInFront = newValue
+        }
+    }
+    private var changesInFront = false
+
+    private func closeChanges() {
+        changes = nil
+        changesInFront = false
+    }
+
+    /// What runs git for the chats on `place`.
+    func git(on place: Place) -> (any ChatGit)? {
+        switch target(place) {
+        case .mac(let core): core
+        case .device(let remote): remote
+        case nil: nil
+        }
+    }
+
+    /// The composer's default for "Work in a worktree": on while another chat
+    /// works in the project's folder there.
+    func suggestsWorktree(in project: String, on place: Place) async -> Bool {
+        guard let id = place.deviceId else { return (try? await core.suggestsWorktree(projectId: project)) ?? false }
+        return device(id)?.chats.rows.contains {
+            $0.worksInFolder(of: project)
+        } == true
     }
 
     /// Where the project's worktrees go; `nil` sets the default back.
@@ -1289,14 +1329,18 @@ public final class AppSession {
 
     /// Answers the over-budget handover card (#282). Cancel takes the
     /// waiting message out of the queue and puts it back into the editor,
-    /// with its attachments where the chat runs on this Mac.
+    /// with its attachments where the chat runs on this Mac. Another device
+    /// keeps them, and the user hears so (#356).
     public func answerHandover(_ choice: HandoverChoice) async {
         guard let chat = openChat else { return }
         let live = chat.transcript.state.live
-        let waiting = live.handover?.card?.queued.flatMap { id in live.queue.first { $0.id == id }?.text }
+        let waiting = live.handover?.card?.queued.flatMap { id in live.queue.first { $0.id == id } }
         do {
             let returned = try await chat.target.answerHandover(chat: chat.id, choice: choice)
-            guard choice == .cancel, let text = returned?.text ?? waiting else { return }
+            guard choice == .cancel, let text = returned?.text ?? waiting?.text else { return }
+            if chat.place != .mac, let files = waiting?.files, files > 0 {
+                lastError = Self.filesStayed(files, on: name(of: chat.place))
+            }
             let draft = drafts[.chat(id: chat.id)]
             draft.prepend(text)
             for attachment in returned?.attachments ?? [] {
@@ -1305,6 +1349,13 @@ public final class AppSession {
         } catch {
             lastError = Self.describe(error)
         }
+    }
+
+    /// The editor got a message back from `device`, but not its files.
+    nonisolated static func filesStayed(_ files: UInt32, on device: String) -> String {
+        files == 1
+            ? "The message's file stayed on \(device). Add it again to send it."
+            : "The message's \(files) files stayed on \(device). Add them again to send them."
     }
 
     /// Sets the folder a project's agents work in on this Mac.

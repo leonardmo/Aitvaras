@@ -683,8 +683,10 @@ impl Transcript {
             }
             AgentEvent::RequestResolved { id } => {
                 // The tool row stays and runs on (#57); only the card closes.
+                // An agent that starts again uses its IDs again: the newest
+                // card is the one it means, as in `decide`.
                 let mut call = None;
-                for (index, row) in self.rows.iter_mut().enumerate() {
+                for (index, row) in self.rows.iter_mut().enumerate().rev() {
                     if let Row::Card {
                         request,
                         call: card_call,
@@ -696,6 +698,7 @@ impl Transcript {
                         *answered = true;
                         call = card_call.clone();
                         self.changed.insert(index);
+                        break;
                     }
                 }
                 if let Some(call) = call
@@ -736,6 +739,7 @@ impl Transcript {
             | AgentEvent::RateLimit(_)
             | AgentEvent::Retrying { .. }
             | AgentEvent::CallGivenUp { .. }
+            | AgentEvent::TurnUnread { .. }
             | AgentEvent::Compacting { .. }
             | AgentEvent::Exited { .. } => {}
         }
@@ -870,6 +874,36 @@ fn without_note(text: &str) -> String {
 mod tests {
     use super::*;
     use crate::event::{InputId, ToolStatus};
+
+    /// An agent that starts again counts its requests from the first once
+    /// more. Nobody answered the card its crash left behind.
+    #[test]
+    fn a_request_id_used_again_leaves_the_first_card_alone() {
+        let mut transcript = Transcript::default();
+        let id = RequestId("0".into());
+        for command in ["rm -rf build", "npm test"] {
+            transcript.apply(&AgentEvent::Request {
+                id: id.clone(),
+                call: None,
+                kind: RequestKind::Approval {
+                    tool: "Bash".into(),
+                    input: serde_json::json!({ "command": command }),
+                },
+            });
+        }
+        let answered = |transcript: &Transcript| {
+            let cards = transcript.rows().iter().filter_map(|row| match row {
+                Row::Card { answered, .. } => Some(*answered),
+                _ => None,
+            });
+            cards.collect::<Vec<_>>()
+        };
+        // Said twice, as an agent may: still only the one it is about.
+        for _ in 0..2 {
+            transcript.apply(&AgentEvent::RequestResolved { id: id.clone() });
+            assert_eq!(answered(&transcript), [false, true]);
+        }
+    }
 
     /// The gateway's note is for the model; the user sees the answer alone.
     #[test]

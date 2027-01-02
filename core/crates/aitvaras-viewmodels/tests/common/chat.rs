@@ -76,6 +76,7 @@ impl Launcher for FakeLauncher {
             agent: self.launch(kind, cwd, start, mode).await?,
             connection: None,
             missing_tools: None,
+            told_tools: true,
             local: kind == AgentKind::Pi
                 && self.counts_local.load(std::sync::atomic::Ordering::SeqCst),
         })

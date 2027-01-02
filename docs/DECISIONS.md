@@ -514,7 +514,10 @@ format (UUIDv7) and ownership and version fields from the start.
   wrote (for MCP tools, what the server sends, annotations included), not
   the mark, so changing a mark or a mode never drops a grant. When a server
   changes a tool, only that tool loses its grant, and a "read" mark goes
-  back to "change" until the user confirms it.
+  back to "change" until the user confirms it. A mark the user made
+  "critical" stays. A grant for an MCP tool is for one
+  server, not for its name: once that is removed, or moved to another host, no
+  grant of it lets the next one of that name run, also one that syncs later.
 - **Always allow shows only where it works.** A call that asks every time is
   answered once, and the core refuses to store anything else for it. Entries
   that let nothing run, stored before this rule or made useless by a later one,
@@ -788,7 +791,8 @@ command comes with something they can judge.
   Reads are allowed everywhere except keys and credentials (`~/.ssh`,
   `~/.gnupg`, cloud CLIs, `.netrc`, keyrings, package registries' tokens
   such as `.npmrc`, `.pypirc`, `pip.conf`, `~/.gradle/gradle.properties`,
-  `adb`'s key (`~/.android/adbkey`) and
+  `adb`'s key (`~/.android/adbkey`), the password files of Postgres and MySQL
+  (`~/.pgpass`, `~/.pg_service.conf`, `~/.my.cnf`, `~/.mylogin.cnf`) and
   `~/.cargo/credentials.toml`, also where a variable such as `CARGO_HOME`
   in the account's settings or in Aitvaras's own environment moves them;
   `XDG_CONFIG_HOME` moves everything listed in `~/.config`), browser
@@ -1095,7 +1099,8 @@ command comes with something they can judge.
   runs an agent's commands itself (D42). For anything else an agent can ask to run one command outside
   the sandbox (`run_outside_sandbox`): that always shows a card with its
   warnings (D30), in every mode, Full access included, can't be granted
-  for later, and is logged. Full access turns the sandbox off for a whole
+  for later, and is logged. In a turn without a sandbox the tool runs
+  nothing and says so. Full access turns the sandbox off for a whole
   chat, only in chats the user started that aren't subchats (D34), and the chat
   header says so. With Pi
   Full access stays inside, whatever its model counts as; leaving is a
@@ -1266,6 +1271,14 @@ readable diff that the user approves or rejects.
   learning platform, homelab product, transit API or messenger bot.
   Integrations like these are made by agents using MCP servers, APIs with the
   user's own keys, or the terminal.
+- **General, never one program's case.** The same holds for features and rules:
+  nothing is built for one program, service or command, such as a starter for
+  one database, a gate that knows one tool's commands or a list of commands that
+  are fine. They differ per system, are never complete and get outdated. What
+  Aitvaras itself is built on is no such case: the agent CLIs, git and its
+  hosts, SSH, protocols and formats. The rules about single commands (D30, D33,
+  D42) are from before this and get replaced by a general approach, measured
+  first; until then none is added.
 - One MCP gateway gives every agent the same Aitvaras tools and the user's
   MCP servers, with Aitvaras's policy in front.
 

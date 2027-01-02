@@ -10,6 +10,7 @@ use aitvaras_policy::marks::effective_mark;
 use async_trait::async_trait;
 use rmcp::model::{CallToolResult, ContentBlock, Tool as McpTool, ToolAnnotations};
 use serde_json::Value;
+use uuid::Uuid;
 
 use crate::upstream::Upstream;
 
@@ -112,6 +113,7 @@ pub(crate) fn exposed(definition: &ToolDefinition, upstream: &McpTool) -> McpToo
 #[derive(Debug)]
 pub(crate) struct UpstreamTool {
     definition: ToolDefinition,
+    server: Uuid,
     upstream_name: String,
     upstream: Arc<Upstream>,
     result: Mutex<Option<CallToolResult>>,
@@ -120,11 +122,13 @@ pub(crate) struct UpstreamTool {
 impl UpstreamTool {
     pub(crate) fn new(
         definition: ToolDefinition,
+        server: Uuid,
         upstream_name: String,
         upstream: Arc<Upstream>,
     ) -> Self {
         Self {
             definition,
+            server,
             upstream_name,
             upstream,
             result: Mutex::new(None),
@@ -142,6 +146,10 @@ impl UpstreamTool {
 impl Tool for UpstreamTool {
     fn definition(&self) -> &ToolDefinition {
         &self.definition
+    }
+
+    fn grant_scope(&self) -> Option<String> {
+        Some(self.server.to_string())
     }
 
     fn describe(&self, input: &Value) -> String {

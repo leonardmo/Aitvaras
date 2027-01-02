@@ -25,6 +25,7 @@ pub use aitvaras_sandbox::proxy::HostList;
 
 use crate::agent::{AgentKind, PermissionPolicy};
 use crate::launch::LaunchSpec;
+pub use crate::registries::REGISTRY_HOSTS;
 
 /// Paths below the home folder no sandboxed process may read.
 pub const DENIED: &[&str] = &[
@@ -56,6 +57,11 @@ pub const DENIED: &[&str] = &[
     // The key a phone or emulator trusts this computer by for `adb`. Work
     // on a connected phone goes outside the sandbox.
     ".android/adbkey",
+    // The databases' password files. A command that needs one goes outside.
+    ".pgpass",
+    ".pg_service.conf",
+    ".my.cnf",
+    ".mylogin.cnf",
     ".password-store",
     ".local/share/keyrings",
     ".mozilla",
@@ -83,6 +89,9 @@ const MOVED: &[(&str, &[&str])] = &[
     ("CARGO_HOME", &["credentials.toml", "credentials"]),
     ("GRADLE_USER_HOME", &["gradle.properties"]),
     ("GH_CONFIG_DIR", &["hosts.yml"]),
+    ("PGPASSFILE", &[]),
+    ("PGSERVICEFILE", &[]),
+    ("MYSQL_TEST_LOGIN_FILE", &[]),
     ("ANDROID_USER_HOME", &["adbkey"]),
     ("ANDROID_SDK_HOME", &[".android/adbkey"]),
 ];
@@ -522,29 +531,6 @@ pub fn provider_hosts(kind: AgentKind) -> &'static [&'static str] {
 /// What the modes that may write add to the provider: GitHub, for `git`
 /// and `gh` (as the Swift app's Auto did).
 pub const MODE_HOSTS: &[&str] = &["github.com", "api.github.com"];
-
-/// The package registries the same modes reach (D31), so installs and
-/// builds work inside the sandbox: npm, PyPI, crates.io, Go's module proxy,
-/// RubyGems, Maven Central and Homebrew's bottles. Publishing needs a
-/// token, and those can't be read ([`DENIED`]).
-pub const REGISTRY_HOSTS: &[&str] = &[
-    "registry.npmjs.org",
-    "registry.yarnpkg.com",
-    "pypi.org",
-    "files.pythonhosted.org",
-    "crates.io",
-    "index.crates.io",
-    "static.crates.io",
-    "proxy.golang.org",
-    "sum.golang.org",
-    "rubygems.org",
-    "index.rubygems.org",
-    "repo.maven.apache.org",
-    "repo1.maven.org",
-    "formulae.brew.sh",
-    "ghcr.io",
-    "pkg-containers.githubusercontent.com",
-];
 
 /// Where each package manager keeps what it downloads, inside the
 /// project's own cache folder ([`Host::caches`]).
@@ -1368,6 +1354,9 @@ mod tests {
             ("CARGO_HOME", at("tools/cargo")),
             ("GRADLE_USER_HOME", at("tools/gradle")),
             ("GH_CONFIG_DIR", at("tools/gh")),
+            ("PGPASSFILE", at("tools/pg/pass")),
+            ("PGSERVICEFILE", at("tools/pg/services")),
+            ("MYSQL_TEST_LOGIN_FILE", at("tools/mysql")),
             ("ANDROID_USER_HOME", at("tools/android")),
             ("ANDROID_SDK_HOME", at("tools/sdk")),
             (
@@ -1386,6 +1375,9 @@ mod tests {
             "tools/cargo/credentials",
             "tools/gradle/gradle.properties",
             "tools/gh/hosts.yml",
+            "tools/pg/pass",
+            "tools/pg/services",
+            "tools/mysql",
             "tools/android/adbkey",
             "tools/sdk/.android/adbkey",
             "keys/work/phone.adb_key",
