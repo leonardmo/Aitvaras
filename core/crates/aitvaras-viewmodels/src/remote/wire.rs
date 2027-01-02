@@ -788,6 +788,19 @@ pub enum Action {
         card: String,
         approval: String,
     },
+    /// A server this device knows by that name, for Settings → Agent keys.
+    LookUpAgentServer {
+        name: String,
+    },
+    /// What the user approves for one test sign-in from this device.
+    AskAgentKeyTest {
+        server: String,
+    },
+    /// Signs in there once with the agents' key and that approval.
+    TestAgentKey {
+        ask: String,
+        approval: String,
+    },
     /// Ends a chat's work on one of the user's servers.
     EndServer {
         chat: String,
@@ -1069,6 +1082,12 @@ pub enum Reply {
     /// A yes or no, never since when.
     InUse {
         in_use: bool,
+    },
+    AgentServer {
+        server: Box<aitvaras_store::agent_keys::AgentServer>,
+    },
+    AgentKeyTest {
+        ask: String,
     },
     /// `None`: explanations are off for that agent.
     Explained {

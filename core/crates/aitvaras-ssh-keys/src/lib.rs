@@ -16,6 +16,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+pub use ssh_key::Signature;
 use ssh_key::public::KeyData;
 pub use ssh_key::public::PublicKey;
 use ssh_key::{Algorithm, EcdsaCurve};
@@ -136,6 +137,10 @@ impl Approver {
             self.text(),
             name.trim_matches('-'),
         )
+    }
+
+    pub fn public(&self) -> PublicKey {
+        self.0.clone()
     }
 
     pub(crate) fn key(&self) -> &KeyData {

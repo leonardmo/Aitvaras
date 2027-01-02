@@ -18,17 +18,23 @@
 
 use std::collections::BTreeSet;
 
-use aitvaras_model::ChatId;
+use aitvaras_model::{
+    ApprovalScope, ChatId, DecidedBy, InvocationId, Outcome, Provenance, Risk, Trigger,
+};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::accepted::{DeviceRole, accepted, clean_name, hex, unhex};
+use crate::activity::{self, NewActivity};
 use crate::devices::{self, Standing};
 use crate::error::StoreError;
 use crate::ops::{EntityKind, field};
 use crate::store::{Change, WriteCtx};
+
+/// An approval and its end, in the activity log.
+pub const AGENTS_KEY_TOOL: &str = "servers.agents_key";
 
 /// The most servers kept, so that no device fills another one's list.
 const MOST_SERVERS: usize = 500;
@@ -149,7 +155,7 @@ impl Statement {
         self
     }
 
-    fn holds(&self, checks: &dyn Checks) -> bool {
+    pub fn holds(&self, checks: &dyn Checks) -> bool {
         let (Some(cert), Some(sig), Ok(message)) =
             (unhex(&self.cert), unhex(&self.sig), self.message())
         else {
@@ -388,10 +394,8 @@ pub fn hold(ctx: &mut WriteCtx<'_>, held: &Held) -> Result<(), StoreError> {
     if !counts(ctx.conn(), &held.approver, &held.approver_key)? {
         return Err(StoreError::Refused("this approval key doesn't count"));
     }
+    end_over(ctx)?;
     let chat = held.chat.as_bytes().as_slice();
-    let now = seconds(ctx.now_ms() / 1000);
-    ctx.conn()
-        .execute("DELETE FROM agent_certificates WHERE ends <= ?1", [now])?;
     if held.command.is_none() {
         ctx.conn().execute(
             "DELETE FROM agent_certificates
@@ -421,7 +425,92 @@ pub fn hold(ctx: &mut WriteCtx<'_>, held: &Held) -> Result<(), StoreError> {
     if count == 0 {
         return Err(StoreError::NotFound("editable chat"));
     }
-    ctx.changed(Change::Chat(held.chat));
+    let by = match accepted(ctx.conn(), &held.approver)? {
+        Some(device) if !device.name.is_empty() => format!(", approved on {}", device.name),
+        _ => String::new(),
+    };
+    let minutes = held.ends.saturating_sub(ctx.now_ms() / 1000).div_ceil(60);
+    let what = match &held.command {
+        Some(_) => "for one command".to_owned(),
+        None if minutes >= 60 => format!("for {} h", minutes.div_ceil(60)),
+        None => format!("for {minutes} min"),
+    };
+    log(ctx, held.chat, &held.server, &format!("{what}{by}"))?;
+    changed(ctx, held.chat);
+    Ok(())
+}
+
+fn changed(ctx: &mut WriteCtx<'_>, chat: ChatId) {
+    ctx.changed(Change::Chats);
+    ctx.changed(Change::Chat(chat));
+}
+
+/// Writes an approval or its end into the activity log. Never the certificate.
+fn log(ctx: &mut WriteCtx<'_>, chat: ChatId, server: &str, what: &str) -> Result<(), StoreError> {
+    let entry = NewActivity {
+        invocation: InvocationId::new(ctx.ids()),
+        project: crate::chats::get(ctx.conn(), chat)?.map(|chat| chat.project),
+        tool: AGENTS_KEY_TOOL.into(),
+        risk: Risk::Confirmable,
+        summary: format!("Agents' key for {server}: {what}"),
+        detail: None,
+        warnings: Vec::new(),
+        outcome: Outcome::Succeeded {
+            decided_by: DecidedBy::User {
+                scope: ApprovalScope::Once,
+            },
+        },
+        provenance: Provenance {
+            chat: Some(chat),
+            trigger: Trigger::User,
+            ..Provenance::default()
+        },
+    };
+    activity::append(ctx, entry)?;
+    Ok(())
+}
+
+/// Whether [`end_over`] has anything to do.
+pub fn any_over(conn: &Connection, now: u64) -> Result<bool, StoreError> {
+    Ok(!over(conn, now)?.is_empty())
+}
+
+type Row3 = (String, ChatId, String, bool);
+
+/// The approvals that don't count any more: their time is over, or their
+/// approver was removed or has another key.
+fn over(conn: &Connection, now: u64) -> Result<Vec<(Row3, &'static str)>, StoreError> {
+    let mut statement = conn.prepare_cached(
+        "SELECT number, chat, server, command IS NULL, ends, approver, approver_key
+         FROM agent_certificates",
+    )?;
+    let rows = statement.query_map([], |row| {
+        let chat = ChatId(Uuid::from_bytes(row.get(1)?));
+        let one: Row3 = (row.get(0)?, chat, row.get(2)?, row.get(3)?);
+        Ok((one, row.get::<_, i64>(4)?, row.get(5)?, row.get(6)?))
+    })?;
+    let mut over = Vec::new();
+    for row in rows {
+        let (one, ends, approver, key): (_, _, String, String) = row?;
+        if ends <= seconds(now) {
+            over.push((one, "its time is over"));
+        } else if !counts(conn, &approver, &key)? {
+            over.push((one, "the device that approved it doesn't count any more"));
+        }
+    }
+    Ok(over)
+}
+
+/// Deletes the approvals that don't count any more.
+pub fn end_over(ctx: &mut WriteCtx<'_>) -> Result<(), StoreError> {
+    let now = ctx.now_ms() / 1000;
+    for ((number, chat, server, for_time), why) in over(ctx.conn(), now)? {
+        use_up(ctx, &number)?;
+        if for_time {
+            log(ctx, chat, &server, &format!("ended, {why}"))?;
+        }
+        changed(ctx, chat);
+    }
     Ok(())
 }
 
@@ -440,11 +529,49 @@ pub(crate) fn drop_certificates(
     chat: ChatId,
     server: Option<&str>,
 ) -> Result<(), StoreError> {
-    ctx.conn().execute(
-        "DELETE FROM agent_certificates WHERE chat = ?1 AND (?2 IS NULL OR server = ?2)",
-        params![chat.as_bytes().as_slice(), server],
-    )?;
+    let ended: Vec<(String, bool)> = {
+        let mut statement = ctx.conn().prepare_cached(
+            "DELETE FROM agent_certificates WHERE chat = ?1 AND (?2 IS NULL OR server = ?2)
+             RETURNING server, command IS NULL",
+        )?;
+        let rows = statement.query_map(params![chat.as_bytes().as_slice(), server], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?;
+        rows.collect::<Result<_, _>>()?
+    };
+    for (server, for_time) in ended {
+        if for_time {
+            log(ctx, chat, &server, "ended")?;
+        }
+        changed(ctx, chat);
+    }
     Ok(())
+}
+
+/// What a chat's key button shows: the approvals for a time on this device,
+/// each with its end (seconds) and the device that approved it.
+pub fn in_use(
+    conn: &Connection,
+    chat: ChatId,
+    now: u64,
+) -> Result<Vec<(String, u64, String)>, StoreError> {
+    let mut statement = conn.prepare_cached(
+        "SELECT server, ends, approver, approver_key FROM agent_certificates
+         WHERE chat = ?1 AND ends > ?2 AND command IS NULL ORDER BY server",
+    )?;
+    let rows = statement.query_map(params![chat.as_bytes().as_slice(), seconds(now)], |row| {
+        Ok((row.get(0)?, row.get::<_, i64>(1)?, row.get(2)?, row.get(3)?))
+    })?;
+    let mut found = Vec::new();
+    for row in rows {
+        let (server, ends, approver, key): (_, _, String, String) = row?;
+        if counts(conn, &approver, &key)? {
+            let by = accepted(conn, &approver)?.map(|device| device.name);
+            let ends = u64::try_from(ends).unwrap_or(0);
+            found.push((server, ends, by.unwrap_or_default()));
+        }
+    }
+    Ok(found)
 }
 
 /// This device has a new mesh key: what the old one checked is gone.

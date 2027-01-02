@@ -33,6 +33,7 @@ use aitvaras_model::{
 use aitvaras_policy::Engine;
 use aitvaras_ssh_keys::KeyError;
 use aitvaras_ssh_keys::agent::LoginKey;
+use aitvaras_store::agent_keys::AgentServer;
 use aitvaras_store::agent_keys::{self, Held};
 use aitvaras_store::servers::Area;
 use aitvaras_store::{Store, StoreError, chats, restricted, servers, worktrees};
@@ -51,7 +52,7 @@ pub use card::{
 use config::Roots;
 use connection::{AgentSignIn, Connection, Connections, Ended, Refused};
 use identity::Known;
-pub use ssh::{Place, SignIn, Ssh};
+pub use ssh::{Place, SignIn, Ssh, fingerprints};
 
 const MOST_COMMAND: usize = 16 * 1024;
 const USUAL_TIME: u64 = 120;
@@ -181,6 +182,26 @@ impl std::fmt::Debug for ServerTools {
     }
 }
 
+impl Shared {
+    /// Where a server of the user's settings is. Nothing connects.
+    async fn find(&self, server: &str) -> Result<ssh::Found, String> {
+        let folders = self.store.read(|conn| {
+            let projects = chats::folders(conn)?.into_iter().map(|(_, path)| path);
+            let trees = worktrees::list(conn)?.into_iter().map(|tree| tree.path);
+            Ok(projects.chain(trees).map(PathBuf::from).collect::<Vec<_>>())
+        });
+        let folders = folders.map_err(|error| store_failed(error).to_string())?;
+        let own = |address: &str| {
+            self.store
+                .read(|conn| servers::known(conn, &self.store.device_hex(), address))
+                .map_err(|error| store_failed(error).to_string())
+        };
+        // The user gave the name, so looking for it tells nobody anything new.
+        let ssh = self.connections.ssh();
+        ssh.find(server, &Roots::new(folders), own, |_| true).await
+    }
+}
+
 #[derive(Debug)]
 struct Offer {
     tools: ServerTools,
@@ -213,6 +234,12 @@ impl ServerTools {
         self
     }
 
+    /// [`Self::with_login_key`], once the app has read it. What was approved
+    /// for another key doesn't count any more.
+    pub fn set_login_key(&self, key: Arc<dyn LoginKey>) {
+        self.0.keys.set_login(key);
+    }
+
     /// Takes the user's approval for the agents' key, as their device signed
     /// it, if it is the one that the card asked for. Before the card's answer.
     pub async fn take_approval(&self, ask: &KeyAsk, approval: &str) -> Result<(), KeyError> {
@@ -220,6 +247,36 @@ impl ServerTools {
         shared
             .keys
             .take(&shared.store, ask.number(), approval)
+            .await
+    }
+
+    /// Looks up a server by its name here, for the list in Settings. Nothing
+    /// signs in. The error is for the user.
+    pub async fn look_up(&self, name: &str) -> Result<AgentServer, String> {
+        agents::as_entry(name, &self.0.find(name).await?)
+    }
+
+    /// Asks for the approval that [`Self::test`] needs.
+    pub fn ask_test(&self, server: &str) -> Result<KeyAsk, String> {
+        self.0.keys.ask_test(&self.0.store, server)
+    }
+
+    /// Signs in once with the agents' key, to see whether the server takes it.
+    /// The error is for the user.
+    pub async fn test(&self, ask: &KeyAsk, approval: &str) -> Result<(), String> {
+        let shared = &self.0;
+        let held = (shared.keys.checked(&shared.store, ask.number(), approval))
+            .map_err(|error| format!("This approval doesn't count: {error}."))?;
+        let server = (shared.store)
+            .read(|conn| agent_keys::server(conn, ask.server()))
+            .map_err(|error| store_failed(error).to_string())?
+            .ok_or("This server isn't in the list any more.")?;
+        let found = shared.find(&server.name).await?;
+        let found = agents::by_agents_key(&server.name, found, &server)?;
+        let login = shared.keys.login().map_err(|error| error.to_string())?;
+        shared
+            .connections
+            .test(&server.name, &found, AgentSignIn { login, held })
             .await
     }
 

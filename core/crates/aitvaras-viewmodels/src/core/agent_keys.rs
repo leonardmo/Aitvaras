@@ -4,12 +4,23 @@
 use aitvaras_chat::servers::{KeyAsk, Pick, Prepared, key_asks, prepare};
 use aitvaras_model::{ApprovalCard, ApprovalScope};
 use aitvaras_ssh_keys::{Approver, ServerId};
-use aitvaras_store::agent_keys::{AgentServer, Checks, Choice, Says, Statement, next_at};
-use aitvaras_store::{StoreError, WriteCtx};
+use std::sync::Arc;
 
-use super::{Core, card_id};
+use aitvaras_store::StoreError;
+use aitvaras_store::agent_keys::{
+    AgentServer, Checks, Choice, Says, Statement, confirmation, next_at,
+};
+use tokio::sync::watch;
+
+use super::{Core, RemoteDevice, card_id, unexpected};
 use crate::CoreError;
+use crate::agent_keys::{
+    self, AGENT_KEYS_TOOL, AgentKeysListener, AgentKeysScreen, FoundServer, HardwareKey,
+    LoginKeyThere,
+};
 use crate::remote::join;
+use crate::remote::wire::{Action, Reply};
+use crate::subscription::{Subscription, spawn};
 
 /// The checks of what devices say, with their keys.
 pub(crate) struct KeyChecks;
@@ -78,12 +89,7 @@ impl PreparedApproval {
 
     /// The server as this device has it in its list, for the card's place.
     pub fn place(&self) -> String {
-        let server = &self.prepared.server;
-        let port = match server.port {
-            22 => String::new(),
-            port => format!(", port {port}"),
-        };
-        format!("{}@{}{port}", server.account, server.address)
+        agent_keys::place(&self.prepared.server)
     }
 
     /// What the approval key signs, after the check.
@@ -187,24 +193,55 @@ impl Core {
             .await
     }
 
+    /// This device's login key is in its secure hardware, by its public point
+    /// (65 bytes). Without one it is a new one in memory after each start.
+    pub fn set_login_key(&self, point: &[u8], key: Arc<dyn HardwareKey>) -> Result<(), CoreError> {
+        let public = Approver::from_point(point).map_err(cannot)?;
+        let key = Arc::new(LoginKeyThere { public, key });
+        self.server_tools()?.set_login_key(key);
+        Ok(())
+    }
+
+    /// Settings → Agent keys.
+    pub fn subscribe_agent_keys(&self, listener: Arc<dyn AgentKeysListener>) -> Subscription {
+        let (_keep, request) = watch::channel(());
+        let me = (self.link.get()).map(|link| link.network.local_id().to_hex());
+        spawn(
+            &self.runtime,
+            AgentKeysScreen {
+                listener,
+                me: me.unwrap_or_default(),
+            },
+            self.store.clone(),
+            request,
+            self.frame,
+            self.metrics.clone(),
+        )
+    }
+
     /// Says something about the agents' keys on all of the user's devices, in
     /// this device's name.
     async fn say_about_agent_keys(&self, says: Says) -> Result<(), CoreError> {
         let mesh = self.mesh_link()?;
-        let (network, me) = (mesh.network.clone(), mesh.network.local_id().to_hex());
-        self.store
-            .write(move |ctx: &mut WriteCtx<'_>| {
-                let at = next_at(ctx.conn(), &says, &me, ctx.now_ms())?;
-                let statement = Statement::new(says, &me, at);
-                let signed = network
-                    .sign(&statement.message()?)
-                    .ok_or(StoreError::Refused("this device can't sign"))?;
-                let statement = statement.sign_with(&signed.certificate, &signed.signature);
-                ctx.say_about_agent_keys(&statement)?;
-                ctx.settle_agent_keys(&KeyChecks)
-            })
+        let me = mesh.network.local_id().to_hex();
+        let (about, by) = (says.clone(), me.clone());
+        let now = self.store.now_ms();
+        let at = self
+            .read_blocking(move |conn| next_at(conn, &about, &by, now))
             .await?;
-        Ok(())
+        let statement = Statement::new(says, &me, at);
+        let signed = (mesh.network.sign(&statement.message()?))
+            .ok_or(StoreError::Refused("this device can't sign"))?;
+        let statement = statement.sign_with(&signed.certificate, &signed.signature);
+        if !statement.holds(&KeyChecks) {
+            return Err(cannot("something in it isn't valid"));
+        }
+        let id = self.store.ids().new_uuid();
+        let input = self.agent_keys.say(id, statement);
+        let done = self.user_call(AGENT_KEYS_TOOL, input, None, None).await;
+        // Gone, also when the call never took it.
+        self.agent_keys.take(id);
+        done
     }
 
     /// This device has an approval key in its secure hardware, by its public
@@ -236,6 +273,106 @@ impl Core {
         self.say_about_agent_keys(says).await
     }
 
+    /// The bytes this device's approval key signs to confirm another one.
+    pub fn approval_key_confirmation(&self, device: &str, key: &str) -> Vec<u8> {
+        confirmation(&device.to_ascii_lowercase(), key)
+    }
+
+    /// Adds a server for the agents' key, as [`Self::look_up_agent_server`]
+    /// found it here or on another device.
+    pub async fn add_agent_server(&self, entry: &str) -> Result<(), CoreError> {
+        let server: AgentServer = serde_json::from_str(entry).map_err(cannot)?;
+        let (id, name) = (server.id.clone(), server.name.clone());
+        self.set_agent_server(server, false).await?;
+        let there = self
+            .read_blocking(move |conn| aitvaras_store::agent_keys::server(conn, &id))
+            .await?;
+        // Its name was taken, or another device's entry for it stands.
+        if there.is_none_or(|server| server.name != name) {
+            return Err(CoreError::Invalid {
+                message: format!("There is a server called {name} already, or this one is there."),
+            });
+        }
+        Ok(())
+    }
+
+    pub async fn remove_agent_server(&self, server: &str) -> Result<(), CoreError> {
+        let id = server.to_owned();
+        let entry = self
+            .read_blocking(move |conn| aitvaras_store::agent_keys::server(conn, &id))
+            .await?
+            .ok_or_else(|| CoreError::not_found("server"))?;
+        let id = entry.id.clone();
+        self.set_agent_server(entry, true).await?;
+        let left = self
+            .read_blocking(move |conn| aitvaras_store::agent_keys::server(conn, &id))
+            .await?;
+        if left.is_some() {
+            return Err(CoreError::Invalid {
+                message: "Remove it on the device that added it, or turn the agents' key off for \
+                          it here."
+                    .into(),
+            });
+        }
+        Ok(())
+    }
+
+    fn server_tools(&self) -> Result<&aitvaras_chat::servers::ServerTools, CoreError> {
+        self.servers.get().ok_or_else(|| CoreError::Invalid {
+            message: "No chats run on this device.".into(),
+        })
+    }
+
+    /// A server this device knows by `name`, to be added.
+    pub async fn look_up_agent_server(&self, name: &str) -> Result<FoundServer, CoreError> {
+        let found = self.find_agent_server(name).await?;
+        self.show_agent_server(&found)
+    }
+
+    pub(crate) async fn find_agent_server(&self, name: &str) -> Result<AgentServer, CoreError> {
+        let found = self.server_tools()?.look_up(name.trim()).await;
+        found.map_err(|message| CoreError::Invalid { message })
+    }
+
+    /// With the lines this device's list of approval devices gives.
+    pub(crate) fn show_agent_server(&self, found: &AgentServer) -> Result<FoundServer, CoreError> {
+        let me = (self.link.get()).map(|link| link.network.local_id().to_hex());
+        agent_keys::found(&self.store, &me.unwrap_or_default(), found)
+    }
+
+    /// Asks for the approval of one sign-in from this device, which
+    /// [`Self::test_agent_key`] takes: for `prepare_approval`, "only this
+    /// command".
+    pub fn ask_agent_key_test(&self, server: &str) -> Result<String, CoreError> {
+        let ask = self.server_tools()?.ask_test(server);
+        let ask = ask.map_err(|message| CoreError::Invalid { message })?;
+        serde_json::to_string(&ask).map_err(cannot)
+    }
+
+    /// Signs in there once with the agents' key. An error says what is wrong.
+    pub async fn test_agent_key(&self, ask: &str, approval: &str) -> Result<(), CoreError> {
+        let ask: KeyAsk = serde_json::from_str(ask).map_err(cannot)?;
+        let tested = self.server_tools()?.test(&ask, approval).await;
+        tested.map_err(|message| CoreError::Invalid { message })
+    }
+
+    /// Whose key agents use on a server, for how long one approval is (seconds;
+    /// `None` until turned off), and whether each sign-in notifies.
+    pub async fn set_agent_key_use(
+        &self,
+        server: &str,
+        agents_key: bool,
+        seconds: Option<u64>,
+        notify: bool,
+    ) -> Result<(), CoreError> {
+        let choice = Choice {
+            agents_key,
+            seconds,
+            notify,
+        };
+        self.choose_agent_key(server, choice).await
+    }
+
     /// Adds a server for the agents' key, or removes it.
     pub async fn set_agent_server(&self, server: AgentServer, gone: bool) -> Result<(), CoreError> {
         self.say_about_agent_keys(Says::Server { server, gone })
@@ -247,5 +384,40 @@ impl Core {
         let server = server.to_owned();
         self.say_about_agent_keys(Says::Choice { server, choice })
             .await
+    }
+}
+
+/// On the device that runs the chats, which knows the server and signs in.
+impl RemoteDevice {
+    /// A server that device knows by `name`. `here` is the device the user is
+    /// at: the lines are from its own list of approval devices.
+    pub async fn look_up_agent_server(
+        &self,
+        here: &Core,
+        name: &str,
+    ) -> Result<FoundServer, CoreError> {
+        let name = name.to_owned();
+        match self.act(Action::LookUpAgentServer { name }).await? {
+            Reply::AgentServer { server } if KeyChecks.server(&server) => {
+                here.show_agent_server(&server)
+            }
+            _ => Err(unexpected()),
+        }
+    }
+
+    pub async fn ask_agent_key_test(&self, server: &str) -> Result<String, CoreError> {
+        let server = server.to_owned();
+        match self.act(Action::AskAgentKeyTest { server }).await? {
+            Reply::AgentKeyTest { ask } => Ok(ask),
+            _ => Err(unexpected()),
+        }
+    }
+
+    pub async fn test_agent_key(&self, ask: &str, approval: &str) -> Result<(), CoreError> {
+        self.done(Action::TestAgentKey {
+            ask: ask.to_owned(),
+            approval: approval.to_owned(),
+        })
+        .await
     }
 }

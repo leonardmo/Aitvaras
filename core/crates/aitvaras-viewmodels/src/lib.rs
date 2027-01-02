@@ -22,6 +22,7 @@ pub mod access;
 mod accounts;
 mod activity;
 mod agent_choice;
+mod agent_keys;
 mod app_database;
 pub mod app_update;
 pub mod approvals;
@@ -101,6 +102,9 @@ pub use activity::{
     WindowRequest,
 };
 pub use agent_choice::{SwitchNote, account_label, switch_notes};
+pub use agent_keys::{
+    AgentKeysListener, AgentKeysView, AgentServerRow, ApprovalDevice, FoundServer, HardwareKey,
+};
 pub use aitvaras_chat::Helper as GatewayHelper;
 pub use aitvaras_store::accepted::DeviceRole;
 pub use app_database::{AppDatabase, OpenError};
@@ -112,6 +116,8 @@ pub use approvals::{
 pub use changes::{
     ChangedFileRow, ChangesView, FileChangeKind, ForgeName, PullRequestDraft, WorktreeRemovalResult,
 };
+#[doc(hidden)]
+pub use chats::ServerKeyView;
 pub use chats::{
     ChatAgent, ChatDraft, ChatLink, ChatMode, ChatModel, ChatState, ChatSummary, ChatWorktree,
     ChatsListener, ChatsPatch, DraftChoice, DraftDevice, DraftPick, DraftPlace, MirrorsListener,
@@ -122,7 +128,6 @@ pub use commands::{
     CommandRow, CommandState, CommandsListener, TerminalColor, TerminalCursor, TerminalInput,
     TerminalKey, TerminalLine, TerminalListener, TerminalPatch, TerminalSpan, TerminalStyle,
 };
-#[doc(hidden)]
 pub use core::agent_keys::PreparedApproval;
 pub use core::mcp_connect::McpConnection;
 pub use demo::DemoAction;

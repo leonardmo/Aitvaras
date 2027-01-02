@@ -1067,6 +1067,16 @@ impl ScreenHost {
                 core.approve_with_key_on(&card, approval, on).await?;
                 Reply::Done
             }
+            Action::LookUpAgentServer { name } => Reply::AgentServer {
+                server: Box::new(core.find_agent_server(&name).await?),
+            },
+            Action::AskAgentKeyTest { server } => Reply::AgentKeyTest {
+                ask: core.ask_agent_key_test(&server)?,
+            },
+            Action::TestAgentKey { ask, approval } => {
+                core.test_agent_key(&ask, &approval).await?;
+                Reply::Done
+            }
             Action::EndServer { chat, server } => {
                 core.end_server(&chat, &server).await?;
                 Reply::Done

@@ -24,6 +24,9 @@ use super::{failed, store_failed};
 /// The most requests that wait at once; the oldest go first.
 const MOST_WAITING: usize = 200;
 
+/// What the test of a server runs there.
+pub(super) const TEST: &str = "true";
+
 /// Where a card's input has what the approval key is asked for.
 pub(super) const ASKED: &str = "agents_key";
 
@@ -56,6 +59,10 @@ impl KeyAsk {
     /// The name its approval is kept under.
     pub(super) fn id(&self) -> String {
         format!("{:016x}", self.number)
+    }
+
+    pub(super) fn server(&self) -> &str {
+        self.server.as_str()
     }
 
     pub(super) fn seconds(&self) -> u64 {
@@ -283,6 +290,11 @@ impl AgentKeys {
             command: command.map(str::to_owned),
         };
         let place = serde_json::to_string(place).map_err(|error| failed(error.to_string()))?;
+        self.wait_for(chat, server, place, &ask);
+        Ok(Some(ask))
+    }
+
+    fn wait_for(&self, chat: ChatId, server: &str, place: String, ask: &KeyAsk) {
         let mut waiting = lock(&self.waiting);
         waiting.0 += 1;
         let at = waiting.0;
@@ -301,7 +313,6 @@ impl AgentKeys {
                 ask: ask.clone(),
             },
         );
-        Ok(Some(ask))
     }
 
     /// The card is gone: no answer to it counts any more.
@@ -312,6 +323,38 @@ impl AgentKeys {
     /// Checks the approval `text` for the request `number` and keeps it. Each
     /// request gets one.
     pub async fn take(&self, store: &Store, number: u64, text: &str) -> Result<(), KeyError> {
+        let held = self.checked(store, number, text)?;
+        // It counts only if its approver still does, in the same step.
+        store
+            .write(move |ctx| agent_keys::hold(ctx, &held))
+            .await
+            .map_err(|_| KeyError::Signer)
+    }
+
+    /// Asks for the approval of one sign-in at the server `id`, which runs
+    /// [`TEST`]. It belongs to no chat and is never kept.
+    pub fn ask_test(&self, store: &Store, id: &str) -> Result<KeyAsk, String> {
+        let server = (store.read(|conn| agent_keys::server(conn, id)))
+            .map_err(|error| store_failed(error).to_string())?
+            .ok_or("This server isn't in the list any more.")?;
+        let id = ServerId::try_from(server.id).map_err(|error| error.to_string())?;
+        let login = self.login().map_err(|error| error.to_string())?.public();
+        let command = TEST.to_owned();
+        let request = Request::new(id, &login, Allows::Command { command });
+        let request = request.map_err(|error| error.to_string())?;
+        let ask = KeyAsk {
+            number: request.number,
+            server: request.server,
+            login: request.login,
+            seconds: 0,
+            command: Some(TEST.to_owned()),
+        };
+        self.wait_for(ChatId(uuid::Uuid::nil()), &server.name, String::new(), &ask);
+        Ok(ask)
+    }
+
+    /// The approval `text`, if it is the one asked for. Each request gets one.
+    pub fn checked(&self, store: &Store, number: u64, text: &str) -> Result<Held, KeyError> {
         let keys = store
             .read(agent_keys::approval_keys)
             .map_err(|_| KeyError::Signer)?;
@@ -321,7 +364,7 @@ impl AgentKeys {
             .collect();
         let approvers: Vec<_> = counting.iter().map(|(key, _)| key.clone()).collect();
         let now = store.now_ms() / 1000;
-        let held = {
+        {
             let mut all = lock(&self.waiting);
             let waiting = all.1.get(&number).ok_or(KeyError::Mismatch)?;
             let (checked, command) = [Pick::Time, Pick::OnlyThisCommand]
@@ -355,13 +398,8 @@ impl AgentKeys {
                 command,
             };
             all.1.remove(&number);
-            held
-        };
-        // It counts only if its approver still does, in the same step.
-        store
-            .write(move |ctx| agent_keys::hold(ctx, &held))
-            .await
-            .map_err(|_| KeyError::Signer)
+            Ok(held)
+        }
     }
 }
 
@@ -371,7 +409,7 @@ pub(super) fn no_key() -> ToolError {
 
 /// Whose key signs in at `found`, by what the user set up. Where it is the
 /// agents', nothing makes it the user's again but the user's own switch.
-pub(super) fn whose_key(store: &Store, name: &str, mut found: Found) -> Result<Found, String> {
+pub(super) fn whose_key(store: &Store, name: &str, found: Found) -> Result<Found, String> {
     let read = store.read(|conn| {
         let mut on = Vec::new();
         for server in agent_keys::servers(conn)? {
@@ -405,6 +443,21 @@ pub(super) fn whose_key(store: &Store, name: &str, mut found: Found) -> Result<F
         }
         return Ok(found);
     };
+    by_agents_key(name, found, server)
+}
+
+/// `found` with the agents' key for `server`, which it has to be.
+pub(super) fn by_agents_key(
+    name: &str,
+    mut found: Found,
+    server: &AgentServer,
+) -> Result<Found, String> {
+    let place = &found.place;
+    if place.user != server.account || place.keys.is_disjoint(&server.keys) {
+        return Err(format!(
+            "This device doesn't know {name} as that server: its user or host key differs."
+        ));
+    }
     if !found.direct {
         return Err(format!(
             "{name} is reached through another machine, where the agents' own key doesn't work \
@@ -426,6 +479,27 @@ pub(super) fn whose_key(store: &Store, name: &str, mut found: Found) -> Result<F
     found.place.keys = keys;
     found.place.sign_in = SignIn::Agents { server: id };
     Ok(found)
+}
+
+/// `found` as an entry of the list, for the user to look at.
+pub(super) fn as_entry(name: &str, found: &Found) -> Result<AgentServer, String> {
+    let place = &found.place;
+    if place.keys.is_empty() {
+        return Err(format!(
+            "This device has never connected to {name}. Connect to it once with ssh in a \
+             terminal there, and check its key."
+        ));
+    }
+    let server = AgentServer {
+        id: ServerId::new(&place.user, &place.keys).as_str().into(),
+        name: name.to_owned(),
+        account: place.user.clone(),
+        address: place.address.clone(),
+        port: place.port,
+        keys: place.keys.clone(),
+    };
+    by_agents_key(name, found.clone(), &server)?;
+    Ok(server)
 }
 
 /// Whether the login key can tell that it talks to the server with `key`.

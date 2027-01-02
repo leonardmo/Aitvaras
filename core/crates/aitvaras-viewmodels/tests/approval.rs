@@ -3326,6 +3326,58 @@ async fn approval_keys_travel_signed_and_only_from_screens() {
         server.catch_up().await;
         assert!(on.core.prepare_approval(&ask, false).is_err());
     }
+    // Settings show it, with a line for each device that approves.
+    let views = std::sync::Arc::new(AgentKeys::default());
+    let _keys = phone.core.subscribe_agent_keys(views.clone());
+    let view = || views.0.lock().unwrap().clone().unwrap_or_default();
+    eventually(async || view().servers.len() == 1).await;
+    assert!(view().approves_here && view().warning.is_none());
+    let row = view().servers.remove(0);
+    assert_eq!(row.place, "alex@home.example.net, port 2222");
+    assert_eq!(
+        (row.tested, row.agents_key, row.seconds),
+        (false, false, Some(28_800))
+    );
+    assert_eq!(row.lines.lines().count(), 2);
+    assert!(
+        row.lines
+            .lines()
+            .all(|line| line.starts_with("restrict,cert-authority,"))
+    );
+    phone
+        .core
+        .set_agent_key_use(id.as_str(), true, None, true)
+        .await
+        .unwrap();
+    eventually(async || view().servers[0].agents_key).await;
+    let row = view().servers.remove(0);
+    assert_eq!((row.tested, row.seconds, row.notify), (true, None, true));
+    // Another device's entry can't be removed, nor a second one take its name.
+    assert!(phone.core.remove_agent_server(id.as_str()).await.is_err());
+    let more: std::collections::BTreeSet<_> = ["ssh-ed25519 BBBB".to_owned()].into();
+    let twin = serde_json::json!({
+        "id": aitvaras_ssh_keys::ServerId::new("alex", &more).as_str(),
+        "name": "home", "account": "alex", "address": "other.example.net", "port": 22,
+        "keys": more,
+    });
+    assert!(
+        phone
+            .core
+            .add_agent_server(&twin.to_string())
+            .await
+            .is_err()
+    );
+    // A server whose ID isn't made from what it shows isn't taken at all.
+    let mut lies = twin.clone();
+    (lies["id"], lies["name"]) = (serde_json::json!(id.as_str()), serde_json::json!("nas"));
+    assert!(
+        phone
+            .core
+            .add_agent_server(&lies.to_string())
+            .await
+            .is_err()
+    );
+
     // Only the phone's own key finishes it.
     let sign = |seed: u8| {
         let prepared = phone.core.prepare_approval(&ask(id.as_str()), false);
@@ -3344,4 +3396,13 @@ async fn approval_keys_travel_signed_and_only_from_screens() {
         [&server, &mac].iter().all(|on| counting(on) == [mac.id()])
     })
     .await;
+}
+
+#[derive(Default)]
+struct AgentKeys(std::sync::Mutex<Option<aitvaras_viewmodels::AgentKeysView>>);
+
+impl aitvaras_viewmodels::AgentKeysListener for AgentKeys {
+    fn on_agent_keys(&self, view: aitvaras_viewmodels::AgentKeysView) {
+        *self.0.lock().unwrap() = Some(view);
+    }
 }

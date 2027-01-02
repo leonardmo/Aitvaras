@@ -430,6 +430,29 @@ impl Connections {
         self.all.is_cancelled()
     }
 
+    /// Signs in once and runs nothing but [`super::agents::TEST`].
+    pub async fn test(&self, name: &str, found: &Found, agents: AgentSignIn) -> Result<(), String> {
+        let said = |refused| match refused {
+            Refused::Changed => "The server shows another host key than before.".to_owned(),
+            Refused::Other(why) if why == NOT_ACCEPTED => {
+                "The server didn't accept the agents' key. Are its lines in \
+                 ~/.ssh/authorized_keys of that user there?"
+                    .to_owned()
+            }
+            Refused::Other(why) => why,
+            _ => "The connection ended.".to_owned(),
+        };
+        let connection = self.connect(name, found, false, Some(agents)).await;
+        let connection = connection.map_err(said)?;
+        let limit = Duration::from_secs(20);
+        let ended = self.run(&connection, super::agents::TEST, limit).await;
+        connection.close();
+        match ended.map_err(said)?.code {
+            Some(0) => Ok(()),
+            _ => Err("The server took the key but didn't run a command.".into()),
+        }
+    }
+
     /// Runs `command` through `connection`.
     pub async fn run(
         &self,
@@ -526,6 +549,13 @@ impl Connections {
                     _ = minute.tick() => {}
                 }
                 tidy(&store, &slots);
+                let now = store.now_ms() / 1000;
+                if store
+                    .read(|conn| agent_keys::any_over(conn, now))
+                    .unwrap_or(false)
+                {
+                    let _ = store.write(agent_keys::end_over).await;
+                }
             }
         });
     }

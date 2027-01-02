@@ -417,3 +417,76 @@ async fn an_end_in_full_access_takes_the_approval() {
         w.closed().await;
     }
 }
+
+/// Settings → Agent keys: looking a server up, and the test before its use.
+#[tokio::test]
+async fn a_server_is_looked_up_and_tested_with_one_check() {
+    let Some(own) = own().await else { return };
+    let w = &own.w;
+    own.use_it(false, 3).await;
+    let found = w.tools.look_up("home").await.unwrap();
+    assert_eq!(found.id, own.id.as_str());
+    assert_eq!((found.account.as_str(), found.port), (&*own.user, own.port));
+    for name in ["-oProxyCommand=x", "a b", ""] {
+        assert!(w.tools.look_up(name).await.is_err(), "{name}");
+    }
+
+    let ask = w.tools.ask_test(own.id.as_str()).unwrap();
+    let text = own.sign(&ask, Pick::OnlyThisCommand);
+    w.tools.test(&ask, &text).await.unwrap();
+    assert_eq!((own.sign_ins(true), own.sign_ins(false)), (1, 0));
+    // Attack 7: once. And it is no approval for a chat.
+    assert!(w.tools.test(&ask, &text).await.is_err());
+    assert!(w.tools.take_approval(&ask, &text).await.is_err());
+
+    // The server doesn't have the lines: the user's own key never steps in.
+    let file = w.root.join("authorized");
+    let lines = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, lines.lines().next().unwrap()).unwrap();
+    let ask = w.tools.ask_test(own.id.as_str()).unwrap();
+    let text = own.sign(&ask, Pick::OnlyThisCommand);
+    let why = w.tools.test(&ask, &text).await.unwrap_err();
+    assert!(why.contains("didn't accept the agents' key"), "{why}");
+    assert_eq!((own.sign_ins(true), own.sign_ins(false)), (1, 0));
+    assert!(w.tools.ask_test("aitvaras-nothing").is_err());
+}
+
+/// Each approval and its end is in the activity log, without the certificate.
+#[tokio::test]
+async fn an_approval_and_its_end_are_logged() {
+    let Some(own) = own().await else { return };
+    let w = &own.w;
+    own.allow().await;
+    let logged = || {
+        let entries = w
+            .store
+            .read(|conn| aitvaras_store::activity::range(conn, 1, 100))
+            .unwrap();
+        for entry in &entries {
+            assert!(!format!("{entry:?}").contains("-cert-v01"), "{entry:?}");
+        }
+        let ours = (entries.into_iter())
+            .filter(|entry| entry.tool == aitvaras_store::agent_keys::AGENTS_KEY_TOOL);
+        let mut lines: Vec<_> = ours.map(|entry| (entry.seq, entry.summary)).collect();
+        lines.sort();
+        lines.into_iter().map(|(_, line)| line).collect::<Vec<_>>()
+    };
+    let begun = "Agents' key for home: for 1 h, approved on Pixel";
+    assert_eq!(logged(), [begun]);
+    w.end().await;
+    assert_eq!(logged(), [begun, "Agents' key for home: ended"]);
+
+    own.allow().await;
+    w.store
+        .write(|ctx| ctx.record_removed(&device(PHONE)))
+        .await
+        .unwrap();
+    let why = "Agents' key for home: ended, the device that approved it doesn't count any more";
+    for _ in 0..200 {
+        if logged().len() == 4 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(logged()[2..], [begun, why]);
+}

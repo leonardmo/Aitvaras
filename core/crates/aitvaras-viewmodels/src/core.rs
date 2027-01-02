@@ -321,6 +321,7 @@ pub struct Core {
     updates: Option<Arc<crate::updates::Updates>>,
     model_servers: Arc<aitvaras_models::ModelServers>,
     search_service: Arc<crate::web_search::SearchServiceTool>,
+    agent_keys: Arc<crate::agent_keys::AgentKeysTool>,
     dictation: Option<Arc<aitvaras_dictation::Dictation>>,
     /// The devices that asked for a sign-in here: whose sign-ins
     /// [`Core::idle`] looks at.
@@ -725,6 +726,8 @@ impl Core {
             model_servers.clone(),
         ));
         tools.register(search_service.clone());
+        let agent_keys = crate::agent_keys::AgentKeysTool::new(store.clone());
+        tools.register(agent_keys.clone());
         let dictation = dictation::open(config.speech_engine, state_dir.as_ref(), &home);
         tools.register(dictation::SpeechModelTool::new(dictation.clone()));
         tools.register(crate::links::LinkTool::new(store.clone()));
@@ -935,6 +938,7 @@ impl Core {
             updates,
             model_servers,
             search_service,
+            agent_keys,
             dictation,
             sign_in_owners: std::sync::Mutex::default(),
             served: tokio::sync::watch::Sender::new(()),

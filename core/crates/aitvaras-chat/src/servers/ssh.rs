@@ -159,7 +159,7 @@ impl Place {
 }
 
 /// Keys as `ssh` shows them.
-pub(super) fn fingerprints(keys: &BTreeSet<String>) -> Vec<String> {
+pub fn fingerprints(keys: &BTreeSet<String>) -> Vec<String> {
     use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD};
     use sha2::{Digest, Sha256};
     keys.iter()

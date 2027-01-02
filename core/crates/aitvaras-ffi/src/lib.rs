@@ -1879,6 +1879,154 @@ impl AitvarasCore {
             .await
     }
 
+    /// This device's login key for the agents' SSH sign-ins (D48) is in its
+    /// secure hardware, by its public point (65 bytes). Call it once after
+    /// the start; without it the key is a new one in memory each time.
+    pub fn set_login_key(
+        &self,
+        point: Vec<u8>,
+        key: Arc<dyn aitvaras_viewmodels::HardwareKey>,
+    ) -> Result<(), CoreError> {
+        caught_now(|| self.core.set_login_key(&point, key))?
+    }
+
+    /// Settings → Agent keys.
+    pub fn subscribe_agent_keys(
+        &self,
+        listener: Arc<dyn aitvaras_viewmodels::AgentKeysListener>,
+    ) -> Arc<ScreenSubscription> {
+        ScreenSubscription::start(&self.runtime, || self.core.subscribe_agent_keys(listener))
+    }
+
+    /// This device has an approval key in its secure hardware, by its public
+    /// point; `None` turns it off.
+    pub async fn set_approval_key(&self, point: Option<Vec<u8>>) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.set_approval_key(point).await })
+            .await
+    }
+
+    /// What this device's approval key signs, after the user's check, so that
+    /// `device` may approve, too.
+    pub fn approval_key_confirmation(&self, device: String, key: String) -> Vec<u8> {
+        self.core.approval_key_confirmation(&device, &key)
+    }
+
+    pub async fn confirm_approval_key(
+        &self,
+        device: String,
+        key: String,
+        signature: Vec<u8>,
+    ) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.confirm_approval_key(&device, &key, &signature).await })
+            .await
+    }
+
+    /// Prepares the approval a card asks for (`KeyNeedView.ask`), here, on
+    /// whatever device the chat runs.
+    pub async fn prepare_approval(
+        &self,
+        ask: String,
+        only_command: bool,
+    ) -> Result<Arc<AgentKeyApproval>, CoreError> {
+        let core = self.core.clone();
+        self.run(async move {
+            let prepared = core.prepare_approval(&ask, only_command)?;
+            Ok(Arc::new(AgentKeyApproval {
+                words: prepared.words(),
+                place: prepared.place(),
+                to_sign: prepared.to_sign()?,
+                prepared: Mutex::new(Some(prepared)),
+            }))
+        })
+        .await
+    }
+
+    /// Adds a server as `look_up_agent_server` found it (`FoundServer.entry`).
+    pub async fn add_agent_server(&self, entry: String) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.add_agent_server(&entry).await })
+            .await
+    }
+
+    pub async fn remove_agent_server(&self, server: String) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.remove_agent_server(&server).await })
+            .await
+    }
+
+    /// Whose key agents use there. The first time only after a test passed.
+    pub async fn set_agent_key_use(
+        &self,
+        server: String,
+        agents_key: bool,
+        seconds: Option<u64>,
+        notify: bool,
+    ) -> Result<(), CoreError> {
+        let core = self.core.clone();
+        self.run(async move {
+            core.set_agent_key_use(&server, agents_key, seconds, notify)
+                .await
+        })
+        .await
+    }
+
+    /// A server this device knows by that name in its SSH settings.
+    pub async fn look_up_agent_server(
+        &self,
+        name: String,
+    ) -> Result<aitvaras_viewmodels::FoundServer, CoreError> {
+        let core = self.core.clone();
+        self.run(async move { core.look_up_agent_server(&name).await })
+            .await
+    }
+
+    /// What `prepare_approval` takes (only this command) for one test sign-in
+    /// from the device that runs the chats.
+    pub async fn ask_agent_key_test(&self, server: String) -> Result<String, CoreError> {
+        let target = self.core.clone();
+        self.run(async move { target.ask_agent_key_test(&server) })
+            .await
+    }
+
+    /// Signs in there once with the agents' key. An error says what is wrong.
+    pub async fn test_agent_key(&self, ask: String, approval: String) -> Result<(), CoreError> {
+        let target = self.core.clone();
+        self.run(async move { target.test_agent_key(&ask, &approval).await })
+            .await
+    }
+
+    /// [`Self::approve_servers`] where the card needs the agents' key
+    /// (`ServerAskView.approvals`), with one approval for each such server.
+    pub async fn approve_servers_with_keys(
+        &self,
+        card_id: String,
+        look: Vec<String>,
+        change: Vec<String>,
+        always: bool,
+        approvals: Vec<String>,
+    ) -> Result<(), CoreError> {
+        let target = self.core.clone();
+        self.run(async move {
+            target
+                .approve_servers_with_keys(&card_id, look, change, always, approvals)
+                .await
+        })
+        .await
+    }
+
+    /// The yes to a card for one command there, with its approval.
+    pub async fn approve_with_key(
+        &self,
+        card_id: String,
+        approval: String,
+    ) -> Result<(), CoreError> {
+        let target = self.core.clone();
+        self.run(async move { target.approve_with_key(&card_id, approval).await })
+            .await
+    }
+
     /// Ends a chat's work on one of the user's servers (`ChatSummary.servers`).
     pub async fn end_server(&self, chat_id: String, server: String) -> Result<(), CoreError> {
         let target = self.core.clone();
@@ -2638,6 +2786,62 @@ impl RemoteCore {
             .await
     }
 
+    /// A server that device knows by that name. `here` is this device's core.
+    pub async fn look_up_agent_server(
+        &self,
+        here: Arc<AitvarasCore>,
+        name: String,
+    ) -> Result<aitvaras_viewmodels::FoundServer, CoreError> {
+        let (target, here) = (self.remote.clone(), here.core.clone());
+        self.run(async move { target.look_up_agent_server(&here, &name).await })
+            .await
+    }
+
+    /// What `prepare_approval` takes (only this command) for one test sign-in
+    /// from the device that runs the chats.
+    pub async fn ask_agent_key_test(&self, server: String) -> Result<String, CoreError> {
+        let target = self.remote.clone();
+        self.run(async move { target.ask_agent_key_test(&server).await })
+            .await
+    }
+
+    /// Signs in there once with the agents' key. An error says what is wrong.
+    pub async fn test_agent_key(&self, ask: String, approval: String) -> Result<(), CoreError> {
+        let target = self.remote.clone();
+        self.run(async move { target.test_agent_key(&ask, &approval).await })
+            .await
+    }
+
+    /// [`Self::approve_servers`] where the card needs the agents' key
+    /// (`ServerAskView.approvals`), with one approval for each such server.
+    pub async fn approve_servers_with_keys(
+        &self,
+        card_id: String,
+        look: Vec<String>,
+        change: Vec<String>,
+        always: bool,
+        approvals: Vec<String>,
+    ) -> Result<(), CoreError> {
+        let target = self.remote.clone();
+        self.run(async move {
+            target
+                .approve_servers_with_keys(&card_id, look, change, always, approvals)
+                .await
+        })
+        .await
+    }
+
+    /// The yes to a card for one command there, with its approval.
+    pub async fn approve_with_key(
+        &self,
+        card_id: String,
+        approval: String,
+    ) -> Result<(), CoreError> {
+        let target = self.remote.clone();
+        self.run(async move { target.approve_with_key(&card_id, approval).await })
+            .await
+    }
+
     /// Ends a chat's work on one of the user's servers (`ChatSummary.servers`).
     pub async fn end_server(&self, chat_id: String, server: String) -> Result<(), CoreError> {
         let target = self.remote.clone();
@@ -3031,6 +3235,47 @@ impl RemoteCore {
     pub async fn cancel_login(&self, login: String) -> Result<(), CoreError> {
         let r = self.remote.clone();
         self.run(async move { r.cancel_login(&login).await }).await
+    }
+}
+
+/// An approval of the agents' key before the user's check. Each is signed once.
+#[derive(Debug, uniffi::Object)]
+pub struct AgentKeyApproval {
+    words: String,
+    place: String,
+    to_sign: Vec<u8>,
+    prepared: Mutex<Option<aitvaras_viewmodels::PreparedApproval>>,
+}
+
+#[uniffi::export]
+impl AgentKeyApproval {
+    /// What the system's check says, from this device's own list of servers:
+    /// "Let agents use “home” for 8 hours".
+    pub fn words(&self) -> String {
+        self.words.clone()
+    }
+
+    /// Who and where, from the same list.
+    pub fn place(&self) -> String {
+        self.place.clone()
+    }
+
+    /// What the approval key signs, with SHA-256 inside the hardware.
+    pub fn to_sign(&self) -> Vec<u8> {
+        self.to_sign.clone()
+    }
+
+    /// The approval, with that signature (DER).
+    pub fn finish(&self, signature: Vec<u8>) -> Result<String, CoreError> {
+        let prepared = self
+            .prepared
+            .try_lock()
+            .ok()
+            .and_then(|mut prepared| prepared.take())
+            .ok_or_else(|| CoreError::Invalid {
+                message: "This approval was used already.".into(),
+            })?;
+        caught_now(|| prepared.finish(&signature))?
     }
 }
 

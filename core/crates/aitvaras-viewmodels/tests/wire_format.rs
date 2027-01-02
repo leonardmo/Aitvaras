@@ -630,6 +630,22 @@ fn remote_messages_as_json() {
             },
         },
         AppMessage::Action {
+            action: Action::LookUpAgentServer {
+                name: "home".into(),
+            },
+        },
+        AppMessage::Action {
+            action: Action::AskAgentKeyTest {
+                server: "aitvaras-0".into(),
+            },
+        },
+        AppMessage::Action {
+            action: Action::TestAgentKey {
+                ask: "{}".into(),
+                approval: "certificate".into(),
+            },
+        },
+        AppMessage::Action {
             action: Action::EndServer {
                 chat: "c".into(),
                 server: "home".into(),
