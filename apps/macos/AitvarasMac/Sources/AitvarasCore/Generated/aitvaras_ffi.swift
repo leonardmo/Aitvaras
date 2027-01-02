@@ -1325,6 +1325,8 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     
     func renameProject(projectId: String, name: String) async throws 
     
+    func replaceMcpSecret(serverId: String, setting: String, value: String) async throws 
+    
     /**
      * The terminal's new size in characters.
      */
@@ -1428,12 +1430,19 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
      */
     func setLeavesSandbox(chatId: String, leaves: Bool) async throws 
     
+    /**
+     * Returns the server's ID: a new one for another host.
+     */
+    func setMcpServerAddress(serverId: String, address: String) async throws  -> String
+    
     func setMcpServerKey(serverId: String, key: String) async throws 
     
     /**
      * Switches a server on or off in one project.
      */
     func setMcpServerOn(serverId: String, projectId: String, on: Bool) async throws 
+    
+    func setMcpToolMark(serverId: String, tool: String, mark: ToolMarkKind, definition: String) async throws 
     
     /**
      * Sets or removes the folder a project's agents work in on this device.
@@ -3726,6 +3735,22 @@ open func renameProject(projectId: String, name: String)async throws   {
         )
 }
     
+open func replaceMcpSecret(serverId: String, setting: String, value: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_replace_mcp_secret(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(serverId),FfiConverterString.lower(setting),FfiConverterString.lower(value)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
     /**
      * The terminal's new size in characters.
      */
@@ -4127,6 +4152,25 @@ open func setLeavesSandbox(chatId: String, leaves: Bool)async throws   {
         )
 }
     
+    /**
+     * Returns the server's ID: a new one for another host.
+     */
+open func setMcpServerAddress(serverId: String, address: String)async throws  -> String  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_set_mcp_server_address(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(serverId),FfiConverterString.lower(address)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
 open func setMcpServerKey(serverId: String, key: String)async throws   {
     return
         try  await uniffiRustCallAsync(
@@ -4152,6 +4196,22 @@ open func setMcpServerOn(serverId: String, projectId: String, on: Bool)async thr
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_aitvarascore_set_mcp_server_on(
                         self.uniffiCloneHandle(),FfiConverterString.lower(serverId),FfiConverterString.lower(projectId),FfiConverterBool.lower(on)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+open func setMcpToolMark(serverId: String, tool: String, mark: ToolMarkKind, definition: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_aitvarascore_set_mcp_tool_mark(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(serverId),FfiConverterString.lower(tool),FfiConverterTypeToolMarkKind_lower(mark),FfiConverterString.lower(definition)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -6672,6 +6732,11 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
     func addFullAccessHour(chatId: String) async throws 
     
     /**
+     * The first key of a web server nobody gave one yet, on that device.
+     */
+    func addMcpKey(serverId: String, value: String) async throws 
+    
+    /**
      * Adds a model server on that device; its list comes with the device's
      * page.
      */
@@ -6871,6 +6936,11 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
     func renameAgent(account: String, name: String) async throws 
     
     func renameChat(chatId: String, title: String) async throws 
+    
+    /**
+     * A new value for one of an MCP server's secrets on that device.
+     */
+    func replaceMcpSecret(serverId: String, setting: String, value: String) async throws 
     
     /**
      * The terminal's new size in characters.
@@ -7141,6 +7211,25 @@ open func addFullAccessHour(chatId: String)async throws   {
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_remotecore_add_full_access_hour(
                         self.uniffiCloneHandle(),FfiConverterString.lower(chatId)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * The first key of a web server nobody gave one yet, on that device.
+     */
+open func addMcpKey(serverId: String, value: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_add_mcp_key(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(serverId),FfiConverterString.lower(value)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -8008,6 +8097,25 @@ open func renameChat(chatId: String, title: String)async throws   {
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_remotecore_rename_chat(
                         self.uniffiCloneHandle(),FfiConverterString.lower(chatId),FfiConverterString.lower(title)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * A new value for one of an MCP server's secrets on that device.
+     */
+open func replaceMcpSecret(serverId: String, setting: String, value: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_replace_mcp_secret(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(serverId),FfiConverterString.lower(setting),FfiConverterString.lower(value)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -10341,6 +10449,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_rename_project() != 47280) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_replace_mcp_secret() != 10415) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_resize_command() != 56809) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -10410,10 +10521,16 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_leaves_sandbox() != 46723) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_mcp_server_address() != 39693) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_mcp_server_key() != 32159) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_mcp_server_on() != 13107) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_mcp_tool_mark() != 42340) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_set_project_folder() != 5555) {
@@ -10641,6 +10758,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_add_full_access_hour() != 45507) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_add_mcp_key() != 35248) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_add_model_server() != 11437) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -10786,6 +10906,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_rename_chat() != 30450) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_replace_mcp_secret() != 15956) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_resize_command() != 27929) {

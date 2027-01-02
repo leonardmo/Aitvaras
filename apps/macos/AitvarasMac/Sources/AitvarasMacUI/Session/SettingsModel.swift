@@ -42,6 +42,7 @@ public final class SettingsModel {
     /// The setting a search result jumped to, for a moment.
     public var highlighted: String?
 
+    @ObservationIgnored private var attempts: [String: Int] = [:]
     @ObservationIgnored private let core: AitvarasCore
     /// Says what went wrong (the session's error banner).
     @ObservationIgnored var report: @MainActor (Error) -> Void = { _ in }
@@ -229,41 +230,123 @@ public final class SettingsModel {
         // They know: no card in the chats.
         putOff.insert(server)
         connections[server] = nil
-        attempt(server) { [core] in try await core.signOutOfMcpServer(serverId: server) }
+        attempt(server) { [core] in
+            try await core.signOutOfMcpServer(serverId: server)
+            return nil
+        }
     }
 
     /// Tries a server; one that wants a browser sign-in gets one.
-    func connect(_ server: String) {
-        attempt(server) { [weak self, core] in
-            let connection = try await core.connectMcpServer(serverId: server)
-            self?.connections[server] = connection
-        }
+    /// `again`: its address or key changed, so an attempt still under way
+    /// says nothing about it.
+    func connect(_ server: String, again: Bool = false) {
+        attempt(server, again: again) { [core] in try await core.connectMcpServer(serverId: server) }
     }
 
     func enterKey(_ key: String, for server: String) {
-        attempt(server) { [weak self, core] in
+        attempt(server) { [core] in
             try await core.setMcpServerKey(serverId: server, key: key)
-            let connection = try await core.connectMcpServer(serverId: server)
-            self?.connections[server] = connection
+            return try await core.connectMcpServer(serverId: server)
         }
     }
 
-    private func attempt(_ server: String, _ work: @escaping @MainActor () async throws -> Void) {
-        guard connecting.insert(server).inserted else { return }
+    /// One attempt per server; only the latest one's result counts.
+    func attempt(
+        _ server: String, again: Bool = false, _ work: @escaping @MainActor () async throws -> McpConnection?
+    ) {
+        guard connecting.insert(server).inserted || again else { return }
         serverProblems[server] = nil
+        let number = (attempts[server] ?? 0) + 1
+        attempts[server] = number
         Task {
-            defer { connecting.remove(server) }
-            do { try await work() } catch { serverProblems[server] = AppSession.describe(error) }
+            var connection: McpConnection?
+            var problem: String?
+            do { connection = try await work() } catch { problem = AppSession.describe(error) }
+            guard attempts[server] == number else { return }
+            connecting.remove(server)
+            if let connection { connections[server] = connection }
+            serverProblems[server] = problem
         }
     }
 
     /// Adds a hosted server, on in one project or in all, and connects it.
-    func addServer(name: String, address: String, project: String?) async throws {
+    func addServer(name: String, address: String, project: String?) async throws -> String {
         let server = try await core.addMcpServer(input: McpServerInput(
             name: name, kind: .http, target: address, args: [], settings: [], runsLocallyOnly: false,
             allProjects: project == nil))
         if let project { try await core.setMcpServerOn(serverId: server, projectId: project, on: true) }
         connect(server)
+        return server
+    }
+
+    /// Its tools: those it listed when this Mac last connected, else those
+    /// the user marked. A mark set since then is in the row first.
+    func tools(of server: McpServerRow) -> [McpToolRow] {
+        guard case .connected(let listed) = connections[server.id] else { return server.marks }
+        let marks = Dictionary(server.marks.map { ($0.tool, $0) }, uniquingKeysWith: { _, last in last })
+        return listed.map { tool in
+            if let mark = marks[tool.tool], mark.definition == tool.definition { mark } else { tool }
+        }
+    }
+
+    /// For tests, whose servers don't answer.
+    func show(connected tools: [McpToolRow], to server: String) {
+        connections[server] = .connected(tools: tools)
+    }
+
+    func mark(_ tool: McpToolRow, as mark: ToolMarkKind, of server: McpServerRow) {
+        Task {
+            do {
+                try await core.setMcpToolMark(
+                    serverId: server.id, tool: tool.tool, mark: mark, definition: tool.definition)
+            } catch { report(error) }
+        }
+    }
+
+    /// Returns the server's ID: a new one for another host.
+    func changeAddress(of server: McpServerRow, to address: String) async throws -> String {
+        let id = try await core.setMcpServerAddress(serverId: server.id, address: address)
+        connections[server.id] = nil
+        serverProblems[server.id] = nil
+        connect(id, again: true)
+        return id
+    }
+
+    /// A web server nobody gave a key yet, unless this Mac knows that it has
+    /// a sign-in in the browser.
+    func takesFirstKey(_ server: McpServerRow) -> Bool {
+        guard server.kind == .http, server.secretSettings.isEmpty, !server.unencrypted else { return false }
+        switch signIns[server.id]?.status {
+        case .needed, .again, .waiting, .signedIn: return false
+        case .failed, nil: return true
+        }
+    }
+
+    /// A new value for the secret `name`, or without one the server's first
+    /// key. On this Mac, or on the device `place`, which then tries the server
+    /// by itself. One that is gone from `devices` gets nothing, and nor does
+    /// this Mac instead.
+    func replaceSecret(
+        _ name: String?, of server: McpServerRow, with value: String, on place: String? = nil,
+        among devices: [PairedDevice] = []
+    ) async throws {
+        if let place {
+            guard let device = devices.first(where: { $0.id == place }) else {
+                throw CoreError.Invalid(message: ServerWords.gone)
+            }
+            if let name {
+                try await device.remote.replaceMcpSecret(serverId: server.id, setting: name, value: value)
+            } else {
+                try await device.remote.addMcpKey(serverId: server.id, value: value)
+            }
+            return
+        }
+        if let name {
+            try await core.replaceMcpSecret(serverId: server.id, setting: name, value: value)
+        } else {
+            try await core.setMcpServerKey(serverId: server.id, key: value)
+        }
+        if server.kind == .http { connect(server.id, again: true) }
     }
 
     public func search(_ query: String) -> [SettingsSearchHit] {
