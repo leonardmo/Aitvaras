@@ -221,6 +221,14 @@ pub fn check_worker_move(conn: &rusqlite::Connection, chat: ChatId) -> Result<()
             "Answer the subchat's start card, or wait for its start, before moving this chat.",
         ));
     }
+    if crate::reviews::runs(conn, chat)? {
+        return Err(StoreError::Refused(crate::reviews::RUNS));
+    }
+    if chats::get(conn, chat)?.is_some_and(|record| record.reads_only) {
+        return Err(StoreError::Refused(
+            "A review stays on the device it was started on.",
+        ));
+    }
     // Move does not yet carry the parent.
     if crate::subchats::parent(conn, chat)?.is_some() {
         return Err(StoreError::Refused(

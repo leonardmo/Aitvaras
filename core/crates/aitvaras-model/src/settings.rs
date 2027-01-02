@@ -207,6 +207,7 @@ pub struct SettingDef {
 pub mod id {
     pub const GENERAL_HISTORY: &str = "chats.generalHistory";
     pub const WEB_ACCESS: &str = "chats.webAccess";
+    pub const SUGGEST_MESSAGES: &str = "chats.suggestMessages";
     pub const CHATS_AGENT: &str = "chats.agent";
     pub const CHATS_MODEL: &str = "chats.model";
     pub const CHATS_EFFORT: &str = "chats.effort";
@@ -221,6 +222,10 @@ pub mod id {
     pub const PROJECT_MODEL: &str = "project.chats.model";
     pub const PROJECT_EFFORT: &str = "project.chats.effort";
     pub const PROJECT_MODE: &str = "project.chats.mode";
+    pub const REVIEW_AGENT: &str = "project.review.agent";
+    pub const REVIEW_MODEL: &str = "project.review.model";
+    pub const REVIEW_EFFORT: &str = "project.review.effort";
+    pub const REVIEW_ALWAYS: &str = "project.review.always";
     pub const PROJECT_SETUP: &str = "project.setup.command";
     pub const ACTIVITY_CLEAR: &str = "device.activity.clear";
     pub const NAME: &str = "device.name";
@@ -284,6 +289,10 @@ const NEW_CHATS: Place = Place {
 const PROJECT_NEW_CHATS: Place = Place {
     page: Page::Project,
     group: "New chats",
+};
+const PROJECT_REVIEW: Place = Place {
+    page: Page::Project,
+    group: "Review",
 };
 const PROJECT_BUILDS: Place = Place {
     page: Page::Project,
@@ -358,6 +367,20 @@ const EFFORT: SettingDef = SettingDef {
     search: &["reasoning", "thinking"],
     value: ValueType::Text { max: 40 },
     default: DefaultValue::Text(""),
+    ..BASE
+};
+/// Who reviews a project's changes. The user's pick alone: it decides which
+/// provider gets the changes, and an agent must not choose its own judge.
+const REVIEWER: SettingDef = SettingDef {
+    id: id::REVIEW_AGENT,
+    name: "Reviewer",
+    hint: "Looks at a chat's changes when you ask for a review. It only reads.",
+    search: &["review", "fresh eyes", "check", "changes"],
+    value: ValueType::Text { max: 80 },
+    default: DefaultValue::Text(""),
+    place: PROJECT_REVIEW,
+    kind: SettingKind::Project,
+    class: SettingClass::UserOnly,
     ..BASE
 };
 const MODE: SettingDef = SettingDef {
@@ -457,6 +480,18 @@ pub const REGISTRY: &[SettingDef] = &[
         ..BASE
     },
     SettingDef {
+        id: id::SUGGEST_MESSAGES,
+        name: "Suggest next messages",
+        hint: "Up to three below an answer, from the agent itself. A tap only puts one into the message box.",
+        search: &["suggestions", "replies", "quick reply", "next message"],
+        default: DefaultValue::Bool(true),
+        place: Place {
+            page: Page::Chats,
+            group: "While a chat runs",
+        },
+        ..BASE
+    },
+    SettingDef {
         id: id::EXPLAIN_CLAUDE,
         name: "Claude Code",
         hint: "Says in one line what a command does. It sees only the command and its folder.",
@@ -477,6 +512,29 @@ pub const REGISTRY: &[SettingDef] = &[
     project(MODEL, id::PROJECT_MODEL, id::CHATS_MODEL),
     project(EFFORT, id::PROJECT_EFFORT, id::CHATS_EFFORT),
     project(MODE, id::PROJECT_MODE, id::CHATS_MODE),
+    REVIEWER,
+    SettingDef {
+        id: id::REVIEW_MODEL,
+        name: "Review model",
+        hint: "Empty: the agent's default.",
+        value: ValueType::Text { max: 240 },
+        ..REVIEWER
+    },
+    SettingDef {
+        id: id::REVIEW_EFFORT,
+        name: "Review effort",
+        hint: "Empty: the agent's default.",
+        value: ValueType::Text { max: 40 },
+        ..REVIEWER
+    },
+    SettingDef {
+        id: id::REVIEW_ALWAYS,
+        name: "Always review changes",
+        hint: "After each answer that changed files, once. Only with a local model as the reviewer.",
+        value: ValueType::Bool,
+        default: DefaultValue::Bool(false),
+        ..REVIEWER
+    },
     SettingDef {
         id: id::PROJECT_SETUP,
         name: "Setup command",

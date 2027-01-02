@@ -213,6 +213,13 @@ pub enum TurnAction {
     SendQueuedIntoTurn {
         id: String,
     },
+    /// Another agent looks at what the chat changed (chat.md, "Review with
+    /// fresh eyes"). The click is the user's yes.
+    StartReview,
+    /// Passes the review's findings on to the chat's agent.
+    FixReview,
+    /// Takes the review's card away.
+    DismissReview,
 }
 
 /// The chat's queue, stop actions and next wake-up.
@@ -408,6 +415,11 @@ impl Core {
             TurnAction::SendQueuedIntoTurn { id } => {
                 service.send_queued_into_turn(chat, queued_id(&id)?).await?;
             }
+            TurnAction::StartReview => {
+                service.start_review(chat, false).await?;
+            }
+            TurnAction::FixReview => service.fix_review(chat).await?,
+            TurnAction::DismissReview => service.dismiss_review(chat).await?,
         }
         Ok(())
     }

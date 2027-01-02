@@ -169,6 +169,9 @@ public final class TranscriptListController: NSObject {
             self, selector: #selector(resized),
             name: NSView.frameDidChangeNotification, object: scroll.contentView)
         NotificationCenter.default.addObserver(
+            self, selector: #selector(chatSizeWillChange),
+            name: Appearance.chatSizeWillChange, object: nil)
+        NotificationCenter.default.addObserver(
             self, selector: #selector(chatSizeChanged),
             name: Appearance.chatSizeChanged, object: nil)
     }
@@ -251,6 +254,7 @@ public final class TranscriptListController: NSObject {
         // loses the panel keeps what the user typed into it.
         var moved: (redraw: Set<UInt64>, resize: Set<UInt64>) = ([], [])
         adjust { moved = updatePlacements() }
+        offerReview()
         // What is at the top now is what the user reads, once its row is
         // another or the list goes on where it ended.
         if let kept = reading, change.reset || kept.stopped || redraw.contains(kept.seq)
@@ -427,6 +431,7 @@ public final class TranscriptListController: NSObject {
         panel.resized = { [weak self] in self?.panelResized(key) }
         panel.toggleDetails = { [weak self] in self?.toggleDetails(key) }
         panel.stopAndContinue = actions.stopAndContinue
+        panel.startReview = actions.startReview
         panels[key] = panel
     }
 
@@ -437,6 +442,16 @@ public final class TranscriptListController: NSObject {
         view.sizingOptions = []
         panelViews[key] = view
         return view
+    }
+
+    /// Review stands in the last answer's box only.
+    private func offerReview() {
+        let last = window.newer > 0 ? nil : window.rows.last { $0.activity != nil || HandedWords.startsTurn($0.item) }
+            .flatMap { row in row.activity.map { $0.first == 0 ? row.seq : $0.first } }
+        for (key, panel) in panels {
+            let offer = key == last ? window.live.reviewOffer : nil
+            if panel.reviewOffer != offer { panel.reviewOffer = offer }
+        }
     }
 
     /// The row a turn's panel is below, if it's in the window.
@@ -812,6 +827,9 @@ public final class TranscriptListController: NSObject {
         var stopped = false
     }
 
+    /// What was read before the text size changes.
+    private var readingBefore: Reading?
+
     private func captureReading() -> Reading? {
         let top = scrollView.contentView.bounds.minY
         // The same character through a whole drag: the line it is on starts
@@ -837,12 +855,17 @@ public final class TranscriptListController: NSObject {
         reading = Reading(seq: kept.seq, place: kept.place, offset: top - start, stopped: abs(top - wanted) > 0.5)
     }
 
+    /// The line at the top is looked for while its text is laid out as it shows.
+    @objc private func chatSizeWillChange(_ note: Notification) {
+        readingBefore = state.isFollowing ? nil : captureReading()
+    }
+
     /// ⌘+ / ⌘− / ⌘0: every row in the window is measured again in the new
-    /// size. The row at the top stays at the top (or the end stays in
-    /// view while following), like a resize.
+    /// size. The line at the top stays at the top (or the end stays in
+    /// view while following), like a resize (#554).
     @objc func chatSizeChanged(_ note: Notification?) {
-        let anchor = state.isFollowing ? nil : captureAnchor()
-        reading = nil
+        let kept = state.isFollowing ? nil : readingBefore
+        (reading, readingBefore) = (nil, nil)
         heights.removeAll()
         shownHeights.removeAll()
         answer?.rebuildInCurrentSize()
@@ -852,8 +875,8 @@ public final class TranscriptListController: NSObject {
             tableView.tile()
             if state.isFollowing {
                 scrollToBottom()
-            } else if let anchor, let index = window.index(of: anchor.seq) {
-                setTop(tableView.rect(ofRow: index).minY + anchor.offset)
+            } else if let kept {
+                restore(kept)
             }
         }
     }

@@ -1937,6 +1937,8 @@ async fn a_new_mode_applies_at_the_next_turn() {
             user_started: true,
             leaves_sandbox: false,
             web: true,
+            suggests: true,
+            reads_only: false,
         },
         "a project without a choice starts in Auto"
     );
@@ -1959,6 +1961,8 @@ async fn a_new_mode_applies_at_the_next_turn() {
             user_started: true,
             leaves_sandbox: true,
             web: true,
+            suggests: true,
+            reads_only: false,
         }
     );
     assert!(
@@ -3019,6 +3023,14 @@ async fn find_omits_thinking_around_redacted_calls_and_approvals() {
             })
         };
         think();
+        // Another call of the same message takes the thinking first (#682).
+        if approval || name.starts_with("aitvaras_read") {
+            agent.emit(AgentEvent::ToolStarted {
+                call: "other".into(),
+                name: "Bash".into(),
+                input: json!({"command": "ls"}),
+            });
+        }
         // The step list comes in the same message, before the call.
         agent.emit(AgentEvent::PlanUpdated {
             steps: vec![aitvaras_agents::PlanStep {

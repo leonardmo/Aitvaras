@@ -421,6 +421,7 @@ mod tests {
             item: "a".into(),
             text: text.into(),
             commentary: false,
+            suggestions: Vec::new(),
         }
     }
 
@@ -451,6 +452,7 @@ mod tests {
                 item: "p".into(),
                 text: "Looking…".into(),
                 commentary: true,
+                suggestions: Vec::new(),
             },
             Row::Marker(Marker::Notice("note".into())),
         ];

@@ -12,7 +12,7 @@ use serde_json::Value;
 
 use aitvaras_model::{
     CONFIGURATION_PROPOSAL_TOOL, CommandWarning, RESULT_NOTE, history_call,
-    is_configuration_proposal_call, is_memory_call,
+    is_configuration_proposal_call, is_memory_call, suggested,
 };
 use uuid::Uuid;
 
@@ -91,6 +91,10 @@ pub enum Row {
         item: String,
         text: String,
         commentary: bool,
+        /// Next messages for the user, cut out of `text`
+        /// ([`aitvaras_model::suggested`]).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        suggestions: Vec<String>,
     },
     Tool {
         call: String,
@@ -348,8 +352,9 @@ impl Transcript {
         self.plan
     }
 
+    /// The text that streams in, without suggestions for the user.
     pub fn streaming(&self) -> &str {
-        &self.streaming
+        suggested::so_far(&self.streaming)
     }
 
     /// Indices of the rows added or changed since the last call, in order.
@@ -557,10 +562,12 @@ impl Transcript {
                 ..
             } => {
                 self.streaming.clear();
+                let (text, suggestions) = suggested::split(text);
                 self.push(Row::Assistant {
                     item: item.clone(),
-                    text: text.clone(),
+                    text: text.to_owned(),
                     commentary: *commentary,
+                    suggestions,
                 });
             }
             AgentEvent::Message {
@@ -826,8 +833,9 @@ impl Transcript {
             let text = std::mem::take(&mut self.streaming);
             self.push(Row::Assistant {
                 item: String::new(),
-                text,
+                text: suggested::split(suggested::so_far(&text)).0.to_owned(),
                 commentary: true,
+                suggestions: Vec::new(),
             });
         }
         self.streaming.clear();
@@ -1010,6 +1018,7 @@ mod tests {
             item: "m".into(),
             text: "hi".into(),
             commentary: false,
+            suggestions: Vec::new(),
         };
         let json = times.write(&row).unwrap_or_default();
         assert_eq!(serde_json::from_str::<Row>(&json).ok(), Some(row));

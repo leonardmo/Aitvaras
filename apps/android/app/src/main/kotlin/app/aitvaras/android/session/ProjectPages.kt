@@ -78,10 +78,19 @@ object ProjectStart {
     /** The command that sets up each new worktree. */
     const val SETUP = "project.setup.command"
 
-    fun agent(choice: AgentChoice?): List<Pair<String, String?>> = listOf(
-        AGENT to choice?.let { SettingValues.quoted(it.agent.id) },
-        MODEL to choice?.let { SettingValues.quoted(it.model) },
-        EFFORT to choice?.let { SettingValues.quoted(it.effort) },
+    /** Who reviews the project's changes (chat.md, "Review with fresh eyes"). */
+    private const val REVIEW_AGENT = "project.review.agent"
+    private const val REVIEW_MODEL = "project.review.model"
+    private const val REVIEW_EFFORT = "project.review.effort"
+    const val REVIEW_ALWAYS = "project.review.always"
+
+    fun agent(choice: AgentChoice?) = settings(choice, AGENT, MODEL, EFFORT)
+    fun reviewer(choice: AgentChoice?) = settings(choice, REVIEW_AGENT, REVIEW_MODEL, REVIEW_EFFORT)
+
+    private fun settings(choice: AgentChoice?, agent: String, model: String, effort: String): List<Pair<String, String?>> = listOf(
+        agent to choice?.let { SettingValues.quoted(it.agent.id) },
+        model to choice?.let { SettingValues.quoted(it.model) },
+        effort to choice?.let { SettingValues.quoted(it.effort) },
     )
 
     /** Full access is never a default (D14), so it isn't kept. */
@@ -91,10 +100,13 @@ object ProjectStart {
         else -> MODE to SettingValues.quoted(if (mode == ChatMode.ASK) "ask" else "auto")
     }
 
-    fun agent(rows: List<SettingRow>): AgentChoice? {
-        val agent = own(rows, AGENT) ?: return null
-        return AgentChoice(chatAgent(agent), own(rows, MODEL).orEmpty(), own(rows, EFFORT).orEmpty())
-    }
+    fun agent(rows: List<SettingRow>) = choice(rows, AGENT, MODEL, EFFORT)
+
+    /** Null is the chat's own model. */
+    fun reviewer(rows: List<SettingRow>) = choice(rows, REVIEW_AGENT, REVIEW_MODEL, REVIEW_EFFORT)
+
+    private fun choice(rows: List<SettingRow>, agent: String, model: String, effort: String): AgentChoice? =
+        own(rows, agent)?.let { AgentChoice(chatAgent(it), own(rows, model).orEmpty(), own(rows, effort).orEmpty()) }
 
     fun mode(rows: List<SettingRow>): ChatMode? = own(rows, MODE)?.let { if (it == "ask") ChatMode.ASK else ChatMode.AUTO }
 
@@ -108,6 +120,10 @@ class ProjectSettings(core: AitvarasCore, project: String, private val main: Cor
     private val rows = KeyedList<SettingRow>()
     val agent get() = ProjectStart.agent(rows.rows)
     val mode get() = ProjectStart.mode(rows.rows)
+    val reviewer get() = ProjectStart.reviewer(rows.rows)
+
+    /** "Always review changes", with the core's words. */
+    val reviewsAlways get() = rows.rows.firstOrNull { it.id == ProjectStart.REVIEW_ALWAYS }
     val setup get() = ProjectStart.setup(rows.rows)
 
     private val subscription = core.subscribeSettings(project, object : SettingsListener {

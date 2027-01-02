@@ -68,6 +68,7 @@ import app.aitvaras.android.session.PictureKey
 import app.aitvaras.android.session.PictureOffer
 import app.aitvaras.android.session.Place
 import app.aitvaras.android.session.Placed
+import app.aitvaras.android.session.ReviewWords
 import app.aitvaras.android.session.RunOffer
 import app.aitvaras.android.session.Session
 import app.aitvaras.android.session.SuggestedCommand
@@ -133,6 +134,7 @@ fun ChatScreen(session: Session, chat: OpenChat) {
             chat.transcript, chat.jump, chat::inputs, actions, room,
             DockRoom(room, density, with(density) { header.toDp() } + 10.dp - GAP / 2, 20.dp, 42.dp - GAP / 2),
             cardsBelow = chat.device?.let { countedBelow(it, chat.id, chat.transcript, chat.subchats.rows).size } ?: 0,
+            below = if (chat.device == null) null else below(session, chat),
         )
         if (!chat.transcript.hasLoaded) key(chat) { LoadingChat(chat.device?.loading(chat.id) ?: "Opening the chat…", chat.device?.let { it.isCurrent && chat.id !in it.row.unreadChats || it.row.link == DeviceLink.CONNECTING } != false, Modifier.align(Alignment.Center)) }
         chat.device?.let { device ->
@@ -146,6 +148,23 @@ fun ChatScreen(session: Session, chat: OpenChat) {
         Header(session, chat, Modifier.onSizeChanged { header = it.height })
     }
     actions.editing?.let { MemorySheet(session, it) { actions.editing = null } }
+}
+
+/** Its live state, not the draft's: typing redraws only what shows it. */
+private fun below(session: Session, chat: OpenChat): BelowAnswer? {
+    val live = chat.transcript.live ?: return null
+    val turn = { action: TurnAction -> chat.device?.core?.let { core -> session.act { core.turnAction(chat.id, action) } } }
+    return BelowAnswer(
+        if (chat.summary?.archived == true) emptyList() else live.suggestions, live.review,
+        { chat.draft }, { chat.attachments.items.size }, { chat.sending }, chat.written::take,
+    ) { action ->
+        when (action) {
+            ReviewWords.Action.Open -> live.review?.chat?.let(session::openChat)
+            ReviewWords.Action.Dismiss -> turn(TurnAction.DismissReview)
+            ReviewWords.Action.Fix -> turn(TurnAction.FixReview)
+            ReviewWords.Action.Again -> turn(TurnAction.StartReview)
+        }
+    }.takeUnless { it.isEmpty }
 }
 
 /** The first rows come from the chat's device, which takes seconds over a slow connection. Most are there at once, so it says so only after a moment. */
@@ -306,8 +325,8 @@ private fun LinkedChats(session: Session, chat: OpenChat) {
 @Composable
 internal fun Rows(
     transcript: Transcript, jump: OpenChat.Jump?, inputs: (String) -> CardInputs, actions: RowActions, room: () -> Int = { 0 },
-    padding: PaddingValues = PaddingValues(20.dp), cardsBelow: Int = 0,
-) = key(transcript) { TranscriptList(transcript, jump, inputs, actions, room, padding, cardsBelow) }
+    padding: PaddingValues = PaddingValues(20.dp), cardsBelow: Int = 0, below: BelowAnswer? = null,
+) = key(transcript) { TranscriptList(transcript, jump, inputs, actions, room, padding, cardsBelow, below) }
 
 /** Between two rows; quiet lines stand closer. */
 private val GAP = T.Space.lg
@@ -315,6 +334,7 @@ private val GAP = T.Space.lg
 @Composable
 private fun TranscriptList(
     transcript: Transcript, jump: OpenChat.Jump?, inputs: (String) -> CardInputs, actions: RowActions, room: () -> Int, padding: PaddingValues, cardsBelow: Int,
+    below: BelowAnswer?,
 ) {
     val list = rememberLazyListState()
     var follows by remember { mutableStateOf(true) }
@@ -331,7 +351,12 @@ private fun TranscriptList(
             follows = back
         }
     }
-    LaunchedEffect(rows, transcript.streaming, follows) {
+    // Only the chat's end has them.
+    val ends = transcript.newer == 0L
+
+    /** Items below the newest row. */
+    fun beneath() = (if (transcript.streaming != null && ends) 1 else 0) + if (below != null && ends) 1 else 0
+    LaunchedEffect(rows, transcript.streaming, follows, below?.suggestions, below?.review) {
         if (follows && !list.isScrollInProgress) list.scrollToItem(0)
     }
     // It shows also where its turn's details are closed.
@@ -339,8 +364,7 @@ private fun TranscriptList(
     LaunchedEffect(jump, match >= 0) {
         if (match < 0) return@LaunchedEffect
         follows = false
-        val above = if (transcript.streaming != null && transcript.newer == 0L) 1 else 0
-        list.scrollToItem(match + above)
+        list.scrollToItem(match + beneath())
     }
     val scope = rememberCoroutineScope()
 
@@ -352,8 +376,7 @@ private fun TranscriptList(
         val shown = list.layoutInfo.visibleItemsInfo
         if (details.isEmpty() || shown.any { it.key in details }) return
         follows = false
-        val above = if (transcript.streaming != null && transcript.newer == 0L) 1 else 0
-        val index = transcript.entries.asReversed().indexOfFirst { it.key == details.first() } + above
+        val index = transcript.entries.asReversed().indexOfFirst { it.key == details.first() } + beneath()
         list.scrollToItem(index)
         // The list counts from its end, so the row is at the bottom now.
         val height = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }?.size ?: return
@@ -361,7 +384,7 @@ private fun TranscriptList(
         if (height < room) list.scrollToItem(index, height - room)
     }
     LoadsMore(list, transcript, follows)
-    FillsScreen(list, transcript, follows)
+    FillsScreen(list, transcript, follows, below != null)
 
     if (transcript.hasLoaded && rows.isEmpty() && transcript.streaming == null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -382,6 +405,7 @@ private fun TranscriptList(
         Modifier.fillMaxSize().fadedEnd(room), list, contentPadding = padding, reverseLayout = true,
         verticalArrangement = Arrangement.Top,
     ) {
+        if (below != null && ends) item(key = "below") { Box(Modifier.padding(vertical = T.Space.xs)) { BelowAnswerView(below) } }
         val streaming = transcript.streaming
         if (streaming != null && transcript.newer == 0L) {
             item(key = "streaming") {
@@ -407,6 +431,8 @@ private fun TranscriptList(
                                 transcript.toggleDetails(entry.turn)
                                 scope.launch { showDetails(entry.turn) }
                             }, stop = actions.stopAndContinue,
+                            review = transcript.live?.reviewOffer?.takeIf { entry.turn == transcript.lastTurn }
+                                ?.let { offer -> actions.startReview?.let { ReviewStart(offer.blocked, it) } },
                         ) { grew(it, top[0]) }
                     }
                 }
@@ -461,14 +487,14 @@ private fun LoadsMore(list: LazyListState, transcript: Transcript, follows: Bool
  * screen, and then nobody could scroll to the ones before.
  */
 @Composable
-private fun FillsScreen(list: LazyListState, transcript: Transcript, follows: Boolean) {
-    LaunchedEffect(list, transcript, follows) {
+private fun FillsScreen(list: LazyListState, transcript: Transcript, follows: Boolean, below: Boolean) {
+    LaunchedEffect(list, transcript, follows, below) {
         if (!follows) return@LaunchedEffect
         snapshotFlow {
             val layout = list.layoutInfo
             val fits = layout.visibleItemsInfo.lastOrNull()?.index == layout.totalItemsCount - 1
             // A layout of other rows than these says nothing about them.
-            val drawn = fits && layout.totalItemsCount == transcript.entries.size + if (transcript.streaming != null) 1 else 0
+            val drawn = fits && layout.totalItemsCount == transcript.entries.size + (if (transcript.streaming != null) 1 else 0) + if (below && transcript.newer == 0L) 1 else 0
             drawn to transcript.rows.size
         }.collect { (drawn, _) -> if (drawn) transcript.fill() }
     }
@@ -506,6 +532,7 @@ internal class Actions(private val session: Session, private val chat: String, p
         get() = if (device == null) null else { id, revision -> ask { it.allowProposalAgain(id, revision) } }
     override val stopAndContinue: (() -> Unit)?
         get() = if (device == null) null else ({ ask { it.turnAction(chat, TurnAction.StopAndContinue) } })
+    override val startReview = if (device == null) null else ({ ask { it.turnAction(chat, TurnAction.StartReview) } })
 
     override val filesStayOn get() = if (device == null) session.copy(chat)?.ownerName?.ifEmpty { null } ?: "another device" else null
 

@@ -4234,6 +4234,7 @@ async move {
                 stream_after: 0,
                 turns: crate::turn_activity::Turns::default(),
                 switch: None,
+                review: Default::default(),
             },
             self.store.clone(),
             request,
@@ -4353,6 +4354,7 @@ async move {
                     model: chat.model,
                     effort: chat.effort,
                     parent,
+                    review: None,
                 },
             )
             .await?

@@ -104,6 +104,9 @@ interface RowActions {
     /** Ends a silent turn and goes on in a new one; none in a copy. */
     val stopAndContinue: (() -> Unit)?
 
+    /** Starts a review of what the chat changed; none in a copy. */
+    val startReview: (() -> Unit)? get() = null
+
     /** Where the files of a copy stay; none while the chat is live. */
     val filesStayOn: String?
 

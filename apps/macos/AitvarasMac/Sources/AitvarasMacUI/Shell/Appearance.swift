@@ -57,6 +57,7 @@ final class Appearance {
         set {
             let size = Self.clampedChatSize(newValue)
             guard size != storedChatSize else { return }
+            NotificationCenter.default.post(name: Self.chatSizeWillChange, object: self)
             storedChatSize = size
             defaults.set(Double(size), forKey: "appearance.chatTextSize")
             report(SettingIds.chatTextSize, SettingJSON.quoted(String(Int(size))), changed: true)
@@ -67,6 +68,8 @@ final class Appearance {
     /// Posted when `chatSize` changes, for the AppKit lists that measure
     /// their rows with it.
     static let chatSizeChanged = Notification.Name("AitvarasChatSizeChanged")
+    /// Posted right before, while text is still laid out in the old size.
+    static let chatSizeWillChange = Notification.Name("AitvarasChatSizeWillChange")
     /// Sends the user's change to the core (`SettingsModel`).
     @ObservationIgnored var onChange: ((String, String) -> Void)?
     @ObservationIgnored private var fromCore = false

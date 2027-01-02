@@ -6,7 +6,7 @@ import { useTokens, animate, animateHeight } from './motion.js';
 import { panelHtml, play, toggleHistory, toggleCompact } from './activity.js';
 import { cssLinear, settle } from '../scripts/spring.mjs';
 import { addSurfaces, surfaceClick, navGroups, referenceViews, allCards } from './surfaces.js';
-import { card, command } from './cards.js';
+import { card, command, suggested } from './cards.js';
 import { addPhone, bindPhone, phoneGroups } from './phone.js';
 
 const state = {
@@ -334,7 +334,8 @@ const aitvarasTranscript = (demo) => demo === 'clean' ? h`
     <div class="user-msg"><div>I want to start learning Spanish before the trip. What would a realistic plan for 8 weeks look like?</div></div>
     <p>Three short sessions a week works better than one long one. A plan that fits evenings:</p>
     <ul><li>Weeks 1 to 3: pronunciation and the 300 most common words, 20 minutes a day.</li><li>Weeks 4 to 6: travel situations (directions, food, tickets) as short dialogues.</li><li>Weeks 7 and 8: speaking practice, one conversation a week.</li></ul>
-    <p>Should I set this up as a project, so an agent can keep the plan and the vocabulary lists?</p>`
+    <p>Should I set this up as a project, so an agent can keep the plan and the vocabulary lists?</p>
+    ${suggested(['Make week 1 a list I can tick off', 'Find a conversation partner online'])}`
   : h`
     <div class="user-msg"><div>What needs me right now?</div></div>
     <p>Two approvals are waiting, both small:</p>

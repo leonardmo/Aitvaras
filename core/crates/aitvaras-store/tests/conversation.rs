@@ -138,6 +138,27 @@ fn conversation_archive_and_deletion_end_a_pair() {
     }
 }
 
+/// A review is asked by nobody and tells nobody: mail to or from one goes
+/// nowhere, also with a grant.
+#[test]
+fn conversation_never_reaches_or_leaves_a_review() {
+    for source in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let store = common::open(dir.path(), 1).store;
+        let m = setup(&store);
+        store
+            .write_blocking(move |ctx| {
+                assert!(mail::allowed(ctx.conn(), &m)?);
+                let id = if source { m.source } else { m.draft.chat };
+                let sql = "UPDATE chats SET reads_only = 1 WHERE id = ?1";
+                ctx.conn().execute(sql, [id.as_bytes().as_slice()])?;
+                assert!(!mail::allowed(ctx.conn(), &m)?);
+                Ok(())
+            })
+            .unwrap();
+    }
+}
+
 #[test]
 fn conversation_move_waits_for_a_newer_grant() {
     let dir = tempfile::tempdir().unwrap();

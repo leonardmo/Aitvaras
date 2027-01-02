@@ -40,6 +40,7 @@ import app.aitvaras.android.ui.settings.symbol
 import app.aitvaras.tokens.AitvarasGlyph
 import app.aitvaras.tokens.AitvarasTokens as T
 import uniffi.aitvaras_viewmodels.ChatSummary
+import uniffi.aitvaras_viewmodels.TurnAction
 
 private enum class Asking { Menu, Name, Glyph, Move, CloudModels, Delete }
 
@@ -89,18 +90,18 @@ fun RenameChat(session: Session, device: PairedDevice, chat: ChatSummary, close:
     }
 
 /** What the menu changes on the chat's device. */
-enum class ChatChange { Subchat, Rename, Glyph, Move, CloudModels, StartsByItself, Archive, Delete }
+enum class ChatChange { Subchat, Review, Rename, Glyph, Move, CloudModels, StartsByItself, Archive, Delete }
 
 /** When [change] can be done again, or null when it can be now. The device refuses the same ones (devices-and-sync.md, "Moving a chat"). */
 fun ChatSummary.waitsWith(change: ChatChange): String? = when (state) {
     ChatState.MOVING -> "Once it has moved"
     ChatState.NEEDS_YOU -> when (change) {
         ChatChange.Move -> "Once its card is answered"
-        ChatChange.CloudModels, ChatChange.StartsByItself, ChatChange.Archive -> TURN_ENDED
+        ChatChange.CloudModels, ChatChange.StartsByItself, ChatChange.Archive, ChatChange.Review -> TURN_ENDED
         else -> null
     }
     // A move waits for the turn by itself.
-    ChatState.RUNNING -> TURN_ENDED.takeIf { change == ChatChange.CloudModels || change == ChatChange.StartsByItself || change == ChatChange.Archive }
+    ChatState.RUNNING -> TURN_ENDED.takeIf { change == ChatChange.CloudModels || change == ChatChange.StartsByItself || change == ChatChange.Archive || change == ChatChange.Review }
     else -> null
 }
 
@@ -118,6 +119,12 @@ private fun Menu(session: Session, device: PairedDevice, chat: ChatSummary, clos
         Entry("New subchat", R.drawable.sym_edit_square, ChatChange.Subchat) {
             close()
             session.startNewSubchat(device, chat)
+        }
+        // Its card shows in the chat.
+        Entry("Review this", R.drawable.sym_checklist, ChatChange.Review) {
+            close()
+            session.open(device, chat.id)
+            session.act { device.core.turnAction(chat.id, TurnAction.StartReview) }
         }
         if (ChatNode(ChatOnDevice(device.id, device.row.name, chat), session.allChats.filter { it.chat.parent == chat.id }).runs) MenuRow("Stop all", R.drawable.sym_cancel, enabled = device.isCurrent) {
             close()

@@ -106,6 +106,7 @@ private fun LazyListScope.groups(session: Session, project: ProjectRow, own: Pro
     item(key = "instructions") { Instructions(session, project) }
     item(key = "folders") { Folders(session, project) }
     item(key = "new chats") { StartGroup(session, project, own) }
+    item(key = "review") { ReviewGroup(session, project, own) }
     val builders = session.devices.filter { it.takesChats && it.details != null }
     if (project.storage == ProjectStorage.Git || builders.isNotEmpty()) item(key = "builds") { Builds(session, project, own, builders) }
     if (!project.isGeneral) item(key = "files") { Files(session, project) }
@@ -209,6 +210,28 @@ private fun StartGroup(session: Session, project: ProjectRow, own: ProjectSettin
                 choosing = null
                 session.act { ProjectStart.mode(mode)?.let { (id, json) -> core.setSetting(id, project.id, json) } }
             }
+        }
+    }
+}
+
+/** Who reviews what the project's chats changed (chat.md, "Review with fresh eyes"). */
+@Composable
+private fun ReviewGroup(session: Session, project: ProjectRow, own: ProjectSettings) {
+    var choosing by remember { mutableStateOf(false) }
+    val core = session.core
+    val device = session.devices.firstOrNull { it.takesChats }
+    val reviewer = own.reviewer
+    fun setReviewer(choice: AgentChoice?) = session.act { for ((id, json) in ProjectStart.reviewer(choice)) core.setSetting(id, project.id, json) }
+    Group(title = "Review") {
+        ListRow("Reviewer", onClick = { choosing = true }) { Next(reviewer?.let { agentTitle(device, it) } ?: "Same as the chat") }
+        own.reviewsAlways?.let { row ->
+            SwitchRow(row.name, row.hint, SettingValues.bool(row.valueJson) == true) { session.act { core.setSetting(row.id, project.id, it.toString()) } }
+        }
+    }
+    if (choosing) AgentSheet(device, reviewer, { choosing = false }, ::setReviewer) {
+        if (reviewer != null) AitvarasButton("Same as the Chat", Modifier.fillMaxWidth().padding(top = T.Space.md)) {
+            choosing = false
+            setReviewer(null)
         }
     }
 }

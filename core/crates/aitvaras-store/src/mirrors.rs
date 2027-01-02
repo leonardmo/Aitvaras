@@ -173,6 +173,7 @@ impl Mirror {
             full_access_for: Some(chats::FullAccessFor::Cli),
             full_access_open: false,
             mark: self.mark(),
+            reads_only: false,
         }
     }
 }

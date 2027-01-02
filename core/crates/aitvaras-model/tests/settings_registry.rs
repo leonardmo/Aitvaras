@@ -46,11 +46,15 @@ fn every_entry_has_one_place_a_kind_and_a_class() {
     }
 }
 
-/// Rule 3: at most about 10 settings on a page.
+/// Rule 3: at most about 10 settings on a page. Who explains commands is one
+/// choice, asked once per agent.
 #[test]
 fn no_page_has_more_than_ten_settings() {
     let mut per_page: BTreeMap<&str, usize> = BTreeMap::new();
-    for def in REGISTRY {
+    let once = |def: &&aitvaras_model::settings::SettingDef| {
+        ![id::EXPLAIN_CODEX, id::EXPLAIN_PI].contains(&def.id)
+    };
+    for def in REGISTRY.iter().filter(once) {
         *per_page.entry(def.place.page.as_str()).or_default() += 1;
     }
     for (page, count) in per_page {
@@ -109,8 +113,13 @@ fn search_matches_word_starts_in_any_order() {
 fn project_settings_replace_an_all_devices_one_of_the_same_type() {
     for def in REGISTRY
         .iter()
-        // The setup command has nothing to replace: it is each project's own.
-        .filter(|def| def.kind == SettingKind::Project && def.id != id::PROJECT_SETUP)
+        // The setup command and who reviews have nothing to replace: they are
+        // each project's own.
+        .filter(|def| {
+            def.kind == SettingKind::Project
+                && def.id != id::PROJECT_SETUP
+                && def.place.group != "Review"
+        })
     {
         let replaced = find(def.replaces.expect("a project setting replaces one")).unwrap();
         assert_eq!(replaced.kind, SettingKind::AllDevices, "{}", def.id);

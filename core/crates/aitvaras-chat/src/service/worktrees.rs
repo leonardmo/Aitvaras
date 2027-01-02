@@ -115,6 +115,15 @@ pub fn short_id(chat: ChatId) -> String {
     simple[simple.len() - 8..].to_owned()
 }
 
+/// The chat whose folder `chat` works in: its own, or for a review that of
+/// the chat it reviews.
+pub(super) fn place_of(conn: &rusqlite::Connection, chat: ChatId) -> Result<ChatId, StoreError> {
+    let parent = chats::get(conn, chat)?
+        .filter(|record| record.reads_only)
+        .and_then(|record| record.parent);
+    Ok(parent.map_or(chat, |parent| parent.chat))
+}
+
 impl ChatService {
     /// The git lock and command runner every git action of this device
     /// shares.
@@ -322,6 +331,11 @@ impl ChatService {
         chat: ChatId,
         project: ProjectId,
     ) -> Result<PathBuf, String> {
+        // A review looks at the folder of the chat it reviews.
+        let chat = self
+            .read(move |store| store.read(|conn| place_of(conn, chat)))
+            .await
+            .map_err(|e| e.to_string())?;
         let worktree = self.worktree(chat).await.map_err(|e| e.to_string())?;
         let Some(worktree) = worktree else {
             return self.folder(project).await;
@@ -611,6 +625,7 @@ impl ChatService {
         if record.status.is_active() {
             return Err(ChatError::Busy);
         }
+        self.no_review_runs(chat).await?;
         let path = PathBuf::from(&worktree.path);
         let repo = self.git.open_main(Path::new(&worktree.repo)).await;
         if !path.is_dir() {

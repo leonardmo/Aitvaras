@@ -24,6 +24,8 @@ const ASK_LIMIT: usize = 8 * 1024;
 pub(super) struct TurnReport {
     pub(super) outcome: Outcome,
     pub(super) text: String,
+    /// The last answer, whole: a review's has its findings.
+    pub(super) answer: Option<String>,
     /// The user started the turn, so the parent isn't woken.
     pub(super) by_user: bool,
     /// The chat's first turn: it is the parent's unless the user started the
@@ -136,6 +138,7 @@ pub(super) fn turn_report(
     TurnReport {
         outcome,
         text,
+        answer: answer.map(str::to_owned),
         by_user: opened_by_user(rows),
         opening,
         goes_on: false,
@@ -203,9 +206,10 @@ fn whose_turn(
 }
 
 /// Whether the turn that runs in `chat` now wakes its parent when it ends, by
-/// the same rule as [`whose_turn`]. False for any other chat.
+/// the same rule as [`whose_turn`]. False for any other chat, and for a
+/// review, which wakes nobody.
 pub fn wakes_parent(conn: &Connection, chat: &ChatRecord) -> Result<bool, StoreError> {
-    if chat.parent.is_none() || !chat.status.is_active() {
+    if chat.parent.is_none() || chat.reads_only || !chat.status.is_active() {
         return Ok(false);
     }
     let Some(json) = chats::edit_audit(conn, chat.id)? else {
@@ -240,6 +244,17 @@ pub(super) fn store_turn_end(
     status: ChatStatus,
     report: Option<&TurnReport>,
 ) -> Result<(), StoreError> {
+    if chats::get(ctx.conn(), chat)?.is_some_and(|record| record.reads_only) {
+        // Its card gets the result, never the agent it reviews.
+        // Also when it may go on after an outage: nobody knows whether it
+        // will, and what it then finds replaces this.
+        return match report {
+            Some(report) => {
+                aitvaras_store::reviews::finish(ctx, chat, &super::reviews::result(report))
+            }
+            None => Ok(()),
+        };
+    }
     // What its agent asked ends with the turn.
     subchats::close_asks(ctx, chat, Some(AskKind::Question))?;
     if let Some(report) = report {
@@ -612,6 +627,7 @@ mod tests {
             item: "i".into(),
             text: text.into(),
             commentary,
+            suggestions: Vec::new(),
         }
     }
 

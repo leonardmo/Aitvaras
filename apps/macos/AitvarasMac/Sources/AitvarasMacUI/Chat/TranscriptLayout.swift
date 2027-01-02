@@ -306,6 +306,8 @@ struct TranscriptActions {
     var openFile: ((String) -> Void)?
     /// Stops the turn that says nothing and goes on; `nil` in a copy.
     var stopAndContinue: (@MainActor () async -> Void)?
+    /// Starts a review of what the chat changed; `nil` in a copy.
+    var startReview: (@MainActor () async -> Void)?
     /// Lets the agent make a declined proposal once more; `nil` in a copy.
     var allowProposalAgain: ((_ id: String, _ revision: UInt32) -> Void)?
     /// Opens another chat, such as the subchat a note is about.

@@ -32,6 +32,8 @@ export const approve = () => btn('Reject') + btn('Approve', 'primary');
 export const waitingBar = (chats) => `<button class="waiting-bar glass"><span class="needs-dot"></span>${chats === 1 ? '1 chat needs' : `${chats} chats need`} you</button>`;
 export const waitingCard = (html, { chat, device, glyph = '', count = '' }) => `<div class="waiting-card"><div class="waiting-from">${glyph}<a>${chat}</a><span>on ${device}</span><span class="grow"></span>${count ? `<span class="count">${count}</span>${btn('Skip', 'plain')}` : ''}<button class="btn plain icon-only" title="Close" aria-label="Close">${ic('x')}</button></div>${html}</div>`;
 
+// Next messages the agent suggests, below its last answer.
+export const suggested = (texts) => `<div class="suggested">${texts.map((text) => `<button>${ic('insert', 14, 'dim')}<span>${text}</span></button>`).join('')}</div>`;
 // Mail (docs/features/accounts.md): which emails, for what and for whom.
 const emails = [['Example Books', 'Your invoice for December', '30 Dec', 'invoice-dec.pdf'], ['Example Hosting', 'Invoice 2026-12', '28 Dec', '2026-12.pdf, details.csv'], ['Example Books', 'Your invoice, second order', '19 Dec'], ['Example Rail', 'Invoice for your ticket', '11 Dec'], ['Example Hosting', 'Invoice 2026-11, corrected', '2 Dec']];
 const emailRow = ([from, subject, date, files], i) => `<label class="ask-option ask-mail"><input type="checkbox" ${i === 3 ? '' : 'checked'}><span class="grow"><b>${from}</b><span>${subject}</span>${files ? `<span class="ask-files">${ic('paperclip', 12)}${files}</span>` : ''}</span><time>${date}</time></label>`;
@@ -104,6 +106,8 @@ export const cardsView = (ui, { lbl, resolved, memoryLines }) => {
   ${lbl('Nothing to decide')}
   ${card('bulb', 'Prefers short answers with the result first', '', btn('Forget', 'plain') + btn('Edit'), { tone: 'quiet', sub: 'Remembered in “Plan the week”, only local models' })}
   ${card('check', 'The sync test waits for the merged event', '<p>All 20 CI runs passed.</p><div class="row" style="gap:6px"><span class="chip">sync_test.rs</span><span class="chip">ci.yml</span></div>', '', { tone: 'done', sub: '2 files changed' })}
+  ${card('list', '1 must fix, 1 should fix', `<p class="dim">In the reviewer’s words, not checked</p><p><b>Must fix</b></p><ul><li><code>sync.rs:88</code> drops the last event when the log is empty</li></ul><p><b>Should fix</b></p><ul><li>The new test never checks the <b>second</b> device</li></ul>`, btn('Dismiss', 'plain') + btn('Open') + btn('Fix These', 'primary'), { tone: 'quiet', sub: 'By Claude Code, Opus' })}
+  ${card('check', 'Nothing to fix', '', btn('Dismiss', 'plain') + btn('Open'), { tone: 'done', sub: 'By Claude Code, Opus' })}
   ${card('download', 'Home server needs a Claude Code update for Opus 6', '', btn('Not now') + btn('Open Settings', 'primary'), { tone: 'quiet', sub: 'It is version 2.1.0. Chats there go on working with it.' })}
   ${card('download', 'Claude Code on Home server is too old', '', btn('Open Settings', 'primary'), { tone: 'quiet', sub: 'It is version 2.0.0, and Aitvaras needs at least 2.1.0. Chats there may not work until it is updated.' })}
   ${lbl('One quiet line each')}${memoryLines}

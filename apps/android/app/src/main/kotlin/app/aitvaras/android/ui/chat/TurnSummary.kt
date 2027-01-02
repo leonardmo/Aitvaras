@@ -3,21 +3,34 @@ package app.aitvaras.android.ui.chat
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
@@ -34,6 +47,7 @@ import app.aitvaras.android.ui.Symbol
 import app.aitvaras.android.ui.TypeRole
 import app.aitvaras.android.ui.softShadow
 import app.aitvaras.tokens.AitvarasTokens as T
+import kotlinx.coroutines.delay
 import uniffi.aitvaras_viewmodels.ActivityStepState
 import uniffi.aitvaras_viewmodels.TurnActivity
 
@@ -42,12 +56,13 @@ import uniffi.aitvaras_viewmodels.TurnActivity
  * own two or three sentences, and what Aitvaras knows from the calls.
  */
 @Composable
-internal fun TurnSummary(activity: TurnActivity, detailsOpen: Boolean, toggleDetails: () -> Unit, modifier: Modifier = Modifier) {
+internal fun TurnSummary(activity: TurnActivity, detailsOpen: Boolean, toggleDetails: () -> Unit, modifier: Modifier = Modifier, review: ReviewStart? = null) {
     val facts = remember(activity) { TurnFacts.of(activity) }
     val plain = activity.narration
     val tint = TurnFacts.tint(activity)
     val now = remember(activity) { System.currentTimeMillis() }
     val shape = RoundedCornerShape(T.Radius.lg)
+    var told by remember(review?.blocked) { mutableStateOf(false) }
     Column(
         modifier.fillMaxWidth().softShadow(T.Shadow.card, T.Radius.lg).clip(shape).background(T.Color.Surface.card())
             .background(
@@ -69,7 +84,14 @@ internal fun TurnSummary(activity: TurnActivity, detailsOpen: Boolean, toggleDet
                 Text(TurnWords.title(activity, now), Modifier.padding(end = T.Space.sm), color = T.Color.Text.primary(), style = TypeRole.Footnote.style(T.FontWeight.semibold))
                 Text(TurnFacts.meta(activity, now), color = T.Color.Text.secondary(), style = TypeRole.Footnote.style().steady())
             }
+            if (review != null) ReviewButton(review) { told = true }
             if (activity.hasDetails) DetailsButton(detailsOpen, toggleDetails)
+        }
+        review?.blocked?.takeIf { told }?.let {
+            Text(
+                it, Modifier.padding(start = T.Space.md, end = T.Space.md, bottom = T.Space.sm).semantics { liveRegion = LiveRegionMode.Polite },
+                color = T.Color.Text.secondary(), style = TypeRole.Footnote.style(),
+            )
         }
         if (plain != null || facts.isNotEmpty()) Column(
             Modifier.padding(start = T.Space.md, end = T.Space.md, bottom = T.Space.md), verticalArrangement = Arrangement.spacedBy(T.Space.sm),
@@ -77,6 +99,40 @@ internal fun TurnSummary(activity: TurnActivity, detailsOpen: Boolean, toggleDet
             if (plain != null) MessageText({ plain }) { Text(saidText(activity.said, plain), color = T.Color.Text.primary(), style = TypeRole.Row.style()) }
             if (facts.isNotEmpty()) Column(verticalArrangement = Arrangement.spacedBy(T.Space.xs)) { for (fact in facts) FactLine(fact) }
         }
+    }
+}
+
+/** A review with fresh eyes can start ([start]), or why not now. */
+class ReviewStart(val blocked: String?, val start: () -> Unit)
+
+/** Another agent looks at what the chat changed; the tap is the user's yes. While it can't start, a tap says why. */
+@Composable
+private fun ReviewButton(review: ReviewStart, tell: () -> Unit) {
+    val blocked = review.blocked
+    if (blocked == null) {
+        var pressed by remember(review.start) { mutableStateOf(false) }
+        AitvarasButton("Review", kind = ButtonKind.Plain, small = true, enabled = !pressed) {
+            pressed = true
+            review.start()
+        }
+        // It failed, or takes long: then it can be pressed again.
+        LaunchedEffect(pressed) {
+            if (pressed) {
+                delay(8_000)
+                pressed = false
+            }
+        }
+    } else Box(
+        Modifier.clearAndSetSemantics {
+            contentDescription = "Review"
+            stateDescription = blocked
+            role = Role.Button
+            onClick("Say why not") { tell(); true }
+        },
+    ) {
+        AitvarasButton("Review", kind = ButtonKind.Plain, small = true, enabled = false) {}
+        // On top, as a greyed button keeps the tap to itself.
+        Box(Modifier.matchParentSize().clip(CircleShape).clickable(onClick = tell))
     }
 }
 

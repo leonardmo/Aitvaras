@@ -93,7 +93,9 @@ Every agent process starts through one place (`ProcessSpec` in
 (`aitvaras-sandbox`, D31).
 - **What it's built from:** the chat's mode, the project's folders, the
   agent's CLI home and the host's deny list (`sandbox::for_launch`). Ask,
-  Auto and Plan write in the project; Lockdown and background jobs don't;
+  Auto and Plan write in the project; Lockdown, background jobs and reviews
+  (chat.md, "Review with fresh eyes") don't. A review keeps the registries and
+  package caches, so it can run tests in its temp folder;
   Full access in a chat the user started has no sandbox, except in a subchat.
   With Pi it keeps
   Auto's, unless the user also chose to leave it.

@@ -499,5 +499,21 @@
       "open": [["Instructions from Aitvaras", "Continue where you stopped."]],
       "opens": null
     }
+  ],
+  "suggested": [
+    { "name": "They show while the message box is empty", "suggestions": ["Run the tests on the phone too"], "text": "", "attachments": 0, "shown": ["Run the tests on the phone too"] },
+    { "name": "Typed text hides them", "suggestions": ["Run the tests on the phone too"], "text": "N", "attachments": 0, "shown": [] },
+    { "name": "Spaces alone hide them, too", "suggestions": ["Run the tests on the phone too"], "text": " ", "attachments": 0, "shown": [] },
+    { "name": "So does an attachment", "suggestions": ["Run the tests on the phone too"], "text": "", "attachments": 1, "shown": [] },
+    { "name": "Without any, nothing shows", "suggestions": [], "text": "", "attachments": 0, "shown": [] }
+  ],
+  "reviews": [
+    { "name": "While it runs", "state": "running", "canFix": false, "tile": "neutral", "buttons": ["Open"] },
+    { "name": "Findings", "state": "findings", "canFix": true, "tile": "neutral", "buttons": ["Dismiss", "Open", "Fix These"] },
+    { "name": "Findings while the chat works", "state": "findings", "canFix": false, "tile": "neutral", "buttons": ["Dismiss", "Open", "Fix These (off)"] },
+    { "name": "The reviewer's answer in another form", "state": "answer", "canFix": true, "tile": "neutral", "buttons": ["Dismiss", "Open", "Fix These"] },
+    { "name": "Nothing to fix", "state": "clean", "canFix": false, "tile": "finished", "buttons": ["Dismiss", "Open"] },
+    { "name": "Failed", "state": "failed", "canFix": false, "tile": "neutral", "buttons": ["Dismiss", "Open", "Review Again"] },
+    { "name": "Stopped", "state": "stopped", "canFix": false, "tile": "neutral", "buttons": ["Dismiss", "Open", "Review Again"] }
   ]
 }

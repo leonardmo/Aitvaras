@@ -30,6 +30,10 @@ import app.aitvaras.android.session.TurnWords
 import app.aitvaras.android.session.cardCount
 import app.aitvaras.android.session.offersStop
 import app.aitvaras.android.session.place
+import app.aitvaras.android.session.ReviewWords
+import app.aitvaras.android.session.shownSuggestions
+import uniffi.aitvaras_viewmodels.ReviewState
+import uniffi.aitvaras_viewmodels.ReviewView
 import app.aitvaras.android.session.note
 import app.aitvaras.android.session.waits
 import app.aitvaras.android.session.ways
@@ -402,6 +406,28 @@ class SharedTurnsTest {
             assertEquals(name, case.getString("title"), start.title)
             assertEquals(name, case.text("button"), start.action?.title)
             assertEquals(name, case.getBoolean("waits"), start.waits)
+        }
+    }
+
+    @Test
+    fun suggestedMessagesShowTheSame() {
+        val suggested = cases.getJSONArray("suggested").map { it as JSONObject }
+        assertTrue(suggested.isNotEmpty())
+        for (case in suggested) {
+            val shown = shownSuggestions(case.getJSONArray("suggestions").map { it as String }, case.getString("text"), case.getInt("attachments"))
+            assertEquals(case.getString("name"), case.getJSONArray("shown").map { it as String }, shown)
+        }
+    }
+
+    @Test
+    fun aReviewOffersTheSame() {
+        val reviews = cases.getJSONArray("reviews").map { it as JSONObject }
+        assertEquals(ReviewState.entries.toSet(), reviews.map { ReviewState.valueOf(it.getString("state").uppercase()) }.toSet())
+        for (case in reviews) {
+            val name = case.getString("name")
+            val words = ReviewWords(ReviewView("r1", ReviewState.valueOf(case.getString("state").uppercase()), "", canFix = case.getBoolean("canFix")))
+            assertEquals(name, case.getString("tile"), if (words.finished) "finished" else "neutral")
+            assertEquals(name, case.getJSONArray("buttons").map { it as String }, words.actions.map { it.title + if (words.isOn(it)) "" else " (off)" })
         }
     }
 

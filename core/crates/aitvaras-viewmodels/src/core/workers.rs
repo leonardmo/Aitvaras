@@ -1052,6 +1052,7 @@ impl Tool for Run {
         let options = StartOptions {
             mark: self.mark,
             parent: None,
+            review: None,
             id: None,
             model: Some(a.target.model.clone()),
             effort: Some(a.target.effort.clone()),

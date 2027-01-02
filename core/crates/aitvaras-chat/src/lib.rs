@@ -24,6 +24,7 @@ mod bridge;
 pub mod caches;
 pub mod copies;
 mod edit_audit;
+mod findings;
 mod gateway;
 pub mod git;
 pub mod github;
@@ -50,11 +51,11 @@ pub use network::{Network, Route, SystemNetwork};
 pub use service::{
     BRANCH_PREFIX, BackendSession, COMMIT_TOOL, CONTINUE_TEXT, Changes, ChatError, ChatService,
     CodeHere, DISCARD_TOOL, Disagreement, Draft, Explains, FLAGGED, HandoverAnswer, HandoverCard,
-    HandoverState, Live, MAX_MESSAGE_BYTES, ModelState, OpenRequest, PULL_REQUEST_TOOL, PUSH_TOOL,
-    QueueHold, Returned, Reviewing, RunningChat, SENSITIVE_TOOL, STOPS_WITHIN, SendTiming,
-    SensitiveQuestion, Sent, Sibling, StartOptions, Stuck, StuckKind, ToolReview, TurnContext,
-    Under, WorktreeRemoval, backend_sessions, general_folder, handover_state, model_state, newer,
-    newer_for, ordered_files, parse_agent, parse_backend, pin_choice, pin_default, short_id,
-    wakes_parent,
+    HandoverState, Live, MAX_MESSAGE_BYTES, ModelState, NEEDS_LOCAL_REVIEWER, OpenRequest,
+    PULL_REQUEST_TOOL, PUSH_TOOL, QueueHold, Returned, Reviewing, RunningChat, SENSITIVE_TOOL,
+    STOPS_WITHIN, SendTiming, SensitiveQuestion, Sent, Sibling, StartOptions, Stuck, StuckKind,
+    ToolReview, TurnContext, Under, WorktreeRemoval, backend_sessions, files_changed,
+    general_folder, handover_state, model_state, newer, newer_for, ordered_files, parse_agent,
+    parse_backend, pin_choice, pin_default, reviewer_of, short_id, wakes_parent,
 };
 pub use title::placeholder_title;

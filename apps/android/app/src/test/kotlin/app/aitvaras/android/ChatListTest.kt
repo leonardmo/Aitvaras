@@ -153,8 +153,8 @@ class ChatListTest {
     fun theMenuGreysWhatTheChatCantDoNow() {
         val session = session(chat("a", ChatState.RUNNING).copy(restricted = true))
         compose.setContent { AitvarasTheme(dark = false) { ChatMenu(session, session.devices.first(), session.devices.first().chat("a")!!) {} } }
-        for (off in listOf("Allow cloud models…", "Don't start by itself", "Archive")) compose.onNodeWithText(off).assertIsNotEnabled()
-        compose.onAllNodes(hasText("Once this turn has ended")).assertCountEquals(3)
+        for (off in listOf("Allow cloud models…", "Don't start by itself", "Archive", "Review this")) compose.onNodeWithText(off).assertIsNotEnabled()
+        compose.onAllNodes(hasText("Once this turn has ended")).assertCountEquals(4)
         for (on in listOf("Rename", "Choose glyph", "Move to…", "New subchat", "Delete…")) compose.onNodeWithText(on).assertIsEnabled()
         // Its device goes away while the menu is open.
         compose.runOnIdle { devices("mac" to DeviceLink.OFFLINE, "server" to DeviceLink.ONLINE) }

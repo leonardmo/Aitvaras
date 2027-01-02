@@ -202,6 +202,35 @@ private struct StartGroup: View {
     }
 }
 
+/// Who reviews what the project's chats changed (chat.md, "Review with fresh eyes").
+private struct ReviewGroup: View {
+    let session: AppSession
+    let reviewer: ModelChoice?
+    let always: SettingRow?
+    let setReviewer: (ModelChoice?) -> Void
+    let change: (String, String?) -> Void
+
+    var body: some View {
+        SettingsGroup(title: "Review") {
+            SettingsRow(label: "Reviewer", hint: reviewer == nil ? "Same as the chat." : "") {
+                HStack(spacing: AitvarasTokens.Space.sm) {
+                    if reviewer != nil {
+                        Button("Same as the Chat") { setReviewer(nil) }
+                            .buttonStyle(.aitvaras(.plain, size: .sm))
+                    }
+                    ModelChip(
+                        choice: reviewer ?? ModelChoice(agent: .claudeCode, model: "", effort: ""),
+                        models: session.agentModels(on: .mac), agents: session.agents(on: .mac),
+                        accounts: session.accounts(on: .mac) ?? [], picksAccount: false,
+                        local: session.localModels(on: .mac)
+                    ) { setReviewer($0) }
+                }
+            }
+            if let always { SettingControlRow(row: always, change: change) }
+        }
+    }
+}
+
 // MARK: A new project
 
 private struct NewProjectGroups: View {
@@ -343,6 +372,9 @@ private struct ProjectGroups: View {
                 last = await session.newChatModel(in: project.id)
             }
             .onDisappear { own?.close() }
+        ReviewGroup(
+            session: session, reviewer: own?.reviewer, always: own?.reviewsAlways, setReviewer: setReviewer,
+            change: { session.settings.set($0, $1, project: project.id) })
         BuildsGroup(session: session, project: project, setup: project.storage == .git ? own?.setup : nil)
         servers
         links
@@ -389,6 +421,13 @@ private struct ProjectGroups: View {
                 session.settings.set(id, nil, project: project.id)
             }
         }
+    }
+
+    private func setReviewer(_ choice: ModelChoice?) {
+        let quoted = { (text: String?) in text.map(SettingJSON.quoted) }
+        session.settings.set(SettingIds.reviewAgent, quoted(choice?.agent.backend), project: project.id)
+        session.settings.set(SettingIds.reviewModel, quoted(choice?.model), project: project.id)
+        session.settings.set(SettingIds.reviewEffort, quoted(choice?.effort), project: project.id)
     }
 
     private func setMode(_ mode: ChatMode?) {

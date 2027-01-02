@@ -9048,6 +9048,11 @@ public struct ChatSummary: Equatable, Hashable {
      * user started there. An older peer sends none.
      */
     public var wakesParent: Bool
+    /**
+     * A review: it changes nothing, and its mode can't be chosen. An older
+     * peer sends none.
+     */
+    public var readsOnly: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -9141,7 +9146,11 @@ public struct ChatSummary: Equatable, Hashable {
         /**
          * A subchat whose running turn wakes its parent when it ends; not one the
          * user started there. An older peer sends none.
-         */wakesParent: Bool = false) {
+         */wakesParent: Bool = false, 
+        /**
+         * A review: it changes nothing, and its mode can't be chosen. An older
+         * peer sends none.
+         */readsOnly: Bool = false) {
         self.id = id
         self.projectId = projectId
         self.title = title
@@ -9174,6 +9183,7 @@ public struct ChatSummary: Equatable, Hashable {
         self.servers = servers
         self.automationPaused = automationPaused
         self.wakesParent = wakesParent
+        self.readsOnly = readsOnly
     }
 
     
@@ -9223,7 +9233,8 @@ public struct FfiConverterTypeChatSummary: FfiConverterRustBuffer {
                 newerModel: FfiConverterOptionTypeNewerModel.read(from: &buf), 
                 servers: FfiConverterSequenceTypeChatServer.read(from: &buf), 
                 automationPaused: FfiConverterBool.read(from: &buf), 
-                wakesParent: FfiConverterBool.read(from: &buf)
+                wakesParent: FfiConverterBool.read(from: &buf), 
+                readsOnly: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -9260,6 +9271,7 @@ public struct FfiConverterTypeChatSummary: FfiConverterRustBuffer {
         FfiConverterSequenceTypeChatServer.write(value.servers, into: &buf)
         FfiConverterBool.write(value.automationPaused, into: &buf)
         FfiConverterBool.write(value.wakesParent, into: &buf)
+        FfiConverterBool.write(value.readsOnly, into: &buf)
     }
 }
 
@@ -15771,6 +15783,233 @@ public func FfiConverterTypeReturnedMessage_lift(_ buf: RustBuffer) throws -> Re
 
 
 /**
+ * Findings of one kind: each in the reviewer's words (D19).
+ */
+public struct ReviewGroup: Equatable, Hashable {
+    public var title: String
+    public var findings: [[MdBlock]]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(title: String, findings: [[MdBlock]]) {
+        self.title = title
+        self.findings = findings
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ReviewGroup: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeReviewGroup: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ReviewGroup {
+        return
+            try ReviewGroup(
+                title: FfiConverterString.read(from: &buf), 
+                findings: FfiConverterSequenceSequenceTypeMdBlock.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ReviewGroup, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterSequenceSequenceTypeMdBlock.write(value.findings, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeReviewGroup_lift(_ buf: RustBuffer) throws -> ReviewGroup {
+    return try FfiConverterTypeReviewGroup.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeReviewGroup_lower(_ value: ReviewGroup) -> RustBuffer {
+    return FfiConverterTypeReviewGroup.lower(value)
+}
+
+
+/**
+ * The chat changed files nobody reviewed yet.
+ */
+public struct ReviewOffer: Equatable, Hashable {
+    /**
+     * Why it can't be reviewed now.
+     */
+    public var blocked: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Why it can't be reviewed now.
+         */blocked: String? = nil) {
+        self.blocked = blocked
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ReviewOffer: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeReviewOffer: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ReviewOffer {
+        return
+            try ReviewOffer(
+                blocked: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ReviewOffer, into buf: inout [UInt8]) {
+        FfiConverterOptionString.write(value.blocked, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeReviewOffer_lift(_ buf: RustBuffer) throws -> ReviewOffer {
+    return try FfiConverterTypeReviewOffer.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeReviewOffer_lower(_ value: ReviewOffer) -> RustBuffer {
+    return FfiConverterTypeReviewOffer.lower(value)
+}
+
+
+/**
+ * The card at the end of the chat that was reviewed.
+ */
+public struct ReviewView: Equatable, Hashable {
+    /**
+     * The reviewer's chat, for Open. `None` once it was deleted.
+     */
+    public var chat: String?
+    public var state: ReviewState
+    public var headline: String
+    /**
+     * "By Claude Code, Opus".
+     */
+    public var by: String?
+    public var groups: [ReviewGroup]
+    /**
+     * An answer in another form.
+     */
+    public var answer: [MdBlock]
+    /**
+     * Why it failed.
+     */
+    public var reason: String?
+    /**
+     * "Fix These" would reach the agent now.
+     */
+    public var canFix: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The reviewer's chat, for Open. `None` once it was deleted.
+         */chat: String? = nil, state: ReviewState, headline: String, 
+        /**
+         * "By Claude Code, Opus".
+         */by: String? = nil, groups: [ReviewGroup] = [], 
+        /**
+         * An answer in another form.
+         */answer: [MdBlock] = [], 
+        /**
+         * Why it failed.
+         */reason: String? = nil, 
+        /**
+         * "Fix These" would reach the agent now.
+         */canFix: Bool = false) {
+        self.chat = chat
+        self.state = state
+        self.headline = headline
+        self.by = by
+        self.groups = groups
+        self.answer = answer
+        self.reason = reason
+        self.canFix = canFix
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ReviewView: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeReviewView: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ReviewView {
+        return
+            try ReviewView(
+                chat: FfiConverterOptionString.read(from: &buf), 
+                state: FfiConverterTypeReviewState.read(from: &buf), 
+                headline: FfiConverterString.read(from: &buf), 
+                by: FfiConverterOptionString.read(from: &buf), 
+                groups: FfiConverterSequenceTypeReviewGroup.read(from: &buf), 
+                answer: FfiConverterSequenceTypeMdBlock.read(from: &buf), 
+                reason: FfiConverterOptionString.read(from: &buf), 
+                canFix: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ReviewView, into buf: inout [UInt8]) {
+        FfiConverterOptionString.write(value.chat, into: &buf)
+        FfiConverterTypeReviewState.write(value.state, into: &buf)
+        FfiConverterString.write(value.headline, into: &buf)
+        FfiConverterOptionString.write(value.by, into: &buf)
+        FfiConverterSequenceTypeReviewGroup.write(value.groups, into: &buf)
+        FfiConverterSequenceTypeMdBlock.write(value.answer, into: &buf)
+        FfiConverterOptionString.write(value.reason, into: &buf)
+        FfiConverterBool.write(value.canFix, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeReviewView_lift(_ buf: RustBuffer) throws -> ReviewView {
+    return try FfiConverterTypeReviewView.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeReviewView_lower(_ value: ReviewView) -> RustBuffer {
+    return FfiConverterTypeReviewView.lower(value)
+}
+
+
+/**
  * The Auto reviewer at work on an approval request (D33): the row says
  * "Reviewing…" with the stage and the time since `started_ms`.
  */
@@ -17735,6 +17974,20 @@ public struct TranscriptLive: Equatable, Hashable {
      * apps; the panel has it in [`TurnActivity::stuck`].
      */
     public var quietSinceMs: UInt64?
+    /**
+     * Up to three messages the user could send next, below the last answer.
+     * The app hides them while there is something in the message box.
+     */
+    public var suggestions: [String]
+    /**
+     * The review of what the chat changed.
+     */
+    public var review: ReviewView?
+    /**
+     * A review can be started, or why not. The button stands in the last
+     * answer's box, and in the chat's menu.
+     */
+    public var reviewOffer: ReviewOffer?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -17781,7 +18034,18 @@ public struct TranscriptLive: Equatable, Hashable {
         /**
          * Since when a running turn gives no sign of life (Unix ms), for older
          * apps; the panel has it in [`TurnActivity::stuck`].
-         */quietSinceMs: UInt64? = nil) {
+         */quietSinceMs: UInt64? = nil, 
+        /**
+         * Up to three messages the user could send next, below the last answer.
+         * The app hides them while there is something in the message box.
+         */suggestions: [String] = [], 
+        /**
+         * The review of what the chat changed.
+         */review: ReviewView? = nil, 
+        /**
+         * A review can be started, or why not. The button stands in the last
+         * answer's box, and in the chat's menu.
+         */reviewOffer: ReviewOffer? = nil) {
         self.state = state
         self.context = context
         self.queue = queue
@@ -17796,6 +18060,9 @@ public struct TranscriptLive: Equatable, Hashable {
         self.handover = handover
         self.sessions = sessions
         self.quietSinceMs = quietSinceMs
+        self.suggestions = suggestions
+        self.review = review
+        self.reviewOffer = reviewOffer
     }
 
     
@@ -17827,7 +18094,10 @@ public struct FfiConverterTypeTranscriptLive: FfiConverterRustBuffer {
                 servers: FfiConverterSequenceTypeServerView.read(from: &buf), 
                 handover: FfiConverterOptionTypeHandoverView.read(from: &buf), 
                 sessions: FfiConverterSequenceTypeBackendSessionView.read(from: &buf), 
-                quietSinceMs: FfiConverterOptionUInt64.read(from: &buf)
+                quietSinceMs: FfiConverterOptionUInt64.read(from: &buf), 
+                suggestions: FfiConverterSequenceString.read(from: &buf), 
+                review: FfiConverterOptionTypeReviewView.read(from: &buf), 
+                reviewOffer: FfiConverterOptionTypeReviewOffer.read(from: &buf)
         )
     }
 
@@ -17846,6 +18116,9 @@ public struct FfiConverterTypeTranscriptLive: FfiConverterRustBuffer {
         FfiConverterOptionTypeHandoverView.write(value.handover, into: &buf)
         FfiConverterSequenceTypeBackendSessionView.write(value.sessions, into: &buf)
         FfiConverterOptionUInt64.write(value.quietSinceMs, into: &buf)
+        FfiConverterSequenceString.write(value.suggestions, into: &buf)
+        FfiConverterOptionTypeReviewView.write(value.review, into: &buf)
+        FfiConverterOptionTypeReviewOffer.write(value.reviewOffer, into: &buf)
     }
 }
 
@@ -26066,6 +26339,103 @@ public func FfiConverterTypeReviewStage_lift(_ buf: RustBuffer) throws -> Review
 
 
 
+public enum ReviewState: Equatable, Hashable {
+    
+    case running
+    case findings
+    /**
+     * The reviewer's answer in another form.
+     */
+    case answer
+    case clean
+    case failed
+    case stopped
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension ReviewState: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeReviewState: FfiConverterRustBuffer {
+    typealias SwiftType = ReviewState
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ReviewState {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .running
+        
+        case 2: return .findings
+        
+        case 3: return .answer
+        
+        case 4: return .clean
+        
+        case 5: return .failed
+        
+        case 6: return .stopped
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: ReviewState, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .running:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .findings:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .answer:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .clean:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .failed:
+            writeInt(&buf, Int32(5))
+        
+        
+        case .stopped:
+            writeInt(&buf, Int32(6))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeReviewState_lift(_ buf: RustBuffer) throws -> ReviewState {
+    return try FfiConverterTypeReviewState.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeReviewState_lower(_ value: ReviewState) -> RustBuffer {
+    return FfiConverterTypeReviewState.lower(value)
+}
+
+
+
+
 public enum SearchServiceKind: Equatable, Hashable {
     
     case searxng
@@ -28818,6 +29188,19 @@ public enum TurnAction: Equatable, Hashable {
      */
     case sendQueuedIntoTurn(id: String
     )
+    /**
+     * Another agent looks at what the chat changed (chat.md, "Review with
+     * fresh eyes"). The click is the user's yes.
+     */
+    case startReview
+    /**
+     * Passes the review's findings on to the chat's agent.
+     */
+    case fixReview
+    /**
+     * Takes the review's card away.
+     */
+    case dismissReview
 
 
 
@@ -28881,6 +29264,12 @@ public struct FfiConverterTypeTurnAction: FfiConverterRustBuffer {
         
         case 15: return .sendQueuedIntoTurn(id: try FfiConverterString.read(from: &buf)
         )
+        
+        case 16: return .startReview
+        
+        case 17: return .fixReview
+        
+        case 18: return .dismissReview
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -28964,6 +29353,18 @@ public struct FfiConverterTypeTurnAction: FfiConverterRustBuffer {
             writeInt(&buf, Int32(15))
             FfiConverterString.write(id, into: &buf)
             
+        
+        case .startReview:
+            writeInt(&buf, Int32(16))
+        
+        
+        case .fixReview:
+            writeInt(&buf, Int32(17))
+        
+        
+        case .dismissReview:
+            writeInt(&buf, Int32(18))
+        
         }
     }
 }
@@ -30289,6 +30690,54 @@ fileprivate struct FfiConverterOptionTypePublishView: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypePublishView.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeReviewOffer: FfiConverterRustBuffer {
+    typealias SwiftType = ReviewOffer?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeReviewOffer.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeReviewOffer.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeReviewView: FfiConverterRustBuffer {
+    typealias SwiftType = ReviewView?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeReviewView.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeReviewView.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -32414,6 +32863,31 @@ fileprivate struct FfiConverterSequenceTypeQueuedMessage: FfiConverterRustBuffer
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeReviewGroup: FfiConverterRustBuffer {
+    typealias SwiftType = [ReviewGroup]
+
+    public static func write(_ value: [ReviewGroup], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeReviewGroup.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ReviewGroup] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ReviewGroup]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeReviewGroup.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeSearchServiceChoice: FfiConverterRustBuffer {
     typealias SwiftType = [SearchServiceChoice]
 
@@ -33331,6 +33805,31 @@ fileprivate struct FfiConverterSequenceTypeUsagePatch: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeUsagePatch.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceSequenceTypeMdBlock: FfiConverterRustBuffer {
+    typealias SwiftType = [[MdBlock]]
+
+    public static func write(_ value: [[MdBlock]], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterSequenceTypeMdBlock.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [[MdBlock]] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [[MdBlock]]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterSequenceTypeMdBlock.read(from: &buf))
         }
         return seq
     }

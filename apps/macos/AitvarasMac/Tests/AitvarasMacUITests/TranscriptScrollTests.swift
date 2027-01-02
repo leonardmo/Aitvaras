@@ -319,6 +319,24 @@ final class TranscriptScrollTests: XCTestCase {
         XCTAssertFalse(h.controller.state.isFollowing)
     }
 
+    /// The same for the text size: the line stays, not the row's top (#554).
+    func testAnotherTextSizeKeepsTheLineBeingReadInALongAnswer() {
+        defer { Appearance.shared.resetChatTextSize() }
+        let h = readingAfterAResize()
+        h.userScroll(toTop: h.viewport.minY + 90)
+        let start = h.viewport.minY - h.table.rect(ofRow: 10).minY
+        let place = h.controller.layout(ofRow: 10).place(at: start, width: h.viewport.width)
+        XCTAssertNotNil(place.character)
+        for size in [14.0, 17, 20, 16, 13] {
+            Appearance.shared.chatSize = size
+            h.layout()
+            XCTAssertEqual(
+                h.table.rect(ofRow: 10).minY + h.controller.layout(ofRow: 10).top(of: place, width: h.viewport.width),
+                h.viewport.minY, accuracy: 1, "size \(size)")
+        }
+        XCTAssertEqual(h.viewport.minY - h.table.rect(ofRow: 10).minY, start, accuracy: 1, "back where it was")
+    }
+
     /// A long answer, scrolled to its middle, with the width changed once.
     private func readingAfterAResize() -> TranscriptHarness {
         let h = TranscriptHarness(width: 900)
@@ -332,21 +350,24 @@ final class TranscriptScrollTests: XCTestCase {
         return h
     }
 
-    /// The line a resize kept is forgotten once something else changes the
-    /// text: the next resize goes on from what is at the top then.
+    /// Another text size keeps the line a resize kept, and the next resize goes
+    /// on from it: sizes back and forth never wander off.
     func testAnotherTextSizeAfterAResizeIsWhereReadingGoesOn() {
         defer { Appearance.shared.resetChatTextSize() }
         let h = readingAfterAResize()
+        let start = h.viewport.minY
         Appearance.shared.chatSize = 17
         h.layout()
         let top = h.viewport.minY
+        XCTAssertNotEqual(top, start, accuracy: 20, "the text above is bigger")
         h.resize(height: 399)
         XCTAssertEqual(h.viewport.minY, top, accuracy: 0.5, "another height wraps nothing")
-        let place = h.controller.layout(ofRow: 10).place(at: top - h.table.rect(ofRow: 10).minY, width: 700)
         h.resize(width: 640)
-        XCTAssertEqual(
-            h.table.rect(ofRow: 10).minY + h.controller.layout(ofRow: 10).top(of: place, width: 640),
-            h.viewport.minY, accuracy: 1, "the line at the top of the bigger text")
+        h.resize(width: 700)
+        XCTAssertEqual(h.viewport.minY, top, accuracy: 1, "the same line in the bigger text")
+        Appearance.shared.resetChatTextSize()
+        h.layout()
+        XCTAssertEqual(h.viewport.minY, start, accuracy: 1, "back where it was")
     }
 
     func testMessagesAfterAResizeNearTheEndDontBringBackTheOldPlace() {

@@ -545,6 +545,20 @@ pub struct TranscriptLive {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub quiet_since_ms: Option<u64>,
+    /// Up to three messages the user could send next, below the last answer.
+    /// The app hides them while there is something in the message box.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ffi", uniffi(default = []))]
+    pub suggestions: Vec<String>,
+    /// The review of what the chat changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub review: Option<crate::ReviewView>,
+    /// A review can be started, or why not. The button stands in the last
+    /// answer's box, and in the chat's menu.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub review_offer: Option<crate::ReviewOffer>,
 }
 
 /// A pending switch's catch-up (#282).
@@ -827,6 +841,7 @@ pub(crate) struct TranscriptScreen {
     /// The switch's state as last read, and what it was read for: the
     /// chat's revision, agents and status. It reads the whole transcript.
     pub(crate) switch: Option<(SwitchKey, Option<HandoverView>, Vec<BackendSessionView>)>,
+    pub(crate) review: crate::reviews::Kept,
 }
 
 /// What the switch's state depends on.
@@ -916,6 +931,14 @@ impl Context<'_> {
     fn handed(&self, message: handed::Handed<'_>) -> Result<TranscriptItem, StoreError> {
         let (summary, from, chat, edited) = match message.kind {
             handed::Kind::Continue => ("Continued", None, None, false),
+            handed::Kind::Review { of } => match self.title(of)? {
+                Some(title) => ("Review of", Some(title), Some(of.to_string()), false),
+                None => ("Review of another chat", None, None, false),
+            },
+            handed::Kind::Findings { by } => match self.title(by)? {
+                Some(title) => ("Findings from", Some(title), Some(by.to_string()), false),
+                None => ("Findings of a review", None, None, false),
+            },
             handed::Kind::Task { parent, edited } => match self.title(parent)? {
                 Some(title) => ("Task from", Some(title), Some(parent.to_string()), edited),
                 None => ("Task from another chat", None, None, edited),
@@ -1613,6 +1636,9 @@ impl Screen for TranscriptScreen {
         change == Change::Chat(self.chat)
             || change == Change::Approvals
             || change == Change::Memories
+            || (change == Change::Chats && self.review.runs())
+            // "Suggest next messages", and who reviews.
+            || change == Change::Settings
             // An approved proposal waits until its server is set up or deleted.
             || change == Change::McpServers
     }
@@ -1621,6 +1647,7 @@ impl Screen for TranscriptScreen {
         self.turns = Default::default();
         self.stream.restart();
         self.switch = None;
+        self.review = Default::default();
     }
 
     fn update(
@@ -1778,6 +1805,9 @@ impl Screen for TranscriptScreen {
                     .as_ref()
                     .filter(|stuck| stuck.kind == StuckKind::Silent)
                     .map(|stuck| stuck.since_ms),
+                suggestions: Vec::new(),
+                review: None,
+                review_offer: None,
             };
             let mut next_live = next_live;
             if live.continues
@@ -1785,7 +1815,27 @@ impl Screen for TranscriptScreen {
             {
                 stop.reason = "Connection lost. Continues automatically".into();
             }
+            // Never beside something that waits: a suggestion must not read as
+            // the answer to it (D19).
+            if let Some(record) = &record
+                && !self.mirror
+                && record.parent.is_none()
+                && status == ChatStatus::Idle
+                && !asks
+                && next_live.queue.is_empty()
+                && next_live.proposals.is_empty()
+                && aitvaras_store::settings::value(
+                    conn,
+                    aitvaras_model::settings::id::SUGGEST_MESSAGES,
+                    None,
+                )? == true
+            {
+                next_live.suggestions = self.turns.suggestions(total);
+            }
             if let Some(record) = record.as_ref().filter(|_| !self.mirror) {
+                let waits = asks || !next_live.queue.is_empty();
+                (next_live.review, next_live.review_offer) =
+                    self.review.load(conn, record, waits, &places)?;
                 let key = (
                     record.rev,
                     record.agent.clone(),

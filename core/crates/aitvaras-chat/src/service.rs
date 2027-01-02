@@ -63,6 +63,8 @@ mod mail;
 mod overlap;
 mod pulse;
 mod reconnect;
+mod reviews;
+pub use reviews::{NEEDS_LOCAL_REVIEWER, files_changed, reviewer_of};
 mod restricted;
 mod setup;
 mod steer;
@@ -99,6 +101,9 @@ pub struct StartOptions {
     pub mark: Mark,
     /// The user starts it as a subchat of this chat, which is on this device.
     pub parent: Option<ChatId>,
+    /// It reviews its parent's changes and has this title: a chat that only
+    /// reads (chat.md, "Review with fresh eyes").
+    pub review: Option<String>,
 }
 
 /// The chat a new subchat stands under.
@@ -306,6 +311,8 @@ pub const STOPS_WITHIN: Duration = Duration::from_secs(20);
 struct Session {
     chat: ChatId,
     project: ProjectId,
+    /// A review ([`ChatRecord::reads_only`]).
+    reads_only: bool,
     kind: AgentKind,
     /// The account it runs on, with [`Session::kind`].
     backend: Backend,
@@ -605,6 +612,8 @@ struct SessionState {
     thinking: HashMap<usize, String>,
     /// Summaries may quote a redacted call or its result for the rest of the turn.
     private_thinking: bool,
+    /// The row that got the newest summary.
+    thought: Option<usize>,
     /// First row, input and permission mode for the active turn.
     edit_turn: Option<EditAudit>,
     /// Finished rollups are retried with any pending transcript writes.
@@ -621,9 +630,19 @@ impl SessionState {
             ..
         } = event
         {
-            self.private_thinking |= aitvaras_model::is_memory_call(tool, input)
+            let private = aitvaras_model::is_memory_call(tool, input)
                 || aitvaras_model::history_call(tool, input).is_some()
                 || aitvaras_model::is_configuration_proposal_call(tool, input);
+            // Calls sent in one message share its thinking, which went to the
+            // first one's row (#682).
+            if private
+                && summary.is_empty()
+                && let Some(index) = self.thought.take()
+                && self.thinking.remove(&index).is_some()
+            {
+                self.unsaved.insert(index);
+            }
+            self.private_thinking |= private;
         }
         let before = self.transcript.rows().len();
         self.transcript.apply(event);
@@ -642,6 +661,7 @@ impl SessionState {
             }
             think(previous, &summary);
             self.unsaved.insert(index);
+            self.thought = Some(index);
         } else if rows.len() > before
             && matches!(
                 rows.last(),
@@ -649,6 +669,7 @@ impl SessionState {
             )
         {
             self.thinking.insert(rows.len() - 1, summary);
+            self.thought = Some(rows.len() - 1);
         }
     }
 }
@@ -1065,6 +1086,7 @@ impl ChatService {
         chat: ChatId,
         project: ProjectId,
     ) -> Result<Option<PathBuf>, StoreError> {
+        let chat = worktrees::place_of(conn, chat)?;
         if let Some(worktree) = aitvaras_store::worktrees::get(conn, chat)? {
             return Ok(Some(worktree.path.into()));
         }
@@ -1197,6 +1219,7 @@ impl ChatService {
                     let report = subchats::TurnReport {
                         outcome: aitvaras_model::conversation::Outcome::Failed,
                         text: "Aitvaras was restarted while its turn ran.".into(),
+                        answer: None,
                         by_user,
                         opening,
                         goes_on,
@@ -1340,7 +1363,9 @@ impl ChatService {
             None
         };
         let later = options.worktree && coming;
-        let title = if creator.is_some() || has_title_text(&text) {
+        let title = if let Some(title) = &options.review {
+            title.clone()
+        } else if creator.is_some() || has_title_text(&text) {
             placeholder_title(&text)
         } else if text.is_empty() {
             "Attachment".to_owned()
@@ -1351,13 +1376,16 @@ impl ChatService {
             Some(under) => aitvaras_model::handed::task(under.parent, under.edited, &text),
             None => text,
         };
-        // A subchat runs on the one model its start named.
-        let kind = match creator.is_none() {
+        // A subchat runs on the one model its start named. A review is
+        // Aitvaras's too: it is no choice for the project's next chats.
+        let by_user = creator.is_none() && options.review.is_none();
+        let reviews = options.review.is_some();
+        let kind = match by_user {
             true => self.kind_of(&backend, &model).await,
             false => String::new(),
         };
         let mut chat = NewChat::by_user(id, project, backend.name(), title);
-        chat.user_started = creator.is_none();
+        chat.user_started = by_user;
         chat.mode = mode;
         chat.model = model;
         chat.effort = effort;
@@ -1377,7 +1405,9 @@ impl ChatService {
                 chats::create(ctx, &chat)?;
                 chats::follow(ctx, id, &kind, true)?;
                 aitvaras_store::restricted::inherit(ctx, id, mark)?;
-                chats::request_initial_title(ctx, id)?;
+                if !reviews {
+                    chats::request_initial_title(ctx, id)?;
+                }
                 let queued = if let Some((Under { parent, at, .. }, brief)) = brief {
                     let (device, state) = at.as_ref().map_or((None, None), |(device, state)| {
                         (Some(device.as_str()), Some(state))
@@ -1401,6 +1431,9 @@ impl ChatService {
                     aitvaras_store::restricted::inherit(ctx, id, owner.mark.for_subchat())?;
                     aitvaras_store::subchats::attach(ctx, id, parent, None, None)?;
                     chats::set_own_mode(ctx, id, mode)?;
+                    if reviews {
+                        aitvaras_store::reviews::start(ctx, parent, id)?;
+                    }
                     None
                 } else {
                     if let Some(mode) = mode {
@@ -2248,6 +2281,9 @@ impl ChatService {
         if archived && self.record(chat).await?.status.is_active() {
             return Err(ChatError::Busy);
         }
+        if archived {
+            self.no_review_runs(chat).await?;
+        }
         let _launching = session.launching.lock().await;
         self.edit_label(chat, LabelEdit::Archive(archived)).await
     }
@@ -2452,6 +2488,11 @@ impl ChatService {
         let record = self.record(chat).await?;
         if record.status == ChatStatus::Moving {
             return Err(ChatError::Moving);
+        }
+        if record.reads_only {
+            return Err(ChatError::Invalid(
+                "A review only reads, so it has no other mode.".into(),
+            ));
         }
         let was_full = record.mode == Mode::FullAccess;
         let mode = match choice {
@@ -2950,9 +2991,10 @@ impl ChatService {
                 return;
             }
             let web = self.web_access().await;
-            let wanted = LaunchMode::of(&record, web);
+            let wanted = LaunchMode::of(&record, web, self.suggests().await);
             // Its web tools are off until the user said yes.
-            if web && record.mark.restricted && record.mark.web.is_none() {
+            // A review has none, whatever the answer.
+            if web && !record.reads_only && record.mark.restricted && record.mark.web.is_none() {
                 self.ask_about_sensitive(session.chat);
             }
             // The grant belongs to one input and one launch, even though
@@ -3217,7 +3259,7 @@ impl ChatService {
     /// Whether the next turn needs the agent started again: something it was
     /// launched with has changed since.
     async fn launch_changed(&self, session: &Session, record: &ChatRecord) -> bool {
-        let wanted = LaunchMode::of(record, self.web_access().await);
+        let wanted = LaunchMode::of(record, self.web_access().await, self.suggests().await);
         let instructions = self.project_instructions(session.project).await;
         let hosts = self.project_hosts(session.project).await;
         let search = self.has_search(&session.backend).await;
@@ -3260,7 +3302,11 @@ impl ChatService {
         // The mode as it is now: the user may have changed it since the turn
         // began.
         let current = self.record(session.chat).await.ok();
-        let mut mode = LaunchMode::of(current.as_ref().unwrap_or(record), self.web_access().await);
+        let mut mode = LaunchMode::of(
+            current.as_ref().unwrap_or(record),
+            self.web_access().await,
+            self.suggests().await,
+        );
         // A turn sent in a sandboxed mode runs inside, whatever was picked
         // since.
         mode.leaves_sandbox &= !record.sandboxed();
@@ -3438,6 +3484,14 @@ impl ChatService {
         self.read(move |store| store.read(|conn| aitvaras_store::settings::value(conn, id, None)))
             .await
             .map(|on| on == true)
+    }
+
+    /// The user's "Suggest next messages" setting.
+    async fn suggests(&self) -> bool {
+        let id = aitvaras_model::settings::id::SUGGEST_MESSAGES;
+        self.read(move |store| store.read(|conn| aitvaras_store::settings::value(conn, id, None)))
+            .await
+            .is_ok_and(|on| on == true)
     }
 
     /// What the user tells agents in this project. Unreadable counts as
@@ -3981,6 +4035,9 @@ impl ChatService {
                         .rposition(|row| matches!(row, Row::Card { request, .. } if request == id))
                         .map(|index| base + 1 + index as u64)
                 };
+                if self.refuse_in_review(session, agent, id, kind, seq).await {
+                    return true;
+                }
                 let listed = match kind {
                     RequestKind::Approval { tool, input } => {
                         self.listed(session, tool, input).await
@@ -4181,6 +4238,7 @@ impl ChatService {
                 // Not after Stop, which must not start another run.
                 if matches!(outcome, TurnOutcome::Completed) {
                     self.name_if_pending(session);
+                    self.review_by_itself(chat, opened);
                 }
                 // Kicks the queue, which waits while the compaction runs.
                 self.turn_ended(session, outcome, last_seq).await;
@@ -4375,7 +4433,12 @@ impl ChatService {
             chat_mode: true,
             mode,
         };
-        let judged = session.judge(tool, input);
+        let judged = if session.reads_only {
+            // Only what a review may do comes here.
+            Judged::Contained
+        } else {
+            session.judge(tool, input)
+        };
         // Full access ended during this turn, whose process keeps running
         // outside the sandbox: Ask and Auto count on the sandbox, so until
         // the turn ends every call asks (D14).
@@ -4427,7 +4490,7 @@ impl ChatService {
         )
         .judged(judged, mode == Mode::FullAccess);
         // What the list lets run counts on the sandbox, too.
-        if !listed.needs.is_empty() && !outside {
+        if !listed.needs.is_empty() && !outside && !session.reads_only {
             approval = approval.on_the_list(listed);
         }
         let approval = Arc::new(approval);
@@ -4932,6 +4995,7 @@ impl ChatService {
         self.network_wanted.notify_one();
         lock(&session.overlaps).seen.clear();
         state.private_thinking = false;
+        state.thought = None;
         state.edit_turn = Some(audit);
         Ok(())
     }
@@ -5098,6 +5162,7 @@ impl ChatService {
         Arc::new(Session {
             chat: record.id,
             project: record.project,
+            reads_only: record.reads_only,
             kind: backend.kind,
             backend,
             state: tokio::sync::Mutex::new(SessionState {
@@ -5108,6 +5173,7 @@ impl ChatService {
                 started: HashMap::new(),
                 thinking: HashMap::new(),
                 private_thinking: false,
+                thought: None,
                 edit_turn: None,
                 unsaved_activity: None,
             }),

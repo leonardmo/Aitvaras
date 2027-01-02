@@ -33,6 +33,8 @@
       "handover": "Catch-up over budget",
       "start-subchat": "A subchat to start",
       "start-states": "A subchat that waits for its device, started or couldn't",
+      "review": "A review with findings, and one with nothing to fix",
+      "suggested": "Suggested next messages",
       "from-subchat": "A subchat's request in its parent",
       "any-chat": "The bar over another chat, and the card it opens"
     }

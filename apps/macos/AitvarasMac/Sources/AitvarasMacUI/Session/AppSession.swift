@@ -1334,6 +1334,14 @@ public final class AppSession {
         }
     }
 
+    /// "Review This" in a chat's menu: its card shows in the chat.
+    func review(_ placed: PlacedChat) {
+        guard let target = target(placed.place) else { return }
+        let id = placed.chat.id
+        select(placed.selection)
+        run(target) { try await $0.turn(chat: id, action: .startReview) }
+    }
+
     /// Answers the over-budget handover card (#282). Cancel takes the
     /// waiting message out of the queue and puts it back into the editor,
     /// with its attachments where the chat runs on this Mac. Another device
@@ -1534,6 +1542,7 @@ public final class AppSession {
             openMemory: { [weak self] in self?.select(.memory) },
             openFile: target.isMac ? { NSWorkspace.shared.open(URL(fileURLWithPath: $0)) } : nil,
             stopAndContinue: { [weak self] in await self?.turn(.stopAndContinue) },
+            startReview: { [weak self] in await self?.turn(.startReview) },
             allowProposalAgain: { [weak self] id, revision in
                 self?.run(target) { try await $0.allowProposalAgain(id: id, revision: revision) }
             },

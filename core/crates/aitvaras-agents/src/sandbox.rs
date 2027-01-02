@@ -592,6 +592,9 @@ pub enum Preset {
     /// Writes in the project, GitHub and the package registries on the
     /// network.
     Workspace,
+    /// The same, but the project is read-only: a review. It can build and test
+    /// in its temp folder.
+    ReadOnly,
     /// The provider only, nothing in the project.
     Locked,
 }
@@ -605,6 +608,14 @@ impl Preset {
             PermissionPolicy::Ask
             | PermissionPolicy::Auto
             | PermissionPolicy::Plan
+            | PermissionPolicy::FullAccess
+                if spec.reads_only =>
+            {
+                Preset::ReadOnly
+            }
+            PermissionPolicy::Ask
+            | PermissionPolicy::Auto
+            | PermissionPolicy::Plan
             | PermissionPolicy::FullAccess => Preset::Workspace,
             PermissionPolicy::Lockdown => Preset::Locked,
         }
@@ -614,7 +625,10 @@ impl Preset {
 /// Whether a launch runs without the sandbox: Full access in a chat the
 /// user started, never a one-shot run or the Aitvaras chat.
 pub fn leaves_sandbox(spec: &LaunchSpec) -> bool {
-    spec.unsandboxed && spec.policy == PermissionPolicy::FullAccess && !spec.one_shot
+    spec.unsandboxed
+        && spec.policy == PermissionPolicy::FullAccess
+        && !spec.one_shot
+        && !spec.reads_only
 }
 
 /// Whether a launch may ask to run one command outside the sandbox
@@ -667,6 +681,14 @@ fn build(kind: Option<AgentKind>, spec: &LaunchSpec, host: &Host) -> SandboxSpec
             for (path, missing) in git_protected(dir) {
                 policy.protect(&path, missing);
             }
+        }
+    }
+    if preset == Preset::ReadOnly {
+        for dir in std::iter::once(&spec.cwd).chain(&spec.extra_dirs) {
+            // It may lie in a folder nobody else reads (a project in General),
+            // or in one that is writable, such as the temp folder.
+            policy.read_dir(dir);
+            policy.protect(dir, Missing::Folder);
         }
     }
     if let Some(kind) = kind {
@@ -1053,6 +1075,36 @@ mod tests {
         assert!(!leaves(PermissionPolicy::Lockdown, |s| s.unsandboxed = true));
         assert!(!leaves(PermissionPolicy::Auto, |s| s.one_shot = true));
         assert!(!leaves(PermissionPolicy::FullAccess, |s| s.unsandboxed = true));
+    }
+
+    /// A review reads its project, also where nobody else may (General's
+    /// folder lies in the state folder), and never writes it, also in a
+    /// folder that is writable otherwise. It can build: it has the caches.
+    #[test]
+    fn a_reviews_project_is_read_only() {
+        let f = fixture();
+        let caches = f.home.join("state/caches/one");
+        let general = f.home.join("state/workspace");
+        let in_caches = caches.join("checkout");
+        for dir in [&caches, &general, &in_caches] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let host = Host {
+            caches: Some(caches.clone()),
+            ..host(&f)
+        };
+        for project in [&f.project, &general, &in_caches] {
+            let mut spec = spec(&f, PermissionPolicy::FullAccess);
+            spec.cwd = project.clone();
+            (spec.reads_only, spec.unsandboxed) = (true, true);
+            assert!(!may_leave_sandbox(&spec));
+            assert_eq!(spec.mcp_reach(), crate::McpReach::gateway_only());
+            let policy = for_launch(AgentKind::Claude, &spec, &host).unwrap().policy;
+            assert!(!policy.write_dirs.contains(project));
+            assert!(policy.protect.contains(project), "{project:?}");
+            assert!(!policy.is_read_denied(&project.join("a.rs")));
+            assert!(policy.write_dirs.contains(&caches));
+        }
     }
 
     /// A chat's own attachments inside the denied state folder are

@@ -182,6 +182,7 @@ fn answer(text: &str) -> String {
         item: "a".into(),
         text: text.into(),
         commentary: false,
+        suggestions: Vec::new(),
     })
     .unwrap()
 }

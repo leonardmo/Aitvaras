@@ -70,6 +70,7 @@ import app.aitvaras.android.session.ways
 import app.aitvaras.android.ui.AitvarasButton
 import app.aitvaras.android.ui.Ask
 import app.aitvaras.android.ui.ButtonKind
+import app.aitvaras.android.ui.Chip
 import app.aitvaras.android.ui.Dock
 import app.aitvaras.android.ui.DockFace
 import app.aitvaras.android.ui.IconAction
@@ -163,7 +164,7 @@ fun Composer(session: Session, chat: OpenChat) {
         ) { writes ->
             UsagePill(remember(device.details?.usage, summary?.agent, summary?.account, summary?.model) { Usage.of(device, summary?.agent, summary?.account, summary?.model.orEmpty()) }, live?.context, summary?.agent == ChatAgent.PI, { chat.compact() }.takeIf { summary?.state != ChatState.MOVING })
             // While the user writes it is part of the model's button, which opens the same sheet.
-            if (!writes) settings?.let { ModeChip(it) { choosing = true } }
+            if (!writes) settings?.let { if (it.readsOnly) Chip("Read only", symbol = R.drawable.sym_visibility) else ModeChip(it) { choosing = true } }
         }
     }
     if (choosing && settings != null) SettingsSheet(settings, { choosing = false })

@@ -354,12 +354,19 @@ final class ProjectSettings {
     }
 
     /// What the user fixed for the project; `nil` follows the last choice.
-    var agent: ModelChoice? {
-        guard let agent = value(SettingIds.projectAgent).flatMap({ SettingJSON.string($0.valueJson) }) else { return nil }
+    var agent: ModelChoice? { choice(SettingIds.projectAgent, SettingIds.projectModel, SettingIds.projectEffort) }
+
+    /// Who reviews the project's changes; `nil` is the chat's own model.
+    var reviewer: ModelChoice? { choice(SettingIds.reviewAgent, SettingIds.reviewModel, SettingIds.reviewEffort) }
+
+    /// "Always review changes", which has a row when off too.
+    var reviewsAlways: SettingRow? { rows.rows.first { $0.id == SettingIds.reviewAlways } }
+
+    private func choice(_ agent: String, _ model: String, _ effort: String) -> ModelChoice? {
+        guard let agent = value(agent).flatMap({ SettingJSON.string($0.valueJson) }) else { return nil }
         return ModelChoice(
-            agent: ChatAgent(kind: agent),
-            model: value(SettingIds.projectModel).flatMap { SettingJSON.string($0.valueJson) } ?? "",
-            effort: value(SettingIds.projectEffort).flatMap { SettingJSON.string($0.valueJson) } ?? "")
+            agent: ChatAgent(kind: agent), model: value(model).flatMap { SettingJSON.string($0.valueJson) } ?? "",
+            effort: value(effort).flatMap { SettingJSON.string($0.valueJson) } ?? "")
     }
 
     /// The command that sets up each new worktree; it has a row when empty too.

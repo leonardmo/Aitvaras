@@ -77,6 +77,14 @@ class Draft(val place: DraftPlace, val attachments: Attachments) {
     /** Where the field puts the cursor when its text was changed from outside; null is the end. */
     fun takeCaret(): Int? = caret.also { caret = null }
 
+    /** A suggested message becomes the empty field's text, to send or change. The keyboard stays as it is. */
+    fun take(suggestion: String) {
+        if (text.isNotEmpty() || attachments.items.isNotEmpty() || starting) return
+        caret = suggestion.length
+        selected = TextRange(suggestion.length)
+        text = suggestion
+    }
+
     /** Puts [before] in front of what is written, so neither is lost. */
     fun prepend(before: String) {
         text = Session.putBack(before, text)

@@ -654,6 +654,8 @@ pub struct LaunchSpec {
     /// Run without Aitvaras's sandbox (D31). Only honored for Full access
     /// in a chat the user started; see [`crate::sandbox::leaves_sandbox`].
     pub unsandboxed: bool,
+    /// A review: the project is read-only, and it never leaves the sandbox.
+    pub reads_only: bool,
     /// The user's "Web access" setting: off, the CLI's own web tools are too.
     pub web: bool,
     /// The model of a launch on Pi, which doesn't start without one.
@@ -675,6 +677,7 @@ impl LaunchSpec {
             one_shot: false,
             extra_dirs: Vec::new(),
             unsandboxed: false,
+            reads_only: false,
             web: true,
             model_access: None,
         }
@@ -713,7 +716,7 @@ impl LaunchSpec {
     /// The MCP reach this launch actually gets: lockdown and one-shot runs
     /// load only the gateway, whatever the profile says.
     pub fn mcp_reach(&self) -> McpReach {
-        if self.one_shot || self.policy == PermissionPolicy::Lockdown {
+        if self.one_shot || self.reads_only || self.policy == PermissionPolicy::Lockdown {
             McpReach::gateway_only()
         } else {
             self.profile.mcp.clone()

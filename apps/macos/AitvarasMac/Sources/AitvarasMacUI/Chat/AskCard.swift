@@ -240,6 +240,8 @@ struct CardHead: View {
     var words: HeadWords?
     let tone: CardContent.Tone
     var count: String?
+    /// The tile of something that went well.
+    var finished = false
     @Environment(\.cardSource) private var from
     private var source: CardSource? { from?.overChat == true ? nil : from }
 
@@ -247,7 +249,9 @@ struct CardHead: View {
         HStack(spacing: AitvarasTokens.Space.md) {
             Image(systemName: symbol)
                 .font(.system(size: 17))
-                .foregroundStyle(tone == .quiet ? AitvarasTokens.Color.Text.primary : AitvarasTokens.Palette.Neutral.ink)
+                .foregroundStyle(
+                    tone == .quiet && !finished
+                        ? AitvarasTokens.Color.Text.primary : AitvarasTokens.Palette.Neutral.ink)
                 .frame(width: 36, height: 36)
                 .background(tile, in: .rect(cornerRadius: AitvarasTokens.Radius.sm, style: .continuous))
                 .accessibilityHidden(true)
@@ -318,6 +322,7 @@ struct CardHead: View {
         func diagonal(_ gradient: Gradient) -> AnyShapeStyle {
             AnyShapeStyle(LinearGradient(gradient: gradient, startPoint: .topLeading, endPoint: .bottomTrailing))
         }
+        if finished { return diagonal(AitvarasTokens.Gradient.finished) }
         return switch tone {
         case .needsYou: diagonal(AitvarasTokens.Gradient.needsYou)
         case .risk: diagonal(AitvarasTokens.Gradient.risk)

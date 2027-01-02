@@ -454,6 +454,10 @@ enum SettingIds {
     /// Followed by the agent's name.
     static let explain = "chats.explain."
     static let projectSetup = "project.setup.command"
+    static let reviewAgent = "project.review.agent"
+    static let reviewModel = "project.review.model"
+    static let reviewEffort = "project.review.effort"
+    static let reviewAlways = "project.review.always"
     static let activityClear = "device.activity.clear"
     static let updatesCheck = "device.updates.check"
     static let updatesAutomatic = "device.updates.automatic"

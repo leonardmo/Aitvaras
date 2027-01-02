@@ -296,6 +296,13 @@ The one entry for everything the user wants done.
     fills most of the screen.
   - **Stop and continue** is on a line of its own below the title: beside it
     there is no room for a button 48 dp high.
+- **Review** in the last answer's box (`activity-panel.md`, "The box") is greyed while none can
+  start. A tap on it then shows why, on a line of its own below the box's head, because
+  a phone has no tooltip.
+- **The review card and the suggested messages** (`transcript-and-cards.md`) are the
+  transcript's last item and scroll with it, as on the Mac. Long findings would take half
+  the screen for as long as the card stays if they stood above the composer. The suggested
+  messages are 48 dp high, and a tap on one doesn't open the keyboard.
 - **Cards the chat waits for outside its transcript** (start a subchat,
   configuration proposal, Aitvaras's own tools, catch-up over budget, a subchat's
   cards in its parent) sit between transcript
