@@ -48,6 +48,7 @@ pub mod mirrors;
 pub mod model_servers;
 pub mod moves;
 mod network;
+mod next_start;
 mod notify;
 mod outdated;
 pub mod permissions;
@@ -154,6 +155,7 @@ pub use model_servers::{
 };
 pub use moves::{FolderDifferences, MoveOptions, MovePreview, MoveStarted};
 pub use network::{AddressLabel, AddressRow, NetworkView};
+pub use next_start::{NextStart, next_start};
 pub use outdated::OutdatedAgent;
 pub use programs::AgentProgram;
 pub use project_status::{ChatSignal, ProjectStatus, ProjectStatusKind, SubchatSignal};

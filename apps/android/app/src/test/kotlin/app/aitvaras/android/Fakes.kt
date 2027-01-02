@@ -294,7 +294,11 @@ internal class SilentRemote : RemoteCore(NoHandle) {
     override fun resizeCommand(runId: String, columns: UShort, rows: UShort) { sizes += columns.toInt() to rows.toInt() }
     override suspend fun stopCommand(runId: String) = stop.also { stopped += runId }
     override fun forgetCommand(runId: String) { forgotten += runId }
-    override suspend fun sendCommandOutput(runId: String) { outputs += runId }
+    var outputWaits: CompletableDeferred<Unit>? = null
+    override suspend fun sendCommandOutput(runId: String) {
+        outputs += runId
+        outputWaits?.await()
+    }
 }
 
 /** A core with nothing in it, whose devices the test names. */

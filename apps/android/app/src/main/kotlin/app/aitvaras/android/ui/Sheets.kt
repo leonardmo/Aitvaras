@@ -61,6 +61,8 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -116,19 +118,21 @@ internal fun SheetCard(content: @Composable () -> Unit) = Box(Modifier.fillMaxWi
 @Composable
 fun SheetGroupTitle(text: String, first: Boolean = false) = GroupTitle(text, Modifier.padding(top = if (first) T.Space.xs else 18.dp))
 
-/** An entry of a menu. One that isn't [enabled] is greyed, with [hint] saying when it will be: a phone has no tooltip. */
+/** An entry of a menu. One that isn't [enabled] is greyed, with [hint] saying when it will be: a phone has no tooltip. [on]: it is a switch, with a check mark while it is on. */
 @Composable
-fun MenuRow(text: String, @DrawableRes symbol: Int, danger: Boolean = false, enabled: Boolean = true, hint: String? = null, onClick: () -> Unit) {
+fun MenuRow(text: String, @DrawableRes symbol: Int, danger: Boolean = false, enabled: Boolean = true, hint: String? = null, on: Boolean? = null, onClick: () -> Unit) {
     val ink = if (!enabled) T.Color.Text.tertiary() else if (danger) T.Color.Accent.destructive() else T.Color.Text.primary()
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(T.Radius.lg)).clickable(enabled, role = Role.Button, onClick = onClick).heightIn(min = 52.dp).padding(horizontal = 14.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(T.Radius.lg)).clickable(enabled, role = if (on == null) Role.Button else Role.Checkbox, onClick = onClick)
+            .then(if (on == null) Modifier else Modifier.semantics { toggleableState = ToggleableState(on) }).heightIn(min = 52.dp).padding(horizontal = 14.dp),
         horizontalArrangement = Arrangement.spacedBy(T.Space.lg), verticalAlignment = Alignment.CenterVertically,
     ) {
         Symbol(symbol, tint = ink)
-        Column {
+        Column(Modifier.weight(1f)) {
             Text(text, color = ink, style = TypeRole.Row.style())
             if (hint != null) Text(hint, color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
         }
+        if (on == true) Symbol(R.drawable.sym_check, tint = ink)
     }
 }
 

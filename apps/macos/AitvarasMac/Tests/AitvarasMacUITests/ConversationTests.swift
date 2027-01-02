@@ -48,23 +48,28 @@ final class ConversationTests: XCTestCase {
         XCTAssertEqual(answers, [false, true, true])
     }
 
-    func testAutomationPauseRow() throws {
-        var resumed = false
-        let row = AutomationPauseRow { resumed = true }
-        for dark in [false, true] {
-            let view = row.padding().background(AitvarasTokens.Color.Surface.content)
-            let image = try Snapshots.render(view, width: 340, dark: dark)
-            XCTAssertGreaterThan(image.pixelsHigh, 0)
-            if let dir = ProcessInfo.processInfo.environment["AITVARAS_SNAPSHOT_DIR"] {
-                let output = URL(fileURLWithPath: dir, isDirectory: true)
-                try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-                let png = try XCTUnwrap(image.representation(using: .png, properties: [:]))
-                try png.write(to: output.appendingPathComponent("pause-\(dark).png"))
+    /// What starts the chat next (composer.md, "Starts by itself").
+    func testWhatStartsAChatByItself() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = try XCTUnwrap(TimeZone(identifier: "UTC"))
+        func text(_ start: NextStart) -> String {
+            start.text(now: now, calendar: utc, locale: Locale(identifier: "en_GB"))
+        }
+        func wakeUp(_ seconds: Double) -> NextStart { .wakeUp(dueMs: UInt64((now.timeIntervalSince1970 + seconds) * 1000)) }
+        XCTAssertEqual(text(wakeUp(22_200)), "Continues by itself at 14:10")
+        XCTAssertEqual(text(wakeUp(108_000)), "Continues by itself on Saturday at 14:00")
+        XCTAssertEqual(text(wakeUp(-60)), "Continues by itself soon")
+        XCTAssertEqual([text(.subchats(count: 1)), text(.subchats(count: 3))], ["Waiting for a subchat", "Waiting for 3 subchats"])
+        XCTAssertEqual(text(.never), "This chat doesn't start by itself.")
+
+        for start in [NextStart.subchats(count: 2), .never] {
+            for dark in [false, true] {
+                let row = NextStartRow(start: start, now: now, resume: {}, stop: {})
+                let view = row.padding().background(AitvarasTokens.Color.Surface.content)
+                XCTAssertGreaterThan(try Snapshots.render(view, width: 340, dark: dark).pixelsHigh, 0)
             }
         }
-        XCTAssertFalse(resumed)
-        row.resume()
-        XCTAssertTrue(resumed)
     }
 
     func testDisclosureAndCancel() throws {

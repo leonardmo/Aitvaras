@@ -37,11 +37,8 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.intl.Locale
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import app.aitvaras.android.session.Usage
 import app.aitvaras.android.session.UsageReading
@@ -133,8 +130,7 @@ internal fun UsageBody(readings: List<UsageReading>, context: ContextGauge?, now
         val window = context.windowTokens
         Meter(
             "Context", context.share?.let(::percent) ?: "–", context.share ?: 0.0, T.Gradient.dusk().horizontal(),
-            "How full this chat is" + if (used != null && window != null) ", ${HandoverWords.tokens(used)} of ${HandoverWords.tokens(window)} tokens" else ". Not reported yet",
-            "Aitvaras added ${Formatter.formatShortFileSize(LocalContext.current, context.addedBytes.toLong())} since the last reset",
+            "Aitvaras added ${Formatter.formatShortFileSize(LocalContext.current, context.addedBytes.toLong())} since the last reset. How full this chat is" + if (used != null && window != null) ", ${HandoverWords.tokens(used)} of ${HandoverWords.tokens(window)} tokens" else ". Not reported yet",
         )
         // A local model has no limits; how fast it is stands in their place.
         if (local) {
@@ -158,7 +154,7 @@ private fun percent(share: Double) = "%.0f%%".format(share * 100)
 @Composable
 private fun Bar(share: Double, fill: Brush, modifier: Modifier) = Box(modifier.fillMaxWidth(share.coerceIn(0.0, 1.0).toFloat()).background(fill))
 
-/** One limit: how much is used, and a tick for how much of its time has passed. */
+/** One limit: how much is used, and a tick for how much of its time has passed. [pace] is only for TalkBack. */
 @Composable
 private fun Meter(name: String, value: String, share: Double, fill: Brush, note: String, pace: String? = null, passed: Float? = null) = Column(
     Modifier.padding(start = SHEET_TEXT, end = SHEET_TEXT, bottom = T.Space.xl).semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(T.Space.sm),
@@ -175,10 +171,7 @@ private fun Meter(name: String, value: String, share: Double, fill: Brush, note:
         }.clip(CircleShape).background(T.Color.Fill.secondary()),
     ) { Bar(share, fill, Modifier.fillMaxHeight().clip(CircleShape)) }
     Text(
-        buildAnnotatedString {
-            if (pace != null) withStyle(SpanStyle(color = T.Color.Text.primary())) { append(pace.trimEnd('.') + ". ") }
-            append(note)
-        },
+        note, if (pace == null) Modifier else Modifier.semantics { contentDescription = "${pace.trimEnd('.')}. $note" },
         color = T.Color.Text.secondary(), style = TypeRole.Footnote.style(),
     )
 }

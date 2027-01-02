@@ -7,9 +7,10 @@ import XCTest
 @MainActor
 final class ChatDeletionTests: XCTestCase {
     private func deletion(
-        _ state: ChatState = .seen, device: String = "this Mac", away: String? = nil, subchats: Bool = false
+        _ state: ChatState = .seen, device: String = "this Mac", away: String? = nil, subchats: Bool = false,
+        command: Bool = false
     ) -> ChatDeletion {
-        ChatDeletion(name: "Plans", state: state, device: device, away: away, subchats: subchats)
+        ChatDeletion(name: "Plans", state: state, device: device, away: away, subchats: subchats, command: command)
     }
 
     func testItSaysWhatIsLostAndWhere() {
@@ -30,6 +31,20 @@ final class ChatDeletionTests: XCTestCase {
             XCTAssertEqual(working.note, "It is still working and is stopped first.")
             XCTAssertTrue(working.stops && working.possible)
         }
+    }
+
+    /// Its command ends with the chat (terminal-panel.md), also when no turn runs.
+    func testACommandThatStillRunsIsNamed() {
+        let quiet = deletion(command: true)
+        XCTAssertEqual(quiet.note, "The command that still runs in it is stopped too.")
+        XCTAssertEqual(quiet.action, "Delete")
+        XCTAssertFalse(quiet.stops)
+        XCTAssertEqual(
+            deletion(.running, command: true).note,
+            "It is still working and is stopped first. The command that still runs in it is stopped too.")
+        XCTAssertEqual(
+            deletion(away: "Home server is offline", command: true).note,
+            "Home server is offline, so the chat can't be deleted now.")
     }
 
     func testAnOfflineDeviceOrAMoveIsSaidAtOnce() {

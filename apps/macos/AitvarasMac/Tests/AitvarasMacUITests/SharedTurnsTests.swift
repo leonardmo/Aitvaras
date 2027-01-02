@@ -467,6 +467,10 @@ final class SharedTurnsTests: XCTestCase {
             XCTAssertEqual(content.reason ?? "", card.place, card.name)
             XCTAssertEqual(content.command, card.command, card.name)
             XCTAssertNil(content.detail, card.name)
+            // A command there is explained like any other (D30); a question about a server isn't.
+            XCTAssertEqual(RequestContent.runsCommand("mcp__aitvaras__\(card.tool)"), card.command != nil, card.name)
+            XCTAssertEqual(
+                content.head(.done("Lists files.")).headline, card.command == nil ? card.title : "Lists files.", card.name)
             let extra = [card.reason, card.keys?.joined(separator: "\n")].compactMap(\.self)
             XCTAssertEqual(content.texts.map(\.text), lines.map { $0[1] } + extra, card.name)
             XCTAssertEqual(content.risky, card.warnings != nil || warns, card.name)

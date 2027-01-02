@@ -92,8 +92,7 @@ fun WaitingCardView(session: Session, device: PairedDevice, card: ApprovalCardVi
         .publishing(card.publish, card.title).onServer(card.server, card.title),
     ActivityWords.place(card.projectName, chat, device.row.name), card.canAllowForProject, inputs,
     conversation = card.conversation, forChat = card.forChat, open = open,
-    // The core doesn't explain commands on a server.
-    explain = if (card.server == null) session.explain(device, card.chat, ExplainTarget.Card(card.id)) else null,
+    explain = session.explain(device, card.chat, ExplainTarget.Card(card.id)),
     approveServers = { look, change, always -> session.act { device.core.approveServers(card.id, look, change, always) } },
     deny = { session.act { device.core.deny(card.id, null) } },
     approve = { forProject -> session.act { device.core.approve(card, forProject) } },

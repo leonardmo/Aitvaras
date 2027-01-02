@@ -9260,6 +9260,16 @@ public struct ChatSummary: Equatable, Hashable {
      * older peer sends none.
      */
     public var servers: [ChatServer]
+    /**
+     * The chat doesn't start by itself until the user resumes it or sends a
+     * message. An older peer sends none.
+     */
+    public var automationPaused: Bool
+    /**
+     * A subchat whose running turn wakes its parent when it ends; not one the
+     * user started there. An older peer sends none.
+     */
+    public var wakesParent: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -9345,7 +9355,15 @@ public struct ChatSummary: Equatable, Hashable {
         /**
          * The user's servers the chat may work on until they end it (D42). An
          * older peer sends none.
-         */servers: [ChatServer] = []) {
+         */servers: [ChatServer] = [], 
+        /**
+         * The chat doesn't start by itself until the user resumes it or sends a
+         * message. An older peer sends none.
+         */automationPaused: Bool = false, 
+        /**
+         * A subchat whose running turn wakes its parent when it ends; not one the
+         * user started there. An older peer sends none.
+         */wakesParent: Bool = false) {
         self.id = id
         self.projectId = projectId
         self.title = title
@@ -9376,6 +9394,8 @@ public struct ChatSummary: Equatable, Hashable {
         self.modeLimit = modeLimit
         self.newerModel = newerModel
         self.servers = servers
+        self.automationPaused = automationPaused
+        self.wakesParent = wakesParent
     }
 
     
@@ -9423,7 +9443,9 @@ public struct FfiConverterTypeChatSummary: FfiConverterRustBuffer {
                 parent: FfiConverterOptionString.read(from: &buf), 
                 modeLimit: FfiConverterOptionTypeChatMode.read(from: &buf), 
                 newerModel: FfiConverterOptionTypeNewerModel.read(from: &buf), 
-                servers: FfiConverterSequenceTypeChatServer.read(from: &buf)
+                servers: FfiConverterSequenceTypeChatServer.read(from: &buf), 
+                automationPaused: FfiConverterBool.read(from: &buf), 
+                wakesParent: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -9458,6 +9480,8 @@ public struct FfiConverterTypeChatSummary: FfiConverterRustBuffer {
         FfiConverterOptionTypeChatMode.write(value.modeLimit, into: &buf)
         FfiConverterOptionTypeNewerModel.write(value.newerModel, into: &buf)
         FfiConverterSequenceTypeChatServer.write(value.servers, into: &buf)
+        FfiConverterBool.write(value.automationPaused, into: &buf)
+        FfiConverterBool.write(value.wakesParent, into: &buf)
     }
 }
 
@@ -25668,6 +25692,94 @@ public func FfiConverterTypeNewProjectFolder_lift(_ buf: RustBuffer) throws -> N
 
 
 
+
+public enum NextStart: Equatable, Hashable {
+    
+    /**
+     * A wake-up its agent set (Unix ms). Once it is due it waits for the chat.
+     */
+    case wakeUp(dueMs: UInt64
+    )
+    /**
+     * That many subchats work on something whose end wakes the chat.
+     */
+    case subchats(count: UInt32
+    )
+    /**
+     * Nothing does until the user resumes the chat or sends a message.
+     */
+    case never
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension NextStart: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNextStart: FfiConverterRustBuffer {
+    typealias SwiftType = NextStart
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NextStart {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .wakeUp(dueMs: try FfiConverterUInt64.read(from: &buf)
+        )
+        
+        case 2: return .subchats(count: try FfiConverterUInt32.read(from: &buf)
+        )
+        
+        case 3: return .never
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: NextStart, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case let .wakeUp(dueMs):
+            writeInt(&buf, Int32(1))
+            FfiConverterUInt64.write(dueMs, into: &buf)
+            
+        
+        case let .subchats(count):
+            writeInt(&buf, Int32(2))
+            FfiConverterUInt32.write(count, into: &buf)
+            
+        
+        case .never:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNextStart_lift(_ buf: RustBuffer) throws -> NextStart {
+    return try FfiConverterTypeNextStart.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNextStart_lower(_ value: NextStart) -> RustBuffer {
+    return FfiConverterTypeNextStart.lower(value)
+}
+
+
+
 /**
  * Why the app can't open its data. Each carries a message for the user.
  */
@@ -31307,6 +31419,30 @@ fileprivate struct FfiConverterOptionTypeNewChatsRunOn: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeNextStart: FfiConverterRustBuffer {
+    typealias SwiftType = NextStart?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeNextStart.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeNextStart.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeProjectMirrors: FfiConverterRustBuffer {
     typealias SwiftType = ProjectMirrors?
 
@@ -33943,6 +34079,19 @@ public func localModel(choice: String, servers: [ModelServerRow]?) -> LocalModel
 })
 }
 /**
+ * `None`: nothing is planned, or a turn runs. `subchats`: the chat's, from
+ * every device in reach.
+ */
+public func nextStart(live: TranscriptLive, subchats: [ChatSummary]) -> NextStart?  {
+    return try!  FfiConverterOptionTypeNextStart.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_viewmodels_fn_func_next_start(
+        FfiConverterTypeTranscriptLive_lower(live),
+        FfiConverterSequenceTypeChatSummary.lower(subchats),uniffiCallStatus
+    )
+})
+}
+/**
  * The limits the usage capsule has room for: the account's windows, two at
  * most and the 5-hour and the weekly one before others, then the fullest of
  * the limits the chat's model has for itself. With neither, the fullest of
@@ -34000,6 +34149,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_viewmodels_checksum_func_local_model() != 61845) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_viewmodels_checksum_func_next_start() != 27689) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_viewmodels_checksum_func_capsule_limits() != 39451) {

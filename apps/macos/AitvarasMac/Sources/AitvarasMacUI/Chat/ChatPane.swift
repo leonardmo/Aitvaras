@@ -38,8 +38,12 @@ struct ChatPane: View {
             }
             WithTerminal(commands: terminal?.commands, chat: terminal?.chat) {
                 if displaysChanges, let changes = session.changes {
-                    ChangesPane(model: changes, session: session)
-                        .task(id: summary?.state) { await changes.refresh() }
+                    ZStack(alignment: .top) {
+                        ChangesPane(model: changes, session: session)
+                            .task(id: summary?.state) { await changes.refresh() }
+                            .opacity(session.waiting.view.shown == nil ? 1 : WaitingOverlay.behind)
+                        WaitingOverlay(session: session)
+                    }
                 } else {
                     chatArea
                 }
@@ -244,6 +248,7 @@ struct ChatPane: View {
                 ChatTitle(title: summary.title, detail: "\(projectName)\(whereSuffix)", rename: renameOpenChat)
                     // A name being typed belongs to one chat.
                     .id(session.openChat.map(ObjectIdentifier.init))
+                if !projectUnavailable { projectSettings(summary.projectId) }
                 if let worktree = summary.worktree, !worktree.gone {
                     Chip(text: worktree.branch, symbol: "arrow.triangle.branch", small: true)
                         .help("Own worktree: \(worktree.path)")
@@ -281,16 +286,18 @@ struct ChatPane: View {
             } else {
                 PaneTitle(title: "New chat", detail: projectName)
                 Spacer()
-                if let project = newChatProject {
-                    Button { session.select(.project(project)) } label: {
-                        Image(systemName: AitvarasGlyph.gear.sfSymbol).font(.aitvaras(.body))
-                    }
-                    .buttonStyle(.aitvaras(.plain, size: .sm, shape: .icon))
-                    .help("Settings of \(projectName)")
-                    .accessibilityLabel("Settings of \(projectName)")
-                }
+                if let project = newChatProject { projectSettings(project) }
             }
         }
+    }
+
+    private func projectSettings(_ project: String) -> some View {
+        Button { session.select(.project(project)) } label: {
+            Image(systemName: AitvarasGlyph.gear.sfSymbol).font(.aitvaras(.body))
+        }
+        .buttonStyle(.aitvaras(.plain, size: .sm, shape: .icon))
+        .help("Settings of \(projectName)")
+        .accessibilityLabel("Settings of \(projectName)")
     }
 
     private var emptyTranscript: some View {
@@ -824,11 +831,9 @@ struct Composer: View {
 
     private func endFullAccess() {
         guard let chat = session.openChat else {
-            // No reviewer reads along on a local model.
             let agent = newChoice.agent
-            let fallback: ChatMode = agent == .pi ? .ask : .auto
-            let before = session.projectMode(in: newChatProject, on: runOn, agent: agent) ?? fallback
-            chooseMode(.mode(before == .fullAccess ? fallback : before))
+            let usual = session.projectMode(in: newChatProject, on: runOn, agent: agent)
+            draft.endFullAccess(usually: usual, on: runOn, onPi: agent == .pi)
             return
         }
         changing { await session.endFullAccess(for: chat) }
@@ -884,10 +889,15 @@ struct Composer: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: AitvarasTokens.Space.sm) {
-            if live?.automationPaused == true, !isWorking, !isMoving {
-                AutomationPauseRow {
-                    Task { await session.turn(.resume) }
+            if let chat = session.openChat, let live, !isMoving,
+                let start = nextStart(live: live, subchats: session.openSubchats.map(\.row.chat))
+            {
+                TimelineView(.everyMinute) { time in
+                    NextStartRow(
+                        start: start, now: time.date, resume: { Task { await session.turn(.resume) } },
+                        stop: { session.setStartsByItself(false, chat: chat.id, on: chat.place) })
                 }
+                .disabled(!isReachable(chat.place))
             }
             if let chat = session.openChat, let stop = live?.stop, !isWorking {
                 StopRow(session: session, chat: chat, stop: stop) { moving = $0 }
@@ -977,7 +987,7 @@ struct Composer: View {
                     Button(action: pickFiles) {
                         Image(systemName: "paperclip").font(.system(size: AitvarasTokens.Text.body))
                     }
-                    .buttonStyle(.aitvaras(.plain, size: .sm, shape: .icon))
+                    .buttonStyle(.aitvaras(.plain, shape: .icon))
                     .help("Attach files")
                     .accessibilityLabel("Attach files")
                     // The Model chip's lists, once per run (#282); here,
@@ -997,32 +1007,14 @@ struct Composer: View {
                         meters(fold, now: time.date)
                     }
                 }
+                if isWorking, !canSend {
+                    // Send's room until there is text, so typing takes none
+                    // from the row.
+                    Color.clear.frame(width: AitvarasTokens.Composer.sendSize).accessibilityHidden(true)
+                }
                 if dictation.isThere {
                     MicButton(recording: isRecording) { dictation.press(in: draft) }
                         .disabled(isMoving || draft.sending || isTranscribing)
-                }
-                if isWorking {
-                    // Send's place until there is text, so typing takes no
-                    // room from the row.
-                    if !canSend {
-                        Color.clear.frame(width: AitvarasTokens.Composer.sendSize).accessibilityHidden(true)
-                    }
-                    Button {
-                        session.stopOpenChat()
-                    } label: {
-                        Image(systemName: "stop.fill").font(.system(size: AitvarasTokens.Text.body))
-                    }
-                    .buttonStyle(.aitvaras(.secondary, shape: .send))
-                    .keyboardShortcut(".", modifiers: [.command])
-                    .help("Stop and pause automation in this chat (⌘.)")
-                    .accessibilityLabel("Stop")
-                } else if live?.automationPaused == false, !isMoving, session.openChat != nil {
-                    Button(action: session.stopOpenChat) {
-                        Image(systemName: "pause.fill").font(.system(size: AitvarasTokens.Text.body))
-                    }
-                    .buttonStyle(.aitvaras(.plain, size: .sm, shape: .icon))
-                    .help("Pause automatic turns in this chat")
-                    .accessibilityLabel("Pause automation")
                 }
                 if !isWorking || canSend {
                     Button {
@@ -1035,6 +1027,17 @@ struct Composer: View {
                     .disabled(!canSend)
                     .help(isWorking ? "Send: it goes out when this turn is done (Return)" : "Send (Return)")
                     .accessibilityLabel("Send")
+                }
+                if isWorking {
+                    Button {
+                        session.stopOpenChat()
+                    } label: {
+                        Image(systemName: "stop.fill").font(.system(size: AitvarasTokens.Text.body))
+                    }
+                    .buttonStyle(.aitvaras(.secondary, shape: .send))
+                    .keyboardShortcut(".", modifiers: [.command])
+                    .help("Stop. The chat doesn't start by itself then (⌘.)")
+                    .accessibilityLabel("Stop")
                 }
             }
             // Send comes and goes while a turn runs; the row stays as high.
@@ -1259,9 +1262,8 @@ struct Composer: View {
     /// A new chat's device and agent.
     @ViewBuilder
     private var newChatChips: some View {
-        // Always shown, "This Mac" too (DS26).
-        ChipPicker(chip: Chip(
-            text: session.name(of: runOn), symbol: deviceSymbol(runOn), opensMenu: true, shortens: true)
+        // Always there, for this Mac too (DS26).
+        ChipPicker(chip: deviceFace(runOn)
         ) { close in
             VStack(alignment: .leading, spacing: AitvarasTokens.Space.xs) {
                 PickerList(title: "Runs on", options: places.map { choice in
@@ -1514,6 +1516,13 @@ struct Composer: View {
         }
     }
 
+    /// This Mac is its icon alone; another device has its name.
+    private func deviceFace(_ place: Place) -> Chip {
+        Chip(
+            text: session.name(of: place), symbol: deviceSymbol(place), opensMenu: true, shortens: true,
+            iconOnly: place == .mac)
+    }
+
     private func deviceSymbol(_ place: Place) -> String {
         place.deviceId.map { session.device($0)?.symbol ?? "server.rack" } ?? "laptopcomputer"
     }
@@ -1567,8 +1576,7 @@ struct Composer: View {
     private func deviceChip(_ chat: OpenChat) -> some View {
         let targets = session.moveTargets(from: chat.place)
         let offline = session.devices.filter { !$0.isOnline }.map { Place.device($0.id) }.filter { $0 != chat.place }
-        return ChipPicker(chip: Chip(
-            text: session.name(of: chat.place), symbol: deviceSymbol(chat.place), opensMenu: true, shortens: true)
+        return ChipPicker(chip: deviceFace(chat.place)
         ) { close in
             VStack(alignment: .leading, spacing: AitvarasTokens.Space.xs) {
                 PickerList(title: "Runs on", options: [chat.place].map { deviceOption($0, selected: true, action: close) }

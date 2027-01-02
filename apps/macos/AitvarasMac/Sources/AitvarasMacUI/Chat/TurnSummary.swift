@@ -26,7 +26,8 @@ struct TurnSummary: View {
                     }
                     if !facts.isEmpty {
                         VStack(alignment: .leading, spacing: Tokens.Space.xs) {
-                            ForEach(facts.indices, id: \.self) { FactLine(fact: facts[$0]) }
+                            // Each line has its fact: by its place, a line still shown would look into a list that is shorter by now.
+                            ForEach(Array(facts.enumerated()), id: \.offset) { FactLine(fact: $0.element) }
                         }
                         .font(.system(size: Tokens.Text.footnote))
                     }
@@ -39,10 +40,10 @@ struct TurnSummary: View {
         .foregroundStyle(Tokens.Color.Text.primary)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
-            shape.fill(Tokens.Color.Surface.card)
             shape.fill(Self.tint(activity).color)
         }
         .clipShape(shape)
+        .background { shape.fill(Tokens.Color.Surface.card).tokenShadow(Tokens.Shadow.card) }
         .overlay { shape.strokeBorder(Tokens.Color.Line.separator, lineWidth: 0.5).allowsHitTesting(false) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Self.tint(activity) == .amber ? "In short, something is open" : "In short")

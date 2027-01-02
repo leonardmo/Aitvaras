@@ -77,6 +77,7 @@ import uniffi.aitvaras_viewmodels.McpServersPatch
 import uniffi.aitvaras_viewmodels.MirroredChat
 import uniffi.aitvaras_viewmodels.MirrorsListener
 import uniffi.aitvaras_viewmodels.MirrorsPatch
+import uniffi.aitvaras_viewmodels.NextStart
 import uniffi.aitvaras_viewmodels.OpenException
 import uniffi.aitvaras_viewmodels.PairingOffer
 import uniffi.aitvaras_viewmodels.PermissionsListener
@@ -97,6 +98,7 @@ import uniffi.aitvaras_viewmodels.WaitingDevice
 import uniffi.aitvaras_viewmodels.UndeliveredListener
 import uniffi.aitvaras_viewmodels.UndeliveredRow
 import uniffi.aitvaras_viewmodels.WorkerChoice
+import uniffi.aitvaras_viewmodels.nextStart
 
 /** The four places of the navigation bar (android.md, "Shape"). */
 enum class Place { Chats, Memory, Activity, Settings }
@@ -113,6 +115,8 @@ class Session(
     val foldedStatus: (ChatSignal, List<SubchatSignal>) -> ProjectStatus? = ::foldedStatus,
     /** What a folded project shows at its icon, as above. */
     val projectStatus: (List<ChatSignal>) -> ProjectStatus? = ::projectStatus,
+    /** What starts a chat by itself next, as above. */
+    val nextStart: (TranscriptLive, List<ChatSummary>) -> NextStart? = ::nextStart,
     /** What the models' contexts hold, for the picker. */
     val contextSizes: ContextSizes = ContextSizes(),
     /** This copy's version, and what it updates itself with. */
@@ -470,6 +474,11 @@ class Session(
         notStopped(device.core.stopAll(chat))?.let { lastError = it }
     }
 
+    /** Whether [chat] may start without the user (composer.md, "Starts by itself"). Off is what Stop does to a chat that runs no turn. */
+    fun setStartsByItself(device: PairedDevice, chat: String, on: Boolean) = act {
+        if (on) device.core.turnAction(chat, TurnAction.Resume) else device.core.stopChat(chat)
+    }
+
     /** The device a subchat may start on, by the id on its card. [here] is the parent's. */
     fun startsOn(here: PairedDevice, id: String): PairedDevice? = devices.firstOrNull { it.id == id } ?: here.takeIf { id == "local" }
 
@@ -686,6 +695,7 @@ class Session(
                     .getOrNull()
         }
         devicesLoaded = true
+        newChat?.findDevice()
         openWanted()
         if (chat?.device?.row?.id in gone) closeChat()
         if (deviceLog?.device?.id in gone) showLog(null)
