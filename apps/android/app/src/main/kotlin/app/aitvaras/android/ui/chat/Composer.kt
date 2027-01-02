@@ -45,7 +45,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.intl.Locale
+import androidx.compose.ui.text.intl.Locale as TextLocale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.coerceAtLeast
@@ -359,7 +359,7 @@ internal fun NoteLines(live: TranscriptLive, turn: (TurnAction) -> Unit, limits:
 @Composable
 internal fun StartsByItself(start: NextStart, resume: () -> Unit, stop: () -> Unit) {
     val now = Instant.ofEpochMilli(secondsNow(start is NextStart.WakeUp))
-    val locale = Locale.current.platformLocale
+    val locale = TextLocale.current.platformLocale
     Row(Modifier.fillMaxWidth().padding(start = T.Space.lg, end = T.Space.sm, top = T.Space.sm), horizontalArrangement = Arrangement.spacedBy(T.Space.sm), verticalAlignment = Alignment.CenterVertically) {
         Text(start.text(now, ZoneId.systemDefault(), locale), Modifier.weight(1f), color = T.Color.Text.secondary(), style = TypeRole.Footnote.style())
         if (start == NextStart.Never) LineButton("Resume", onClick = resume) else LineButton("Don't Continue", onClick = stop)
