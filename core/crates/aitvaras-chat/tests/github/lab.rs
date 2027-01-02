@@ -498,17 +498,24 @@ async fn the_projects_own_repository_is_known_behind_an_ssh_port() {
     let input = json!({ "what": "comment", "number": 9, "on": "issue", "text": "Hi" });
     agent.post(input).await.unwrap();
     assert!(w.cards().is_empty());
-    let other = "ssh://git@gitlab.com:2222/team/apps/other.git";
-    w.store
-        .write(move |ctx| repositories::confirm(ctx, project, other))
-        .await
-        .unwrap();
-    let posting = agent.call(
-        GITHUB_POST_TOOL,
-        json!({ "what": "comment", "number": 9, "on": "issue", "text": "Ho" }),
-    );
-    w.approve().await;
-    posting.await.unwrap().unwrap();
+    for (n, other) in [
+        "ssh://git@gitlab.com:2222/team/apps/other.git",
+        "https://gitlab.com:8443/team/apps/site.git",
+        "http://gitlab.com/team/apps/site.git",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        w.store
+            .write(move |ctx| repositories::confirm(ctx, project, other))
+            .await
+            .unwrap();
+        let text = format!("Ho {n}");
+        let input = json!({ "what": "comment", "number": 9, "on": "issue", "text": text });
+        let posting = agent.call(GITHUB_POST_TOOL, input);
+        w.approve().await;
+        posting.await.unwrap().unwrap();
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

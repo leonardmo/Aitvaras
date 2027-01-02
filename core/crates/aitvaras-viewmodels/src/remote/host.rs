@@ -1579,9 +1579,7 @@ async fn device_screen(
             let servers = servers.list().await.unwrap_or_default();
             details.model_servers = servers.into_iter().map(crate::model_servers::row).collect();
         }
-        if !gitlab {
-            details.without_gitlab();
-        }
+        details.for_viewer(gitlab);
         if last.as_ref() != Some(&details) {
             forward.push_page(details.clone());
             last = Some(details);

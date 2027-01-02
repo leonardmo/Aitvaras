@@ -217,11 +217,12 @@ pub struct DeviceDetails {
 }
 
 impl DeviceDetails {
-    /// For a viewer that can't read GitLab's sign-in, and with it nothing of
-    /// the page.
-    pub(crate) fn without_gitlab(&mut self) {
-        self.clis.retain(|row| row.cli != SignInCli::GitLab);
-        self.logins.retain(|row| row.cli != SignInCli::GitLab);
+    /// Leaves out what the viewer can't read: one that doesn't know GitLab's
+    /// sign-in could read nothing of the page with it.
+    pub(crate) fn for_viewer(&mut self, knows_gitlab: bool) {
+        let readable = |cli: SignInCli| knows_gitlab || cli != SignInCli::GitLab;
+        self.clis.retain(|row| readable(row.cli));
+        self.logins.retain(|row| readable(row.cli));
     }
 
     /// An older Aitvaras there says nothing about its CLIs' versions.
@@ -294,7 +295,7 @@ mod tests {
 
     #[test]
     fn an_older_viewer_gets_a_page_it_can_read() {
-        use crate::logins::SignInState;
+        use crate::logins::{LoginStage, SignInState};
         use crate::remote::wire::ScreenSpec;
 
         let device =
@@ -316,15 +317,38 @@ mod tests {
             state: SignInState::Missing,
             problem: None,
         });
-        let mut page = DeviceDetails::new(&report, clis.into(), Vec::new(), Vec::new(), Vec::new());
-        page.without_gitlab();
-        let sent = serde_json::to_value(&page).unwrap();
-        let clis: Vec<_> = sent["clis"].as_array().unwrap().iter().collect();
-        let names: Vec<_> = clis
-            .iter()
-            .map(|row| row["cli"].as_str().unwrap())
-            .collect();
-        assert_eq!(names, ["claudeCode", "codex", "gitHub"]);
+        let logins = SignInCli::ALL.map(|cli| LoginRow {
+            id: "1".into(),
+            cli,
+            account: None,
+            title: String::new(),
+            stage: LoginStage::Waiting,
+            link: None,
+            link_host: None,
+            fallback_link: None,
+            device_code: None,
+            relays_callback: false,
+            accepts_code: false,
+            callback_port: None,
+            message: None,
+            expires_ms: 0,
+        });
+        let page = DeviceDetails::new(&report, clis.into(), logins.into(), Vec::new(), Vec::new());
+        let old = ["claudeCode", "codex", "gitHub"];
+        let new = ["claudeCode", "codex", "gitHub", "gitLab"];
+        for (knows, names) in [(false, &old[..]), (true, &new[..])] {
+            let mut page = page.clone();
+            page.for_viewer(knows);
+            let sent = serde_json::to_value(&page).unwrap();
+            for list in ["clis", "logins"] {
+                let rows = sent[list].as_array().unwrap();
+                let sent: Vec<_> = rows
+                    .iter()
+                    .map(|row| row["cli"].as_str().unwrap())
+                    .collect();
+                assert_eq!(sent, names, "{list}");
+            }
+        }
     }
 
     fn row(name: &str, has_screen: bool, link: DeviceLink) -> DeviceRow {

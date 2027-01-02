@@ -179,7 +179,8 @@ fn orders_gitlab(text: &str) -> bool {
 
 /// `/merge` and `/close now`, but not `/home/user`.
 fn starts_with_a_command(line: &str) -> bool {
-    let first = line.trim_start().split(char::is_whitespace).next();
+    let end = |c: char| c.is_whitespace() || matches!(c, ',' | ':' | '.' | '!');
+    let first = line.trim_start().split(end).next();
     first
         .and_then(|word| word.strip_prefix('/'))
         .is_some_and(|word| {
@@ -1234,6 +1235,8 @@ mod tests {
         for order in [
             "/merge",
             "Thanks!\n  /approve",
+            "/deploy:staging/eu",
+            "/approve,/merge",
             "@dependabot merge",
             "hey @bors r+",
             "bors r+",

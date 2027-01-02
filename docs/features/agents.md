@@ -321,7 +321,8 @@ The server (or any peer) signs its CLIs in without anyone typing on it
   Claude Code (its other link calls back to a browser on the same machine).
   Closing the terminal cancels the sign-in. `aitvarasd accounts` lists the
   accounts with their sign-in. `aitvarasd login gh` and `login glab` run the
-  GitHub and GitLab CLIs' own logins, which have no accounts here. An app from before
+  GitHub and GitLab CLIs' own logins, which have no accounts here. The container image
+  comes with `gh` only. An app from before
   GitLab's sign-in gets another device's page without it: it couldn't read the page.
 - **Sign-in state** comes from the CLI's own status command, read like the
   agent setup check: an API-key login shows as "API key", not as signed in.
@@ -538,7 +539,8 @@ A small model says in one sentence what a command does (D30). How it looks is in
     Aitvaras noted. HTTPS and SSH addresses of the same repository count as the same.
   - A repository that GitHub has under another name now is not followed, nor an
     issue that was transferred to another one.
-    GitHub and GitLab tokens in the text are replaced, and `gh`'s, `glab`'s and git's own errors
+    GitHub and GitLab tokens in the text are replaced (not GitLab's for incoming mail,
+    which look like file names), and `gh`'s, `glab`'s and git's own errors
     are never passed on: git quotes files it can't read.
   - On a disk that ignores case, as most Macs have, a fetch fails when the remote
     has two branches that differ only in case. Git itself can't keep both there.

@@ -269,13 +269,6 @@ pub fn login_env(parent: &[(String, String)]) -> Vec<(String, String)> {
     env.retain(|(key, _)| !launch::NO_UPDATES.contains(&key.as_str()));
     env.extend(launch::NO_UPDATES.map(|key| (key.to_owned(), "1".to_owned())));
     env.push(("NO_COLOR".to_owned(), "1".to_owned()));
-    // `gh` and `glab` sign in where the tools look for it (D38).
-    let moved = ["GH_CONFIG_DIR", "GLAB_CONFIG_DIR", "XDG_CONFIG_HOME"];
-    env.retain(|(key, _)| !moved.contains(&key.as_str()));
-    let moved = parent
-        .iter()
-        .filter(|(key, _)| moved.contains(&key.as_str()));
-    env.extend(moved.cloned());
     env
 }
 
