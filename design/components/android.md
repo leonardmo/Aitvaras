@@ -500,8 +500,8 @@ own: beside the chat there is no room.
   rows below it, and each opens a sheet with three sliders (color, strength,
   brightness): Android has no color picker of its own.
 - A device's page has its connection, agents with their sign-in, "May use this
-  device" and its own settings. What only a Mac or a server does (updates of
-  the phone app, shortcuts, network addresses) is left out. While it can't be
+  device" and its own settings. What only a Mac or a server does (its own
+  updates, shortcuts, network addresses) is left out. While it can't be
   reached its rows are greyed, and the text below its state says why and what to do:
   it is offline, it can't be reached from here, or one side needs an update.
 - **Permissions** shows allowed commands as on the Mac, each with Remove, and **Allow
@@ -517,7 +517,27 @@ own: beside the chat there is no room.
   Settings, where a waiting device's card is, and a line above the chats leads
   there.
 - **This phone** starts with its name; empty, it is the phone's name in Android's
-  settings.
+  settings. Then **Version**, as on the Mac's page (`devices-and-sign-in.md`).
+
+### Updates
+
+The words, the buttons and the card are the Mac's: "Aitvaras 0.4.0" with what the last
+check found, **Update to 0.5.0…**, and a card "Update this phone?" that names both versions
+and has **Update** and Cancel. Below are **Check for updates automatically** and **Keep this
+version**. On purpose different:
+
+- **No "Update on its own".** Android asks before every installation and closes the app
+  for it. Going around that needs a permission to replace apps unseen, which Aitvaras
+  doesn't ask for.
+- **The card's last sentence** says what comes: "Android asks once more and closes the
+  app. Open it again afterwards."
+- **Allow updates first:** a row with **Open settings** while Android doesn't let Aitvaras
+  install apps. It comes before the download, because Android may close the app when that
+  is switched.
+- While it downloads, the row has a spinner. Android's question comes only when Aitvaras
+  is in front; until then the row waits. Cancelling or leaving it is no error: the button is back.
+- Another device's page that says this phone needs an update has **Update This Phone…**,
+  which opens this group.
 
 ## Sheets and dialogs
 

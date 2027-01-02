@@ -256,7 +256,8 @@ Decisions: D1, D5, D7, D8, D9, D11.
 
 ## Updates
 
-Within D32. M1 has the Mac's; the server's is in `aitvarasd update`.
+Within D32. The server's is in `aitvarasd update`; what follows is the Mac's, and
+"On a phone" says what differs there.
 
 - **This Mac → Version** shows the running version and what the last
   check found: up to date, "Version X is available", or why it can't
@@ -327,6 +328,26 @@ Within D32. M1 has the Mac's; the server's is in `aitvarasd update`.
   - A build signed with another certificate but a valid update signature
     would still install: the update key is the trust root, and it never
     leaves the release workflow and its offline backup.
+- **On a phone** (This phone → Version) the button, the check and its switch, and
+  **Keep this version** are the same. What differs:
+  - After **Update** on the card the app downloads the package, checks it and
+    hands it to Android, which asks once more, closes the app and replaces it.
+    Nothing opens it again, so the card says so. For this reason there is no
+    "Update on its own".
+  - Android wants the user's OK, once, before an app may install apps. Aitvaras
+    asks for it before it downloads anything, because Android may close the app
+    when the answer changes.
+  - It accepts a manifest (`aitvaras-android-update.json` on the latest release)
+    with a valid signature of the update key, for the Android app, with a newer
+    version and a build for this phone; then a package whose SHA-256 is the
+    manifest's, with this app's package name and certificate, the version the
+    user approved and a higher version code. The manifest of the server, which the
+    same key signs, is refused. What fails is deleted, and the page and the
+    activity log say why.
+  - The core checks manifest and package (`aitvaras-updates`, the same code as
+    the server's); the app checks what only Android can read from a package, and
+    Android checks the certificate again.
+  - A debug build has no update key and says "A debug build doesn't update itself."
 - **Another version on another device.** A device on the same major
   version syncs and shows "update available". One on another major
   version syncs nothing; the Devices page says which side needs the

@@ -124,6 +124,7 @@ import uniffi.aitvaras_viewmodels.FfiConverterTypeNewMemoryInput
 import uniffi.aitvaras_viewmodels.FfiConverterTypeNewProject
 import uniffi.aitvaras_viewmodels.FfiConverterTypeOpenError
 import uniffi.aitvaras_viewmodels.FfiConverterTypeOutdatedAgent
+import uniffi.aitvaras_viewmodels.FfiConverterTypePackageInstaller
 import uniffi.aitvaras_viewmodels.FfiConverterTypePairingOffer
 import uniffi.aitvaras_viewmodels.FfiConverterTypePermissionsListener
 import uniffi.aitvaras_viewmodels.FfiConverterTypeProjectFiles
@@ -185,6 +186,7 @@ import uniffi.aitvaras_viewmodels.NewMemoryInput
 import uniffi.aitvaras_viewmodels.NewProject
 import uniffi.aitvaras_viewmodels.OpenException
 import uniffi.aitvaras_viewmodels.OutdatedAgent
+import uniffi.aitvaras_viewmodels.PackageInstaller
 import uniffi.aitvaras_viewmodels.PairingOffer
 import uniffi.aitvaras_viewmodels.PermissionsListener
 import uniffi.aitvaras_viewmodels.ProjectFiles
@@ -276,6 +278,7 @@ import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferNewMemoryInput
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferNewProject
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferOpenError
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferOutdatedAgent
+import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferPackageInstaller
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferPairingOffer
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferPermissionsListener
 import uniffi.aitvaras_viewmodels.RustBuffer as RustBufferProjectFiles
@@ -1187,6 +1190,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_chat_file(
     ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_check_android_release(
+    ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_clear_activity(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_clear_project_caches(
@@ -1510,6 +1515,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_unpair(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_update_agent(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_update_android_app(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_aitvarascore_update_app(
     ): Int
@@ -1840,6 +1847,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_chat_file(`ptr`: Long,`chatId`: RustBuffer.ByValue,`path`: RustBuffer.ByValue,
     ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_check_android_release(`ptr`: Long,`running`: RustBuffer.ByValue,`key`: RustBuffer.ByValue,`testFeed`: RustBuffer.ByValue,
+    ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_clear_activity(`ptr`: Long,`days`: Int,`listener`: Long,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_clear_project_caches(`ptr`: Long,`projectId`: RustBuffer.ByValue,
@@ -2163,6 +2172,8 @@ internal object UniffiLib {
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_unpair(`ptr`: Long,`device`: RustBuffer.ByValue,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_update_agent(`ptr`: Long,`agent`: RustBufferChatAgent.ByValue,`to`: RustBufferUpdateTo.ByValue,
+    ): Long
+    external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_update_android_app(`ptr`: Long,`app`: RustBuffer.ByValue,`running`: RustBuffer.ByValue,`offered`: RustBuffer.ByValue,`key`: RustBuffer.ByValue,`testFeed`: RustBuffer.ByValue,`folder`: RustBuffer.ByValue,`installer`: Long,`listener`: Long,
     ): Long
     external fun uniffi_aitvaras_ffi_fn_method_aitvarascore_update_app(`ptr`: Long,`app`: RustBuffer.ByValue,`running`: RustBuffer.ByValue,`offered`: RustBuffer.ByValue,`keychainAsks`: Byte,`installer`: Long,`listener`: Long,
     ): Long
@@ -2667,6 +2678,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_chat_file() and 0xFFFF) != 43437) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_check_android_release() and 0xFFFF) != 65080) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_clear_activity() and 0xFFFF) != 10686) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -3151,6 +3165,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_update_agent() and 0xFFFF) != 43798) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_update_android_app() and 0xFFFF) != 47564) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_aitvarascore_update_app() and 0xFFFF) != 52525) {
@@ -4456,6 +4473,12 @@ public interface AitvarasCoreInterface {
     suspend fun `chatFile`(`chatId`: kotlin.String, `path`: kotlin.String): kotlin.String?
     
     /**
+     * The newest signed release of the Android app, if it is newer than
+     * `running`. `key` is the update key built into the app.
+     */
+    suspend fun `checkAndroidRelease`(`running`: kotlin.String, `key`: kotlin.String, `testFeed`: kotlin.String?): kotlin.String?
+    
+    /**
      * Requests a local approval and waits for the retention result.
      */
     suspend fun `clearActivity`(`days`: kotlin.UInt, `listener`: ActivityClearListener): kotlin.ULong?
@@ -5215,6 +5238,13 @@ public interface AitvarasCoreInterface {
      * how it goes on.
      */
     suspend fun `updateAgent`(`agent`: ChatAgent, `to`: UpdateTo)
+    
+    /**
+     * The Update button on Android (D32): a card for `running` → `offered`,
+     * then that version is downloaded into `folder`, checked, and given to
+     * `installer`. `false` when the user says no.
+     */
+    suspend fun `updateAndroidApp`(`app`: kotlin.String, `running`: kotlin.String, `offered`: kotlin.String, `key`: kotlin.String, `testFeed`: kotlin.String?, `folder`: kotlin.String, `installer`: PackageInstaller, `listener`: AppUpdateListener): kotlin.Boolean
     
     /**
      * The Update button (D32): a card for `running` → `offered`, then
@@ -6024,6 +6054,34 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
                 
         FfiConverterString.lower(`chatId`),
         FfiConverterString.lower(`path`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterOptionalString.lift(it) },
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
+     * The newest signed release of the Android app, if it is newer than
+     * `running`. `key` is the update key built into the app.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `checkAndroidRelease`(`running`: kotlin.String, `key`: kotlin.String, `testFeed`: kotlin.String?) : kotlin.String? {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_check_android_release(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`running`),
+        FfiConverterString.lower(`key`),
+        FfiConverterOptionalString.lower(`testFeed`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
@@ -9930,6 +9988,40 @@ open class AitvarasCore: Disposable, AutoCloseable, AitvarasCoreInterface
         // lift function
         { },
         
+        // Error FFI converter
+        CoreExceptionExternalErrorHandler,
+    )
+    }
+
+    
+    /**
+     * The Update button on Android (D32): a card for `running` → `offered`,
+     * then that version is downloaded into `folder`, checked, and given to
+     * `installer`. `false` when the user says no.
+     */
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `updateAndroidApp`(`app`: kotlin.String, `running`: kotlin.String, `offered`: kotlin.String, `key`: kotlin.String, `testFeed`: kotlin.String?, `folder`: kotlin.String, `installer`: PackageInstaller, `listener`: AppUpdateListener) : kotlin.Boolean {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_aitvaras_ffi_fn_method_aitvarascore_update_android_app(
+                uniffiHandle,
+                
+        FfiConverterString.lower(`app`),
+        FfiConverterString.lower(`running`),
+        FfiConverterString.lower(`offered`),
+        FfiConverterString.lower(`key`),
+        FfiConverterOptionalString.lower(`testFeed`),
+        FfiConverterString.lower(`folder`),
+        FfiConverterTypePackageInstaller.lower(`installer`),
+        FfiConverterTypeAppUpdateListener.lower(`listener`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_poll_i8(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_aitvaras_ffi_rust_future_complete_i8(future, continuation) },
+        { future -> UniffiLib.ffi_aitvaras_ffi_rust_future_free_i8(future) },
+        // lift function
+        { FfiConverterBoolean.lift(it) },
         // Error FFI converter
         CoreExceptionExternalErrorHandler,
     )
@@ -16786,6 +16878,8 @@ public object FfiConverterSequenceTypeWaitingPlace: FfiConverterRustBuffer<List<
         }
     }
 }
+
+
 
 
 

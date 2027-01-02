@@ -81,6 +81,7 @@ Aitvaras chat ([features/voice-and-meetings.md](features/voice-and-meetings.md))
 ## M3: Android
 - **The first app** shows what the first build shows on the Mac, for chats
   that run on the user's Mac or server (`design/components/android.md`).
+- **Releases:** a signed APK on GitHub Releases and an Update button in the app (D32).
 - **Spike before agents on the phone** (#110): on-device CLI agents (Codex
   static build; Claude Code through a bundled loader), plus size, login and
   store-policy checks.
