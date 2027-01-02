@@ -59,6 +59,8 @@ Notable changes per release. The format follows
 
 ### Fixed
 
+- **Aitvaras on the Mac no longer quits at midnight.** On the phone, "Today" in an open
+  Activity page now becomes "Yesterday" at midnight, too.
 - **Going on after the right usage limit:** when Codex doesn't say which limit it
   reached, the chat now waits for the one that is nearly or fully used, not for the
   weekly one. It corrects itself when newer numbers arrive, and the Mac and the phone
