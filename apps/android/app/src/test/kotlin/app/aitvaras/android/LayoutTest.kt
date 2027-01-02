@@ -216,7 +216,7 @@ class LayoutTest {
         ChatRow(ChatOnDevice("server", "Server", restricted())) {}
         SettingsBody(local(ChatMode.ASK, FullAccess(), newChat = {}))
         RequestCard(sensitive, "Server", false, CardInputs(), forChat = true, deny = {}, approve = {})
-        UsagePill(null, ContextGauge(50_000uL, 200_000uL, 0uL, false, false, 42u))
+        UsagePill(null, ContextGauge(50_000uL, 200_000uL, 0uL, false, false, 42u), local = true)
         val mine = modelServer(serverModel("small:4b", 32_768uL, true), serverModel("large", running = false), serverModel("chat-only", unusable = "Can't use tools"), confirmable = "seen")
         LocalTiles(listOf(mine, modelServer(problem = "Nothing answers.")), "server/small:4b", null) {}
         LocalTiles(emptyList(), null, {}) {}

@@ -2593,6 +2593,10 @@ impl aitvaras_sandbox::proxy::Answers for Model {
             let _ = stream.write_all(&start).await;
         })
     }
+
+    fn last_sign(&self) -> Option<tokio::time::Instant> {
+        Some(tokio::time::Instant::now())
+    }
 }
 
 async fn ask(port: u16, request: &str) -> String {
@@ -2670,6 +2674,10 @@ async fn a_launch_reaches_its_model_only_at_its_own_address() {
         assert!(!value.contains(&port.to_string()), "no variable names it");
     });
     prepared_answers(prepared, port, request).await;
+    // The model's sign of life counts for its CLI, which says nothing.
+    let started = ProcessTransport::spawn(&outside).expect("spawn");
+    assert!(started.last_sign().is_some());
+    started.close().await;
     // Another proxy's, such as `run_with_hosts` has, answers for no model.
     process.model = None;
     let without = Prepared::new(&process).expect("prepare");

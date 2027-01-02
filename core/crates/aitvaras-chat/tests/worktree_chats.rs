@@ -100,8 +100,10 @@ async fn start(s: &Setup, g: &Git, worktree: bool) -> ChatId {
 async fn started(s: &Setup, fake: &FakeLauncher, g: &Git, worktree: bool) -> ChatId {
     let before = fake.launched();
     let chat = start(s, g, worktree).await;
-    s.wait_until("the agent", |_| (fake.launched() > before).then_some(()))
-        .await;
+    s.wait_until("the agent to have the message", |_| {
+        (fake.launched() > before && !fake.latest().sent().is_empty()).then_some(())
+    })
+    .await;
     fake.latest().end_turn();
     s.wait_until("the turn to end", |s| {
         (!s.chat(chat).status.is_active()).then_some(())

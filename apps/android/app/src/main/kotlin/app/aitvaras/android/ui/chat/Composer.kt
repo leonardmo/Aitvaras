@@ -153,7 +153,7 @@ fun Composer(session: Session, chat: OpenChat) {
             chat.draft, { chat.draft = it }, if (chat.working) "Message for after this turn" else "Message", chat.attachments, { AttachButton(session, chat.attachments) },
             { settings?.let { ModelChip(it) { choosing = true } } }, rememberVoice(session.dictation, chat.written, !chat.sending),
         ) {
-            UsagePill(remember(device.details?.usage, summary?.agent, summary?.account, summary?.model) { Usage.of(device, summary?.agent, summary?.account, summary?.model.orEmpty()) }, live?.context, { chat.compact() }.takeIf { summary?.state != ChatState.MOVING })
+            UsagePill(remember(device.details?.usage, summary?.agent, summary?.account, summary?.model) { Usage.of(device, summary?.agent, summary?.account, summary?.model.orEmpty()) }, live?.context, summary?.agent == ChatAgent.PI, { chat.compact() }.takeIf { summary?.state != ChatState.MOVING })
             settings?.let { ModeChip(it) { choosing = true } }
         }
     }

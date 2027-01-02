@@ -223,6 +223,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0056_device_files",
         include_str!("../migrations/0056_device_files.sql"),
     ),
+    (
+        "0057_chat_meters",
+        include_str!("../migrations/0057_chat_meters.sql"),
+    ),
 ];
 
 /// The schema version this build creates and understands.

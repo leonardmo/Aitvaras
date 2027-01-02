@@ -65,6 +65,9 @@ Notable changes per release. The format follows
 
 ### Changed
 
+- **Context and speed of a local model** are there from the start of a chat and change
+  after every step, not only when the whole answer is done. They also last through a
+  restart.
 - **The whole answer first, then a short box:** an answer is no longer cut in two. What
   the agent did in short, the changed files and the checks stand in a box below it,
   which is amber when something is still open. Its links, lists and code are formatted,
@@ -95,6 +98,8 @@ Notable changes per release. The format follows
   when the agent asks again.
 - On the phone, a pressed notification that waited for its device no longer takes you
   away from the page you went to meanwhile.
+- **No false alarm for a slow local model:** a chat no longer says "No sign of life"
+  while the model loads or reads, as long as its server answers.
 - **A subchat runs on its parent's account.** Until now it took the oldest account of
   its agent, also when the chat ran on another one. Where the parent's account isn't
   available, the card says which one is used instead.
