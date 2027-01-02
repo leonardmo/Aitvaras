@@ -125,6 +125,17 @@ internal class SilentRemote : RemoteCore(NoHandle) {
     override suspend fun outdatedAgent(agent: ChatAgent) = outdated?.takeIf { it.stays || it.version !in hidden }
     override suspend fun hideOutdatedAgent(agent: ChatAgent, version: String) { hidden += version }
 
+    /** The servers a project's `.mcp.json` lists there, and each answer to the offer. */
+    var listed = emptyList<String>()
+    var listedProblem: Exception? = null
+    val offerAnswers = mutableListOf<Boolean>()
+    override suspend fun listedServers(chat: String) = listed
+    override suspend fun answerListedServers(chat: String, review: Boolean) {
+        listedProblem?.let { throw it }
+        offerAnswers += review
+        listed = emptyList()
+    }
+
     /** Each chat deleted there, with whether it is stopped first. */
     val deleted = mutableListOf<Pair<String, Boolean>>()
     override suspend fun deleteChat(chatId: String, stop: Boolean) { deleted += chatId to stop }

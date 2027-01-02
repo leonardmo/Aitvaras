@@ -6311,6 +6311,24 @@ impl RemoteDevice {
         }
     }
 
+    /// [`Core::listed_servers`] of a chat there: its project's folder is
+    /// there, and so are the servers' commands.
+    pub async fn listed_servers(&self, chat: &str) -> Result<Vec<String>, CoreError> {
+        let chat = chat.to_owned();
+        let asked = Action::ListedServers { chat };
+        match self.act(asked).await? {
+            Reply::ListedServers { names } => Ok(names),
+            _ => Err(unexpected()),
+        }
+    }
+
+    /// [`Core::answer_listed_servers`] there. The cards come with the chat.
+    pub async fn answer_listed_servers(&self, chat: &str, review: bool) -> Result<(), CoreError> {
+        let chat = chat.to_owned();
+        self.done(Action::AnswerListedServers { chat, review })
+            .await
+    }
+
     /// Keeps a chat there on its model's version ([`Core::keep_chat_model`]).
     pub async fn keep_chat_model(&self, chat: &str) -> Result<(), CoreError> {
         self.done(Action::KeepChatModel {

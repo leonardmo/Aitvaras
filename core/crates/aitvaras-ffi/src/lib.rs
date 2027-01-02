@@ -2452,6 +2452,20 @@ impl RemoteCore {
             .await
     }
 
+    /// The servers the chat's project lists in its `.mcp.json` there, while
+    /// the user hasn't answered the offer to look at them.
+    pub async fn listed_servers(&self, chat: String) -> Result<Vec<String>, CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.listed_servers(&chat).await }).await
+    }
+
+    /// Review gives each its own card in the chat.
+    pub async fn answer_listed_servers(&self, chat: String, review: bool) -> Result<(), CoreError> {
+        let r = self.remote.clone();
+        self.run(async move { r.answer_listed_servers(&chat, review).await })
+            .await
+    }
+
     /// Keeps a chat there on its model's version (#637).
     pub async fn keep_chat_model(&self, chat_id: String) -> Result<(), CoreError> {
         let client = self.remote.clone();

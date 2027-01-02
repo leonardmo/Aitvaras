@@ -1182,6 +1182,17 @@ impl ScreenHost {
             Action::Changes { action } => Reply::Changes {
                 reply: super::changes::act(&self.git, &core, from, action).await?,
             },
+            Action::ListedServers { chat } => {
+                super::commands::needs_screen(&core, from).await?;
+                Reply::ListedServers {
+                    names: core.listed_servers(&chat).await?,
+                }
+            }
+            Action::AnswerListedServers { chat, review } => {
+                super::commands::needs_screen(&core, from).await?;
+                core.answer_listed_servers(&chat, review).await?;
+                Reply::Done
+            }
             Action::ProjectCacheSize { project } => {
                 super::commands::needs_screen(&core, from).await?;
                 Reply::CacheSize {

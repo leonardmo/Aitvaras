@@ -50,6 +50,79 @@ final class ChangesTests: XCTestCase {
         XCTAssertEqual(all.map(ChangeLetter.letter), ["A", "M", "D", "R", "T", "N", "!"])
     }
 
+    // MARK: What the view says
+
+    /// A device whose git answers as a test says.
+    private final class SaidGit: ChatGit, @unchecked Sendable {
+        var away = false
+        var push: CoreError?
+        var url = ""
+        var files: [ChangedFileRow] = []
+        private(set) var discards: [[String]] = []
+
+        func chatChanges(chatId: String) async throws -> ChangesView {
+            if away { throw CoreError.Unreachable(message: "Home server is offline.") }
+            return ChangesView(
+                folder: "/home/user/site", inWorktree: true, branch: "fix-login", upstream: nil, ahead: 1, behind: 0,
+                files: files, disagreement: nil, pushRefusal: nil, forge: .gitHub, moreFiles: 0)
+        }
+        func chatDiff(chatId: String, path: String) async throws -> String { "" }
+        func commitChanges(chatId: String, message: String, paths: [String]) async throws -> String { "" }
+        func discardChanges(chatId: String, paths: [String]) async throws { discards.append(paths) }
+        func pushChatBranch(chatId: String) async throws -> String {
+            if let push { throw push }
+            return "fix-login"
+        }
+        func pullRequestPreview(chatId: String) async throws -> PullRequestDraft { Self.draft }
+        func openPullRequest(chatId: String, request: PullRequestDraft) async throws -> String { url }
+        func acceptGitState(chatId: String) async throws {}
+        func recreateWorktree(chatId: String) async throws {}
+
+        static let draft = PullRequestDraft(title: "a", description: "", base: "main", head: "fix-login", draft: false)
+    }
+
+    /// Away for long: that it may still happen stays, and only what reading
+    /// said goes once the device is back.
+    func testWhatMayStillBeDoneStays() async {
+        let git = SaidGit()
+        let model = ChangesModel(chat: "c", place: .device("server"), core: git)
+        await model.refresh()
+        git.away = true
+        git.push = .Unreachable(message: "Home server is offline. It may still be done there.")
+        await model.push()
+        XCTAssertEqual(model.notice?.contains("may still be done"), true, model.notice ?? "")
+        git.away = false
+        await model.refresh()
+        XCTAssertEqual(model.notice?.contains("may still be done"), true, model.notice ?? "")
+        await model.acceptGitState()
+        XCTAssertNil(model.notice)
+        git.away = true
+        await model.refresh()
+        XCTAssertEqual(model.notice?.contains("is offline"), true, model.notice ?? "")
+        git.away = false
+        await model.refresh()
+        XCTAssertNil(model.notice)
+    }
+
+    /// No paths would mean every file, also those that came since.
+    func testAnEmptyListDiscardsNothing() async {
+        let git = SaidGit()
+        let model = ChangesModel(chat: "c", place: .device("server"), core: git)
+        await model.refresh()
+        await model.discard()
+        XCTAssertEqual(git.discards, [])
+    }
+
+    func testOnlyAWebAddressIsOpened() async {
+        let git = SaidGit()
+        let model = ChangesModel(chat: "c", place: .device("server"), core: git)
+        for (url, opens) in [("https://example.org/pull/1", true), ("file:///etc/hosts", false), ("aitvaras://pair", false)] {
+            git.url = url
+            await model.openPullRequest(SaidGit.draft)
+            XCTAssertEqual(model.opened != nil, opens, url)
+        }
+    }
+
     // MARK: Against the real core and git
 
     private func git(_ arguments: String..., in folder: URL) throws {

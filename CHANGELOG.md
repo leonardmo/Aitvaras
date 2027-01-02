@@ -38,6 +38,9 @@ Notable changes per release. The format follows
 - **Changes of chats on other devices:** the Changes view with diff, Commit, Discard,
   Push and pull requests now works for chats on a server or another Mac, and on the
   phone, which also shows the branch of a chat's own worktree.
+- **A project's own MCP servers on other devices:** the offer to review the servers in
+  a project's `.mcp.json` now also comes in chats on a server or another Mac, on the
+  Mac and on the phone.
 - **Activity names the chat** an action happened in.
 - **Notifications on the Mac** also come for chats on your other devices, and a click
   opens the chat.

@@ -533,8 +533,7 @@ private struct TranscriptArea: View {
     let showsCards: Bool
     let project: String?
     /// Servers the project's `.mcp.json` lists, while the user hasn't
-    /// answered that offer. Only for chats on this Mac: the file and its
-    /// commands are on the device the chat runs on.
+    /// answered that offer.
     @State private var offered: [String] = []
     @State private var outdated: OutdatedAgent?
 
@@ -591,8 +590,7 @@ private struct TranscriptArea: View {
     }
 
     private func answerOffer(_ review: Bool) async throws {
-        guard case .mac(let core) = chat.target else { return }
-        _ = try await core.answerListedServers(chat: chat.id, review: review)
+        try await chat.target.answerListedServers(chat: chat.id, review: review)
         offered = []
     }
 
@@ -614,10 +612,11 @@ private struct TranscriptArea: View {
             }
         }
         .animation(Motion.allowsMovement ? AitvarasTokens.Spring.snappy : .linear(duration: AitvarasTokens.Duration.fast), value: follow.isFollowing)
-        .task {
+        .task(id: device?.isCurrent) {
+            guard !chat.isMirror, device?.isCurrent != false else { return offered = [] }
             // A file that can't be read is no offer.
-            guard case .mac(let core) = chat.target, !chat.isMirror else { return }
-            offered = (try? await core.listedServers(chat: chat.id)) ?? []
+            let listed = (try? await chat.target.listedServers(chat: chat.id)) ?? []
+            if !Task.isCancelled { offered = listed }
         }
         .task(id: outdatedAsk) {
             let ask = outdatedAsk

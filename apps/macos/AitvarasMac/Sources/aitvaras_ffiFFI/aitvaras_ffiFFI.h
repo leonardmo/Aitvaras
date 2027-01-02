@@ -1529,6 +1529,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_allow_proposal_again(uint64_t 
 uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_answer_access(uint64_t ptr, RustBuffer device, int8_t allowed, uint64_t asked_ms
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_ANSWER_LISTED_SERVERS
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_ANSWER_LISTED_SERVERS
+uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_answer_listed_servers(uint64_t ptr, RustBuffer chat, int8_t review
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_ANSWER_PLAN
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_ANSWER_PLAN
 uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_answer_plan(uint64_t ptr, RustBuffer chat_id, RustBuffer request, int8_t approve, RustBuffer feedback
@@ -1682,6 +1687,11 @@ uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_list_folder(uint64_t ptr, Rust
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_LIST_PROJECT_FILES
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_LIST_PROJECT_FILES
 uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_list_project_files(uint64_t ptr, RustBuffer project_id, RustBuffer path, int8_t hidden
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_LISTED_SERVERS
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_LISTED_SERVERS
+uint64_t uniffi_aitvaras_ffi_fn_method_remotecore_listed_servers(uint64_t ptr, RustBuffer chat
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_FN_METHOD_REMOTECORE_MARK_CHAT_SEEN
@@ -3685,6 +3695,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_answer_access(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_ANSWER_LISTED_SERVERS
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_ANSWER_LISTED_SERVERS
+uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_answer_listed_servers(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_ANSWER_PLAN
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_ANSWER_PLAN
 uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_answer_plan(void
@@ -3868,6 +3884,12 @@ uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_list_folder(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_LIST_PROJECT_FILES
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_LIST_PROJECT_FILES
 uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_list_project_files(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_LISTED_SERVERS
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_FFI_CHECKSUM_METHOD_REMOTECORE_LISTED_SERVERS
+uint16_t uniffi_aitvaras_ffi_checksum_method_remotecore_listed_servers(void
     
 );
 #endif

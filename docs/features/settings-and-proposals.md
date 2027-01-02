@@ -286,13 +286,15 @@ is tracked in #123.
 ### A project's own list
 
 Some repositories list MCP servers in `.mcp.json`. Chats don't load that
-file. Instead, a chat on this Mac in such a project offers once to look at
-them: Review or Not Now, remembered per project folder on this device.
+file. Instead, a chat in such a project offers once to look at them: Review or Not
+Now. That holds for a chat on any device, from the Mac and the phone: the device
+that runs the chat reads its own folder and remembers the answer for it. Only
+a device with a screen may ask or answer.
 
 - **The file is untrusted input.** Reading it adds and starts nothing. Review
-  puts an ordinary card in the chat for each server, for this project on this
-  device only, and approving works as for any other: a command is shown in full
-  and turns on only after a look at its tools.
+  puts an ordinary card in the chat for each server, only for this project and the
+  device that runs the chat. Approving works as for any other: a command is shown in
+  full and turns on only after a look at its tools.
 - **Read narrowly:** only a regular file in the project's folder, at most 64 KB
   and 10 servers. A link, a pipe or broken JSON is no offer.
 - **No values from the file.** A card and the database never hold what the file

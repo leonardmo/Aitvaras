@@ -6768,6 +6768,11 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
      */
     func answerAccess(device: String, allowed: Bool, askedMs: UInt64) async throws 
     
+    /**
+     * Review gives each its own card in the chat.
+     */
+    func answerListedServers(chat: String, review: Bool) async throws 
+    
     func answerPlan(chatId: String, request: String, approve: Bool, feedback: String?) async throws 
     
     func answerQuestions(chatId: String, request: String, answers: [QuestionAnswer]) async throws 
@@ -6893,6 +6898,12 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
      * project's folder, empty for the folder itself.
      */
     func listProjectFiles(projectId: String, path: String, hidden: Bool) async throws  -> ProjectFiles
+    
+    /**
+     * The servers the chat's project lists in its `.mcp.json` there, while
+     * the user hasn't answered the offer to look at them.
+     */
+    func listedServers(chat: String) async throws  -> [String]
     
     func markChatSeen(chatId: String) async throws 
     
@@ -7381,6 +7392,25 @@ open func answerAccess(device: String, allowed: Bool, askedMs: UInt64)async thro
             rustFutureFunc: {
                 uniffi_aitvaras_ffi_fn_method_remotecore_answer_access(
                         self.uniffiCloneHandle(),FfiConverterString.lower(device),FfiConverterBool.lower(allowed),FfiConverterUInt64.lower(askedMs)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_void,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * Review gives each its own card in the chat.
+     */
+open func answerListedServers(chat: String, review: Bool)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_answer_listed_servers(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(chat),FfiConverterBool.lower(review)
                 )
             },
             pollFunc: ffi_aitvaras_ffi_rust_future_poll_void,
@@ -7933,6 +7963,26 @@ open func listProjectFiles(projectId: String, path: String, hidden: Bool)async t
             completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
             freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
             liftFunc: FfiConverterTypeProjectFiles_lift,
+            errorHandler: FfiConverterTypeCoreError_lift
+        )
+}
+    
+    /**
+     * The servers the chat's project lists in its `.mcp.json` there, while
+     * the user hasn't answered the offer to look at them.
+     */
+open func listedServers(chat: String)async throws  -> [String]  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_aitvaras_ffi_fn_method_remotecore_listed_servers(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(chat)
+                )
+            },
+            pollFunc: ffi_aitvaras_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_aitvaras_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_aitvaras_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterSequenceString.lift,
             errorHandler: FfiConverterTypeCoreError_lift
         )
 }
@@ -10962,6 +11012,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_answer_access() != 17189) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_answer_listed_servers() != 57215) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_answer_plan() != 5420) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -11053,6 +11106,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_list_project_files() != 28406) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_listed_servers() != 35577) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_mark_chat_seen() != 32763) {

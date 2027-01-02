@@ -436,6 +436,24 @@ final class ServerPairingTests: XCTestCase {
         XCTAssertNil(session.changes, "another page closes it")
     }
 
+    /// The offer to look at the MCP servers of a project's own `.mcp.json`,
+    /// for a chat on the server (mcp-servers.md, "A project's own list").
+    func testTheServersProjectOffersItsOwnList() async throws {
+        let (session, server, garden) = try await gardenOnTheServer()
+        let folder = URL(fileURLWithPath: try XCTUnwrap(server.folder(for: garden)))
+        try Data(#"{"mcpServers": {"tracker": {"type": "http", "url": "http://127.0.0.1:9/mcp"}}}"#.utf8)
+            .write(to: folder.appendingPathComponent(".mcp.json"))
+        let started = await session.startChat(in: garden, on: .device(server.id), agent: .claudeCode, text: "Hello")
+        XCTAssertTrue(started, session.lastError ?? "")
+        let chat = try XCTUnwrap(session.openChat)
+        let offered = try await chat.target.listedServers(chat: chat.id)
+        XCTAssertEqual(offered, ["tracker"])
+        try await chat.target.answerListedServers(chat: chat.id, review: true)
+        try await until("its card") { chat.transcript.window.live.proposals.count == 1 }
+        let after = try await chat.target.listedServers(chat: chat.id)
+        XCTAssertEqual(after, [])
+    }
+
     @discardableResult
     private func git(_ arguments: [String], in folder: URL) throws -> String {
         let process = Process()
