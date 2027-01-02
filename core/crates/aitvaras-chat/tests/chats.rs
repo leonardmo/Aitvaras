@@ -96,13 +96,24 @@ fn context(s: &Setup, chat: ChatId) -> Option<(u64, u64)> {
 async fn a_launch_says_how_large_the_context_is() {
     let launcher = Arc::new(FakeLauncher::default());
     launcher.window.store(32_000, Ordering::SeqCst);
+    *launcher.models.lock().unwrap() = vec![aitvaras_agents::ModelInfo {
+        id: "small".into(),
+        aliases: Vec::new(),
+        name: "Small".into(),
+        description: String::new(),
+        efforts: Vec::new(),
+        default_effort: None,
+        default: true,
+        more: false,
+    }];
     let s = setup(launcher.clone()).await;
+    s.service.refresh_models(CLAUDE, false).await.unwrap();
     let chat = s
         .service
-        .start_chat(ProjectId::GENERAL, AgentKind::Pi, "Hello")
+        .start_chat(ProjectId::GENERAL, CLAUDE, "Hello")
         .await
         .unwrap();
-    s.service.set_model(chat, "server/small", "").await.unwrap();
+    s.service.set_model(chat, "small", "").await.unwrap();
     s.wait_until("the size", |s| {
         (meter(s, chat).window == Some(32_000)).then_some(())
     })
