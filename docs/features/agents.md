@@ -321,7 +321,8 @@ The server (or any peer) signs its CLIs in without anyone typing on it
   Claude Code (its other link calls back to a browser on the same machine).
   Closing the terminal cancels the sign-in. `aitvarasd accounts` lists the
   accounts with their sign-in. `aitvarasd login gh` and `login glab` run the
-  GitHub and GitLab CLIs' own logins, which have no accounts here.
+  GitHub and GitLab CLIs' own logins, which have no accounts here. An app from before
+  GitLab's sign-in gets another device's page without it: it couldn't read the page.
 - **Sign-in state** comes from the CLI's own status command, read like the
   agent setup check: an API-key login shows as "API key", not as signed in.
   A check that can't tell (the CLI's folder can't be cleaned, the CLI doesn't
@@ -530,7 +531,8 @@ A small model says in one sentence what a command does (D30). How it looks is in
     deleted again. If it stops in the middle, the agent hears which part is there.
   - Each post and push is in the activity log with its target, chat and agent.
   - Outside GitHub and GitLab, Aitvaras can't tell which branches are protected. A push to a
-    branch that is there already then asks every time.
+    branch that is there already then asks every time. So does a push of a new branch to
+    GitLab when its rules can't be read, since a rule can cover a name in advance.
   - **The project's own repository** is the one its remote named before the first
     agent ran there. An agent can change the remote's address, never what
     Aitvaras noted. HTTPS and SSH addresses of the same repository count as the same.

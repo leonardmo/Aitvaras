@@ -49,9 +49,12 @@ case "$method $path" in
   PUT*/publish)
     n=${path%/publish}; n=${n##*/}
     grep -q STUCK "$FAKE/drafts/$n" && no 'HTTP 500'
+    grep -q HELD "$FAKE/drafts/$n" && no 'dial tcp: timeout'
     cat "$FAKE/drafts/$n" >> "$FAKE/published"; echo >> "$FAKE/published"
     rm "$FAKE/drafts/$n";;
-  DELETE*/draft_notes/*) rm "$FAKE/drafts/${path##*/}";;
+  DELETE*/draft_notes/*)
+    grep -q HELD "$FAKE/drafts/${path##*/}" && no 'HTTP 500'
+    rm "$FAKE/drafts/${path##*/}";;
   POST*/notes) echo '{"id":77}';;
   *) no '404 Not Found (HTTP 404)';;
 esac
@@ -282,6 +285,21 @@ async fn no_other_project_is_reached() {
     let why = w.read(json!({ "what": "pull_request", "number": 7 })).await;
     assert!(why.unwrap_err().contains("another project"));
     w.answer(REQUEST, &request);
+    w.answer(
+        "projects/42/issues/9",
+        &json!({ "iid": 9, "project_id": 43, "title": "Secret" }),
+    );
+    w.answer(
+        "projects/42/pipelines/5",
+        &json!({ "id": 5, "project_id": 43 }),
+    );
+    for what in [
+        json!({ "what": "issue", "number": 9 }),
+        json!({ "what": "run", "number": 5 }),
+    ] {
+        let why = w.read(what.clone()).await.unwrap_err();
+        assert!(why.contains("another project"), "{what}: {why}");
+    }
 
     let w = lab_world().await;
     let mut moved = project();
@@ -451,6 +469,46 @@ async fn a_review_that_fails_is_taken_back_or_told_in_part() {
     assert!(why.contains(PAGE), "{why}");
     assert_eq!(w.published().len(), 2);
     assert_eq!(w.drafts(), ["1"]);
+    // No answer, and the draft can't be deleted: it may still be published.
+    let why = agent.post(review("HELD", 5)).await.unwrap_err();
+    assert!(why.contains("may have been posted"), "{why}");
+    assert!(why.contains("Drafts of it may be left"), "{why}");
+    // Its lines are of other commits than the ones the agent looked at.
+    let sent = w.sent().len();
+    let mut request: Value = serde_json::from_str(&w.noted(&REQUEST.replace('/', "_"))).unwrap();
+    request["diff_refs"]["head_sha"] = json!("c0");
+    w.answer(REQUEST, &request);
+    let why = agent.post(review("Other.", 5)).await.unwrap_err();
+    assert!(why.contains("other commits by now"), "{why}");
+    assert_eq!(w.sent().len(), sent);
+}
+
+/// A port in the SSH address is no other repository; another name is.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_projects_own_repository_is_known_behind_an_ssh_port() {
+    let w = lab_world().await;
+    let project = w.project;
+    let known = "ssh://git@gitlab.com:2222/team/apps/site.git";
+    sh(&w.repo, &["remote", "set-url", "origin", known]);
+    w.store
+        .write(move |ctx| repositories::confirm(ctx, project, known))
+        .await
+        .unwrap();
+    let agent = w.agent(Mode::FullAccess, None).await;
+    let input = json!({ "what": "comment", "number": 9, "on": "issue", "text": "Hi" });
+    agent.post(input).await.unwrap();
+    assert!(w.cards().is_empty());
+    let other = "ssh://git@gitlab.com:2222/team/apps/other.git";
+    w.store
+        .write(move |ctx| repositories::confirm(ctx, project, other))
+        .await
+        .unwrap();
+    let posting = agent.call(
+        GITHUB_POST_TOOL,
+        json!({ "what": "comment", "number": 9, "on": "issue", "text": "Ho" }),
+    );
+    w.approve().await;
+    posting.await.unwrap().unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -534,6 +592,26 @@ async fn a_push_to_gitlab_keeps_its_rules() {
     project["ci_config_path"] = json!("ci/part.yml");
     w.answer(site, &project);
     asks("ci/part.yml", "again: {}\n").await;
+    asks("ci/OTHER.YML", "capitals: {}\n").await;
+    project["ci_config_path"] = json!("ci/pipeline@alex/site");
+    w.answer(site, &project);
+    asks("ci/pipeline", "test: {}\n").await;
+    // Nobody can tell which file it is, so each counts that may be it.
+    project.as_object_mut().unwrap().remove("ci_config_path");
+    w.answer(site, &project);
+    asks("ci/part.yml", "once more: {}\n").await;
+
+    // Nor whether a rule covers a new branch.
+    std::fs::remove_file(w.root.join("fake/projects_42_protected_branches")).unwrap();
+    sh(&w.repo, &["checkout", "-q", "-b", "fresh"]);
+    w.commit("new");
+    let pushing = agent.call(GIT_PUSH_TOOL, json!({}));
+    let card = w.approve().await;
+    assert!(
+        card.detail
+            .contains("can't tell whether this branch is protected")
+    );
+    pushing.await.unwrap().unwrap();
 
     // GitLab would rewrite the branch.
     let update = json!({ "update_from_main": true });

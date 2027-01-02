@@ -410,16 +410,17 @@ impl Call {
     /// The project's own repository, as Aitvaras noted its remote. Unlike for
     /// reading, Full access changes nothing about it.
     fn is_own(&self, address: &RepoAddress) -> bool {
+        self.known_remote()
+            .is_some_and(|known| super::same(&known, address))
+    }
+
+    fn known_remote(&self) -> Option<RepoAddress> {
         let project = self.project;
         let known = self
             .shared
             .store
             .read(move |conn| repositories::remote(conn, project));
-        known
-            .ok()
-            .flatten()
-            .and_then(|known| RepoAddress::parse(&known))
-            .is_some_and(|known| super::same(&known, address))
+        RepoAddress::parse(&known.ok()??)
     }
 
     /// The call as it runs: a card in every mode for the reasons in `why`,
@@ -457,8 +458,15 @@ impl Call {
     }
 
     fn is_own_repository(&self, repository: &Repository) -> bool {
-        RepoAddress::parse(&format!("https://{repository}"))
-            .is_some_and(|address| self.is_own(&address))
+        self.known_remote().is_some_and(|known| {
+            let safe = match url::Url::parse(known.as_str()) {
+                // The port is SSH's own: posts go to the server's usual one.
+                Ok(url) if url.scheme() == "ssh" => true,
+                Ok(url) => url.scheme() == "https" && url.port().is_none(),
+                Err(_) => true,
+            };
+            safe && Repository::at(&known).as_ref() == Some(repository)
+        })
     }
 
     /// Where the post goes, as the server has it now: the pull request's
@@ -810,7 +818,7 @@ impl Call {
             folder: &self.folder,
             repository: &repository,
         };
-        let custom = reader.has_custom_ci().await;
+        let custom = reader.custom_ci().await;
         (Runs::GitLab { custom }, PIPELINES)
     }
 
@@ -843,8 +851,13 @@ impl Call {
         if push.workflows {
             why.push(warning);
         }
-        // A branch that isn't there yet can't be protected already.
-        if protected != Protected::No && push.from.is_some() {
+        // On GitLab a rule can cover a branch that isn't there yet.
+        let unknown = match protected {
+            Protected::No | Protected::Yes => false,
+            Protected::Absent => push.from.is_some(),
+            Protected::Unknown => push.from.is_some() || warning == PIPELINES,
+        };
+        if unknown {
             why.push(UNKNOWN);
         }
         let input = json!({

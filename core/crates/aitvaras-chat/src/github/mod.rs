@@ -549,7 +549,8 @@ pub(crate) fn clean(text: &str) -> String {
 /// program printed it. GitHub's start with `gh`, a letter for the kind and `_`,
 /// or with `github_`, and have a long part without `_`, which names in code
 /// don't. GitLab's start with `gl`, letters for the kind and `-`, and go on with
-/// a long text that has capitals or is all letters and digits.
+/// a long text that switches between small letters, capitals and digits far more
+/// often than words do, or with 40 letters and digits.
 fn redact(text: &str) -> String {
     const REMOVED: &str = "[token removed]";
     let in_word = |c: char| c.is_ascii_alphanumeric() || c == '_';
@@ -569,8 +570,14 @@ fn redact(text: &str) -> String {
         };
         let end = after.find(|c| !in_word(c) && c != '-');
         let run = &after[..end.unwrap_or(after.len())];
-        let solid = run.split(['-', '_']).any(|part| part.len() >= 32);
-        run.len() >= 20 && (solid || run.contains(|c: char| c.is_ascii_uppercase()))
+        let solid = run.split(['-', '_']).any(|part| part.len() >= 40);
+        let kinds: Vec<_> = (run.bytes())
+            .filter(u8::is_ascii_alphanumeric)
+            .map(|b| (b.is_ascii_uppercase(), b.is_ascii_digit()))
+            .collect();
+        let switches = kinds.windows(2).filter(|two| two[0] != two[1]).count();
+        let capitals = kinds.contains(&(true, false));
+        run.len() >= 20 && (solid || capitals && 4 * switches >= kinds.len())
     };
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -791,7 +798,7 @@ mod tests {
     #[test]
     fn a_gitlab_token_goes_nowhere() {
         let long = "aB3dE6gH9jK2mN5pQ8rS";
-        let hex = "0123456789abcdef".repeat(2);
+        let hex = "0123456789abcdef01234567".repeat(2)[..40].to_owned();
         for (kind, rest) in [
             ("glpat", long.to_owned()),
             ("glpat", format!("{long}.01.a1b2c3d4e")),
@@ -806,8 +813,15 @@ mod tests {
                 "x=[token removed], https://oauth2:[token removed]@gitlab.com/a"
             );
         }
-        let fine = "glass-and-some-other-long-words glue-2-with-a-long-name glpat-short";
-        assert_eq!(redact(fine), fine);
+        let hash = "0123456789abcdef".repeat(2);
+        for fine in [
+            "glass-and-some-other-long-words glue-2-with-a-long-name glpat-short",
+            "docs/global-settings-for-the-API-and-CLI.md",
+            "singleton-Pattern-in-the-Core-Crate",
+            &format!("global-{hash}.css"),
+        ] {
+            assert_eq!(redact(fine), fine);
+        }
     }
 
     #[test]

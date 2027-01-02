@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::access::AccessRow;
 use crate::accounts::{AgentAccount, BundledPi};
-use crate::logins::{CliRow, LoginRow};
+use crate::logins::{CliRow, LoginRow, SignInCli};
 use crate::model_servers::ModelServerRow;
 use crate::usage::AgentUsage;
 
@@ -217,6 +217,13 @@ pub struct DeviceDetails {
 }
 
 impl DeviceDetails {
+    /// For a viewer that can't read GitLab's sign-in, and with it nothing of
+    /// the page.
+    pub(crate) fn without_gitlab(&mut self) {
+        self.clis.retain(|row| row.cli != SignInCli::GitLab);
+        self.logins.retain(|row| row.cli != SignInCli::GitLab);
+    }
+
     /// An older Aitvaras there says nothing about its CLIs' versions.
     pub(crate) fn name_programs(&mut self) {
         if self.may_use && self.programs.is_none() {
@@ -284,6 +291,41 @@ pub trait DeviceListener: Send + Sync {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_older_viewer_gets_a_page_it_can_read() {
+        use crate::logins::SignInState;
+        use crate::remote::wire::ScreenSpec;
+
+        let device =
+            |screen| serde_json::from_value::<ScreenSpec>(screen).expect("a screen it knows");
+        // What one before GitLab's sign-in asks for, and one that knows it.
+        assert_eq!(
+            device(serde_json::json!({ "type": "device" })),
+            ScreenSpec::Device { gitlab: false }
+        );
+        assert_eq!(
+            device(serde_json::json!({ "type": "device", "gitlab": true })),
+            ScreenSpec::Device { gitlab: true }
+        );
+
+        let report = StatusReport::default();
+        let clis = SignInCli::ALL.map(|cli| CliRow {
+            cli,
+            title: String::new(),
+            state: SignInState::Missing,
+            problem: None,
+        });
+        let mut page = DeviceDetails::new(&report, clis.into(), Vec::new(), Vec::new(), Vec::new());
+        page.without_gitlab();
+        let sent = serde_json::to_value(&page).unwrap();
+        let clis: Vec<_> = sent["clis"].as_array().unwrap().iter().collect();
+        let names: Vec<_> = clis
+            .iter()
+            .map(|row| row["cli"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["claudeCode", "codex", "gitHub"]);
+    }
 
     fn row(name: &str, has_screen: bool, link: DeviceLink) -> DeviceRow {
         DeviceRow {

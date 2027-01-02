@@ -269,6 +269,13 @@ pub fn login_env(parent: &[(String, String)]) -> Vec<(String, String)> {
     env.retain(|(key, _)| !launch::NO_UPDATES.contains(&key.as_str()));
     env.extend(launch::NO_UPDATES.map(|key| (key.to_owned(), "1".to_owned())));
     env.push(("NO_COLOR".to_owned(), "1".to_owned()));
+    // `gh` and `glab` sign in where the tools look for it (D38).
+    let moved = ["GH_CONFIG_DIR", "GLAB_CONFIG_DIR", "XDG_CONFIG_HOME"];
+    env.retain(|(key, _)| !moved.contains(&key.as_str()));
+    let moved = parent
+        .iter()
+        .filter(|(key, _)| moved.contains(&key.as_str()));
+    env.extend(moved.cloned());
     env
 }
 
@@ -734,13 +741,13 @@ mod tests {
     fn a_gitlab_code_and_link_are_read() {
         let mut prompt = LoginPrompt::default();
         for line in [
-            "First copy your one-time code: 0A44L90H",
+            "First copy your one-time code: 12AB34CD",
             "Then open this URL on any device to authorize: https://gitlab.com/oauth/device",
             "Waiting for authorization...",
         ] {
             read_line(LoginCli::GitLab, line, &mut prompt);
         }
-        assert_eq!(prompt.device_code.as_deref(), Some("0A44L90H"));
+        assert_eq!(prompt.device_code.as_deref(), Some("12AB34CD"));
         assert_eq!(
             prompt.link.as_deref(),
             Some("https://gitlab.com/oauth/device")

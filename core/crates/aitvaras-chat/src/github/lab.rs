@@ -226,16 +226,19 @@ impl Reader<'_> {
         if more { Err(unreadable()) } else { Ok(None) }
     }
 
-    /// Whether its pipelines come from another file than the usual one. Also
-    /// when nobody can tell.
-    pub(super) async fn has_custom_ci(&self) -> bool {
-        let Ok(project) = self.project().await else {
-            return true;
-        };
-        match project.answer.get("ci_config_path") {
-            Some(Value::Null) => false,
-            Some(Value::String(path)) => !matches!(path.as_str(), "" | ".gitlab-ci.yml"),
-            _ => true,
+    /// The file its pipelines come from when that isn't the usual one; an
+    /// empty name when nobody can tell.
+    pub(super) async fn custom_ci(&self) -> Option<String> {
+        let project = self.project().await.ok();
+        match project
+            .as_ref()
+            .and_then(|one| one.answer.get("ci_config_path"))
+        {
+            Some(Value::Null) => None,
+            Some(Value::String(path)) => {
+                (!matches!(path.as_str(), "" | ".gitlab-ci.yml")).then(|| path.clone())
+            }
+            _ => Some(String::new()),
         }
     }
 
@@ -325,10 +328,11 @@ impl Reader<'_> {
             let Err((refused, _)) = self.send("PUT", &publish, &json!({})).await else {
                 continue;
             };
-            // A draft that was published is gone.
+            // A draft that was published is gone. One that is still there
+            // may be published in a moment, unless it can be deleted.
             let clear = match self.json(&draft, &[]).await {
                 Err(Refused::NotFound) => continue,
-                Ok(_) => true,
+                Ok(_) => self.send("DELETE", &draft, &json!({})).await.is_ok(),
                 Err(_) => false,
             };
             let left = self.clean_up(&drafts, &before, &wanted).await;

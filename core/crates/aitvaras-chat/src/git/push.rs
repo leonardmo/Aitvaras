@@ -50,13 +50,13 @@ pub struct Push {
 }
 
 /// What the remote runs by itself, and from which files it takes that.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Runs {
     GitHub,
-    /// `custom`: the project names another file than GitLab's usual one, or
-    /// nobody could tell.
+    /// `custom`: the other file the project names instead of GitLab's usual
+    /// one; empty when nobody could tell.
     GitLab {
-        custom: bool,
+        custom: Option<String>,
     },
     /// A server Aitvaras doesn't know: any of them.
     Unknown,
@@ -257,26 +257,26 @@ impl Push {
     /// on this branch or on the default one. Anything unclear counts as a
     /// change.
     async fn changes_workflows(&self, main: Option<String>) -> bool {
-        match self.runs {
+        match &self.runs {
             Runs::GitHub => self.changes_actions(main).await,
-            Runs::GitLab { custom } => self.changes_gitlab_ci(main, custom).await,
+            Runs::GitLab { custom } => self.changes_gitlab_ci(main, custom.as_deref()).await,
             Runs::Unknown => {
-                self.changes_actions(main.clone()).await
-                    || self.changes_gitlab_ci(main, false).await
+                self.changes_actions(main.clone()).await || self.changes_gitlab_ci(main, None).await
             }
         }
     }
 
     /// The same for GitLab: its usual file, and with an `include` in it or
-    /// another file in its place every YAML file, since any may be a part.
-    async fn changes_gitlab_ci(&self, main: Option<String>, custom: bool) -> bool {
+    /// another file in its place that one and every YAML file, since any may
+    /// be a part.
+    async fn changes_gitlab_ci(&self, main: Option<String>, custom: Option<&str>) -> bool {
         let Some(now) = self.root(&self.commit).await else {
             return true;
         };
         let config = |tree: &[Entry]| -> Option<Entry> {
             (tree.iter().find(|entry| entry.name == GITLAB_CI)).cloned()
         };
-        let all = custom
+        let all = custom.is_some()
             || match config(&now) {
                 None => false,
                 Some(file) if file.mode.starts_with(b"100") => {
@@ -286,14 +286,17 @@ impl Push {
                 Some(_) => true,
             };
         if self.from.is_none() && main.is_none() {
-            return config(&now).is_some() || custom;
+            return config(&now).is_some() || custom.is_some();
         }
+        // Of `folder/file@group/project`, the file. Any with its name counts.
+        let named = custom.and_then(|path| path.split('@').next()?.rsplit('/').next());
+        let named = named.unwrap_or_default().as_bytes();
         for there in self.from.iter().chain(&main) {
             let Some(there) = self.root(there).await else {
                 continue;
             };
             let same = config(&there) == config(&now);
-            if same && !(all && self.changes_yaml(there, now.clone()).await) {
+            if same && !(all && self.changes_yaml(there, now.clone(), named).await) {
                 return false;
             }
         }
@@ -307,9 +310,9 @@ impl Push {
         entries(&self.hashed(root, "tree").await?, root.len() / 2)
     }
 
-    /// Whether a YAML file differs between two folders, at any depth.
-    /// Folders that are the same aren't opened.
-    async fn changes_yaml(&self, old: Vec<Entry>, new: Vec<Entry>) -> bool {
+    /// Whether a YAML file or one with the name `named` differs between two
+    /// folders, at any depth. Folders that are the same aren't opened.
+    async fn changes_yaml(&self, old: Vec<Entry>, new: Vec<Entry>, named: &[u8]) -> bool {
         let mut left = vec![(old, new)];
         let mut opened = 0;
         while let Some((old, new)) = left.pop() {
@@ -319,7 +322,8 @@ impl Push {
                 .map(|one| one.name.as_slice())
                 .collect();
             for name in names {
-                let yaml = name.ends_with(b".yml") || name.ends_with(b".yaml");
+                let lower = name.to_ascii_lowercase();
+                let yaml = name == named || lower.ends_with(b".yml") || lower.ends_with(b".yaml");
                 let mut pair = [Vec::new(), Vec::new()];
                 for (side, inside) in [&old, &new].into_iter().zip(&mut pair) {
                     let Some(entry) = side.iter().find(|entry| entry.name == name) else {

@@ -1272,7 +1272,7 @@ pub(crate) async fn run_subscription<P, F>(
     // and starts over with a fresh Reset when it's back.
     let always = matches!(
         spec,
-        ScreenSpec::Chats | ScreenSpec::Device | ScreenSpec::Waiting | ScreenSpec::Approvals
+        ScreenSpec::Chats | ScreenSpec::Device { .. } | ScreenSpec::Waiting | ScreenSpec::Approvals
     );
     // Both senders live in `client`, which this task holds.
     let mut rests = client.rests.subscribe();
