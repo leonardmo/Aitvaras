@@ -2,7 +2,7 @@
 
 For #757. Question: is Apple Mail fast and complete enough as the first source of mail, and which way in asks for
 the least? Tested on macOS 27.2 with made-up mail. A real mailbox gave the same
-answer; its numbers aren't published.
+answer; only what was learned is noted here.
 
 ## The ways
 

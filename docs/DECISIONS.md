@@ -1886,7 +1886,8 @@ subchat's text, so it is never chosen without a word.
 ### D50: An agent gets only the mail the user allowed 🔍
 *Proposed, not built (#757).*
 - **The search runs where the mail is.** Before the user's yes an agent learns nothing of what
-  was found: no subject, no sender, no number. Only that there is nothing, if so.
+  was found: no subject, no sender, no number. It does learn whether there is anything, since only then a card
+  comes; five empty searches in a row are the limit.
 - **Two ways, and the user picks.** Selected emails: one card, exactly those. Free search: the agent searches and
   reads by itself in the accounts and the period the user allowed, for this chat, until they end it or don't use it
   for a day. The agent may propose either. Free search turns web access off in the chat, with Aitvaras's GitHub and server

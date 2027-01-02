@@ -93,6 +93,7 @@ switch it on: only the cards do.
   - A chat that runs without the sandbox can reach the web with a command. Its card says so.
   - A fork and a chat that gets text from this one have web access off too.
   - Commands still reach what they reached before: GitHub, the package registries and the hosts allowed in the project. Another host is a card.
+- **It ends by itself** when the chat is archived or moved to another device. So does opening selected emails again.
 - **Ending it** stops further reading at once. It can't take back what the company got, and the card and the list say so.
 
 ### For both
@@ -143,10 +144,10 @@ module and at the same checks, never a second system.
 | Helper models: title, explanation, reviewer, memory | only receivers on the list, otherwise a local one or none. Without a reviewer Auto shows the card |
 | Another chat reads or searches this one, a message, a brief, a subchat | refused, or the user is asked, unless its model is on the list. It gets the mark with the text |
 | A fork, Continue Here, a Move, copies on other devices | the mark goes along. A device that doesn't know it gets no text |
-| Memories | carry the same list |
+| Memories | carry the same list. Web access off stays with the chat and doesn't go along |
 | Web pages and searches | off from free search on, also after it ended, until the user allows them, except Codex's own search while it runs; unchanged with selected emails |
 | Commands | as before: GitHub, the registries and the project's hosts stay open. Another host is a card with web access off; otherwise Auto's reviewer may allow it |
-| An MCP server | asks once per server and chat before the first call, reading ones too: what the agent writes into a call goes to that server. The servers a CLI brings itself, such as a browser, and the connectors of its account count too. To check when building: that each CLI asks Aitvaras for them |
+| An MCP server | asks once per server and chat, in every mode, before the first call, reading ones too: what the agent writes into a call goes to that server. The servers a CLI brings itself, such as a browser, and the connectors of its account count too. To check when building: that each CLI asks Aitvaras for them |
 | Files and commits | not held back, see below |
 | A push, comment, review or pull request; commands on a server the user allowed | not held back, as in any chat (D38, D42): Ask shows a card, in Auto the reviewer decides, which doesn't know that mail was read, and Full access asks nothing. Where there is a card, it says "This chat has read your mail". With web access off they are off too |
 
@@ -164,7 +165,7 @@ module and at the same checks, never a second system.
 | Where | What |
 |---|---|
 | The chat's history, its copies on other devices, a handover's file | "Read 12 emails" and why; never a subject, a sender or text. What the agent itself writes, thinks or prints with a command stays, under the mark |
-| Attachments the agent opens | in the chat's own temp folder, gone when the agent ends |
+| Attachments the agent opens | kept like files the user attaches to a chat: closed to other chats (D31) |
 | The list behind that line | asked from the device with the mail each time it is opened, never stored elsewhere |
 | The stored card, the chat's rows and Activity | the number, accounts and period, the agent's reason and its search words. In free search those can repeat something from an email |
 | The copy of Mail's index, made for a search | only in memory, never as a file (how, without disturbing Mail, is the first thing to test when building): in Full access without the sandbox an agent could read one |
@@ -212,7 +213,7 @@ every device. No provider, sender or folder name is written into the code.
 - **The phone and the server ask the device with the mail** over the mesh (D7). It searches, shows the
   card and decides; the card appears on every device that may answer for it (D35).
   **Only a device with a screen may answer** a mail card, never a server: nobody clicks there, so a hacked one could allow itself (as in D43). Only those devices get the list
-  of senders and subjects, too. Text crosses
+  of senders and subjects, too. The same holds for the cards about web access and a new receiver, and a message that came from a server can neither use nor renew free search. Text crosses
   the mesh only after the yes.
 - **It needs "May use this device"** on the device with the mail (D35), and the mail card on top. D7's "always" doesn't exist for mail.
 - **The asking device says** which chat, which agent and which company runs its model. The card names that device.
