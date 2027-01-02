@@ -4,8 +4,8 @@ import SwiftUI
 
 private typealias Tokens = AitvarasTokens
 
-/// What a turn leaves behind (activity-panel.md, "Summary"): the agent's own
-/// two or three sentences, and what Aitvaras knows from the calls. Its
+/// The box that ends a turn, below its answer (activity-panel.md, "The box"):
+/// the agent's own two or three sentences, and what Aitvaras knows from the calls. Its
 /// height is what it says, measured by the list.
 struct TurnSummary: View {
     let model: TurnPanelModel
@@ -17,10 +17,10 @@ struct TurnSummary: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             head
-            if model.narration != nil || !facts.isEmpty {
+            if model.saysMore {
                 VStack(alignment: .leading, spacing: Tokens.Space.sm) {
                     if let text = model.narration {
-                        Text(verbatim: text)
+                        SaidText(blocks: activity.said, plain: text)
                             .textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -39,13 +39,31 @@ struct TurnSummary: View {
         .foregroundStyle(Tokens.Color.Text.primary)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
-            shape.fill(activity.phase == .finished ? Tokens.Color.State.finishedTint : Tokens.Color.Fill.secondary)
+            shape.fill(Self.tint(activity).color)
         }
         .clipShape(shape)
         .background { shape.fill(Tokens.Color.Surface.card).tokenShadow(Tokens.Shadow.card) }
         .overlay { shape.strokeBorder(Tokens.Color.Line.separator, lineWidth: 0.5).allowsHitTesting(false) }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Summary")
+        .accessibilityLabel(Self.tint(activity) == .amber ? "In short, something is open" : "In short")
+    }
+
+    /// Green, amber when something is open or waits for the user, or neutral
+    /// for a turn that didn't finish.
+    enum Tint: String {
+        case green, amber, neutral
+
+        var color: SwiftUI.Color {
+            switch self {
+            case .green: Tokens.Color.State.finishedTint
+            case .amber: Tokens.Color.State.needsYouCard
+            case .neutral: Tokens.Color.Surface.cardWell
+            }
+        }
+    }
+
+    static func tint(_ activity: TurnActivity) -> Tint {
+        activity.phase == .finished ? (activity.open ? .amber : .green) : .neutral
     }
 
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: Tokens.Radius.lg, style: .circular) }
@@ -53,7 +71,7 @@ struct TurnSummary: View {
 
     private var head: some View {
         HStack(spacing: Tokens.Space.sm) {
-            StateDot(state: activity.phase.dot)
+            StateDot(state: Self.tint(activity) == .amber ? .needsYou : activity.phase.dot)
             Text(model.title(at: model.clock())).fontWeight(Tokens.FontWeight.semibold)
             Spacer(minLength: Tokens.Space.sm)
             Text(meta)

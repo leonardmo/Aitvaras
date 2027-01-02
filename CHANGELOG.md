@@ -52,7 +52,6 @@ Notable changes per release. The format follows
   address and keep its key, give any of your devices its key, a Linux server too, and set
   each tool to Reads, Changes or Critical. A server that moves to another host never gets
   the old key, sign-in or Always allow.
-
 - **A chat says when it continues by itself:** "Continues by itself at 14:30" or
   "Waiting for a subchat" above the message field, with Don't Continue. "Don't Start by
   Itself" in the chat's menu turns it off. New on the phone.
@@ -72,6 +71,10 @@ Notable changes per release. The format follows
 - On the Mac, the bar that says another chat waits for you also shows while you look at a
   chat's changes.
 - The dialog that deletes a chat says when a command still runs in it.
+- **The whole answer first, then a short box:** an answer is no longer cut in two. What
+  the agent did in short, the changed files and the checks stand in a box below it,
+  which is amber when something is still open. Its links, lists and code are formatted,
+  and each link names the site it goes to.
 - **Activity on the Mac** starts with the newest, grouped by day, as on the phone. A
   denied action no longer looks like a failed one.
 - An answered plan is one line; Show opens its text.
@@ -84,6 +87,8 @@ Notable changes per release. The format follows
 
 ### Fixed
 
+- **A memory saved after an answer** no longer makes the chat say that the turn ended
+  without one (#683).
 - **Aitvaras on the Mac no longer quits at midnight.** On the phone, "Today" in an open
   Activity page now becomes "Yesterday" at midnight, too.
 - **Going on after the right usage limit:** when Codex doesn't say which limit it

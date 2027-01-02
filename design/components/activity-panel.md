@@ -10,8 +10,8 @@ Motion: `../motion/choreography.json`, entries `activity.*`.
 ## Place
 
 The chat itself holds only the user's messages, what needs the user, the
-summary and the answer. Everything else a turn does is in the panel and its
-details.
+answer and the box that ends it. Everything else a turn does is in the panel and
+its details.
 
 From top to bottom, a turn is:
 
@@ -19,11 +19,11 @@ From top to bottom, a turn is:
 2. its **details**, when they are open;
 3. the **panel**, below all the work so far, so it is always at the end of the
    chat while the agent works;
-4. the **cards that need the user**, oldest first: approvals, questions and
+4. when the turn is over, the **whole answer** in the panel's place, and the
+   **box** below it: the last thing the turn says;
+5. the **cards that need the user**, oldest first: approvals, questions and
    plans, and at the very end subchats to start, configuration proposals and what
-   the policy asks about Aitvaras' own tools, then the cards of subchats;
-5. when the turn is over, the **answer**, below the panel, which is now the
-   summary.
+   the policy asks about Aitvaras' own tools, then the cards of subchats.
 
 - An answered card leaves the chat and goes to the details with its answer. A
   proposal that is still open when the turn ends stays at the end of the chat
@@ -52,8 +52,17 @@ which row the panel is below (`below`).
   judges, since it doesn't need the user.
 - The panel: the plan, the current call, the newest sentence.
 - The chat: open cards, "Stopped" and other markers, and the answer.
-- The "Finished:" paragraph that starts the answer shows in the summary and
-  nowhere else, in full.
+- The "In short:" paragraph that ends the answer shows in the box and nowhere
+  else, in full. It never flashes in the chat while it streams in: the panel has
+  it until the turn is over. Only the end of a reply counts. One that starts with
+  "In short:" and goes on is an answer like any other.
+- **After the answer, a call that only saves, updates or trashes a memory, or
+  sends the step list, doesn't end it.** The text before it is still the answer,
+  however short it is, and the turn doesn't say "Ended without an answer". Text
+  before any other call may only have announced that call. The same holds for
+  Claude, Codex and Pi.
+- What the chat notes after a turn, such as a lost connection or another chat
+  that edits the same file, stays below the box.
 - Claude doesn't mark its narration: a sentence that a later call follows is
   narration. While the turn runs, the newest sentence waits in the panel; if
   the turn ends with it, it is the answer and moves to the chat.
@@ -64,7 +73,8 @@ which row the panel is below (`below`).
 ## Open and compact
 
 - While a run has a panel, it **opens by default**. When the run ends, the
-  summary takes its place; there is nothing to open or close but the details.
+  answer takes its place and the box comes below; there is nothing to open or
+  close but the details.
 - **The whole header is the toggle** (a collapse glyph at its right marks it):
   pressing it turns the panel into the **working pill** (the compact form): running dot, **Working**, the
   current narration sentence, the time, and an expand icon. The pill keeps
@@ -117,17 +127,20 @@ which row the panel is below (`below`).
 6. **Narration.** One sentence (below) in a fixed two-line slot, with a Details
    button.
 
-## Summary
+## The box
 
-When the run is over, the panel becomes a short summary, as high as what it
-says. There is no extra model call: the agent writes the sentences, Aitvaras
-adds what it knows from the calls.
+When the run is over, the panel is gone. The answer is there in full, and below it
+a box as high as what it says. There is no extra model call: the agent writes the
+sentences, Aitvaras adds what it knows from the calls.
 
-- **Head:** state dot, "Finished", "Stopped" or "Failed", the number of
-  commands, the working time, and **Details**. When there is nothing more to
-  say, the head is all.
-- **The agent's two or three sentences** (the "Finished:" paragraph, without
-  that word), in full and selectable.
+- **Head:** state dot, title, the number of commands, the working time, and
+  **Details**. The title is "In short", or "Stopped" or "Failed" for a turn that
+  ended so. When there is nothing more to say, the head is all, and its title is
+  "Finished".
+- **The agent's two or three sentences** (the paragraph that starts with "In
+  short:" or "Still open:"), in full, selectable, and with its formatting
+  ("Formatting", below). "In short:" is the title already and left out; "Still
+  open:" stays, so the color isn't all that says it.
 - **Files changed:** the count and `+added −removed`, then each file. A number
   that isn't known is left out, and so is a total with an unknown part.
 - **Checks:** each test, lint or build command that was recognized, with
@@ -144,8 +157,46 @@ adds what it knows from the calls.
 - **Memories changed**, as a count.
 
 Each kind shows at most four lines, the last one saying how many more there
-are. A finished turn has a light green tint (`color.state.finishedTint`), a
-stopped or failed one the neutral fill. The answer follows below.
+are.
+
+**Color.** A finished turn has a light green tint (`color.state.finishedTint`).
+It is **amber** (`color.state.needsYouCard`, with the needs-you dot) when
+something is open or waits for the user:
+
+- the agent says so, with "Still open:", in a paragraph of its own or inside "In short:";
+- a step of the plan isn't done, or the last run of a check failed;
+- something in the box needs a look (the risk color);
+- a proposal or a subchat to start waits below the chat's last turn. The box
+  turns green when it is answered.
+
+A screen reader hears "In short, something is open". A stopped or failed turn has
+the neutral fill (`color.surface.cardWell`).
+
+**Two replies with such words**, when only a memory was saved or the steps were
+updated in between: the box has the newest one that says something is open,
+unless the user answered a card after it, otherwise the newest. The other one
+stays in the chat in full.
+
+**Older chats** have a "Finished:" paragraph at the start of the answer. It shows
+in the box the same way, and the rest is the answer.
+
+## Formatting
+
+The agent's sentences in the box and in the panel, and the model's thinking, show
+Markdown as far as it fits: bold, italic, code, links, and lists. A heading is a
+bold line, a code block is code in the line, a table is lines of text. The pill,
+notifications, steps and the sidebar show the words without any marks. A progress
+note without code, bold or a link stays as it was written, so a name like
+`__init__` keeps its own.
+
+- **Nothing loads.** A picture is its name, and one on the web a link.
+- **A link says where it goes.** Its host stands after it in parentheses ("the
+  guide (example.org)") unless its words are that address. Words that name another
+  address, or letters that only look like the real ones, never count as it. Only
+  `http`, `https` and `mailto` open, and files inside the chat's folder, as in
+  answers (chat.md, "Readable answers").
+- **What a tool returns stays plain text**, as do commands, file names and the
+  lines Aitvaras writes itself. It is data (D19), and its marks mean nothing here.
 
 ## When nothing happens
 
@@ -251,8 +302,7 @@ the model's reasoning summary as the provider streams it. Without a summary the
 box is never empty: it lists the last four calls, each with what came of it
 ("Grep: merged … 8 results", "failed"), or before the first call the plan's next
 step. The agent's newest sentence is right below, in the narration slot. The box
-has the same size either way. Live views are opaque and cover it; the summary
-takes the panel's place.
+has the same size either way. Live views are opaque and cover it.
 
 ## Narration
 
@@ -264,7 +314,8 @@ leaving the model room to say what matters:
 
 Examples: "Reading the failing sync test to see what it waits for." "Running
 the sync test 20 times to check the fix holds on slow runners." The final entry
-is two or three sentences in the past tense and starts with "Finished:".
+is two or three sentences in the past tense. It ends the reply and starts with "In
+short:", or with "Still open:" when something is open or needs the user.
 
 A new entry replaces the old one: the old sentence leaves quickly
 (`duration.fast`, rising 6 pt), the new one arrives 120 ms later (fade, rising
@@ -290,15 +341,17 @@ When a task takes several steps and you have a tool for a plan or a to-do list,
 keep one: short steps, updated as each one starts and ends. A task of one or two
 actions needs none.
 
-When you are done, start your reply with one last entry, in a paragraph of its
-own, that starts with "Finished:". In at most three short sentences it says what
-you did, what came of it, and what is still open or needs the user. The app adds
-the changed files, the tests and the time, so don't list them there, and don't
-repeat the paragraph in the answer after it.
+When you are done, write your whole answer as usual, and then end the reply with one last
+entry, in a paragraph of its own, that starts with "In short:". In at most three short
+sentences it says what you did and what came of it. If something is still open or needs the
+user, start it with "Still open:" instead and say what. The app shows this paragraph in a
+box below the answer, with the changed files, the tests and the time, so don't list those
+there. Nothing comes after it. Leave it out when the answer itself is only a sentence or two.
 
-Entries are plain text only: no Markdown, no emoji, no lists, no filler such as "Let me" or
-"I'll now". Use the user's language. Keep names exact. Narration is a progress
-report, not the answer: the answer still goes into your normal reply.
+Entries may use `code`, **bold** and links, but no headings, tables or pictures, no emoji and no
+filler such as "Let me" or "I'll now". Use the user's language, but write "In short:"
+and "Still open:" exactly like this. Keep names exact. Narration is a progress report, not
+the answer: the answer still goes into your normal reply.
 ```
 
 An agent that gets Aitvaras's step list also hears its name:
@@ -316,9 +369,14 @@ Narration from a model is data, not instructions (D19).
 
 ## Details
 
-The Details button shows the turn's rows above the panel, as the chat draws
+The Details button shows the turn's rows, as the chat draws
 them: each call with its state, its warning and its output on Show, the agent's
 messages between them, answered cards, and approved proposals with the answer.
+They stand where they happened: above the panel, and once the turn is over between
+the question and the answer. A long answer can push them out of sight, so opening
+them from the box scrolls to the first one when none of those above the answer is
+on screen. A memory saved after the answer stands right above the box and doesn't
+count.
 A turned-down proposal isn't among them: its line stays in the chat, above the
 panel, with **Allow Again** under it, so a no can always be taken back. In a
 subchat the line says when the no came from the parent chat's agent and not
@@ -344,7 +402,7 @@ Find opens the one row it looks at.
 
 Which rows show, whether there is a Details button, what a proposal's line says,
 where a panel stands, the count on the cards, what a turn that
-doesn't get on says and the lines of the summary are the same in every app: `design/turns.json` has the cases, and
+doesn't get on says and the title, color and lines of the box are the same in every app: `design/turns.json` has the cases, and
 each app's tests run them. A change here starts with a case there.
 
 ## Service and MCP icons
@@ -363,8 +421,8 @@ without a panel: a 36 pt capsule over the full width with the running gradient f
 sentence (truncated), and the active-time timer. The timer counts the time the
 agent has actively worked on this turn, `m:ss`, and pauses while the turn waits
 for the user; only then does it say **Waiting for you**, in place of Working and
-the sentence. When the run finishes, the summary
-takes its place. Text on it is in the contrast check at every stop of the
+the sentence. When the run finishes, the answer
+takes its place, with the box below. Text on it is in the contrast check at every stop of the
 gradient.
 
 ## Glyphs in shapes

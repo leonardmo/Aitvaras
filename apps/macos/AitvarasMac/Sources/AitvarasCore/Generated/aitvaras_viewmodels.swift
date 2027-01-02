@@ -17626,6 +17626,10 @@ public struct TurnActivity: Equatable, Hashable {
      * Different files edited.
      */
     public var files: UInt32
+    /**
+     * The newest sentence, or the agent's words in the box of a turn that is
+     * over. Without Markdown's marks.
+     */
     public var narration: String?
     /**
      * The end of the model's reasoning summary, while it streams.
@@ -17685,6 +17689,16 @@ public struct TurnActivity: Equatable, Hashable {
      * is no Details button.
      */
     public var hasDetails: Bool
+    /**
+     * `narration` and `thinking` with their formatting: paragraphs and list
+     * items only, each link with its host. An older peer sends none.
+     */
+    public var said: [MdBlock]
+    public var thought: [MdBlock]
+    /**
+     * The turn is over, and something in it is open or waits for the user.
+     */
+    public var `open`: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -17703,7 +17717,11 @@ public struct TurnActivity: Equatable, Hashable {
          */calls: UInt32, 
         /**
          * Different files edited.
-         */files: UInt32, narration: String?, 
+         */files: UInt32, 
+        /**
+         * The newest sentence, or the agent's words in the box of a turn that is
+         * over. Without Markdown's marks.
+         */narration: String?, 
         /**
          * The end of the model's reasoning summary, while it streams.
          */thinking: String?, 
@@ -17747,7 +17765,14 @@ public struct TurnActivity: Equatable, Hashable {
         /**
          * Whether any of the turn's rows is among its details. Without one there
          * is no Details button.
-         */hasDetails: Bool = true) {
+         */hasDetails: Bool = true, 
+        /**
+         * `narration` and `thinking` with their formatting: paragraphs and list
+         * items only, each link with its host. An older peer sends none.
+         */said: [MdBlock] = [], thought: [MdBlock] = [], 
+        /**
+         * The turn is over, and something in it is open or waits for the user.
+         */`open`: Bool = false) {
         self.phase = phase
         self.panel = panel
         self.steps = steps
@@ -17769,6 +17794,9 @@ public struct TurnActivity: Equatable, Hashable {
         self.memories = memories
         self.stuck = stuck
         self.hasDetails = hasDetails
+        self.said = said
+        self.thought = thought
+        self.`open` = `open`
     }
 
     
@@ -17807,7 +17835,10 @@ public struct FfiConverterTypeTurnActivity: FfiConverterRustBuffer {
                 warned: FfiConverterOptionString.read(from: &buf), 
                 memories: FfiConverterUInt32.read(from: &buf), 
                 stuck: FfiConverterOptionTypeTurnStuck.read(from: &buf), 
-                hasDetails: FfiConverterBool.read(from: &buf)
+                hasDetails: FfiConverterBool.read(from: &buf), 
+                said: FfiConverterSequenceTypeMdBlock.read(from: &buf), 
+                thought: FfiConverterSequenceTypeMdBlock.read(from: &buf), 
+                open: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -17833,6 +17864,9 @@ public struct FfiConverterTypeTurnActivity: FfiConverterRustBuffer {
         FfiConverterUInt32.write(value.memories, into: &buf)
         FfiConverterOptionTypeTurnStuck.write(value.stuck, into: &buf)
         FfiConverterBool.write(value.hasDetails, into: &buf)
+        FfiConverterSequenceTypeMdBlock.write(value.said, into: &buf)
+        FfiConverterSequenceTypeMdBlock.write(value.thought, into: &buf)
+        FfiConverterBool.write(value.`open`, into: &buf)
     }
 }
 

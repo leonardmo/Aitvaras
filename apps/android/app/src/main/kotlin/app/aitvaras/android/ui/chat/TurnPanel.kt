@@ -67,6 +67,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.coerceAtLeast
@@ -324,8 +325,7 @@ private fun PanelBody(stage: TurnStage, detailsOpen: Boolean, toggleDetails: () 
             }
         }
         Row(Modifier.padding(start = T.Space.md, end = T.Space.s, top = T.Space.sm, bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(T.Space.sm), verticalAlignment = Alignment.CenterVertically) {
-            val said = TurnWords.narration(activity).orEmpty()
-            Narration(said, Modifier.weight(1f).height(42.dp * large))
+            Narration(saidText(activity.said, activity.narration.orEmpty()), Modifier.weight(1f).height(42.dp * large))
             if (activity.hasDetails) DetailsButton(detailsOpen, toggleDetails)
         }
     }
@@ -554,7 +554,7 @@ private fun Idle(stage: TurnStage) {
         val thinking = activity.thinking
         val recent = TurnWords.recentCalls(activity)
         val next = activity.steps.firstOrNull { it.state != ActivityStepState.DONE }
-        if (thinking != null) Text(thinking.trim(), color = T.Color.Text.primary(), maxLines = 5, overflow = TextOverflow.StartEllipsis, style = TypeRole.Footnote.style())
+        if (thinking != null) Text(saidText(activity.thought, thinking), color = T.Color.Text.primary(), maxLines = 5, overflow = TextOverflow.StartEllipsis, style = TypeRole.Footnote.style())
         else if (recent.isNotEmpty()) Column(verticalArrangement = Arrangement.spacedBy(T.Space.xs)) { for (call in recent) RecentCall(call) }
         else if (next != null) Text("Next: ${next.text}", color = T.Color.Text.secondary(), maxLines = 2, overflow = TextOverflow.Ellipsis, style = TypeRole.Footnote.style())
     }
@@ -631,7 +631,7 @@ private val ToolRowState.word
 
 /** One sentence in a slot of two lines; the next one takes its place. */
 @Composable
-private fun Narration(text: String, modifier: Modifier) {
+private fun Narration(text: AnnotatedString, modifier: Modifier) {
     val (rise, leave) = with(LocalDensity.current) { Moves.NarrationLine.narrationNewOffsetY.start.dp.roundToPx() to Moves.NarrationLine.narrationOldOffsetY.end.dp.roundToPx() }
     AnimatedContent(
         text, modifier, label = "narration",

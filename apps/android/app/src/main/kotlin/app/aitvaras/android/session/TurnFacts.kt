@@ -3,13 +3,19 @@ package app.aitvaras.android.session
 import uniffi.aitvaras_viewmodels.ActivityStepState
 import uniffi.aitvaras_viewmodels.CheckResult
 import uniffi.aitvaras_viewmodels.TurnActivity
+import uniffi.aitvaras_viewmodels.TurnPhase
 
-/** A line of a turn's summary (activity-panel.md, "Summary"), the same as the Mac's `TurnSummary.Fact`. */
+/** A line of a turn's summary (activity-panel.md, "The box"), the same as the Mac's `TurnSummary.Fact`. */
 data class Fact(val kind: Kind, val text: String, val added: UInt? = null, val removed: UInt? = null) {
     enum class Kind { FILES, FILE, PASSED, FAILED, UNKNOWN, ALERT, WARNED, OPEN, MEMORY }
 }
 
+/** The box: green, amber when something is open or waits for the user, or neutral for a turn that didn't finish. */
+enum class BoxTint { GREEN, AMBER, NEUTRAL }
+
 object TurnFacts {
+    fun tint(activity: TurnActivity) = if (activity.phase != TurnPhase.FINISHED) BoxTint.NEUTRAL else if (activity.open) BoxTint.AMBER else BoxTint.GREEN
+
     /** Lines per kind of fact; the details have the rest. */
     private const val MOST = 4
 

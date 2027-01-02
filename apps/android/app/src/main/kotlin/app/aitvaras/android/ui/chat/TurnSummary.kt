@@ -22,11 +22,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import app.aitvaras.android.R
+import app.aitvaras.android.session.BoxTint
 import app.aitvaras.android.session.Fact
 import app.aitvaras.android.session.TurnFacts
 import app.aitvaras.android.session.TurnWords
 import app.aitvaras.android.ui.AitvarasButton
 import app.aitvaras.android.ui.ButtonKind
+import app.aitvaras.android.ui.DotState
 import app.aitvaras.android.ui.StateDot
 import app.aitvaras.android.ui.Symbol
 import app.aitvaras.android.ui.TypeRole
@@ -34,28 +36,34 @@ import app.aitvaras.android.ui.softShadow
 import app.aitvaras.tokens.AitvarasTokens as T
 import uniffi.aitvaras_viewmodels.ActivityStepState
 import uniffi.aitvaras_viewmodels.TurnActivity
-import uniffi.aitvaras_viewmodels.TurnPhase
 
 /**
- * What a turn leaves behind (activity-panel.md, "Summary"): the agent's own
- * two or three sentences, and what Aitvaras knows from the calls.
+ * What a turn leaves behind (activity-panel.md, "The box"), below its answer: the agent's
+ * own two or three sentences, and what Aitvaras knows from the calls.
  */
 @Composable
 internal fun TurnSummary(activity: TurnActivity, detailsOpen: Boolean, toggleDetails: () -> Unit, modifier: Modifier = Modifier) {
     val facts = remember(activity) { TurnFacts.of(activity) }
-    val said = TurnWords.narration(activity)
+    val plain = activity.narration
+    val tint = TurnFacts.tint(activity)
     val now = remember(activity) { System.currentTimeMillis() }
     val shape = RoundedCornerShape(T.Radius.lg)
     Column(
         modifier.fillMaxWidth().softShadow(T.Shadow.card, T.Radius.lg).clip(shape).background(T.Color.Surface.card())
-            .background(if (activity.phase == TurnPhase.FINISHED) T.Color.State.finishedTint() else T.Color.Fill.secondary())
-            .border(HAIRLINE, T.Color.Line.separator(), shape).semantics { contentDescription = "Summary" },
+            .background(
+                when (tint) {
+                    BoxTint.GREEN -> T.Color.State.finishedTint()
+                    BoxTint.AMBER -> T.Color.State.needsYouCard()
+                    BoxTint.NEUTRAL -> T.Color.Surface.cardWell()
+                },
+            )
+            .border(HAIRLINE, T.Color.Line.separator(), shape).semantics { contentDescription = if (tint == BoxTint.AMBER) "In short, something is open" else "In short" },
     ) {
         Row(
             Modifier.heightIn(min = T.Control.touch).padding(start = T.Space.md, end = T.Space.xs),
             horizontalArrangement = Arrangement.spacedBy(T.Space.sm), verticalAlignment = Alignment.CenterVertically,
         ) {
-            StateDot(activity.phase.dot)
+            StateDot(if (tint == BoxTint.AMBER) DotState.NeedsYou else activity.phase.dot)
             // With large text the numbers go below the title.
             FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(TurnWords.title(activity, now), Modifier.padding(end = T.Space.sm), color = T.Color.Text.primary(), style = TypeRole.Footnote.style(T.FontWeight.semibold))
@@ -63,16 +71,16 @@ internal fun TurnSummary(activity: TurnActivity, detailsOpen: Boolean, toggleDet
             }
             if (activity.hasDetails) DetailsButton(detailsOpen, toggleDetails)
         }
-        if (said != null || facts.isNotEmpty()) Column(
+        if (plain != null || facts.isNotEmpty()) Column(
             Modifier.padding(start = T.Space.md, end = T.Space.md, bottom = T.Space.md), verticalArrangement = Arrangement.spacedBy(T.Space.sm),
         ) {
-            if (said != null) MessageText({ said }) { Text(said, color = T.Color.Text.primary(), style = TypeRole.Row.style()) }
+            if (plain != null) MessageText({ plain }) { Text(saidText(activity.said, plain), color = T.Color.Text.primary(), style = TypeRole.Row.style()) }
             if (facts.isNotEmpty()) Column(verticalArrangement = Arrangement.spacedBy(T.Space.xs)) { for (fact in facts) FactLine(fact) }
         }
     }
 }
 
-/** Shows the turn's rows above the panel, and hides them again. */
+/** Shows the turn's rows, and hides them again. */
 @Composable
 internal fun DetailsButton(open: Boolean, toggle: () -> Unit) = AitvarasButton(
     "Details", Modifier.semantics { stateDescription = if (open) "Shown" else "Hidden" }, if (open) ButtonKind.Secondary else ButtonKind.Plain, small = true, onClick = toggle,

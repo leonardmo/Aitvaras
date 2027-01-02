@@ -100,13 +100,17 @@ extension GallerySample {
     static func summary(entries: [ActivityEntry]) -> TurnActivity {
         var done = activity(
             .finished, steps: 4, entries: entries,
-            narration: "Finished: The sync test waits for the merged event instead of a fixed 200 ms, "
+            narration: "The sync test waits for the merged event instead of a fixed 200 ms, "
                 + "and passed 20 times in a row. The same wait is still in two other tests.")
         done.changes = [
             FileChange(path: "sync_test.rs", added: 14, removed: 6), FileChange(path: "sync_events.rs", added: 3, removed: 0),
         ]
         done.checks = [CheckResult(command: "cargo test sync", passed: true)]
         done.commands = 7
+        // As the core sends it: each link with its host.
+        done.said = parseMarkdown(
+            text: "The sync test waits for the `merged` event instead of a fixed 200 ms, and passed **20 times** in a row. "
+                + "The same wait is still in two other tests, see [the notes](https://example.org/sync) (example.org).").blocks
         return done
     }
 
@@ -129,7 +133,8 @@ extension GallerySample {
         let saying = "Running the sync test 20 times to check the fix holds on slow runners."
         let details = panel(activity(.working, entries: entries, narration: saying))
         details.detailsOpen = true
-        var rough = activity(.finished, steps: 2, entries: entries, narration: "Finished: The change is in, but one test still fails.")
+        var rough = activity(.finished, steps: 2, entries: entries, narration: "The change is in, but one test still fails.")
+        rough.open = true
         rough.changes = (1...6).map { FileChange(path: "src/module_\($0)/very_long_file_name_\($0).rs", added: 10, removed: 2) }
         rough.files = 6
         rough.checks = [

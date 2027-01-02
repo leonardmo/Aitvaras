@@ -369,7 +369,7 @@ private struct PanelBody: View {
         HStack(alignment: .top, spacing: Tokens.Space.sm) {
             ZStack(alignment: .topLeading) {
                 if let text = model.narration {
-                    Text(text)
+                    SaidText(blocks: activity.said, plain: text)
                         .lineLimit(2)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                         .id(text)
@@ -624,7 +624,7 @@ private struct Idle: View {
                 Spacer(minLength: 0)
             }
             if let thinking = model.activity.thinking {
-                Text(thinking)
+                SaidText(blocks: model.activity.thought, plain: thinking)
                     .lineLimit(5)
                     .truncationMode(.head)
                     .frame(maxWidth: .infinity, alignment: .leading)
