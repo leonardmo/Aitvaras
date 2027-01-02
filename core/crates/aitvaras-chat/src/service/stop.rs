@@ -168,3 +168,75 @@ impl ChatService {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use aitvaras_agents::{AgentKind, SessionStart};
+    use aitvaras_model::ProjectId;
+    use aitvaras_policy::{Engine, ToolRegistry};
+    use aitvaras_store::{Store, StoreConfig};
+    use aitvaras_testkit::{ManualClock, RecordingNotifier, SequentialIds};
+
+    use super::*;
+    use crate::{LaunchError, LaunchMode, Launcher};
+
+    /// Its agents start forever.
+    #[derive(Debug, Default)]
+    struct Starting(tokio::sync::Notify);
+
+    #[async_trait::async_trait]
+    impl Launcher for Starting {
+        async fn launch(
+            &self,
+            _kind: AgentKind,
+            _cwd: &std::path::Path,
+            _start: SessionStart,
+            _mode: LaunchMode,
+        ) -> Result<Arc<dyn Agent>, LaunchError> {
+            self.0.notify_one();
+            std::future::pending().await
+        }
+    }
+
+    /// A start that notices the quit before `shutdown` came to its chat is no
+    /// failed turn: the chat stays as it is, for the next start to say that
+    /// Aitvaras quit.
+    #[tokio::test]
+    async fn a_start_that_ends_as_the_app_quits_fails_no_turn() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(StoreConfig {
+            path: dir.path().join("t.sqlite"),
+            clock: ManualClock::new(),
+            ids: SequentialIds::new(),
+            readers: 2,
+        })
+        .unwrap();
+        let engine = Engine::new(store.clone(), ToolRegistry::new(), RecordingNotifier::new());
+        let launcher = Arc::new(Starting::default());
+        let service = ChatService::new(
+            store.clone(),
+            engine,
+            launcher.clone(),
+            dir.path().join("workspace"),
+            SequentialIds::new(),
+        );
+        service.recover().await.unwrap();
+        let chat = (service.start_chat(ProjectId::GENERAL, AgentKind::Claude, "work"))
+            .await
+            .unwrap();
+        launcher.0.notified().await;
+        let before = service.record(chat).await.unwrap();
+        assert_eq!(before.status, ChatStatus::Running);
+
+        // The first step of `shutdown`. The start is through with it once it
+        // gives up its lock.
+        let session = lock(&service.sessions)[&chat].clone();
+        service.closing.cancel();
+        drop(session.launching.lock().await);
+        let after = service.record(chat).await.unwrap();
+        assert_eq!((after.status, after.rows), (before.status, before.rows));
+        service.shutdown().await;
+        let after = service.record(chat).await.unwrap();
+        assert_eq!(after.status, ChatStatus::Running);
+    }
+}
