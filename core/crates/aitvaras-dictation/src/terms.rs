@@ -234,7 +234,8 @@ impl From<String> for Text {
     }
 }
 
-/// The most words that are heard for one term ("use effect").
+/// The most words that are heard for one term ("use effect"), if it doesn't
+/// have more itself.
 const MOST_WORDS: usize = 4;
 
 /// Up to here the engine isn't sure of a word, and below `VERY_UNSURE` it
@@ -381,6 +382,7 @@ fn heard_words(text: &str, parts: &[Part]) -> Vec<Word> {
 /// A term that some words may be.
 struct Match<'a> {
     apart: f32,
+    letters: usize,
     /// It is written like this already.
     written: bool,
     /// The engine guessed one of the words.
@@ -391,24 +393,52 @@ struct Match<'a> {
     term: &'a Term,
 }
 
-/// Whether `one` doesn't count because of `other`: the same term that a word
-/// beside it makes no closer ("the Howalski", "UniFFI I"), or the user's own
-/// word where the chat only spells it another way.
+/// Whether `one` doesn't count because of `other`: the same term with a word
+/// more or less that fits it better, or the user's own word where the chat
+/// only spells it another way.
 fn gives_way(one: &Match<'_>, other: &Match<'_>) -> bool {
-    let (words, fewer) = (&one.words, &other.words);
-    // One that sounds just like the term is the whole of it: `Perplexity AI`.
-    let no_closer = other.apart <= one.apart || one.apart > SAME && other.apart <= one.apart + SAME;
-    let beside = no_closer
-        && std::ptr::eq(one.term, other.term)
-        && fewer.len() < words.len()
-        && words.start <= fewer.start
-        && fewer.end <= words.end;
+    let (words, others) = (&one.words, &other.words);
+    let within = |a: &Range<usize>, b: &Range<usize>| b.start <= a.start && a.end <= b.end;
+    let same_term = std::ptr::eq(one.term, other.term)
+        && words != others
+        && (within(words, others) || within(others, words));
     let own = one.written
-        && words == fewer
+        && words == others
         && one.term.kind != Kind::Own
         && other.term.kind == Kind::Own
         && (other.apart <= SAME || other.guessed);
-    beside || own
+    same_term && fits_better(other, one) || own
+}
+
+/// "UniFFI I" sounds just like `UniFFI`, and "Analysis" nearly like `Analysis
+/// I`. So where the sound hardly tells, the letters do.
+fn fits_better(one: &Match<'_>, other: &Match<'_>) -> bool {
+    if (one.apart - other.apart).abs() > SAME {
+        return one.apart < other.apart;
+    }
+    (one.letters, one.words.len()) < (other.letters, other.words.len())
+}
+
+/// How many letters have to change to write one like the other.
+fn letters_apart(a: &str, b: &str) -> usize {
+    let letters = |text: &str| -> Vec<char> {
+        text.chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect()
+    };
+    let (a, b) = (letters(a), letters(b));
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, x) in a.iter().enumerate() {
+        let mut before = row[0];
+        row[0] = i + 1;
+        for (j, y) in b.iter().enumerate() {
+            let replaced = before + usize::from(x != y);
+            before = row[j + 1];
+            row[j + 1] = replaced.min(before + 1).min(row[j] + 1);
+        }
+    }
+    row[b.len()]
 }
 
 /// The terms that the words from `first` on may be.
@@ -420,7 +450,9 @@ fn meant<'a>(
 ) -> Vec<Match<'a>> {
     let mut found = Vec::new();
     let mut sure = 1.0_f32;
-    for end in first + 1..=(first + MOST_WORDS).min(words.len()) {
+    let most = |term: &Term| term.text.split_whitespace().count().max(MOST_WORDS);
+    let longest = terms.iter().map(|(term, _)| most(term)).max().unwrap_or(0);
+    for end in first + 1..=(first + longest).min(words.len()) {
         // Not over a comma or a sentence's end.
         if end - first > 1 {
             let between = &text[words[end - 2].end..words[end - 1].start];
@@ -435,6 +467,9 @@ fn meant<'a>(
         let with = without + genitive(&text[without..]).len();
         let heard_as = [without, with].map(|till| (till, sound(from(till))));
         for (term, term_sound) in terms {
+            if end - first > most(term) {
+                continue;
+            }
             // A term that ends like this itself: `McDonald's`.
             let whole = term.text.ends_with("'s") || term.text.ends_with("’s");
             let (till, heard_sound) = &heard_as[usize::from(whole)];
@@ -450,6 +485,7 @@ fn meant<'a>(
             if written || is_meant(heard, heard_sound, term, term_sound, apart, sure) {
                 found.push(Match {
                     apart,
+                    letters: letters_apart(heard, &term.text),
                     written,
                     guessed: sure < VERY_UNSURE,
                     end: till,
@@ -847,11 +883,24 @@ mod tests {
         }
     }
 
+    /// Whatever stands beside it, also what sounds like its own first or last
+    /// word.
     #[test]
     fn a_term_heard_in_parts_is_written_once() {
         for (term, said) in [
             ("Lineare Algebra I", "Lineare Algebra I"),
+            ("Geometrie I", "Geometrie I"),
+            ("Chemie II", "Chemie II"),
+            (
+                "Grundlagen der linearen Algebra I",
+                "Grundlagen der linearen Algebra I",
+            ),
+            (
+                "Introduction to Computer Science I",
+                "introduction to computer science I",
+            ),
             ("Perplexity AI", "Perplexity AI"),
+            ("I Robot", "I Robot"),
             ("eCommercePlatform", "e commerce platform"),
             ("AiAssistantService", "AI assistant service"),
             ("useEffect", "use effect"),
@@ -863,12 +912,37 @@ mod tests {
         ] {
             for kind in [Kind::Own, Kind::Specific] {
                 for sure in [1.0, 0.75, 0.4] {
-                    let said = format!("x {said} x");
-                    let said: Vec<(&str, f32)> = said.split(' ').map(|word| (word, sure)).collect();
-                    let text = written(&said, &[(term, kind)]);
-                    assert_eq!(text, format!("x {term} x"), "{kind:?}, {sure}");
+                    for (left, right) in [
+                        ("x", "x"),
+                        ("x", "I"),
+                        ("I", "x"),
+                        ("a", "the"),
+                        ("in", "is"),
+                        ("die", "e"),
+                        ("I", "I"),
+                    ] {
+                        let said = format!("{left} {said} {right}");
+                        let said: Vec<_> = said.split(' ').map(|word| (word, sure)).collect();
+                        let text = written(&said, &[(term, kind)]);
+                        assert_eq!(text, format!("{left} {term} {right}"), "{kind:?}, {sure}");
+                    }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_misheard_term_takes_its_last_word_along() {
+        for (term, said) in [
+            ("Perplexity AI", "Proplexity AI"),
+            ("Elektrotechnik I", "Elektotechnik I"),
+            ("Lineare Algebra I", "Linare Algebro I"),
+            ("Home Assistant", "Rome assistant"),
+            ("Vitamin E", "Fitamen E"),
+        ] {
+            let said = format!("x {said} x");
+            let said: Vec<_> = said.split(' ').map(|word| (word, 0.4)).collect();
+            assert_eq!(written(&said, &[(term, Kind::Own)]), format!("x {term} x"));
         }
     }
 
