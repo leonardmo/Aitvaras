@@ -35,7 +35,7 @@ systems and grow old, and they say nothing about a program nobody thought of. So
 |---|---|---|---|---|
 | **Folder** (or one file) | the sandbox's file rules | "Change and delete everything in ~/Notes" | yes | yes |
 | **Network address:** a port of this device, or a computer and port | Aitvaras connects and passes it on; on the Mac a rule for the one port of this device | "Read from it, and send it almost any file of yours, except keys and passwords". For this device: "What runs there has your rights and may do more than this chat can" | yes | yes |
-| **Server** over SSH | Aitvaras runs the commands there ([areas.md](areas.md)) | as today | yes | yes |
+| **Server** over SSH | Aitvaras runs the commands there ([areas.md](areas.md)); "Only look" see below | as today | yes | yes |
 | **Program** of this device | a stand-in, see below | "Runs outside the sandbox, with your rights. It can do everything it is made for." | yes | yes |
 
 Linux gets everything together with the Mac. For that each launch there gets a network of its own (D31), first or in the same change. The
@@ -59,7 +59,7 @@ agents; it shows cards, line and view of chats on other devices.
     risk color, and the yes opens the way but checks nothing: each call still goes to the reviewer.
 
 **A phone that is connected with debugging on** is used through such a program. Whoever turns debugging on lets the computer control the phone, its
-apps included, and accepts that risk; Aitvaras has no rule about it. *For later: an agent that runs on the phone itself must not be able to answer its own cards.*
+apps included, and accepts that risk. With Aitvaras on that phone, an agent could even tap the answers to its own cards; Aitvaras has no rule about it. *For later: an agent that runs on the phone itself must not be able to answer its own cards.*
 
 ### How an agent asks
 
@@ -75,9 +75,16 @@ apps included, and accepts that risk; Aitvaras has no rule about it. *For later:
 
 | | Ask | Auto | Full access |
 |---|---|---|---|
-| In the sandbox, with nothing opened | as today | **runs**, with a snapshot of the project before it | runs |
+| In the sandbox, with nothing opened | runs where it can't change anything; else a card | **runs**, with a snapshot of the project before it | runs, with the snapshot |
 | With a folder, an address or a program, or on a server | a card | the reviewer, by its effect | runs, and is logged |
-| The reviewer fails or there is none | – | a card | – |
+| The reviewer fails or there is none | a card | a card | – |
+| On a server with "Only look" | a card | a card or the reviewer, for one question: does it change anything? | the same as in Auto |
+
+- **Full access that stays in the sandbox** (local models, subchats, chats an agent started: D31) opens nothing by itself. There the second row is a card, as in Ask.
+- **Ask without a list of reading commands:** the command runs first with nothing writable and no network. If it works, it only read, and the agent has its answer. If it fails, nothing has happened yet, and the card comes. An agent
+  that knows it will change something asks at once. For commands allowed for the project before (Pi) no card comes, as today.
+- **"Only look" without a list:** the reviewer gets a question of its own, whether any part of the command changes something, and "can't tell" counts as a change. Its no is final: the agent is told that the
+  user allowed only looking, and no card offers that command. Without a reviewer each command is a card, only Once. What really limits it is a login that may only read, and the card says so.
 
 ### In the sandbox: a way back instead of a check
 
@@ -85,8 +92,9 @@ apps included, and accepts that risk; Aitvaras has no rule about it. *For later:
   a command, Aitvaras keeps a **snapshot**: every file as it is, also what isn't committed, in a store the agent can't reach. Only
   what changed is stored again.
 - **Undo** is on the command's row and on the turn. It brings files back and never touches what changed since without asking.
-- It covers the project and Git's own data, not the files Git ignores: they are too many (`node_modules`) and mostly made again. An ignored file that was there before the
-  chat and isn't any more is named on the row.
+- It covers the project, Git's own data and what Git ignores, such as `.env` or a local database. **Left out** is an ignored file or folder over 1,000 files or 200 MB, such as installed packages:
+  **what a command breaks there can't be undone, and nobody is asked.** The row names it when one of them is gone, and Undo says what it can't bring back.
+- It can't bring back a database's state while the database is running and writing: it is a copy of the files at that moment.
 - It also works in a project without Git. In a project too large for it, or on a full disk, a command goes to the reviewer instead.
 
 ### Outside: judged by the effect
@@ -122,6 +130,9 @@ Local models have none (D33): the small one tested took about a minute for one c
 in the sandbox everything runs and can be undone, and every use of something opened is a card, whose **For this chat** covers that folder, address or
 program for all its commands. It says so: "Nobody checks what it does there."
 
+**A yes counts only for what its card said.** One given while a reviewer checked each call rests when there is none any more, because the model was changed or the reviewer turned off: the next use
+is a card again, with that sentence. The view says "Asks again: nobody checks this now". So nobody lets a program out unchecked by picking a model.
+
 ## The cards
 
 - **The title is what the user says yes to,** in everyday words: "Turn off the server's firewall?". Then one sentence on what is different afterwards and what
@@ -148,8 +159,8 @@ Agents do much of their work with scripts they write, and `python3 convert.py` s
   name, so Aitvaras doesn't try. What is written in the command itself was always part of it.
 - **Also what this chat changed** in the project, as a list of changes: all that differs from the chat's first snapshot, new files and other chats' changes
   in the same folder included, with or without Git. Any build or test may run those.
-- **What can't be shown is named,** and stops a command that runs it. A card comes without asking the reviewer when everything together is over 60,000 bytes (D33),
-  when a file can't be read, or when the command works in another folder the agent can write, such as its temp folder, where Aitvaras can't list the changes.
+- **What can't be shown is named,** and stops a command that runs it (effect 8). That holds for a file that can't be read, and for files in another folder the agent can write, such as its temp folder or ~/Notes, where
+  Aitvaras can't list the changes. Only working in such a folder stops nothing. A card comes without asking the reviewer when everything together is over 60,000 bytes (D33).
 - **Never seen:** installed packages, files Git ignores, and names put together while a script runs.
   The card says it: "Not checked: installed packages, files Git ignores and files outside the project."
 - **Only files the chat's sandbox may read.** They go where the chat already goes: to its own provider. All of it is data (D19).
@@ -213,15 +224,14 @@ The sheet is scrolled down to the permissions here; device and model are above t
 
 ## What happens to today's rules
 
-**They go in the same change that puts this in, never before:** the list of commands that only read, the warnings by program, what always asks (D30), the server's list (D42) and the
-project's list of allowed commands for Pi. Until then they hold as they are, and none is added.
+**They go in the same change that puts this in, never before:** the list of commands that only read, the warnings by program, what always asks (D30), and the server's lists (D42). Until then they hold as they are, and none is added.
 
 | "Always allow" today | Then |
 |---|---|
 | An agent's tool by name, in Ask | **For this chat**, and the card says what it is: "All commands in the project's sandbox" |
 | An MCP tool | **For this chat:** "This tool, with any input". A changed definition ends it, as today |
 | "Always allow this host" | **For this chat:** "Commands of this chat can send data to this host without asking" |
-| Pi's exact command | not needed: in the sandbox it runs |
+| Pi's exact command | keeps counting in Ask, in the sandbox. In Auto it isn't needed. New ones aren't made |
 | "Always in this project" on a server's card | in the view's menu and in Settings |
 | Other repositories (D38), sensitive memories, a chat that writes to another (D34) | already count for a chat or a pair of chats; now in the view, with End |
 
@@ -231,4 +241,5 @@ project's list of allowed commands for Pi. Until then they hold as they are, and
 
 - An agent that works in a second folder for the whole chat, with its own edit tools. That needs projects with several folders; here only commands reach it.
 - What a command reads isn't limited. The sandbox keeps keys, passwords, mail and browsers closed and lets it read the rest, so every way out can carry that. The cards say so.
+- Large ignored folders in the project: see "a way back instead of a check".
 - Inside the sandbox nobody looks for data sent to a host that every launch may reach (D31). Today the reviewer does.

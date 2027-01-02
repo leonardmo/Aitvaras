@@ -260,7 +260,7 @@ The cases are in `design/turns.json`, "servers".
 
 - **A card says the goal and the effect, never the steps.** Title: what the user says yes to, a verb first, at most 9 words, "Turn off the server's firewall?". One sentence on what is different afterwards and what
   can't be undone. "Why you're asked:" and one sentence. "Written by a model." No path, option or name from the code. The command is folded under "Show command".
-- Whatever asks every time (below) keeps Deny and its one yes, and never gets For this chat. Allow once is
+- What is listed under "Ask every time" below keeps Deny and its one yes, and never gets For this chat, except a program outside the sandbox and what the reviewer stopped, which the table has. Allow once is
   called Once then; a yes with words of its own, such as Allow in this chat for sensitive memories, keeps them.
 - **Files a command may run** stand under "Show command", one row each: name and lines, to open. After a review the card says "Not checked: installed packages, files Git ignores and files
   outside the project."; without one "May run 3 files this chat changed. Nobody has checked them.", or "May run files in ~/Notes that aren't shown here. Nobody has checked them." If one changed while the

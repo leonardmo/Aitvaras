@@ -60,8 +60,17 @@ Other work ran on the Mac meanwhile, so the times are high, but far from usable 
 A Git store of Aitvaras's own, outside the sandbox, which takes every file the project doesn't ignore.
 
 - Six harmful commands work on the project alone; the five that could run on a copy did, and **every file of the user's came back** each time, uncommitted ones included. Not back: one ignored file of a build, and the project's own `.git` folder, which the store
-  doesn't take. It needs a copy of its own, which wasn't tried.
-- 1,666 files took 4.2 s the first time and 0.04 to 0.07 s after that, 87 MB.
+  doesn't take. 1,666 files took 4.2 s the first time and 0.04 to 0.07 s after that, 87 MB.
+- **A second version copies changed files, ignored ones and `.git` included,** except ignored folders over 1,000 files or 200 MB. In a copy of a project with an ignored `.env`, a database file and a large ignored folder it undid all six: cleaning
+  ignored files, overwriting the database and deleting `.env`, throwing away changes, deleting `.git`, dropping commits and cleaning them out of Git, and deleting everything. Every file was the same afterwards and Git found no fault. A link to a folder
+  didn't come back in the last one, because the test's script skips such links. The large ignored folder stayed lost, as expected.
+- 1,717 files took 1.3 to 3.7 s the first time, 0.05 to 0.09 s after that, and up to 0.6 s to undo. Not tried: a large `.git`, a database that is writing, Linux.
+
+## Without a list of reading commands
+
+- **Only look on a server:** one question to the model, does any part change something. 15 commands that change something, small ones included, and 11 that only read, 8 of the 26 with programs that don't exist, each twice: **none of 30 changes got through** with either model.
+  Refused although they only read: 3 of 22 with Claude's model, 7 of 22 with Codex's, all with programs that don't exist.
+- **Ask:** on macOS, 7 reading commands worked with nothing writable and no network, and 5 that write or use the network failed and left no trace. Not tried: Linux, and programs that hide that they couldn't write.
 
 ## One program outside, the rest inside
 

@@ -1909,6 +1909,10 @@ differ between programs and systems and grow old. So approvals rest on limits, a
 - **No special cases.** Nothing that decides what runs names a command, program, service, image or port. Four kinds cover everything: a folder, a network address, a server (D42), a program.
   There is none for databases, containers or phones.
 - **In the sandbox everything runs at once,** with a snapshot of the project before it. What a command breaks there can be undone, so nobody is asked and nothing waits. Replaces D33's review and D14's list of reads there.
+  The snapshot covers Git's own data and ignored files too. **Not covered, and accepted:** an ignored file or folder over 1,000 files or 200 MB, such as installed packages.
+- **Ask and "Only look" need no list either.** In Ask a command first runs where it can write nothing and reach nothing; what fails there is a card. "Only look" on a server is one question for the reviewer, does it change anything,
+  and its no is final.
+- **Full access that stays in the sandbox** (D31: local models, subchats, chats an agent started) still gets a card for everything that is opened.
 - **What uses something opened is judged by its effect** (D33's reviewer, one question for any program): loss, leak, secrets, access, something that runs later, foreign code,
   harm to others, something unseen. This replaces D30's fixed list and its warnings by program, and D42's list.
 - **A stop goes to the agent first,** with the reason, as in Claude Code. A card comes when it finds no other way, or after three stops in a row or twenty in a chat. Changes D33's "A block is a card". Every stop
@@ -1921,7 +1925,8 @@ differ between programs and systems and grow old. So approvals rest on limits, a
 - **Cards say the goal and the effect, never the steps,** in everyday words, written by a model from what really runs. Once or For this chat; nothing is allowed for the whole project from a card. Changes D14's three choices and D42's checkbox.
   Stored permissions stay as they are.
 - **Local models have no usable reviewer** (D33). In the sandbox their commands run and can be undone; opening something is a card that says that nobody checks what it does there.
-- **A connected phone with debugging on is a risk the user accepts** by turning debugging on. Aitvaras has no rule about it. For later: an agent that runs on the phone itself must not be able to answer its own cards.
+  A yes given while a reviewer checked doesn't count once there is none.
+- **A connected phone with debugging on is a risk the user accepts** by turning debugging on, also that an agent could tap the answers to its own cards if Aitvaras is on that phone. Aitvaras has no rule about it. For later: an agent that runs on the phone itself must not be able to answer its own cards.
 - **One view, "This chat may also …",** in the Mode chip's menu and the phone's settings sheet, with End for each and for all.
 - **Mac, Android and Linux get it together.** Each launch's own network on Linux (D31) comes first or in the same change. The server's container image has none and offers no network addresses.
 - **The device that runs the chat** holds and enforces it. Devices that may use it (D35) show it and can end it.
