@@ -176,8 +176,9 @@ final class ChangesModel {
         opened = nil
         readingFailed = false
         do {
-            notice = try await work()
-            failed = false
+            let done = try await work()
+            // A reading that failed meanwhile has said nothing about it.
+            (notice, failed, readingFailed) = (done, false, false)
         } catch {
             report(error)
         }

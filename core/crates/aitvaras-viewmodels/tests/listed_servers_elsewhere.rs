@@ -2,6 +2,8 @@
 //! `.mcp.json`, for a chat on another device (settings-and-proposals.md, "A
 //! project's own list"): that device reads its own folder and has the cards.
 
+#![allow(clippy::unwrap_used)]
+
 mod approving;
 mod common;
 mod elsewhere;

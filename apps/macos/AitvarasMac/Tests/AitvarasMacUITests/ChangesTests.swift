@@ -56,6 +56,7 @@ final class ChangesTests: XCTestCase {
     private final class SaidGit: ChatGit, @unchecked Sendable {
         var away = false
         var push: CoreError?
+        var meanwhile: (@Sendable () async -> Void)?
         var url = ""
         var files: [ChangedFileRow] = []
         private(set) var discards: [[String]] = []
@@ -70,6 +71,7 @@ final class ChangesTests: XCTestCase {
         func commitChanges(chatId: String, message: String, paths: [String]) async throws -> String { "" }
         func discardChanges(chatId: String, paths: [String]) async throws { discards.append(paths) }
         func pushChatBranch(chatId: String) async throws -> String {
+            await meanwhile?()
             if let push { throw push }
             return "fix-login"
         }
@@ -102,6 +104,20 @@ final class ChangesTests: XCTestCase {
         git.away = false
         await model.refresh()
         XCTAssertNil(model.notice)
+    }
+
+    /// The view was read while the push ran, and that failed.
+    func testAPushThatWorkedSaysSoAfterAFailedReading() async {
+        let git = SaidGit()
+        let model = ChangesModel(chat: "c", place: .device("server"), core: git)
+        git.meanwhile = {
+            git.away = true
+            await model.refresh()
+            git.away = false
+        }
+        await model.push()
+        XCTAssertEqual(model.notice, "Pushed fix-login.")
+        XCTAssertFalse(model.failed)
     }
 
     /// No paths would mean every file, also those that came since.
