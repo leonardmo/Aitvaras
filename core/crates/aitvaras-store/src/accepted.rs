@@ -584,8 +584,8 @@ impl WriteCtx<'_> {
 
     /// Ends what this device signed for `key`, which isn't in: on a server
     /// without a screen left, its old introduction alone would let the key
-    /// in. Also in the log, for the devices that join later; one that has
-    /// the record already keeps it.
+    /// in. Also in the log, where it ends for the other devices, those that
+    /// join later too ([`WriteCtx::settle_devices`]).
     fn take_back(&mut self, key: &str) -> Result<(), StoreError> {
         if devices::standing(self.conn(), key)? == Standing::Paired {
             return Ok(());
@@ -790,25 +790,36 @@ impl WriteCtx<'_> {
     /// device signed, and accepts every key they let in, oldest first.
     /// Returns the newly accepted ones.
     pub fn settle_devices(&mut self, verify: &Verify<'_>) -> Result<Vec<String>, StoreError> {
-        let mut candidates: Vec<Signed> = {
+        let all: Vec<(Uuid, Signed)> = {
             let mut statement = self.conn().prepare_cached(
-                "SELECT value FROM registers WHERE kind = 'toolMark' AND field = ?1",
+                "SELECT entity, value FROM registers WHERE kind = 'toolMark' AND field = ?1",
             )?;
-            let rows = statement.query_map([field::SIGNED], |row| row.get::<_, String>(0))?;
+            let rows = statement.query_map([field::SIGNED], |row| {
+                Ok((row.get::<_, [u8; 16]>(0)?, row.get::<_, String>(1)?))
+            })?;
             let mut out = Vec::new();
             for row in rows {
                 // Any syncing device can write here: what isn't a record is
                 // skipped.
-                if let Ok(record) = serde_json::from_str::<Signed>(&row?) {
-                    out.push(record);
+                let (entity, value) = row?;
+                if let Ok(record) = serde_json::from_str::<Signed>(&value) {
+                    out.push((Uuid::from_bytes(entity), record));
                 }
             }
             out
         };
-        // Whoever brings back what this device signed for a key it forgot.
         let (me, forgotten) = (meta(self.conn(), OWN)?, forgotten(self.conn())?);
-        candidates
-            .retain(|r| me.as_deref() != Some(r.signer.as_str()) || !forgotten.contains(&r.key));
+        let mut candidates = Vec::new();
+        for (entity, record) in all {
+            if me.as_deref() != Some(record.signer.as_str()) || !forgotten.contains(&record.key) {
+                candidates.push(record);
+            } else if devices::standing(self.conn(), &record.key)? != Standing::Paired {
+                // What this device took back, written again by one that
+                // hadn't heard of that: it ends again, for every device.
+                self.local_op(EntityKind::ToolMark, entity, field::SIGNED, Value::Null)?;
+            }
+        }
+        self.drop_taken_back()?;
         let mut accepted_now = Vec::new();
         loop {
             // Only what an accepted device signed is checked and kept.
@@ -827,6 +838,31 @@ impl WriteCtx<'_> {
             };
             accepted_now.push(key);
         }
+    }
+
+    /// Ends the copies kept here of what its signer took back since, for
+    /// keys that aren't in.
+    fn drop_taken_back(&mut self) -> Result<(), StoreError> {
+        for record in proofs(self.conn(), None)? {
+            if record.kind == RecordKind::Role
+                || !taken_back(self.conn(), &record)?
+                || devices::standing(self.conn(), &record.key)? == Standing::Paired
+            {
+                continue;
+            }
+            self.conn().execute(
+                "DELETE FROM device_proofs \
+                 WHERE kind = ?1 AND mesh_id = ?2 AND role = ?3 AND signer = ?4",
+                params![
+                    record.kind.as_str(),
+                    record.key,
+                    record.role.as_str(),
+                    record.signer
+                ],
+            )?;
+            self.changed(Change::Devices);
+        }
+        Ok(())
     }
 
     /// A device trusted before approvals says once what it is, and every

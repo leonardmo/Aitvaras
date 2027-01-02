@@ -9,7 +9,7 @@ mod common;
 use aitvaras_store::WriteCtx;
 use aitvaras_store::accepted::{
     Accepted, DeviceRole, RecordKind, Signed, accepted, clean_name, forgotten, group, is_grouped,
-    proofs_about, short_code, to_tell, waiting,
+    proofs_about, short_code, taken_back, to_tell, waiting,
 };
 use aitvaras_store::devices::paired;
 use aitvaras_store::ops::{EntityKind, Op, all_ops};
@@ -761,8 +761,11 @@ fn a_forgotten_key_stays_out() {
         assert!(!accepts(&later, NEW));
 
         // Nor does the old record count here when it is written again.
+        // The server takes it back again, for the others too.
         let old = record(Introduce, NEW, Screen, SERVER, 5);
+        let again = old.clone();
         assert!(arrive(&server, &[old]).is_empty());
+        assert!(server.store.read(|c| taken_back(c, &again)).unwrap());
 
         // Paired here again, it counts again.
         let again = record(Introduce, NEW, Screen, SERVER, 9);
@@ -790,6 +793,42 @@ fn a_forgotten_key_stays_out() {
             .len(),
         2
     );
+}
+
+/// What was taken back ends on a device that already kept it, too: it offers
+/// the key no more, and it isn't a second device's word there.
+#[test]
+fn a_kept_introduction_ends_when_it_is_taken_back() {
+    let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let server = device(&one, 51, (SERVER, Server), &[(MAC, Screen)]);
+    let mac = device(
+        &two,
+        52,
+        (MAC, Screen),
+        &[(SERVER, Server), (OTHER, Screen)],
+    );
+    let sync = || {
+        let ops = server.store.read(all_ops).unwrap();
+        mac.store
+            .write_blocking(move |ctx| ctx.merge_remote(&ops).map(drop))
+            .unwrap();
+        assert!(arrive(&mac, &[]).is_empty());
+    };
+    let mine = record(Introduce, NEW, Screen, SERVER, 5);
+    server
+        .store
+        .write_blocking(move |ctx| ctx.record_signed(&mine))
+        .unwrap();
+    sync();
+    assert_eq!(mac.store.read(waiting).unwrap().len(), 1);
+    server
+        .store
+        .write_blocking(|ctx| ctx.set_forgotten(&id(NEW), true))
+        .unwrap();
+    sync();
+    assert!(mac.store.read(waiting).unwrap().is_empty());
+    assert!(arrive(&mac, &[record(Approve, NEW, Screen, MAC, 6)]).is_empty());
+    assert!(!accepts(&mac, NEW));
 }
 
 /// A new key starts with nothing forgotten: what the old one forgot is
