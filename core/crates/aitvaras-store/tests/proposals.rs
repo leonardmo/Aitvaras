@@ -326,7 +326,7 @@ fn a_servers_line_and_address_hold_no_credential() {
             headers: vec![],
         })
     };
-    let lines: [&[&str]; 54] = [
+    let lines: [&[&str]; 58] = [
         &["--api-key", "made-up"],
         &["--api-key=made-up"],
         &["-token", "made-up"],
@@ -384,6 +384,10 @@ fn a_servers_line_and_address_hold_no_credential() {
         &["--proxy-user=name:made-up"],
         &["-u", "name:made-up"],
         &["-uname:made-up"],
+        &["-su", "name:made-up"],
+        &["-u", "12345:Made0up"],
+        &["run", "--env=DB_USER=name:made-up", "example/server"],
+        &["run", "--env=DB_USER=", "name:made-up"],
         &["run", "-e", "DB_USER=name:made-up", "example/server"],
         &["--config", r#"{"user":"name:made-up"}"#],
         &["-c", "fetch --user 'name:made-up'"],
@@ -400,8 +404,15 @@ fn a_servers_line_and_address_hold_no_credential() {
     }
     let command = stage(&store, chat, "command", local("TOKEN=made-up server", &[]));
     assert!(matches!(command, Err(StoreError::Refused(_))));
-    let fine: [&[&str]; 32] = [
+    let fine: [&[&str]; 36] = [
         &["-y", "@example/server@1.2", "--stdio"],
+        &["run", "--user", "node:node", "example/server"],
+        &["run", "--user=1000:staff", "example/server"],
+        &["-c", "docker run --rm -u $(id -u):$(id -g) example/server"],
+        &[
+            "-c",
+            "docker run --rm -u \"$(id -u):$(id -g)\" example/server",
+        ],
         &["--key-file", "./key.pem", "--token-path=./token"],
         &["--credentials", "/home/user/key.json"],
         &["--credentials=~/key.json"],

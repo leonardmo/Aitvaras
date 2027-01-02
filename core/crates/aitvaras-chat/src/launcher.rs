@@ -92,6 +92,9 @@ pub struct Launched {
     /// Why the agent runs without Aitvaras's tools, in words for the chat,
     /// when it should have them.
     pub missing_tools: Option<String>,
+    /// The agent hears of Aitvaras's tools. Not with a model that can't call
+    /// any.
+    pub told_tools: bool,
     /// Its model counted as local when it started. Only then does the model's
     /// address stop answering once that changes.
     pub local: bool,
@@ -131,6 +134,7 @@ pub trait Launcher: Send + Sync + std::fmt::Debug {
             agent: self.launch(kind, cwd, start, mode).await?,
             connection: None,
             missing_tools: None,
+            told_tools: false,
             local: false,
         })
     }
@@ -1234,10 +1238,10 @@ impl CliLauncher {
             }
             _ => (None, None),
         };
+        // A model that can't call tools hears of none.
+        let tools =
+            connection.is_some() && spec.model_access.as_ref().is_none_or(|model| model.tools);
         if let Some(chat) = chat {
-            // A model that can't call tools hears of none.
-            let tools =
-                connection.is_some() && spec.model_access.as_ref().is_none_or(|model| model.tools);
             let setup = match tools {
                 true if chat.proposes => SETUP,
                 true => SETUP_WITHOUT_PROPOSALS,
@@ -1305,6 +1309,7 @@ impl CliLauncher {
             agent,
             connection,
             missing_tools,
+            told_tools: tools,
             local,
         })
     }

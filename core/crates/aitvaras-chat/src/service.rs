@@ -506,6 +506,8 @@ impl LiveMode {
 /// token, socket and calls.
 struct Tools {
     connection: LaunchConnection,
+    /// [`Launched::told_tools`].
+    told: bool,
     /// What each call runs under: the launch's mode and the current turn.
     state: watch::Sender<CallState>,
     /// The chat already said that the CLI couldn't connect.
@@ -2564,6 +2566,8 @@ impl ChatService {
         let now = match running {
             Some(false) => false,
             Some(true) if record.status.is_active() => true,
+            // Its agent still starts, with what the turn began with.
+            None if record.status.is_active() => record.sandboxed(),
             _ => next,
         };
         (now, (now != next).then_some(next))
@@ -2896,14 +2900,14 @@ impl ChatService {
                 let _ = events.await;
             }
             self.stop_approvals(&session, None).await;
+            // An agent that still starts ends itself (`attach`), or is here
+            // by then, with its tools.
+            drop(session.launching.lock().await);
             // Its servers would outlive the app, too.
             let tools = lock(&session.tools).take();
             if let Some(tools) = tools {
                 tools.connection.end().await;
             }
-            // An agent that still starts ends itself (`attach`), or is here
-            // by then.
-            drop(session.launching.lock().await);
             let agent = lock(&session.agent).take();
             if let Some(agent) = agent {
                 agent.shutdown().await;
@@ -3009,10 +3013,11 @@ impl ChatService {
             return;
         }
         turn_input.catch_up = self.catch_up(&session).await;
-        let instructions = turn_input
-            .facts
-            .take()
-            .filter(|_| lock(&session.tools).is_some());
+        let instructions = turn_input.facts.take().filter(|_| {
+            lock(&session.tools)
+                .as_ref()
+                .is_some_and(|tools| tools.told)
+        });
         turn_input.facts = match (self.facts(&session), instructions) {
             (Some(facts), Some(instructions)) => Some(format!("{facts}\n{instructions}")),
             (facts, instructions) => facts.or(instructions),
@@ -3310,6 +3315,7 @@ impl ChatService {
             agent,
             connection,
             missing_tools,
+            told_tools,
             local,
         } = tokio::select! {
             launched = self
@@ -3334,6 +3340,7 @@ impl ChatService {
             let state = session.state.lock().await;
             *lock(&session.tools) = Some(Tools {
                 connection,
+                told: told_tools,
                 state: calls,
                 said_missing: false,
                 cards,
@@ -3528,6 +3535,26 @@ impl ChatService {
                     origin: TurnOrigin::Autonomous(_)
                 }
             );
+            let event = match event {
+                AgentEvent::TurnUnread { inputs } => {
+                    let state = session.state.lock().await;
+                    // Its message may have been taken back before a turn
+                    // here began with it. What runs now is another one.
+                    if !state.edit_turn.as_ref().is_some_and(|turn| {
+                        inputs.iter().any(|input| turn.input == input.0.to_string())
+                    }) {
+                        continue;
+                    }
+                    // The user sends it again with Retry.
+                    AgentEvent::TurnEnded {
+                        inputs: Vec::new(),
+                        outcome: TurnOutcome::Interrupted,
+                        without_answer: false,
+                        fork_point: None,
+                    }
+                }
+                event => event,
+            };
             let ended_turn = matches!(event, AgentEvent::TurnEnded { .. });
             // A moment the running turn may take what it couldn't before.
             let steers = matches!(

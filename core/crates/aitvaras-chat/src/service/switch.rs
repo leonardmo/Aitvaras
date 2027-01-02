@@ -591,7 +591,9 @@ impl ChatService {
             .await;
         if !matches!(applied, Ok(Some(true))) {
             // Not switched: the next Send makes the session of the agent
-            // the chat runs on.
+            // the chat runs on. Not while a message is stored through this
+            // one (`store_message`).
+            let _state = session.state.lock().await;
             let mut sessions = lock(&self.sessions);
             if sessions
                 .get(&chat)

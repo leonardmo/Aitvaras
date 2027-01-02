@@ -403,7 +403,12 @@ async fn claude_gives_a_message_back_after_the_turn() {
         "response": { "cancelled": true }
     }}));
     let after = events(&agent).await;
-    assert_eq!(end(&after), (vec![], TurnOutcome::Completed));
+    assert_eq!(
+        after,
+        [AgentEvent::TurnUnread {
+            inputs: vec![id(2)]
+        }]
+    );
     // A turn of the CLI's own is one again.
     sink.push(json!({ "type": "assistant", "message": {
         "id": "m9", "model": "m", "content": [{ "type": "text", "text": "Done." }]

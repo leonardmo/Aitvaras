@@ -1067,12 +1067,18 @@ fn is_a_value(text: &str) -> bool {
 }
 
 /// Whether `word` is for a user and the user comes with a password:
-/// `--user name:…`, `-u name:…`. Two numbers are a user and a group.
+/// `--user name:…`, `-u name:…`. A user and a group look alike: one with the
+/// user's own name, and one in lower-case letters or a number after a number.
 fn gives_a_login(word: &str, next: Option<&str>) -> bool {
     let login = |text: &str| {
         let number = |text: &str| text.chars().all(|c| c.is_ascii_digit());
+        let letters = |text: &str| text.chars().all(|c| c.is_ascii_lowercase());
         text.split_once(':').is_some_and(|(user, password)| {
-            !user.is_empty() && is_a_value(password) && !(number(user) && number(password))
+            let group = user == password
+                || (number(user) && (number(password) || letters(password)))
+                // `$(id -u):$(id -g)`: what a command says.
+                || password.starts_with("$(");
+            !user.is_empty() && is_a_value(password) && !group
         })
     };
     // `-uname:…`
@@ -1081,17 +1087,28 @@ fn gives_a_login(word: &str, next: Option<&str>) -> bool {
     {
         return true;
     }
+    // `-su name:…`, short options in one.
+    let short = word
+        .strip_prefix('-')
+        .and_then(|options| options.strip_suffix('u'))
+        .is_some_and(|options| options.chars().all(|c| c.is_ascii_alphabetic()));
+    if short && next.is_some_and(login) {
+        return true;
+    }
     let (name, own) = match word.split_once(['=', ':']) {
         Some((name, rest)) => (name, Some(rest).filter(|rest| !rest.is_empty())),
         None => (word, None),
     };
     let name = name.to_ascii_lowercase();
     let flag = name.starts_with('-');
-    (name == "-u" || name.ends_with("user") || name.ends_with("username"))
-        && match own {
-            Some(own) => login(own),
-            None => (flag || word.len() > name.len()) && next.is_some_and(login),
-        }
+    if !(name.ends_with("user") || name.ends_with("username")) {
+        // `--env=DB_USER=name:…`
+        return flag && own.is_some_and(|rest| rest.contains('=') && gives_a_login(rest, next));
+    }
+    match own {
+        Some(own) => login(own),
+        None => (flag || word.len() > name.len()) && next.is_some_and(login),
+    }
 }
 
 /// Whether `word` names a credential, and it or the word after it has the

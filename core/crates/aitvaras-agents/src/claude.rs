@@ -884,6 +884,8 @@ struct Turn {
     interrupted: bool,
     /// Opened for messages the last turn left, and nothing came in it yet.
     waits: bool,
+    /// What the CLI gave back of them.
+    given_back: Vec<InputId>,
     /// Context use from the last top-level assistant message.
     context: Option<(String, u64)>,
     /// The last top-level assistant message, where a fork can branch.
@@ -1013,13 +1015,13 @@ impl ClaudeProtocol {
                 && turn.context.is_none()
                 && !turn.after_tool
         });
-        if empty && self.pending.is_empty() && self.started_tools.is_empty() {
-            self.turn = None;
-            out.events.push(AgentEvent::TurnEnded {
-                inputs: Vec::new(),
-                outcome: TurnOutcome::Completed,
-                without_answer: false,
-                fork_point: None,
+        if empty
+            && self.pending.is_empty()
+            && self.started_tools.is_empty()
+            && let Some(turn) = self.turn.take()
+        {
+            out.events.push(AgentEvent::TurnUnread {
+                inputs: turn.given_back,
             });
         }
     }
@@ -1780,6 +1782,9 @@ impl Protocol for ClaudeProtocol {
                         && response["response"]["cancelled"] == true
                     {
                         self.forget_input(input);
+                        if let Some(turn) = self.turn.as_mut().filter(|turn| turn.waits) {
+                            turn.given_back.push(input);
+                        }
                         self.end_empty_turn(out);
                     }
                     let result = if response["subtype"] == "success" {

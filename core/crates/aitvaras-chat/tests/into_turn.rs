@@ -8,8 +8,8 @@ mod common;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use aitvaras_agents::transcript::Row;
-use aitvaras_agents::{AgentEvent, AgentKind, ModelInfo, TurnOutcome};
+use aitvaras_agents::transcript::{Marker, Row};
+use aitvaras_agents::{AgentEvent, AgentKind, InputId, ModelInfo, TurnOutcome};
 use aitvaras_chat::{ChatError, SendTiming, Sent};
 use aitvaras_model::{ChatId, Mode, ProjectId};
 use aitvaras_store::chats::ChatStatus;
@@ -943,6 +943,54 @@ async fn a_carried_message_for_a_new_process_gets_a_new_id() {
             user("on", false)
         ]
     );
+}
+
+/// The CLI gives a message back after its turn began: the turn ends stopped,
+/// so the user can send it again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_carried_message_given_back_can_be_sent_again() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, agent) = running(&s, &fake).await;
+    send(&s, chat, "on", SendTiming::IntoTurn).await;
+    wait_given(&agent, &["on"]).await;
+    let inputs = vec![agent.steered()[0].0];
+    agent.end_turn_carrying();
+    wait_users(&s, chat, &[user("first", false), user("on", false)]).await;
+    agent.emit(AgentEvent::TurnUnread { inputs });
+    wait_status(&s, chat, ChatStatus::Stopped).await;
+    let stopped = Row::Marker(Marker::Stopped(TurnOutcome::Interrupted));
+    assert!(s.rows(chat).contains(&stopped), "{:?}", s.rows(chat));
+}
+
+/// The same for a message that was taken back before: the turn that runs by
+/// then is another one, and goes on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_given_back_ends_no_other_turn() {
+    let fake = Arc::new(FakeLauncher::default());
+    let s = setup(fake.clone()).await;
+    let (chat, agent) = running(&s, &fake).await;
+    send(&s, chat, "later", SendTiming::AfterTurn).await;
+    agent.end_turn();
+    agent.emit(AgentEvent::TurnUnread {
+        inputs: vec![InputId(Uuid::from_u128(77))],
+    });
+    wait_sent(&agent, 2).await;
+    agent.emit(AgentEvent::TurnUnread {
+        inputs: vec![InputId(Uuid::from_u128(78))],
+    });
+    agent.emit(AgentEvent::ToolStarted {
+        call: "c1".into(),
+        name: "Read".into(),
+        input: serde_json::json!({ "file_path": "working" }),
+    });
+    s.wait_until("the answer", |s| {
+        format!("{:?}", s.rows(chat))
+            .contains("working")
+            .then_some(())
+    })
+    .await;
+    assert!(s.chat(chat).status.is_active());
 }
 
 /// Quitting while an agent still starts ends the start, and no process of it
