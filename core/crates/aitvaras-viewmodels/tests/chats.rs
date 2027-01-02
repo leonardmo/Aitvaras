@@ -505,6 +505,7 @@ async fn a_damaged_row_shows_a_marker_instead_of_failing() {
         .await
         .unwrap();
     let agent = c.launcher.latest().await;
+    has_its_message(&agent).await;
     agent.emit(message("m1", "Hello"));
     agent.end_turn();
     let mirror = TranscriptMirror::new();
@@ -1433,6 +1434,7 @@ async fn the_queue_and_the_stopped_row_reach_the_screens() {
         .subscribe_transcript(&chat, TAIL, mirror.clone())
         .unwrap();
     let agent = c.launcher.latest().await;
+    has_its_message(&agent).await;
 
     // A message sent while the turn runs is pinned above the composer.
     core.send_message(&chat, "Then estimate it").await.unwrap();
@@ -1566,6 +1568,7 @@ async fn a_paused_queue_shows_as_paused_until_the_user_resumes_it() {
         .subscribe_transcript(&chat, TAIL, mirror.clone())
         .unwrap();
     let agent = c.launcher.latest().await;
+    has_its_message(&agent).await;
     let live = || mirror.window().live.unwrap();
     core.send_message(&chat, "Then estimate it").await.unwrap();
     mirror
@@ -1847,11 +1850,7 @@ async fn a_turn_in_trouble_shows_in_its_panel_and_the_list() {
     };
     let listed = || list.get(&chat).and_then(|chat| chat.stuck);
     // The turn has begun once the agent has the message.
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
-    while agent.sent().is_empty() {
-        assert!(tokio::time::Instant::now() < deadline, "never sent");
-        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-    }
+    has_its_message(&agent).await;
     agent.emit(AgentEvent::Retrying {
         cause: RetryCause::Provider,
     });
@@ -2337,4 +2336,13 @@ async fn a_chats_servers_show_and_end() {
     core.end_server(&chat, "nas").await.unwrap();
     assert!(core.end_server("x", "home").await.is_err());
     core.shutdown().await;
+}
+
+/// The agent runs a moment before it gets the message that starts the turn.
+async fn has_its_message(agent: &aitvaras_testkit::FakeAgent) {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    while agent.sent().is_empty() {
+        assert!(tokio::time::Instant::now() < deadline, "never sent");
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
 }

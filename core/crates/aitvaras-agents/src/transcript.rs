@@ -739,6 +739,7 @@ impl Transcript {
             | AgentEvent::RateLimit(_)
             | AgentEvent::Retrying { .. }
             | AgentEvent::CallGivenUp { .. }
+            | AgentEvent::TurnUnread { .. }
             | AgentEvent::Compacting { .. }
             | AgentEvent::Exited { .. } => {}
         }

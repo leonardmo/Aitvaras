@@ -1006,6 +1006,9 @@ internal interface UniffiCallbackInterfaceMemoryEraseListenerMethod0 : com.sun.j
 internal interface UniffiCallbackInterfaceNotificationSinkMethod0 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`notification`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
+internal interface UniffiCallbackInterfaceNotificationSinkMethod1 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`id`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
 internal interface UniffiCallbackInterfaceProjectDeletionListenerMethod0 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`cardId`: RustBuffer.ByValue,`projectName`: RustBuffer.ByValue,`memoryCount`: Int,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
@@ -1066,22 +1069,25 @@ internal open class UniffiVTableCallbackInterfaceMemoryEraseListener(
     }
 
 }
-@Structure.FieldOrder("uniffiFree", "uniffiClone", "post")
+@Structure.FieldOrder("uniffiFree", "uniffiClone", "post", "takeDown")
 internal open class UniffiVTableCallbackInterfaceNotificationSink(
     @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
     @JvmField internal var `uniffiClone`: UniffiCallbackInterfaceClone? = null,
     @JvmField internal var `post`: UniffiCallbackInterfaceNotificationSinkMethod0? = null,
+    @JvmField internal var `takeDown`: UniffiCallbackInterfaceNotificationSinkMethod1? = null,
 ) : Structure() {
     class UniffiByValue(
         `uniffiFree`: UniffiCallbackInterfaceFree? = null,
         `uniffiClone`: UniffiCallbackInterfaceClone? = null,
         `post`: UniffiCallbackInterfaceNotificationSinkMethod0? = null,
-    ): UniffiVTableCallbackInterfaceNotificationSink(`uniffiFree`,`uniffiClone`,`post`,), Structure.ByValue
+        `takeDown`: UniffiCallbackInterfaceNotificationSinkMethod1? = null,
+    ): UniffiVTableCallbackInterfaceNotificationSink(`uniffiFree`,`uniffiClone`,`post`,`takeDown`,), Structure.ByValue
 
    internal fun uniffiSetValue(other: UniffiVTableCallbackInterfaceNotificationSink) {
         `uniffiFree` = other.`uniffiFree`
         `uniffiClone` = other.`uniffiClone`
         `post` = other.`post`
+        `takeDown` = other.`takeDown`
     }
 
 }
@@ -1546,6 +1552,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_aitvaras_ffi_checksum_method_memoryscreensubscription_set_filter(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_notificationsink_post(
+    ): Int
+    external fun uniffi_aitvaras_ffi_checksum_method_notificationsink_take_down(
     ): Int
     external fun uniffi_aitvaras_ffi_checksum_method_projectdeletionlistener_confirm(
     ): Int
@@ -2263,6 +2271,8 @@ internal object UniffiLib {
     external fun uniffi_aitvaras_ffi_fn_init_callback_vtable_notificationsink(`vtable`: UniffiVTableCallbackInterfaceNotificationSink,
     ): Unit
     external fun uniffi_aitvaras_ffi_fn_method_notificationsink_post(`ptr`: Long,`notification`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_aitvaras_ffi_fn_method_notificationsink_take_down(`ptr`: Long,`id`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_aitvaras_ffi_fn_clone_projectdeletionlistener(`handle`: Long,uniffi_out_err: Pointer, 
     ): Long
@@ -3274,6 +3284,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_notificationsink_post() and 0xFFFF) != 61888) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_aitvaras_ffi_checksum_method_notificationsink_take_down() and 0xFFFF) != 10697) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_aitvaras_ffi_checksum_method_projectdeletionlistener_confirm() and 0xFFFF) != 11309) {
@@ -12090,6 +12103,11 @@ public interface NotificationSink {
     
     fun `post`(`notification`: NotificationRequest)
     
+    /**
+     * Takes down the one posted under this ID, if it still shows.
+     */
+    fun `takeDown`(`id`: kotlin.String)
+    
     companion object
 }
 
@@ -12217,6 +12235,22 @@ open class NotificationSinkImpl: Disposable, AutoCloseable, NotificationSink
     
 
     
+    /**
+     * Takes down the one posted under this ID, if it still shows.
+     */override fun `takeDown`(`id`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_aitvaras_ffi_fn_method_notificationsink_take_down(
+        it,
+        
+        FfiConverterString.lower(`id`),_status)
+}
+    }
+    
+    
+
+    
 
     
 
@@ -12246,6 +12280,18 @@ internal object uniffiCallbackInterfaceNotificationSink {
             uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
         }
     }
+    internal object `takeDown`: UniffiCallbackInterfaceNotificationSinkMethod1 {
+        override fun callback(`uniffiHandle`: Long,`id`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeNotificationSink.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`takeDown`(
+                    FfiConverterString.lift(`id`),
+                )
+            }
+            val writeReturn = { _: Unit -> Unit }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
 
     internal object uniffiFree: UniffiCallbackInterfaceFree {
         override fun callback(handle: Long) {
@@ -12263,6 +12309,7 @@ internal object uniffiCallbackInterfaceNotificationSink {
         uniffiFree,
         uniffiClone,
         `post`,
+        `takeDown`,
     )
 
     // Registers the foreign callback with the Rust side.

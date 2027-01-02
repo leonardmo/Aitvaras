@@ -14,6 +14,9 @@ use serde::{Deserialize, Serialize};
 /// quickly; they are called from a core thread.
 pub trait Notifier: Send + Sync + fmt::Debug {
     fn notify(&self, notification: Notification);
+
+    /// Takes back what was posted under this ID: it no longer says anything.
+    fn withdraw(&self, _id: &str) {}
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -6302,6 +6302,11 @@ public protocol NotificationSink: AnyObject, Sendable {
     
     func post(notification: NotificationRequest) 
     
+    /**
+     * Takes down the one posted under this ID, if it still shows.
+     */
+    func takeDown(id: String) 
+    
 }
 /**
  * The app's notification capability (D5): the core decides what to post,
@@ -6369,6 +6374,18 @@ open func post(notification: NotificationRequest)  {try! rustCall() {
 }
 }
     
+    /**
+     * Takes down the one posted under this ID, if it still shows.
+     */
+open func takeDown(id: String)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_aitvaras_ffi_fn_method_notificationsink_take_down(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(id),uniffiCallStatus
+    )
+}
+}
+    
 
     
 }
@@ -6412,6 +6429,32 @@ fileprivate struct UniffiCallbackInterfaceNotificationSink {
                 }
                 return uniffiObj.post(
                      notification: try FfiConverterTypeNotificationRequest_lift(notification)
+                )
+            }
+
+            
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        },
+        takeDown: { (
+            uniffiHandle: UInt64,
+            id: RustBuffer,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            nonisolated(unsafe) let id = id
+
+            let makeCall: @Sendable () throws -> () = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterTypeNotificationSink.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.takeDown(
+                     id: try FfiConverterString.lift(id)
                 )
             }
 
@@ -10977,6 +11020,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_notificationsink_post() != 61888) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_aitvaras_ffi_checksum_method_notificationsink_take_down() != 10697) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_projectdeletionlistener_confirm() != 11309) {
