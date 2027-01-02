@@ -167,8 +167,8 @@ class ChatFoldersTest {
         fun open(state: ChatState) = ChatChange.entries.filter { chat("1", "a", 1u, state).waitsWith(it) == null }.toSet()
         val all = ChatChange.entries.toSet()
         for (state in listOf(ChatState.SEEN, ChatState.FINISHED, ChatState.FAILED, ChatState.STOPPED)) assertEquals("$state", all, open(state))
-        assertEquals("a move waits for the turn", all - ChatChange.CloudModels - ChatChange.Archive, open(ChatState.RUNNING))
-        assertEquals("a card must be answered first", all - ChatChange.CloudModels - ChatChange.Archive - ChatChange.Move, open(ChatState.NEEDS_YOU))
+        assertEquals("a move waits for the turn", all - ChatChange.CloudModels - ChatChange.Archive - ChatChange.Review, open(ChatState.RUNNING))
+        assertEquals("a card must be answered first", all - ChatChange.CloudModels - ChatChange.Archive - ChatChange.Review - ChatChange.Move, open(ChatState.NEEDS_YOU))
         assertEquals(emptySet<ChatChange>(), open(ChatState.MOVING))
     }
 

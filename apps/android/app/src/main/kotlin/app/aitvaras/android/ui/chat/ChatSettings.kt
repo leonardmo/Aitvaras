@@ -138,6 +138,8 @@ class RunSettings(
     val fullAccess: FullAccess = FullAccess(),
     /** Only the agent and its model, for a project's default. */
     val onlyAgent: Boolean = false,
+    /** A review: it changes nothing, so there are no permissions to choose. */
+    val readsOnly: Boolean = false,
     /** A model of one of the device's model servers, by its choice; it brings its agent along. */
     val setLocal: (String) -> Unit = {},
     /** The chosen one of those, as its server stands now. */
@@ -336,6 +338,7 @@ fun runSettings(session: Session, chat: OpenChat): RunSettings? {
                 if (row.agent != ChatAgent.PI) session.remember(row.projectId, mode = it)
             }
         },
+        readsOnly = row.readsOnly,
         fullAccess = FullAccess.of(
             row, device.fullAccessMinutes(row.projectId),
             leaveSandbox = { session.act { core.setLeavesSandbox(chat.id, it) } },
@@ -594,7 +597,7 @@ internal fun SettingsBody(settings: RunSettings) {
         SheetLine { Text(RestrictedChat.REASON, Modifier.weight(1f), color = T.Color.Text.secondary(), style = TypeRole.Body.style()) }
         SheetLine { AitvarasButton("New chat") { start() } }
     }
-    if (settings.onlyAgent) return
+    if (settings.onlyAgent || settings.readsOnly) return
     SheetGroupTitle("Permissions")
     val full = settings.fullAccess
     // Full access asks for its length first: nothing changes before one is tapped.

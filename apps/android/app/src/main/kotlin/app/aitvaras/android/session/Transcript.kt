@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import uniffi.aitvaras_viewmodels.StreamChange
 import uniffi.aitvaras_viewmodels.Streaming
+import uniffi.aitvaras_viewmodels.TranscriptItem
 import uniffi.aitvaras_viewmodels.TranscriptLive
 import uniffi.aitvaras_viewmodels.TranscriptPatch
 import uniffi.aitvaras_viewmodels.TranscriptRow
@@ -55,6 +56,12 @@ class Transcript(private val request: (WindowRequest) -> Unit) {
 
     /** The cards among them that wait for the user, oldest first. */
     val waiting by derivedStateOf { entries.mapNotNull { entry -> (entry as? Placed.Row)?.takeIf { it.row.item.waits }?.seq } }
+
+    /** The turn whose box ends the chat, if its last one has any: only that box offers a review. */
+    val lastTurn by derivedStateOf {
+        if (newer > 0) null
+        else (entries.lastOrNull { it is Placed.Panel || (it is Placed.Row && (it.row.item is TranscriptItem.User || it.row.item is TranscriptItem.Handed)) } as? Placed.Panel)?.turn
+    }
 
     fun toggleDetails(turn: ULong) {
         openDetails = if (turn in openDetails) openDetails - turn else openDetails + turn

@@ -1,5 +1,11 @@
 package app.aitvaras.android
 
+import uniffi.aitvaras_viewmodels.ReviewView
+import uniffi.aitvaras_viewmodels.ReviewState
+import uniffi.aitvaras_viewmodels.ReviewGroup
+import app.aitvaras.android.ui.chat.ReviewCard
+import app.aitvaras.android.ui.chat.BelowAnswerView
+import app.aitvaras.android.ui.chat.BelowAnswer
 import androidx.compose.ui.Alignment
 import uniffi.aitvaras_viewmodels.WaitingShown
 import uniffi.aitvaras_viewmodels.WaitingCard
@@ -541,6 +547,24 @@ class SharedSamplesTest {
                 for (state in listOf(WorkerState.WAITING, WorkerState.STARTING, WorkerState.STARTED, WorkerState.FAILED)) WorkerStart(start(state), "Check the migration", { null }, {}) {}
             }
         },
+        "cards-review" to {
+            fun said(text: String, kind: SpanKind = SpanKind.TEXT, bold: Boolean = false) = MdSpan(text, kind, bold, false, false, null, null)
+            fun lines(vararg spans: MdSpan) = listOf(listOf(MdBlock(0u, 0u, null, MdBlockKind.Paragraph(spans.toList()))))
+            Column(verticalArrangement = Arrangement.spacedBy(T.Space.md)) {
+                ReviewCard(
+                    ReviewView(
+                        "r1", ReviewState.FINDINGS, "1 must fix, 1 should fix", "By Claude Code, Opus",
+                        listOf(
+                            ReviewGroup("Must fix", lines(said("sync.rs:88", SpanKind.CODE), said(" drops the last event when the log is empty"))),
+                            ReviewGroup("Should fix", lines(said("The new test never checks the "), said("second", bold = true), said(" device"))),
+                        ),
+                        canFix = true,
+                    ),
+                ) {}
+                ReviewCard(ReviewView("r1", ReviewState.CLEAN, "Nothing to fix", "By Claude Code, Opus")) {}
+            }
+        },
+        "cards-suggested" to { BelowAnswerView(BelowAnswer(listOf("Run the tests on the phone too", "Explain the change in sync.rs"), null)) },
         "cards-from-subchat" to {
             CompositionLocalProvider(LocalCardSource provides CardSource(AitvarasGlyph.of("database").drawable, "Check the migration") {}) {
                 request("Bash", """{"command":"npm run build && npm test","description":"Build the site and run its tests"}""")()

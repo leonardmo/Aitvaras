@@ -147,14 +147,14 @@ private class Shape {
  * opens in place, and after the turn its summary. One shape changes between
  * pill and panel. [grew] hears by how many pixels it got higher, so the list
  * can keep its top where it is. [stop] ends a silent turn and goes on; a copy
- * has none.
+ * has none. [review]: only in the last answer's box.
  */
 @Composable
 fun TurnPanel(
     activity: TurnActivity, modifier: Modifier = Modifier, starts: Boolean = false, memory: PanelMemory? = null, detailsOpen: Boolean = false,
-    toggleDetails: () -> Unit = {}, stop: (() -> Unit)? = null, grew: (Float) -> Unit = {},
+    toggleDetails: () -> Unit = {}, stop: (() -> Unit)? = null, review: ReviewStart? = null, grew: (Float) -> Unit = {},
 ) {
-    if (!activity.phase.isActive) TurnSummary(activity, detailsOpen, toggleDetails, modifier)
+    if (!activity.phase.isActive) TurnSummary(activity, detailsOpen, toggleDetails, modifier, review)
     else RunningTurn(activity, modifier, starts, memory, detailsOpen, toggleDetails, stop, grew)
 }
 

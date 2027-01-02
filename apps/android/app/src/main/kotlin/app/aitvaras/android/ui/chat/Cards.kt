@@ -119,6 +119,8 @@ fun AskCard(
     open: (() -> Unit)? = null,
     /** A command's words: what it does or why the agent runs it, each marked as whose it is (D19). */
     words: HeadWords? = null,
+    /** The tile of something that went well. */
+    finished: Boolean = false,
     body: (@Composable () -> Unit)? = null,
 ) {
     LaunchedEffect(inputs.sent) {
@@ -139,7 +141,7 @@ fun AskCard(
                 .padding(horizontal = T.Space.lg, vertical = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(T.Space.md), verticalAlignment = Alignment.CenterVertically,
         ) {
-            CardTile(symbol, tone)
+            CardTile(symbol, tone, finished)
             val count = LocalCardCount.current
             Column(Modifier.weight(1f)) {
                 source?.takeUnless { it.overChat }?.let { SourceLink(it) }
@@ -174,18 +176,19 @@ private fun SourceLink(source: CardSource) = Row(
 }
 
 @Composable
-private fun CardTile(@DrawableRes symbol: Int, tone: CardTone) {
+private fun CardTile(@DrawableRes symbol: Int, tone: CardTone, finished: Boolean) {
+    val quiet = tone == CardTone.Quiet && !finished
     val shape = RoundedCornerShape(T.Radius.tileTouch)
     val gloss = T.Color.Surface.gloss()
-    val ground = when (tone) {
+    val ground = if (finished) Modifier.background(T.Gradient.finished().diagonal()) else when (tone) {
         CardTone.NeedsYou -> Modifier.background(T.Gradient.needsYou().diagonal())
         CardTone.Risk -> Modifier.background(T.Gradient.risk().diagonal())
         CardTone.Quiet -> Modifier.background(T.Color.Fill.secondary())
     }
     Box(
-        Modifier.size(40.dp).clip(shape).then(ground).then(if (tone == CardTone.Quiet) Modifier else Modifier.drawBehind { drawRect(gloss, size = size.copy(height = 1.dp.toPx())) }),
+        Modifier.size(40.dp).clip(shape).then(ground).then(if (quiet) Modifier else Modifier.drawBehind { drawRect(gloss, size = size.copy(height = 1.dp.toPx())) }),
         contentAlignment = Alignment.Center,
-    ) { Symbol(symbol, tint = if (tone == CardTone.Quiet) T.Color.Text.primary() else T.Palette.Neutral.ink) }
+    ) { Symbol(symbol, tint = if (quiet) T.Color.Text.primary() else T.Palette.Neutral.ink) }
 }
 
 /**

@@ -1,5 +1,10 @@
 package app.aitvaras.android
 
+import uniffi.aitvaras_viewmodels.ReviewView
+import uniffi.aitvaras_viewmodels.ReviewState
+import uniffi.aitvaras_viewmodels.ReviewOffer
+import app.aitvaras.android.ui.chat.BelowAnswer
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import android.content.ClipboardManager
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.getValue
@@ -103,6 +108,48 @@ class TurnPanelTest {
         assertTrue("the box is last", top("Go") < top("the call") && top("the call") < top("the answer") && top("the answer") < top("Watered."))
         compose.onNodeWithText("Details").performClick()
         compose.onAllNodesWithText("the call").assertCountEquals(0)
+    }
+
+    /** chat.md, "Review with fresh eyes" and "Suggested next messages". */
+    @Test
+    fun theChatEndsWithTheReviewAndTheSuggestions() {
+        fun turn(first: Int) = TurnActivity(TurnPhase.FINISHED, true, emptyList(), emptyList(), 1u, 0u, "Done $first.", null, 1uL, 7_001uL, 0uL, first = first.toULong(), below = (first + 1).toULong())
+        val transcript = Transcript { }
+        fun asked(seq: Int) = TranscriptRow(seq.toULong(), TranscriptItem.User("Ask $seq", true, emptyList()), activity = turn(seq))
+        fun said(seq: Int) = TranscriptRow(seq.toULong(), TranscriptItem.Marker("the answer $seq", MarkerTone.INFO))
+        fun show(blocked: String?) = transcript.apply(
+            listOf(
+                TranscriptPatch.Reset(
+                    listOf(asked(1), said(2), asked(3), said(4)), 4uL, 0uL,
+                    TranscriptLive(state = ChatState.FINISHED, queue = emptyList(), stop = null, nextWakeupMs = null, reviewOffer = ReviewOffer(blocked)), null,
+                ),
+            ),
+        )
+        show(null)
+        var started = 0
+        val actions = object : RowActions by FollowTest.None {
+            override val startReview = { started += 1 }
+        }
+        var written by mutableStateOf("")
+        val below = BelowAnswer(listOf("Run them on the phone"), ReviewView("r", ReviewState.CLEAN, "Nothing to fix"), { written }, take = { written = it })
+        compose.setContent { AitvarasTheme(dark = false) { Rows(transcript, null, { CardInputs() }, actions, below = below) } }
+        // Only the last answer's box has it.
+        compose.onNodeWithText("Review").performClick()
+        assertEquals(1, started)
+        fun top(text: String) = compose.onNodeWithText(text).fetchSemanticsNode().positionInRoot.y
+        val suggestion = compose.onNodeWithContentDescription("Suggested message: Run them on the phone")
+        assertTrue("below the box", top("Done 3.") < suggestion.fetchSemanticsNode().positionInRoot.y)
+        assertTrue("the card is last", suggestion.fetchSemanticsNode().positionInRoot.y < top("Nothing to fix"))
+        val card = top("Nothing to fix")
+        suggestion.performClick()
+        assertEquals("into the message box, not sent", "Run them on the phone", written)
+        compose.onAllNodesWithContentDescription("Suggested message: Run them on the phone").assertCountEquals(0)
+        assertEquals("nothing moves", card, top("Nothing to fix"))
+        show("Only local models can review this chat")
+        compose.onAllNodesWithText("Only local models can review this chat").assertCountEquals(0)
+        compose.onNodeWithContentDescription("Review").performClick()
+        compose.onNodeWithText("Only local models can review this chat").assertExists()
+        assertEquals("greyed, it starts none", 1, started)
     }
 
     /** The box is below a long answer, the details are above it. */

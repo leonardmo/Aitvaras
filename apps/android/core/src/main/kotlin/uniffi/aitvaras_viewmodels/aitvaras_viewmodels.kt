@@ -12836,6 +12836,12 @@ data class ChatSummary (
      * older peer sends none.
      */
     var `servers`: List<ChatServer> = listOf() 
+    , 
+    /**
+     * A review: it changes nothing, and its mode can't be chosen. An older
+     * peer sends none.
+     */
+    var `readsOnly`: kotlin.Boolean = false 
     
 ){
     
@@ -12882,6 +12888,7 @@ public object FfiConverterTypeChatSummary: FfiConverterRustBuffer<ChatSummary> {
             FfiConverterOptionalTypeChatMode.read(buf),
             FfiConverterOptionalTypeNewerModel.read(buf),
             FfiConverterSequenceTypeChatServer.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -12915,7 +12922,8 @@ public object FfiConverterTypeChatSummary: FfiConverterRustBuffer<ChatSummary> {
             FfiConverterOptionalString.allocationSize(value.`parent`) +
             FfiConverterOptionalTypeChatMode.allocationSize(value.`modeLimit`) +
             FfiConverterOptionalTypeNewerModel.allocationSize(value.`newerModel`) +
-            FfiConverterSequenceTypeChatServer.allocationSize(value.`servers`)
+            FfiConverterSequenceTypeChatServer.allocationSize(value.`servers`) +
+            FfiConverterBoolean.allocationSize(value.`readsOnly`)
     )
 
     override fun write(value: ChatSummary, buf: ByteBuffer) {
@@ -12949,6 +12957,7 @@ public object FfiConverterTypeChatSummary: FfiConverterRustBuffer<ChatSummary> {
             FfiConverterOptionalTypeChatMode.write(value.`modeLimit`, buf)
             FfiConverterOptionalTypeNewerModel.write(value.`newerModel`, buf)
             FfiConverterSequenceTypeChatServer.write(value.`servers`, buf)
+            FfiConverterBoolean.write(value.`readsOnly`, buf)
     }
 }
 
@@ -17693,6 +17702,172 @@ public object FfiConverterTypeReturnedMessage: FfiConverterRustBuffer<ReturnedMe
 
 
 /**
+ * Findings of one kind: each in the reviewer's words (D19).
+ */
+data class ReviewGroup (
+    var `title`: kotlin.String
+    , 
+    var `findings`: List<List<MdBlock>>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeReviewGroup: FfiConverterRustBuffer<ReviewGroup> {
+    override fun read(buf: ByteBuffer): ReviewGroup {
+        return ReviewGroup(
+            FfiConverterString.read(buf),
+            FfiConverterSequenceSequenceTypeMdBlock.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ReviewGroup) = (
+            FfiConverterString.allocationSize(value.`title`) +
+            FfiConverterSequenceSequenceTypeMdBlock.allocationSize(value.`findings`)
+    )
+
+    override fun write(value: ReviewGroup, buf: ByteBuffer) {
+            FfiConverterString.write(value.`title`, buf)
+            FfiConverterSequenceSequenceTypeMdBlock.write(value.`findings`, buf)
+    }
+}
+
+
+
+/**
+ * The chat changed files nobody reviewed yet.
+ */
+data class ReviewOffer (
+    /**
+     * Why it can't be reviewed now.
+     */
+    var `blocked`: kotlin.String? = null 
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeReviewOffer: FfiConverterRustBuffer<ReviewOffer> {
+    override fun read(buf: ByteBuffer): ReviewOffer {
+        return ReviewOffer(
+            FfiConverterOptionalString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ReviewOffer) = (
+            FfiConverterOptionalString.allocationSize(value.`blocked`)
+    )
+
+    override fun write(value: ReviewOffer, buf: ByteBuffer) {
+            FfiConverterOptionalString.write(value.`blocked`, buf)
+    }
+}
+
+
+
+/**
+ * The card at the end of the chat that was reviewed.
+ */
+data class ReviewView (
+    /**
+     * The reviewer's chat, for Open. `None` once it was deleted.
+     */
+    var `chat`: kotlin.String? = null 
+    , 
+    var `state`: ReviewState
+    , 
+    var `headline`: kotlin.String
+    , 
+    /**
+     * "By Claude Code, Opus".
+     */
+    var `by`: kotlin.String? = null 
+    , 
+    var `groups`: List<ReviewGroup> = listOf() 
+    , 
+    /**
+     * An answer in another form.
+     */
+    var `answer`: List<MdBlock> = listOf() 
+    , 
+    /**
+     * Why it failed.
+     */
+    var `reason`: kotlin.String? = null 
+    , 
+    /**
+     * "Fix These" would reach the agent now.
+     */
+    var `canFix`: kotlin.Boolean = false 
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeReviewView: FfiConverterRustBuffer<ReviewView> {
+    override fun read(buf: ByteBuffer): ReviewView {
+        return ReviewView(
+            FfiConverterOptionalString.read(buf),
+            FfiConverterTypeReviewState.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterSequenceTypeReviewGroup.read(buf),
+            FfiConverterSequenceTypeMdBlock.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ReviewView) = (
+            FfiConverterOptionalString.allocationSize(value.`chat`) +
+            FfiConverterTypeReviewState.allocationSize(value.`state`) +
+            FfiConverterString.allocationSize(value.`headline`) +
+            FfiConverterOptionalString.allocationSize(value.`by`) +
+            FfiConverterSequenceTypeReviewGroup.allocationSize(value.`groups`) +
+            FfiConverterSequenceTypeMdBlock.allocationSize(value.`answer`) +
+            FfiConverterOptionalString.allocationSize(value.`reason`) +
+            FfiConverterBoolean.allocationSize(value.`canFix`)
+    )
+
+    override fun write(value: ReviewView, buf: ByteBuffer) {
+            FfiConverterOptionalString.write(value.`chat`, buf)
+            FfiConverterTypeReviewState.write(value.`state`, buf)
+            FfiConverterString.write(value.`headline`, buf)
+            FfiConverterOptionalString.write(value.`by`, buf)
+            FfiConverterSequenceTypeReviewGroup.write(value.`groups`, buf)
+            FfiConverterSequenceTypeMdBlock.write(value.`answer`, buf)
+            FfiConverterOptionalString.write(value.`reason`, buf)
+            FfiConverterBoolean.write(value.`canFix`, buf)
+    }
+}
+
+
+
+/**
  * The Auto reviewer at work on an approval request (D33): the row says
  * "Reviewing…" with the stage and the time since `started_ms`.
  */
@@ -19172,6 +19347,23 @@ data class TranscriptLive (
      * apps; the panel has it in [`TurnActivity::stuck`].
      */
     var `quietSinceMs`: kotlin.ULong? = null 
+    , 
+    /**
+     * Up to three messages the user could send next, below the last answer.
+     * The app hides them while there is something in the message box.
+     */
+    var `suggestions`: List<kotlin.String> = listOf() 
+    , 
+    /**
+     * The review of what the chat changed.
+     */
+    var `review`: ReviewView? = null 
+    , 
+    /**
+     * A review can be started, or why not. The button stands in the last
+     * answer's box, and in the chat's menu.
+     */
+    var `reviewOffer`: ReviewOffer? = null 
     
 ){
     
@@ -19202,6 +19394,9 @@ public object FfiConverterTypeTranscriptLive: FfiConverterRustBuffer<TranscriptL
             FfiConverterOptionalTypeHandoverView.read(buf),
             FfiConverterSequenceTypeBackendSessionView.read(buf),
             FfiConverterOptionalULong.read(buf),
+            FfiConverterSequenceString.read(buf),
+            FfiConverterOptionalTypeReviewView.read(buf),
+            FfiConverterOptionalTypeReviewOffer.read(buf),
         )
     }
 
@@ -19219,7 +19414,10 @@ public object FfiConverterTypeTranscriptLive: FfiConverterRustBuffer<TranscriptL
             FfiConverterSequenceTypeServerView.allocationSize(value.`servers`) +
             FfiConverterOptionalTypeHandoverView.allocationSize(value.`handover`) +
             FfiConverterSequenceTypeBackendSessionView.allocationSize(value.`sessions`) +
-            FfiConverterOptionalULong.allocationSize(value.`quietSinceMs`)
+            FfiConverterOptionalULong.allocationSize(value.`quietSinceMs`) +
+            FfiConverterSequenceString.allocationSize(value.`suggestions`) +
+            FfiConverterOptionalTypeReviewView.allocationSize(value.`review`) +
+            FfiConverterOptionalTypeReviewOffer.allocationSize(value.`reviewOffer`)
     )
 
     override fun write(value: TranscriptLive, buf: ByteBuffer) {
@@ -19237,6 +19435,9 @@ public object FfiConverterTypeTranscriptLive: FfiConverterRustBuffer<TranscriptL
             FfiConverterOptionalTypeHandoverView.write(value.`handover`, buf)
             FfiConverterSequenceTypeBackendSessionView.write(value.`sessions`, buf)
             FfiConverterOptionalULong.write(value.`quietSinceMs`, buf)
+            FfiConverterSequenceString.write(value.`suggestions`, buf)
+            FfiConverterOptionalTypeReviewView.write(value.`review`, buf)
+            FfiConverterOptionalTypeReviewOffer.write(value.`reviewOffer`, buf)
     }
 }
 
@@ -26213,6 +26414,47 @@ public object FfiConverterTypeReviewStage: FfiConverterRustBuffer<ReviewStage> {
 
 
 
+enum class ReviewState {
+    
+    RUNNING,
+    FINDINGS,
+    /**
+     * The reviewer's answer in another form.
+     */
+    ANSWER,
+    CLEAN,
+    FAILED,
+    STOPPED;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeReviewState: FfiConverterRustBuffer<ReviewState> {
+    override fun read(buf: ByteBuffer) = try {
+        ReviewState.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: ReviewState) = 4UL
+
+    override fun write(value: ReviewState, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+
 enum class SearchServiceKind {
     
     SEARXNG,
@@ -29042,6 +29284,25 @@ sealed class TurnAction {
         companion object
     }
     
+    /**
+     * Another agent looks at what the chat changed (chat.md, "Review with
+     * fresh eyes"). The click is the user's yes.
+     */
+    object StartReview : TurnAction()
+    
+    
+    /**
+     * Passes the review's findings on to the chat's agent.
+     */
+    object FixReview : TurnAction()
+    
+    
+    /**
+     * Takes the review's card away.
+     */
+    object DismissReview : TurnAction()
+    
+    
 
     
 
@@ -29101,6 +29362,9 @@ public object FfiConverterTypeTurnAction : FfiConverterRustBuffer<TurnAction>{
             15 -> TurnAction.SendQueuedIntoTurn(
                 FfiConverterString.read(buf),
                 )
+            16 -> TurnAction.StartReview
+            17 -> TurnAction.FixReview
+            18 -> TurnAction.DismissReview
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
     }
@@ -29211,6 +29475,24 @@ public object FfiConverterTypeTurnAction : FfiConverterRustBuffer<TurnAction>{
                 + FfiConverterString.allocationSize(value.`id`)
             )
         }
+        is TurnAction.StartReview -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is TurnAction.FixReview -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is TurnAction.DismissReview -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
     }
 
     override fun write(value: TurnAction, buf: ByteBuffer) {
@@ -29288,6 +29570,18 @@ public object FfiConverterTypeTurnAction : FfiConverterRustBuffer<TurnAction>{
             is TurnAction.SendQueuedIntoTurn -> {
                 buf.putInt(15)
                 FfiConverterString.write(value.`id`, buf)
+                Unit
+            }
+            is TurnAction.StartReview -> {
+                buf.putInt(16)
+                Unit
+            }
+            is TurnAction.FixReview -> {
+                buf.putInt(17)
+                Unit
+            }
+            is TurnAction.DismissReview -> {
+                buf.putInt(18)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
@@ -30673,6 +30967,70 @@ public object FfiConverterOptionalTypePublishView: FfiConverterRustBuffer<Publis
         } else {
             buf.put(1)
             FfiConverterTypePublishView.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeReviewOffer: FfiConverterRustBuffer<ReviewOffer?> {
+    override fun read(buf: ByteBuffer): ReviewOffer? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeReviewOffer.read(buf)
+    }
+
+    override fun allocationSize(value: ReviewOffer?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeReviewOffer.allocationSize(value)
+        }
+    }
+
+    override fun write(value: ReviewOffer?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeReviewOffer.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeReviewView: FfiConverterRustBuffer<ReviewView?> {
+    override fun read(buf: ByteBuffer): ReviewView? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeReviewView.read(buf)
+    }
+
+    override fun allocationSize(value: ReviewView?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeReviewView.allocationSize(value)
+        }
+    }
+
+    override fun write(value: ReviewView?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeReviewView.write(value, buf)
         }
     }
 }
@@ -33163,6 +33521,34 @@ public object FfiConverterSequenceTypeQueuedMessage: FfiConverterRustBuffer<List
 /**
  * @suppress
  */
+public object FfiConverterSequenceTypeReviewGroup: FfiConverterRustBuffer<List<ReviewGroup>> {
+    override fun read(buf: ByteBuffer): List<ReviewGroup> {
+        val len = buf.getInt()
+        return List<ReviewGroup>(len) {
+            FfiConverterTypeReviewGroup.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<ReviewGroup>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeReviewGroup.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<ReviewGroup>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeReviewGroup.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypeSearchServiceChoice: FfiConverterRustBuffer<List<SearchServiceChoice>> {
     override fun read(buf: ByteBuffer): List<SearchServiceChoice> {
         val len = buf.getInt()
@@ -34161,6 +34547,34 @@ public object FfiConverterSequenceTypeUsagePatch: FfiConverterRustBuffer<List<Us
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeUsagePatch.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceSequenceTypeMdBlock: FfiConverterRustBuffer<List<List<MdBlock>>> {
+    override fun read(buf: ByteBuffer): List<List<MdBlock>> {
+        val len = buf.getInt()
+        return List<List<MdBlock>>(len) {
+            FfiConverterSequenceTypeMdBlock.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<List<MdBlock>>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterSequenceTypeMdBlock.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<List<MdBlock>>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterSequenceTypeMdBlock.write(it, buf)
         }
     }
 }
