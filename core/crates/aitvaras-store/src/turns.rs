@@ -470,11 +470,14 @@ pub struct ChatTrigger {
     pub kind: TriggerKind,
     /// Unix ms. `None`: not known, so it never fires by itself.
     pub due_ms: Option<u64>,
+    /// The usage limit an auto-continue waits for ("5-hour limit").
+    pub limit: Option<String>,
     pub keep_awake: bool,
     pub created_ms: u64,
 }
 
-const TRIGGER_COLUMNS: &str = "id, chat, kind, due_ms, prompt, after_seq, keep_awake, created_ms";
+const TRIGGER_COLUMNS: &str =
+    "id, chat, kind, due_ms, prompt, after_seq, keep_awake, created_ms, usage_limit";
 
 fn trigger(row: &rusqlite::Row<'_>) -> Result<ChatTrigger, StoreError> {
     let id: Vec<u8> = row.get(0)?;
@@ -499,6 +502,7 @@ fn trigger(row: &rusqlite::Row<'_>) -> Result<ChatTrigger, StoreError> {
         due_ms: row.get::<_, Option<i64>>(3)?.map(|ms| ms as u64),
         keep_awake: row.get::<_, i64>(6)? != 0,
         created_ms: row.get::<_, i64>(7)? as u64,
+        limit: row.get(8)?,
     })
 }
 
@@ -619,6 +623,31 @@ pub fn take_trigger(ctx: &mut WriteCtx<'_>, id: Uuid) -> Result<Option<ChatTrigg
         ctx.changed(Change::Chat(found.chat));
     }
     Ok(found)
+}
+
+/// What the chat's auto-continue waits for, and until when. Nothing when it
+/// has none.
+pub fn plan_auto_continue(
+    ctx: &mut WriteCtx<'_>,
+    chat: ChatId,
+    due_ms: Option<u64>,
+    limit: Option<&str>,
+) -> Result<(), StoreError> {
+    let changed = ctx.conn().execute(
+        "UPDATE chat_triggers SET due_ms = ?2, usage_limit = ?3 \
+         WHERE chat = ?1 AND kind = 'auto_continue' \
+         AND (due_ms IS NOT ?2 OR usage_limit IS NOT ?3)",
+        params![
+            chat.as_bytes().as_slice(),
+            due_ms.map(|ms| ms as i64),
+            limit
+        ],
+    )?;
+    if changed > 0 {
+        ctx.changed(Change::Chats);
+        ctx.changed(Change::Chat(chat));
+    }
+    Ok(())
 }
 
 /// Removes the chat's auto-continue (the user cancelled it, or continued

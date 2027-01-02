@@ -49,6 +49,21 @@ pub fn open_with(dir: &Path, clock: Arc<ManualClock>, ids: Arc<SequentialIds>) -
     .expect("open store")
 }
 
+/// Waits until the history index has read its backlog again.
+pub fn indexed(store: &Store) {
+    let started = std::time::Instant::now();
+    while backlog(store) > 0 {
+        assert!(started.elapsed().as_secs() < 30, "the index isn't made");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+pub fn backlog(store: &Store) -> i64 {
+    store
+        .read(|c| Ok(c.query_row("SELECT count(*) FROM history_backlog", [], |r| r.get(0))?))
+        .expect("read the backlog")
+}
+
 pub fn entry(invocation: InvocationId, summary: &str) -> NewActivity {
     NewActivity {
         invocation,

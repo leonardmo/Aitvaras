@@ -25,7 +25,7 @@ while IFS= read -r file; do
         # Rules, hooks and tools for agents. No build reads them, and the
         # "Privacy & commit hygiene" job always tests the scripts it runs.
         .githooks/* | .claude/* | .agents | .github/* | CODEOWNERS) ;;
-        scripts/check-*.sh | scripts/check-both-apps.py | scripts/test-both-apps.py | scripts/rules-regression.sh | scripts/security-paths.sh) ;;
+        scripts/check-*.sh | scripts/check-word-lists.py | scripts/word-lists.txt | scripts/check-both-apps.py | scripts/test-both-apps.py | scripts/rules-regression.sh | scripts/security-paths.sh) ;;
         scripts/test-privacy.sh | scripts/test-workflows.sh | scripts/test-reviewed.sh | scripts/test-core-select.py | scripts/test-ci-changes.sh) ;;
         scripts/install-hooks.sh | scripts/clean-worktrees.sh | scripts/configure-github.sh | scripts/sweep-test-leftovers.sh | scripts/live-gateway.sh | scripts/release-environment.sh | scripts/test-release-environment.sh) ;;
         scripts/ci-core-select.py | scripts/ci-sandbox-profile.sh) core=true ;;
@@ -35,7 +35,7 @@ while IFS= read -r file; do
         # The apps link the core and their tests run against it, so any core
         # change can break them (store, policy, bindings).
         core/*) core=true; mac=true; android=true ;;
-        scripts/core-android.sh | scripts/android-*.sh | scripts/install-android.sh | scripts/test-android-release.sh) android=true ;;
+        scripts/test-hidden-input.py | scripts/core-android.sh | scripts/android-*.sh | scripts/install-android.sh | scripts/test-android-release.sh) android=true ;;
         apps/android/*) android=true; design=true ;;
         scripts/core-bindings.sh | scripts/test-mac-update.sh | scripts/sparkle-tools.sh | scripts/mac-appcast.sh | scripts/mac-sign.sh | scripts/mac-sign-check.sh | scripts/mac-update-settings-check.sh | scripts/test-mac-sign-check.sh | scripts/install-mac.sh | scripts/test-install-mac.sh) mac=true ;;
         # The Android app's release uses them too.

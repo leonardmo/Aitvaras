@@ -76,6 +76,26 @@ that the lines are there ("Every platform"); whether they are true is yours.
 - `Mac:`, `Android:` and `Server:` name what was tested. Compare them with the
   tests in the diff.
 
+## General, never one program's case
+
+Check this for every PR that adds a feature, a rule or a tool (AGENTS.md, hard
+rules; D17). CI counts only lists of texts in the code.
+
+- Ask of each new part: does it work for a program, service or system nobody
+  thought of? One that helps only with a named product, or that decides by the
+  name of a command, is a **Must fix**, however useful the case is.
+- The same thing in other clothes: a list in a data file or a prompt, one
+  split into short pieces or built from parts, a chain of `if name == …`, a tool
+  or screen for one service, an area or permission for one program.
+- Names spread over pairs (`("postgres", 1), …`), match arms with an answer each,
+  or comparisons: the check doesn't count them.
+- `scripts/word-lists.txt`: a new, bigger or renamed entry needs a true reason.
+  "fixed:" means that a format, a protocol, the system or our own schema defines
+  the list; "guard:" that it only closes something or asks more. Weakening the
+  check itself is a Must fix.
+- No finding: the agent CLIs, git and its hosts, SSH, protocols, formats, and
+  examples in tests and docs.
+
 ## A. Tool lockdown and permission decisions
 
 Files: `core/crates/aitvaras-agents/src/{claude,codex,agent}.rs`

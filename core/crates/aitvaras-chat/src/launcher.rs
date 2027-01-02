@@ -1274,7 +1274,11 @@ impl CliLauncher {
                 spec.instructions.get_or_insert_default().push_str(STEPS);
             }
             if kind != AgentKind::Codex && spec.web && spec.gateway_decides() {
-                spec.instructions.get_or_insert_default().push_str(PAGES);
+                let text = spec.instructions.get_or_insert_default();
+                text.push_str(PAGES);
+                if !spec.unsandboxed {
+                    text.push_str(PAGES_NOT_CURL);
+                }
             }
         }
         let agent = self.spawn(
@@ -1359,7 +1363,9 @@ concrete file, command, test or page>, <then why, or what you just found>. \
 Example: \"Running the sync test 20 times to check the fix holds on slow runners.\"
 
 When a task takes several steps and you have a tool for a plan or a to-do list, keep one: \
-short steps, updated as each one starts and ends. A task of one or two actions needs none.
+short steps, updated as each one starts and ends. Before your final reply, check it once: mark \
+what you did as done, and leave open only what isn't, such as a step that waits for the user. A \
+task of one or two actions needs none.
 
 When you are done, start your reply with one last entry, in a paragraph of its own, that \
 starts with \"Finished:\". In at most three short sentences it says what you did, what came \
@@ -1413,7 +1419,30 @@ files for it.";
 /// either. Codex has its provider's.
 pub const PAGES: &str = "\n\n\
 To read a web page, call the aitvaras MCP server's tool aitvaras_open_page. It opens any public \
-page; curl and other commands reach only a few hosts.";
+page.";
+
+/// Follows [`PAGES`] inside the sandbox.
+const PAGES_NOT_CURL: &str = " curl and other commands reach only a few hosts.";
+
+/// The chat's mode, in the line every turn starts with (agents.md, "Where
+/// the agent runs"). A resumed agent remembers what held in another mode, and
+/// its instructions may still be the ones it started with.
+pub(crate) fn mode_note(mode: Mode, sandboxed: bool) -> String {
+    let name = match mode {
+        Mode::Ask => "Ask",
+        Mode::Auto => "Auto",
+        Mode::FullAccess => "Full access",
+    };
+    if sandboxed {
+        return format!("The chat's mode now: {name}, inside Aitvaras's sandbox.");
+    }
+    format!(
+        "The chat's mode now: {name}, outside Aitvaras's sandbox. Your own commands have the \
+         user's files and network, so run them yourself; what you were told about the sandbox's \
+         limits, and the tools run_outside_sandbox, run_with_hosts and run_with_ports, isn't \
+         needed now."
+    )
+}
 
 /// `gh` finds no login inside the sandbox, so agents asked to leave it for
 /// every look at GitHub (#686). Like [`PAGES`] at every launch.
@@ -1434,8 +1463,8 @@ ask once with aitvaras_ask_server and then run each command there with aitvaras_
 pub const STEPS: &str = "\n\n\
 Your tool for the step list is aitvaras_set_steps of the aitvaras MCP server. For a task of three \
 or more steps, call it before the first step with the whole list, and again when a step starts or \
-ends, in the same message as your next tool calls. Before your final reply, send it once more with \
-what is done. Never call it for a shorter task, and don't mention it to the user.";
+ends, in the same message as your next tool calls. Before your final reply, check it once: send it \
+with everything you did marked as done, and leave open only what isn't. Never call it for a shorter task, and don't mention it to the user.";
 
 /// Which hosts commands reach, and how to reach another (D31), for both
 /// CLIs: a refused `curl` alone says only "403".

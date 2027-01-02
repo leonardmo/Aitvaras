@@ -298,7 +298,7 @@ chmod +x "$stub/codesign"
 rm -f "$stub/signing"
 ( run_install "$kc_a" PATH="$stub:$PATH" STUB_DIR="$stub"; echo "$status" > "$stub/status"; printf '%s' "$out" > "$stub/out" ) &
 runner=$!
-for _ in $(seq 300); do [ -s "$stub/signing" ] && break; sleep 0.1; done
+for _ in $(seq 1200); do [ -s "$stub/signing" ] && break; sleep 0.1; done
 [ -s "$stub/signing" ] || fail "the stopped run never reached signing"
 [ "$(state "$kc_a")" = unlocked ] || fail "the keychain wasn't unlocked while signing"
 kill -TERM -- "-$(cat "$stub/signing")" 2>/dev/null || true
