@@ -157,7 +157,7 @@ async fn figures_follow_the_model_a_turn_runs_on() {
     .await;
     let agent = launcher.latest();
     agent.emit(AgentEvent::Usage(Usage {
-        context_tokens: 70,
+        context_tokens: Some(70),
         context_window: Some(100),
         ..Usage::default()
     }));
@@ -181,12 +181,15 @@ async fn figures_follow_the_model_a_turn_runs_on() {
     agent.end_turn();
     s.finish_turn(chat, None).await;
 
+    launcher.loading.store(true, Ordering::SeqCst);
     s.service.send(chat, "Go on").await.unwrap();
-    s.wait_until("the next turn", |s| {
-        s.chat(chat).status.is_active().then_some(())
+    s.wait_until("its launch to wait", |_| {
+        (launcher.loads.load(Ordering::SeqCst) == 1).then_some(())
     })
     .await;
-    assert_eq!(meter(&s, chat).window, None, "before its first report");
+    assert!(s.chat(chat).status.is_active());
+    assert_eq!(meter(&s, chat).window, None, "before its process is there");
+    s.service.stop(chat).await.unwrap();
 }
 
 /// A local model can work for an hour in one turn: its figures don't wait for
