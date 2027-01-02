@@ -326,7 +326,7 @@ fn a_servers_line_and_address_hold_no_credential() {
             headers: vec![],
         })
     };
-    let lines: [&[&str]; 47] = [
+    let lines: [&[&str]; 62] = [
         &["--api-key", "made-up"],
         &["--api-key=made-up"],
         &["-token", "made-up"],
@@ -380,6 +380,22 @@ fn a_servers_line_and_address_hold_no_credential() {
         &["--api-key", "MADE_UP_KEY1"],
         &["--password", "MADEUP"],
         &["--api-key", "made_up"],
+        &["--user", "name:made-up"],
+        &["--proxy-user=name:made-up"],
+        &["-u", "name:made-up"],
+        &["-uname:made-up"],
+        &["-U", "name:made-up"],
+        &["-Uname:made-up"],
+        // Nothing but a login has the same name twice here.
+        &["--proxy-user", "admin:admin"],
+        &["run", "-e", "DB_USER=postgres:postgres", "example/server"],
+        &["-su", "name:made-up"],
+        &["-u", "12345:Made0up"],
+        &["run", "--env=DB_USER=name:made-up", "example/server"],
+        &["run", "--env=DB_USER=", "name:made-up"],
+        &["run", "-e", "DB_USER=name:made-up", "example/server"],
+        &["--config", r#"{"user":"name:made-up"}"#],
+        &["-c", "fetch --user 'name:made-up'"],
         &["--password", "$ecret-made-up"],
         &["--token", "12345678"],
         &["-c", "example-server --api-key \"made-up\""],
@@ -393,8 +409,15 @@ fn a_servers_line_and_address_hold_no_credential() {
     }
     let command = stage(&store, chat, "command", local("TOKEN=made-up server", &[]));
     assert!(matches!(command, Err(StoreError::Refused(_))));
-    let fine: [&[&str]; 29] = [
+    let fine: [&[&str]; 36] = [
         &["-y", "@example/server@1.2", "--stdio"],
+        &["run", "--user", "node:node", "example/server"],
+        &["run", "--user=1000:staff", "example/server"],
+        &["-c", "docker run --rm -u $(id -u):$(id -g) example/server"],
+        &[
+            "-c",
+            "docker run --rm -u \"$(id -u):$(id -g)\" example/server",
+        ],
         &["--key-file", "./key.pem", "--token-path=./token"],
         &["--credentials", "/home/user/key.json"],
         &["--credentials=~/key.json"],
@@ -417,6 +440,9 @@ fn a_servers_line_and_address_hold_no_credential() {
             r#"{"servers":[{"name":"monkey","command":"npx"}]}"#,
         ],
         &["-c", "{ export TOKEN=\"$TOKEN\"; example-server; }"],
+        &["--user", "1000:1000"],
+        &["--user", "name:${PASSWORD}"],
+        &["--user", "name", "-u", "--port", "host:8080"],
         &["--max-tokens", "4096"],
         &["--auth-type", "none"],
         &["--api-key-env", "API_KEY"],

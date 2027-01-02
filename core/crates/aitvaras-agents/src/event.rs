@@ -333,6 +333,11 @@ pub enum AgentEvent {
         /// message in place.
         fork_point: Option<String>,
     },
+    /// A turn opened for messages the last one left is over before it began:
+    /// the CLI gave these back.
+    TurnUnread {
+        inputs: Vec<InputId>,
+    },
     /// The CLI process ended. No more events follow.
     Exited {
         failure: Option<FailureKind>,

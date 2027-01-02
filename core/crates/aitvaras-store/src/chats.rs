@@ -242,6 +242,16 @@ impl ChatRecord {
         self.parent.is_some() || !(self.mode == Mode::FullAccess && self.user_started && leaves)
     }
 
+    /// Where the next turn runs: a switch to another agent that waits
+    /// applies with it, and ends a Full access chosen for the old one.
+    pub fn sandboxed_next(&self) -> bool {
+        let next = ChatRecord {
+            ran: String::new(),
+            ..self.clone()
+        };
+        next.sandboxed()
+    }
+
     /// [`ChatRecord::sandboxed`] once the user has chosen `mode`.
     pub fn sandboxed_in(&self, mode: Mode) -> bool {
         let chosen = ChatRecord {

@@ -20,4 +20,12 @@ final class PickerTests: XCTestCase {
         XCTAssertNil(PickerList.next(from: nil, by: 1, in: [option("a", enabled: false)]))
         XCTAssertNil(PickerList.next(from: nil, by: 1, in: []))
     }
+
+    /// A row that turned grey after the keys went to it isn't taken.
+    func testReturnTakesNoGreyRow() {
+        let options = [option("a"), option("b", enabled: false)]
+        XCTAssertEqual(PickerList.picked("a", in: options)?.id, "a")
+        XCTAssertNil(PickerList.picked("b", in: options))
+        XCTAssertNil(PickerList.picked(nil, in: options))
+    }
 }

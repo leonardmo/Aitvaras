@@ -59,7 +59,9 @@ fn build(
                 .with_file_probe(probe)
                 .with_policy(policy),
         ),
-        AgentKind::Codex => Box::new(CodexAdapter::new(transport, codex_spec(policy))),
+        AgentKind::Codex => Box::new(
+            CodexAdapter::new(transport, codex_spec(policy)).with_process(uuid::Uuid::nil()),
+        ),
         AgentKind::Pi => Box::new(PiAdapter::new(transport, pi_spec(policy))),
     }
 }
