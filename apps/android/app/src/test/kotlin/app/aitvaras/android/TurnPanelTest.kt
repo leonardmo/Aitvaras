@@ -131,7 +131,8 @@ class TurnPanelTest {
             override val startReview = { started += 1 }
         }
         var written by mutableStateOf("")
-        val below = BelowAnswer(listOf("Run them on the phone"), ReviewView("r", ReviewState.CLEAN, "Nothing to fix"), { written }, take = { written = it })
+        var sending by mutableStateOf(false)
+        val below = BelowAnswer(listOf("Run them on the phone"), ReviewView("r", ReviewState.CLEAN, "Nothing to fix"), { written }, sending = { sending }, take = { written = it })
         compose.setContent { AitvarasTheme(dark = false) { Rows(transcript, null, { CardInputs() }, actions, below = below) } }
         // Only the last answer's box has it.
         compose.onNodeWithText("Review").performClick()
@@ -145,6 +146,14 @@ class TurnPanelTest {
         assertEquals("into the message box, not sent", "Run them on the phone", written)
         compose.onAllNodesWithContentDescription("Suggested message: Run them on the phone").assertCountEquals(0)
         assertEquals("nothing moves", card, top("Nothing to fix"))
+        written = ""
+        compose.onNodeWithContentDescription("Suggested message: Run them on the phone").assertExists()
+        // Sent: the box is empty before the chat shows the message.
+        sending = true
+        compose.waitForIdle()
+        sending = false
+        compose.waitForIdle()
+        compose.onAllNodesWithContentDescription("Suggested message: Run them on the phone").assertCountEquals(0)
         show("Only local models can review this chat")
         compose.onAllNodesWithText("Only local models can review this chat").assertCountEquals(0)
         compose.onNodeWithContentDescription("Review").performClick()

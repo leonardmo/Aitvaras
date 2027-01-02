@@ -92,5 +92,6 @@
 .ph-any.is-open { inset: 0; padding-top: 104px; align-content: start; background: color-mix(in srgb, var(--color-surface-content) 60%, transparent); }
 
 /* Below the last answer: suggested next messages. */
+.ask-body ul { margin: 0; padding-left: var(--space-lg); }
 .suggested { display: flex; flex-wrap: wrap; gap: var(--space-sm); margin-top: 10px; }
 .suggested button { display: inline-flex; align-items: center; gap: var(--space-s); min-height: var(--control-height-md); padding: var(--space-xs) var(--space-md); border: 0.5px solid var(--color-line-separator); border-radius: var(--radius-lg); background: var(--color-surface-card); color: var(--color-text-primary); font: inherit; font-size: var(--text-footnote); text-align: left; }

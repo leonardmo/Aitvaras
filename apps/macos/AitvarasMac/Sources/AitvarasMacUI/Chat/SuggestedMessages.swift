@@ -7,6 +7,9 @@ import SwiftUI
 struct SuggestedMessages: View {
     let suggestions: [String]
     let draft: Draft
+    /// A message went out while these stood here. They stay away until the next
+    /// answer brings its own: the message box is empty before the chat shows it.
+    @State private var spent: [String]?
 
     /// What shows: nothing while there is something in the message box.
     static func shown(_ suggestions: [String], text: String, attachments: Int, sending: Bool = false) -> [String] {
@@ -14,7 +17,7 @@ struct SuggestedMessages: View {
     }
 
     var body: some View {
-        let shows = !Self.shown(
+        let shows = spent != suggestions && !Self.shown(
             suggestions, text: draft.text, attachments: draft.staged.count, sending: draft.sending).isEmpty
         // Hidden they keep their room: nothing moves when typing starts.
         FlowLayout(spacing: AitvarasTokens.Space.sm) {
@@ -28,6 +31,7 @@ struct SuggestedMessages: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .onChange(of: draft.sending, initial: true) { _, sending in if sending { spent = suggestions } }
         .opacity(shows ? 1 : 0)
         .allowsHitTesting(shows)
         .accessibilityHidden(!shows)

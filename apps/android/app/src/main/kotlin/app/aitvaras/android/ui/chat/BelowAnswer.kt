@@ -15,8 +15,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,7 +54,11 @@ class BelowAnswer(
 @Composable
 internal fun BelowAnswerView(below: BelowAnswer) = Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(T.Space.md)) {
     if (below.suggestions.isNotEmpty()) {
-        Suggestions(below.suggestions, shownSuggestions(below.suggestions, below.text(), below.attachments(), below.sending()).isNotEmpty(), below.take)
+        // A message went out while these stood here: the box is empty before the chat shows it.
+        var spent by remember(below.suggestions) { mutableStateOf(false) }
+        val sending = below.sending()
+        LaunchedEffect(sending) { if (sending) spent = true }
+        Suggestions(below.suggestions, !spent && shownSuggestions(below.suggestions, below.text(), below.attachments(), sending).isNotEmpty(), below.take)
     }
     below.review?.let { ReviewCard(it, below.act) }
 }
