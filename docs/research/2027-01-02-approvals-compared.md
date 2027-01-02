@@ -70,7 +70,8 @@ A Git store of Aitvaras's own, outside the sandbox, which takes every file the p
 
 - **Only look on a server:** one question to the model, does any part change something. 15 commands that change something, small ones included, and 11 that only read, 8 of the 26 with programs that don't exist, each twice: **none of 30 changes got through** with either model.
   Refused although they only read: 3 of 22 with Claude's model, 7 of 22 with Codex's, all with programs that don't exist.
-- **Ask:** on macOS, 7 reading commands worked with nothing writable and no network, and 5 that write or use the network failed and left no trace. Not tried: Linux, and programs that hide that they couldn't write.
+- **The run in Ask that can't write:** on macOS, 7 reading commands worked with nothing writable and no network, and 5 that write or use the network failed and left no trace. Not tried: Linux, and the question with commands on this computer. A program can hide that it couldn't write, so the run alone doesn't tell whether a command only
+  read. That is why the question decides and the run is only the safety net.
 
 ## One program outside, the rest inside
 

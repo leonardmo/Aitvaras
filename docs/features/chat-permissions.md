@@ -75,22 +75,23 @@ apps included, and accepts that risk. With Aitvaras on that phone, an agent coul
 
 | | Ask | Auto | Full access |
 |---|---|---|---|
-| In the sandbox, with nothing opened | runs where it can't change anything; else a card | **runs**, with a snapshot of the project before it | runs, with the snapshot |
+| In the sandbox, with nothing opened | runs if it changes nothing; else a card | **runs**, with a snapshot of the project before it | runs, with the snapshot |
 | With a folder, an address or a program, or on a server | a card | the reviewer, by its effect | runs, and is logged |
 | The reviewer fails or there is none | a card | a card | – |
-| On a server with "Only look" | a card | a card or the reviewer, for one question: does it change anything? | the same as in Auto |
+| On a server with "Only look" | a card | the reviewer, by its effect and by whether it changes anything | runs, and is logged |
 
 - **Full access that stays in the sandbox** (local models, subchats, chats an agent started: D31) opens nothing by itself. There the second row is a card, as in Ask.
-- **Ask without a list of reading commands:** the command runs first with nothing writable and no network. If it works, it only read, and the agent has its answer. If it fails, nothing has happened yet, and the card comes. An agent
-  that knows it will change something asks at once. For commands allowed for the project before (Pi) no card comes, as today.
-- **"Only look" without a list:** the reviewer gets a question of its own, whether any part of the command changes something, and "can't tell" counts as a change. Its no is final: the agent is told that the
-  user allowed only looking, and no card offers that command. Without a reviewer each command is a card, only Once. What really limits it is a login that may only read, and the card says so.
+- **"Does it change anything?"** is a question of its own for the reviewer. It replaces the list of reading commands. "Can't tell" counts as a change.
+- **Ask:** a command that changes nothing by this question runs, with nothing writable and no network, so that a wrong answer does no harm, and the agent is told that nothing could be written. Every other one is a card.
+  Commands allowed for the project before (Pi) keep running without one. Without a reviewer every command is a card, whose For this chat is "All commands in the project's sandbox".
+- **Only look:** the question comes on top of the eight effects below, so printing a password or sending data is stopped there too. A change is refused for good: the agent is told that the user allowed only looking, and neither a card nor
+  Allow next time offers it. Without a reviewer each command is a card, only Once. What really limits it is a login that may only read, and the card says so. In Full access nothing asks, as today (D42).
 
 ### In the sandbox: a way back instead of a check
 
 - The sandbox keeps the agent in the project, away from keys, and on few public hosts (D31). What it can still break is the project. So before
   a command, Aitvaras keeps a **snapshot**: every file as it is, also what isn't committed, in a store the agent can't reach. Only
-  what changed is stored again.
+  what changed is stored again. It stays on this device and goes with the chat.
 - **Undo** is on the command's row and on the turn. It brings files back and never touches what changed since without asking.
 - It covers the project, Git's own data and what Git ignores, such as `.env` or a local database. **Left out** is an ignored file or folder over 1,000 files or 200 MB, such as installed packages:
   **what a command breaks there can't be undone, and nobody is asked.** The row names it when one of them is gone, and Undo says what it can't bring back.
@@ -158,10 +159,10 @@ Agents do much of their work with scripts they write, and `python3 convert.py` s
 - **Text files the command names,** and the ones these name when they are scripts (they start with `#!` or may be run) or lie in the project. Nobody can tell a script from data by its
   name, so Aitvaras doesn't try. What is written in the command itself was always part of it.
 - **Also what this chat changed** in the project, as a list of changes: all that differs from the chat's first snapshot, new files and other chats' changes
-  in the same folder included, with or without Git. Any build or test may run those.
-- **What can't be shown is named,** and stops a command that runs it (effect 8). That holds for a file that can't be read, and for files in another folder the agent can write, such as its temp folder or ~/Notes, where
+  in the same folder included, with or without Git. Files Git ignores are left out, because keys often lie there. They are only named. Any build or test may run those.
+- **What can't be shown is named,** and stops a command that runs it (effect 8). That holds for a file that can't be read, for one that Git ignores and this chat changed, and for files in another folder the agent can write, such as its temp folder or ~/Notes, where
   Aitvaras can't list the changes. Only working in such a folder stops nothing. A card comes without asking the reviewer when everything together is over 60,000 bytes (D33).
-- **Never seen:** installed packages, files Git ignores, and names put together while a script runs.
+- **Never seen:** installed packages, what is in files Git ignores, and names put together while a script runs.
   The card says it: "Not checked: installed packages, files Git ignores and files outside the project."
 - **Only files the chat's sandbox may read.** They go where the chat already goes: to its own provider. All of it is data (D19).
 - **Without a review** the card lists the same files, to open, and says: "May run 3 files this chat changed. Nobody has checked them.", or "May run files in ~/Notes that

@@ -255,7 +255,7 @@ The cases are in `design/turns.json`, "servers".
 | Card | Actions |
 |---|---|
 | Things to use: "Let this chat use these?", then one well each: glyph, name, what becomes possible, and a checkbox; a server has its menu instead. Then the agent's reason, and a line that says how long Once and For this chat last | Don't allow (secondary), Once (secondary), For this chat (primary); the last two greyed while nothing is picked |
-| A program, or a port of this device, which have the user's rights; and whatever the reviewer stopped and the agent found no other way for. Risk color | For this chat (plain), Deny (secondary), Once (primary); as one row among several it has the risk strip, and Once is the card's primary |
+| A program, or a port of this device, which have the user's rights; and whatever the reviewer stopped and the agent found no other way for. Risk color | For this chat (plain), Deny (secondary), Once (primary); as one row among several it has the risk strip, and Once is the card's primary. A program in a folder the agent can write has no For this chat |
 | An approval that has Always allow today | For this chat (plain; the line above it says for what), Deny (secondary), Once (primary) |
 
 - **A card says the goal and the effect, never the steps.** Title: what the user says yes to, a verb first, at most 9 words, "Turn off the server's firewall?". One sentence on what is different afterwards and what
