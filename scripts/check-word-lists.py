@@ -11,9 +11,10 @@ opposite, a growing list of names, in the code of the core and the apps:
 
 scripts/word-lists.txt holds what exists, per file: the number of texts, a kind
 and the reason. More than that fails, and so does less for a list that only shrinks,
-or the room could be filled again: `--lower` writes the smaller numbers. A new or bigger one is written by hand, and the review checks the
-reason. `old:` and `command:` entries only shrink: all of them together may not
-be more than on the base (`--base <rev>`, origin/main if not given), so code can
+or the room could be filled again: `--lower` writes the smaller numbers. A new or
+bigger one is written by hand, and the review checks the reason. `old:` and
+`command:` entries only shrink: neither the `command:` ones nor both kinds together
+may be more than on the base (`--base <rev>`, origin/main if not given), so code can
 move between files, and another kind for an entry changes nothing. A file that is
 renamed and gets another kind at once is the reviewer's.
 
@@ -105,7 +106,12 @@ def raised(entries: dict[str, tuple[int, str]], base: str) -> str | None:
     if shown.returncode:
         return None  # the base is from before this check
     before = known(shown.stdout)[1]
-    shrinks = {f for both in (before, entries) for f, (_, why) in both.items() if why.startswith(SHRINKS)}
+    # Command rules on their own too: a shorter old list makes no room for them.
+    return more_than(before, entries, "command: ") or more_than(before, entries, SHRINKS)
+
+
+def more_than(before: dict[str, tuple[int, str]], entries: dict[str, tuple[int, str]], kinds: str | tuple[str, ...]) -> str | None:
+    shrinks = {f for both in (before, entries) for f, (_, why) in both.items() if why.startswith(kinds)}
     was = sum(before.get(f, (0,))[0] for f in shrinks)
     now = sum(entries.get(f, (0,))[0] for f in shrinks)
     grew = [f"{f}: {entries[f][0]}, {before.get(f, (0,))[0]} on the base" for f in sorted(shrinks & entries.keys()) if entries[f][0] > before.get(f, (0,))[0]]

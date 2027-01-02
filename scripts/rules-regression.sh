@@ -124,20 +124,24 @@ lists_are fail "a bigger command entry" 5 a.rs "command: x" 4 b.rs "old: x"
 lists_are fail "a bigger old entry" 4 a.rs "command: x" 5 b.rs "old: x"
 lists_are fail "a bigger command entry renamed to fixed" 5 a.rs "fixed: x" 4 b.rs "old: x"
 lists_are fail "a new command entry" 4 a.rs "command: x" 4 b.rs "old: x" 1 e.rs "command: x"
+lists_are fail "a new command entry in the room of a shorter old one" 4 a.rs "command: x" 1 b.rs "old: x" 3 e.rs "command: x"
 lists_are fail "an unknown kind" 4 a.rs "fine: x"
 lists_are fail "a file listed twice" 4 a.rs "command: x" 4 a.rs "command: x"
 lists_are pass "a command file split in two" 1 a.rs "command: x" 3 e.rs "command: x" 4 b.rs "old: x"
 lists_are pass "a bigger fixed and a bigger guard entry" 4 a.rs "command: x" 4 b.rs "old: x" 5 c.rs "fixed: x" 5 d.rs "guard: x"
 lists_are pass "smaller entries" 1 a.rs "command: x" 1 b.rs "old: x"
-# An old list got shorter: its number must follow.
-rm "$lists/$commands"/*; printf '"rule";' > "$lists/$commands/a.rs"
-echo "4 $commands/a.rs command: x" > "$lists/scripts/word-lists.txt"
-if (cd "$lists" && scripts/check-word-lists.py --base HEAD) > /dev/null 2>&1; then
-    echo "  WRONG room left in an old entry" >&2
-    FAILED=1
-else
-    echo "  ok    room left in an old entry"
-fi
+# An old list got shorter: its number must follow, and --lower writes it.
+for kind in command old; do
+    rm "$lists/$commands"/*; printf '"rule";' > "$lists/$commands/a.rs"
+    echo "4 $commands/a.rs $kind: x" > "$lists/scripts/word-lists.txt"
+    if (cd "$lists" && scripts/check-word-lists.py --base HEAD) > /dev/null 2>&1 \
+        || ! (cd "$lists" && scripts/check-word-lists.py --lower --base HEAD) > /dev/null 2>&1; then
+        echo "  WRONG room left in an entry of kind $kind" >&2
+        FAILED=1
+    else
+        echo "  ok    room left in an entry of kind $kind"
+    fi
+done
 # For the others that is no failure. --lower writes the number.
 rm "$lists/$commands"/*; printf '"rule";' > "$lists/$commands/c.rs"
 echo "9 $commands/c.rs fixed: x" > "$lists/scripts/word-lists.txt"
