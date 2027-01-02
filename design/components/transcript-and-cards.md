@@ -309,7 +309,7 @@ The cases are in `design/turns.json`, "servers".
 - **The dot** on the Mode chip's glyph, 6 pt in the chip's text color, says that there is something. Its room is always kept, and a screen reader hears "Auto,
   may also use 4 things". Dot and title are the same in every mode, Full access included.
 - An ended row keeps its place and says "Ended" until the menu closes. A row that is ending says "Ending"; one on a device that doesn't answer says "Ends when Home server answers", and a public host
-  "Ends with the next message". In a chat that became restricted the rows say "Paused" and keep End.
+  "Ends with the next message". In a chat that became restricted the rows say "Paused" and keep End; in one that read mail only while web access is off, and never mail's own rows.
 - The words come from the core, so every device says the same. `design/turns.json` gets a case for each card, the line and the
   ended line before an app draws them.
 

@@ -93,6 +93,8 @@ switch it on: only the cards do.
   - A chat that runs without the sandbox can reach the web with a command. Its card says so.
   - A fork and a chat that gets text from this one have web access off too. A chat that only gets a memory from it doesn't.
   - Commands still reach what they reached before: GitHub, the package registries and the hosts allowed in the project. Another host is a card.
+  - **What the user allowed this chat** (D49: a folder, an address, a server, a program) **pauses while web access is off,** and the view says "Paused". It works again once web access is on. A chat that read only selected emails
+    keeps all of it. Mail's own rows never pause.
 - **It ends by itself** when the chat is archived or moved to another device. So does opening selected emails again.
 - **Ending it** stops further reading at once. It can't take back what the company got, and the card and the list say so.
 
@@ -147,6 +149,7 @@ module and at the same checks, never a second system.
 | Memories | carry the same list. Web access off stays with the chat and doesn't go along |
 | Web pages and searches | off from free search on, also after it ended, until the user allows them, except Codex's own search while it runs; unchanged with selected emails |
 | Commands | as before: GitHub, the registries and the project's hosts stay open. Another host is a card with web access off; otherwise Auto's reviewer may allow it |
+| A folder, address, server or program the user allowed the chat (D49) | paused while web access is off; otherwise not held back |
 | An MCP server | asks once per server and chat, in every mode, before the first call, reading ones too: what the agent writes into a call goes to that server. The servers a CLI brings itself, such as a browser, and the connectors of its account count too. To check when building: that each CLI asks Aitvaras for them |
 | Files and commits | not held back, see below |
 | A push, comment, review or pull request; commands on a server the user allowed | not held back, as in any chat (D38, D42): Ask shows a card, in Auto the reviewer decides, which doesn't know that mail was read, and Full access asks nothing. Where there is a card, it says "This chat has read your mail". With web access off they are off too |
@@ -181,6 +184,7 @@ notifications and copies. Also tested: reading mail starts no agent again and st
 limit: a day later, after a restart, with the clock set back, and with an agent that searches by itself meanwhile. A chat with mail and a sensitive memory: after a yes to another
 company's model it still runs only on a local one. A new way for text to leave a chat needs its row and its test. The rows that say "not held back" have none.
 Also tested: a server that approves its own request is refused, no file holds a subject while a search runs, and the two answers about the web in both orders.
+An allowed address and an allowed program pass nothing on in free search without web access, and work after selected emails.
 The secret word also stands in an attachment: after End, a day, archive, Move and turning mail off it is nowhere, and another chat can't read it before.
 
 ### Mail is outside text
