@@ -82,6 +82,14 @@ pub struct QueuedMessage {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub fits_turn: bool,
+    /// How many files go with it. 0 from an older peer.
+    #[serde(default, skip_serializing_if = "no_files")]
+    #[cfg_attr(feature = "ffi", uniffi(default))]
+    pub files: u32,
+}
+
+fn no_files(files: &u32) -> bool {
+    *files == 0
 }
 
 /// What the stopped row offers. Present only while the chat's last row is
@@ -241,6 +249,7 @@ pub(crate) fn load(
             waiting_on: None,
             undelivered: false,
             into_turn: q.into_turn && takes(""),
+            files: u32::try_from(q.attachments.len()).unwrap_or(u32::MAX),
         })
         .collect();
     // Stopped or failed, or a turn there that the agent started, or Continue
@@ -286,7 +295,7 @@ fn stop_actions(
     let Ok(row) = serde_json::from_str::<Row>(&stored.json) else {
         return Ok(None);
     };
-    let reason = match &row {
+    let mut reason = match &row {
         Row::Marker(marker @ (Marker::Stopped(_) | Marker::StoppedWithoutAnswer)) => {
             crate::transcript::describe(marker).0
         }
@@ -298,6 +307,10 @@ fn stop_actions(
             let auto = triggers.iter().find(
                 |t| matches!(t.kind, TriggerKind::AutoContinue { after_seq } if after_seq == seq),
             );
+            // Newer figures may have named another limit since the stop.
+            if let Some(limit) = auto.and_then(|t| t.limit.as_deref()) {
+                reason = crate::transcript::limit_reached(Some(limit));
+            }
             let current = parse_agent(&record.agent).ok();
             Some(UsageLimitOptions {
                 auto_continue: auto.is_some(),

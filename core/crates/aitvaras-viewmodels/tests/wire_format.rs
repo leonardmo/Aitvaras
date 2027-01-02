@@ -220,6 +220,7 @@ async fn chat_patches_as_json() {
                     undelivered: true,
                     into_turn: true,
                     fits_turn: true,
+                    files: 2,
                 }],
                 workers: Vec::new(),
                 proposals: vec![aitvaras_viewmodels::proposals::ProposalView {
@@ -772,10 +773,13 @@ fn remote_messages_as_json() {
             syncs_through: None,
             may_use: Some(true),
             agents_reported: 1,
+            unread: false,
+            unread_chats: Vec::new(),
         }],
     }];
     let device = vec![DevicePatch::Reset {
         details: DeviceDetails {
+            shows_activity: true,
             may_use: true,
             model_servers: Vec::new(),
             programs: Some(vec![aitvaras_viewmodels::AgentProgram {

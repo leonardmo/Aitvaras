@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use aitvarasd::daemon::{self, Control, ControlReply, Options};
 use aitvarasd::state::StateDir;
-use aitvarasd::update::{Feed, UpdateKey};
+use aitvarasd::update::{Feed, UpdateKey, built_in_key};
 use aitvarasd::{probe, qr};
 use clap::{Parser, Subcommand};
 
@@ -64,6 +64,13 @@ enum Command {
     /// Let a paired device use this one: run chats here and change its
     /// settings. Its id is in `status`.
     Allow { device: String },
+    /// List the files your devices sent here, with their paths, and those
+    /// that wait here for another device.
+    Files {
+        /// Delete the file with this id instead.
+        #[arg(long, value_name = "ID")]
+        delete: Option<String>,
+    },
     /// Stop waiting for your OK after pairing: forgets the devices it paired
     /// with, here only. Your other devices aren't told.
     StopWaiting,
@@ -224,13 +231,10 @@ fn update_source() -> (Option<UpdateKey>, Feed) {
                 base,
             });
         if key.is_some() || feed.is_some() {
-            return (
-                key.or_else(UpdateKey::built_in),
-                feed.unwrap_or_else(Feed::github),
-            );
+            return (key.or_else(built_in_key), feed.unwrap_or_else(Feed::github));
         }
     }
-    (UpdateKey::built_in(), Feed::github())
+    (built_in_key(), Feed::github())
 }
 
 fn connect(state_dir: &Path) -> Result<UnixStream, String> {
@@ -387,6 +391,34 @@ fn main() -> ExitCode {
         Command::Allow { device } => match control(&state_dir, &Control::Allow { device }) {
             Ok(ControlReply::Allowed) => {
                 println!("Allowed.");
+                ExitCode::SUCCESS
+            }
+            other => fail(other),
+        },
+        Command::Files { delete: Some(id) } => {
+            match control(&state_dir, &Control::DeleteFile { id }) {
+                Ok(ControlReply::FileDeleted) => {
+                    println!("Deleted.");
+                    ExitCode::SUCCESS
+                }
+                other => fail(other),
+            }
+        }
+        Command::Files { delete: None } => match control(&state_dir, &Control::Files) {
+            Ok(ControlReply::Files { files }) => {
+                if files.is_empty() {
+                    println!("No files.");
+                }
+                for file in files {
+                    println!("{}  {}", file.row.id, file.row.name);
+                    println!("  {}", file.row.line);
+                    if let Some(note) = file.row.note {
+                        println!("  \u{201c}{note}\u{201d}");
+                    }
+                    if let Some(path) = file.path {
+                        println!("  {path}");
+                    }
+                }
                 ExitCode::SUCCESS
             }
             other => fail(other),

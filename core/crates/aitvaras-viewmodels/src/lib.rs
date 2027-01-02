@@ -32,6 +32,7 @@ pub mod code;
 pub mod commands;
 mod core;
 pub mod demo;
+pub mod device_files;
 mod diff;
 mod error;
 pub mod files;
@@ -57,6 +58,7 @@ pub mod projects;
 pub mod proposals;
 pub mod remote;
 mod repo_servers;
+mod said;
 pub mod settings;
 pub mod streaming;
 pub mod subchats;
@@ -83,6 +85,7 @@ pub use crate::core::find::{ChatMatches, ChatSearch};
 pub use crate::core::history::HistoryTool;
 pub use crate::core::presence::{ActiveChat, DeviceActivity, ProjectChats};
 pub use crate::core::subchats::AskTool;
+pub use crate::core::work::WorkListener;
 pub use crate::core::workers::{WorkerCard, WorkerChoice, WorkerEdit, WorkerState, WorkerTool};
 pub use crate::core::{
     AgentSource, Core, CoreConfig, LoginRequest, MAX_PROJECT_NAME, MAX_SEARCH_HITS, MeshSetup,
@@ -104,7 +107,7 @@ pub use agent_choice::{SwitchNote, account_label, switch_notes};
 pub use aitvaras_chat::Helper as GatewayHelper;
 pub use aitvaras_store::accepted::DeviceRole;
 pub use app_database::{AppDatabase, OpenError};
-pub use app_update::AppInstaller;
+pub use app_update::{AppInstaller, AppReleases, PackageInstaller};
 pub use approvals::{
     ApprovalCardView, ApprovalsListener, ApprovalsPatch, ExplainTarget, ServerAskView,
     ServerChoiceView, ServerConfirmView,
@@ -124,6 +127,7 @@ pub use commands::{
 };
 pub use core::mcp_connect::McpConnection;
 pub use demo::DemoAction;
+pub use device_files::{FileRow, FileSent, FileState, FilesListener, FilesPatch};
 pub use error::CoreError;
 pub use files::{ProjectFile, ProjectFiles};
 pub use folders::{FolderEntry, FolderListing};
@@ -131,7 +135,7 @@ pub use links::ProjectLink;
 pub use logins::{Checked, CliRow, LoginRow, LoginStage, SignInCli, SignInState};
 pub use mcp_servers::{
     McpProjectSwitch, McpServerInput, McpServerKind, McpServerRow, McpServersListener,
-    McpServersPatch, McpSettingInput, ToolMarkKind, ToolMarkView,
+    McpServersPatch, McpSettingInput, McpToolRow, ToolMarkKind, ToolMarkView,
 };
 pub use mcp_sign_in::{McpSignIn, McpSignInStatus, McpSignInsListener};
 pub use memory::{

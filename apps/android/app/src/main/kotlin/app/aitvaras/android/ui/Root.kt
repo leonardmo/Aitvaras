@@ -63,6 +63,7 @@ import app.aitvaras.android.session.Place
 import app.aitvaras.android.session.Session
 import app.aitvaras.android.session.Start
 import app.aitvaras.android.ui.activity.ActivityScreen
+import app.aitvaras.android.ui.chat.ChangesPage
 import app.aitvaras.android.ui.chat.ChatScreen
 import app.aitvaras.android.ui.chat.TerminalPage
 import app.aitvaras.android.ui.chats.ChatsScreen
@@ -73,6 +74,7 @@ import app.aitvaras.android.ui.memory.MemoryScreen
 import app.aitvaras.android.ui.pairing.PairingScreen
 import app.aitvaras.android.ui.projects.NewProjectSheet
 import app.aitvaras.android.ui.projects.ProjectScreen
+import app.aitvaras.android.ui.settings.InstallQuestion
 import app.aitvaras.android.ui.settings.SettingsScreen
 import app.aitvaras.tokens.AitvarasTokens as T
 import kotlin.coroutines.cancellation.CancellationException
@@ -167,7 +169,7 @@ internal fun Member(session: Session) {
     val starts = remember { SwipeStarts() }
     CompositionLocalProvider(LocalDock provides dock, LocalSwipeStarts provides starts, LocalUserIsHere provides session::userIsHereNow) {
         // What is typed over the terminal, maybe a password, never reaches a field or a button under it.
-        val under = Modifier.focusProperties { onEnter = { if (session.terminal != null) cancelFocusChange() } }.focusGroup()
+        val under = Modifier.focusProperties { onEnter = { if (session.terminal != null || session.changes != null) cancelFocusChange() } }.focusGroup()
         BoxWithConstraints(Modifier.fillMaxSize().then(under)) {
             val width = with(LocalDensity.current) { maxWidth.toPx() }
             // A cutout at the side of a phone held sideways stays free.
@@ -189,14 +191,33 @@ internal fun Member(session: Session) {
             Box(sides) { Dock(session, source, dock) }
             Box(Modifier.align(Alignment.BottomCenter).offset { IntOffset(0, -dock.room - T.Space.sm.roundToPx()) }.then(sides)) {
                 // The terminal covers it and has its own.
-                if (session.terminal == null) ErrorBar(Modifier.padding(horizontal = Dock.edge), source)
+                if (session.terminal == null && session.changes == null) ErrorBar(Modifier.padding(horizontal = Dock.edge), source)
             }
         }
         BackHandlers(session, drag)
+        Changes(session)
         Terminal(session)
     }
     session.moving?.let { MoveSheet(session, it) }
+    InstallQuestion(session)
     session.projectActions.draft?.let { NewProjectSheet(session, it) }
+}
+
+/** Over the chat and the dock. Back goes from a file to the files, and then to the chat; what was started goes on. */
+@Composable
+private fun Changes(session: Session) {
+    val open = session.changes
+    var last by remember { mutableStateOf(open) }
+    if (open != null) last = open
+    val focus = LocalFocusManager.current
+    DisposableEffect(open != null) {
+        if (open != null) focus.clearFocus(force = true)
+        onDispose {}
+    }
+    AnimatedVisibility(open != null, enter = slideInVertically(Motion.snappy()) { it }, exit = slideOutVertically(Motion.snappy()) { it }) {
+        last?.let { key(it) { ChangesPage(session, it, session::closeChanges) } }
+    }
+    if (open != null) BackHandler { if (open.file != null) open.closeFile() else session.closeChanges() }
 }
 
 /** Over the chat and the dock. Back hides it, and what runs goes on. */

@@ -26,6 +26,7 @@ fn wait<T>(future: impl Future<Output = T>) -> T {
 
 struct Sink(Mutex<Sender<NotificationRequest>>);
 impl NotificationSink for Sink {
+    fn take_down(&self, _: String) {}
     fn post(&self, notification: NotificationRequest) {
         self.0.lock().unwrap().send(notification).unwrap();
     }

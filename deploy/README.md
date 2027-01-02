@@ -104,9 +104,9 @@ removed, because the service can't prepare its folder (#452).
 What the CLIs load in the volume (in `.aitvaras/claude`:
 `settings.json`, `settings.local.json`, `remote-settings.json`,
 `CLAUDE.md`, `commands/`,
-`loop.md`, `agents/`, `skills/`, `plugins/`, `rules/`, `workflows/`,
+`loop.md`, `daemon.json`, `agents/`, `skills/`, `plugins/`, `rules/`, `workflows/`,
 `output-styles/`, `hooks/`; in `.aitvaras/codex`: `config.toml`,
-`hooks.json`, `environments.toml`, `.env`, `AGENTS.md`,
+`hooks.json`, `hooks/`, `environments.toml`, `.env`, `AGENTS.md`,
 `AGENTS.override.md`, `prompts/`, `rules/`, `skills/`, `agents/`,
 `plugins/`, `.tmp/`) belongs to root, in root-owned folders with the sticky bit, so no agent
 can change them; a new volume gets them from the image. Agents won't run
@@ -117,7 +117,7 @@ agents won't run until you prepare the rest as root. First list what is
 there, because an agent could have written it while it wasn't locked:
 
 ```sh
-docker exec -u root aitvarasd sh -c 'cd /var/lib/aitvarasd/.aitvaras && find claude/skills claude/plugins claude/rules claude/workflows claude/output-styles claude/hooks claude/loop.md claude/remote-settings.json codex/skills codex/agents codex/plugins codex/hooks.json codex/environments.toml codex/.env codex/AGENTS.override.md ! -type d 2>/dev/null'
+docker exec -u root aitvarasd sh -c 'cd /var/lib/aitvarasd/.aitvaras && find claude/skills claude/plugins claude/rules claude/workflows claude/output-styles claude/hooks claude/loop.md claude/remote-settings.json claude/daemon.json codex/skills codex/agents codex/plugins codex/hooks codex/hooks.json codex/environments.toml codex/.env codex/AGENTS.override.md ! -type d 2>/dev/null'
 ```
 
 Delete what you don't know, then prepare them. This keeps the rest,
@@ -125,7 +125,7 @@ creates what is missing, empties `codex/.tmp` (Codex's downloads) and stops
 at a path that is a link, which must be deleted first:
 
 ```sh
-docker exec -u root aitvarasd sh -c 'set -e; cd /var/lib/aitvarasd/.aitvaras; dirs="claude/skills claude/plugins claude/rules claude/workflows claude/output-styles claude/hooks codex/skills codex/agents codex/plugins codex/.tmp"; files="claude/loop.md claude/remote-settings.json codex/hooks.json codex/environments.toml codex/.env codex/AGENTS.override.md"; for p in $dirs $files; do if [ -L "$p" ]; then echo "$p is a link; delete it first"; exit 1; fi; done; rm -rf codex/.tmp; for d in $dirs; do install -d -o root -g root -m 0755 "$d"; chown -R root:root "$d"; chmod -R go-w "$d"; done; for f in claude/remote-settings.json codex/hooks.json; do [ -e "$f" ] || echo "{}" > "$f"; done; for f in $files; do touch "$f"; chown root:root "$f"; chmod 0644 "$f"; done'
+docker exec -u root aitvarasd sh -c 'set -e; cd /var/lib/aitvarasd/.aitvaras; dirs="claude/skills claude/plugins claude/rules claude/workflows claude/output-styles claude/hooks codex/skills codex/agents codex/plugins codex/hooks codex/.tmp"; files="claude/loop.md claude/remote-settings.json claude/daemon.json codex/hooks.json codex/environments.toml codex/.env codex/AGENTS.override.md"; for p in $dirs $files; do if [ -L "$p" ]; then echo "$p is a link; delete it first"; exit 1; fi; done; rm -rf codex/.tmp; for d in $dirs; do install -d -o root -g root -m 0755 "$d"; chown -R root:root "$d"; chmod -R go-w "$d"; done; for f in claude/remote-settings.json claude/daemon.json codex/hooks.json; do [ -e "$f" ] || echo "{}" > "$f"; done; for f in $files; do touch "$f"; chown root:root "$f"; chmod 0644 "$f"; done'
 ```
 
 Everything inside them must be root's too (a CLI may have created
@@ -166,6 +166,7 @@ pairing links carry, so no other machine can pair with it.
 | `aitvarasd pair --new-key` | The same, but always gives this server a new key first. Use it when the server was removed on another device and doesn't know: a removed key can't be paired again. The server then needs your OK like a new device. |
 | `aitvarasd status` | Device id, port, paired devices, devices waiting for your OK, setup and update state. |
 | `aitvarasd unpair <device id>` | Removes a paired or waiting device and cuts its connection. |
+| `aitvarasd files` | Lists the files your devices sent here, with their paths, and those that wait here for another device. `--delete <id>` deletes one. |
 | `aitvarasd allow <device id>` | Lets a paired device use this server: run chats here and change its settings (**May use this device** in the app). `status` shows the id. |
 | `aitvarasd stop-waiting` | While the server waits for your OK after pairing: stops waiting and forgets the devices it paired with, on the server only. Your other devices aren't told. Pair again to join. |
 | `aitvarasd accounts` | Lists the agents set up here, their accounts and whether they're signed in. |

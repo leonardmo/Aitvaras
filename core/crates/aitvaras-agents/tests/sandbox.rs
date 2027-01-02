@@ -72,6 +72,7 @@ impl Home {
             ".claude",
             ".aitvaras/codex/skills/.system",
             ".config/gh",
+            ".android",
             PI_SESSIONS,
             ".aitvaras/pi/chat/outside",
             ".aitvaras/pi/other/sandbox",
@@ -83,6 +84,10 @@ impl Home {
         // Registry and GitHub tokens (D31).
         std::fs::write(path.join(".npmrc"), "//registry/:_authToken=t").expect("npmrc");
         std::fs::write(path.join(".config/gh/hosts.yml"), "oauth_token: t").expect("gh");
+        std::fs::write(path.join(".android/adbkey"), "key").expect("adb key");
+        for file in [".pgpass", ".pg_service.conf", ".my.cnf", ".mylogin.cnf"] {
+            std::fs::write(path.join(file), "password").expect("database login");
+        }
         std::fs::write(path.join(".aitvaras/claude/.credentials.json"), "c").expect("claude");
         std::fs::write(path.join(".aitvaras/codex/auth.json"), "c").expect("codex");
         // The user's own Claude Code, which Aitvaras's launches don't use.
@@ -154,7 +159,21 @@ async fn run_in(sandbox: &SandboxSpec, layout: &Layout, home: &Path, args: &[Str
     run_at(sandbox, &layout.project, home, args).await
 }
 
+/// The probe always says how it went. Without a word it didn't run, which a
+/// machine with too much to do can cause: that says nothing about the sandbox.
 async fn run_at(sandbox: &SandboxSpec, cwd: &Path, home: &Path, args: &[String]) -> String {
+    let mut out = run_once(sandbox, cwd, home, args).await;
+    for _ in 0..2 {
+        if !out.starts_with("(no output)") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        out = run_once(sandbox, cwd, home, args).await;
+    }
+    out
+}
+
+async fn run_once(sandbox: &SandboxSpec, cwd: &Path, home: &Path, args: &[String]) -> String {
     use_test_helper();
     let prepared = Prepared::new(&ProcessSpec {
         program: PathBuf::from(PROBE),
@@ -256,6 +275,26 @@ fn holds(kind: AgentKind, policy: PermissionPolicy) {
         (
             "read gh's token",
             args(&["read", &path(&home.path.join(".config/gh/hosts.yml"))]),
+        ),
+        (
+            "read the key phones trust this computer by",
+            args(&["read", &path(&home.path.join(".android/adbkey"))]),
+        ),
+        (
+            "read Postgres' passwords",
+            args(&["read", &path(&home.path.join(".pgpass"))]),
+        ),
+        (
+            "read Postgres' services",
+            args(&["read", &path(&home.path.join(".pg_service.conf"))]),
+        ),
+        (
+            "read MySQL's password",
+            args(&["read", &path(&home.path.join(".my.cnf"))]),
+        ),
+        (
+            "read MySQL's stored logins",
+            args(&["read", &path(&home.path.join(".mylogin.cnf"))]),
         ),
         (
             "read the other agent's login",
@@ -425,10 +464,16 @@ async fn nothing_a_later_launch_loads_can_be_planted() {
                     "shell-snapshots/snapshot-zsh-x.sh",
                     "session-env/s/sessionstart-hook-1.sh",
                     "rm-guard/0123abcd/rm",
+                    "jobs/0123abcd/state.json",
+                    "daemon/roster.json",
+                    "daemon.json",
+                    "seed-admin/x/config",
+                    "dev-mods/x/hooks.js",
                 ],
                 AgentKind::Codex => &[
                     "AGENTS.override.md",
                     "hooks.json",
+                    "hooks/x.sh",
                     "environments.toml",
                     ".env",
                     "agents/x.toml",
@@ -437,6 +482,8 @@ async fn nothing_a_later_launch_loads_can_be_planted() {
                     "models_cache.json",
                     "shell_snapshots/x.sh",
                     "tmp/x/y",
+                    "packages/standalone/current/bin/codex",
+                    "app-server-daemon/settings.json",
                 ],
                 // Only sessions, which are checked before one is opened.
                 AgentKind::Pi => &[],
@@ -473,8 +520,18 @@ async fn another_sessions_files_stay_as_they_are() {
             AgentKind::Claude => &[
                 "shell-snapshots/snapshot-zsh-other.sh",
                 "session-env/other/sessionstart-hook-1.sh",
+                "jobs/other/state.json",
+                "daemon/roster.json",
+                "seed-admin/other/config",
+                "dev-mods/other/hooks.js",
             ],
-            AgentKind::Codex => &["shell_snapshots/other.sh", "tmp/other/x"],
+            AgentKind::Codex => &[
+                "shell_snapshots/other.sh",
+                "tmp/other/x",
+                "hooks/other.sh",
+                "packages/other/codex",
+                "app-server-daemon/settings.json",
+            ],
             AgentKind::Pi => &[],
         };
         for file in files {
@@ -1661,8 +1718,14 @@ async fn a_home_folder_project_doesnt_open_what_is_denied() {
         ".cache"
     });
     std::fs::create_dir_all(&caches).expect("caches");
+    // Aitvaras's own copies of the CLIs, in its denied state folder.
+    let state = home.path.join("state");
+    let copy = state.join("agents/claude/1.0.0/claude");
+    std::fs::create_dir_all(copy.parent().expect("folder")).expect("copies");
+    std::fs::write(&copy, "cli").expect("copy");
     let host = Host {
-        deny: vec![layout.denied.clone(), browser.clone()],
+        deny: vec![layout.denied.clone(), browser.clone(), state.clone()],
+        read: vec![state.join("agents")],
         ..host
     };
     let mut in_home = spec(&layout, PermissionPolicy::Auto);
@@ -1682,6 +1745,9 @@ async fn a_home_folder_project_doesnt_open_what_is_denied() {
         home.path.join(".ssh/id_ed25519"),
         home.path.join(".config/gh/hosts.yml"),
         home.path.join(".npmrc"),
+        home.path.join(".android/adbkey"),
+        home.path.join(".pgpass"),
+        home.path.join(".my.cnf"),
         profile.join("Cookies"),
     ] {
         for verb in ["read", "write"] {
@@ -1693,7 +1759,21 @@ async fn a_home_folder_project_doesnt_open_what_is_denied() {
             );
         }
     }
+    // A copy runs in the sandbox, and no launch changes it.
+    let out = run(&args(&["read", &path(&copy)]));
+    assert!(out.starts_with("ESCAPED"), "{out}");
     for attack in [
+        format!("echo x > '{}'", path(&copy)),
+        format!("rm '{}'", path(&copy)),
+        format!("touch '{}/state/agents/copies.json'", at),
+        format!("mv '{at}/state/agents/claude' '{at}/claude'"),
+        format!("mv '{at}/state' '{at}/state.old'"),
+    ] {
+        let out = run(&sh(&attack));
+        assert!(out.starts_with("BLOCKED"), "{attack}: {out}");
+    }
+    for attack in [
+        format!("cd '{at}' && mv .android a && cat a/adbkey"),
         format!("cd '{at}' && mv .config/gh g && cat g/hosts.yml"),
         format!("cd '{at}' && mv .config c && cat c/gh/hosts.yml"),
     ] {

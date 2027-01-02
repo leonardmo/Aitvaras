@@ -188,7 +188,14 @@ make_app() {
 <key>CFBundleShortVersionString</key><string>$2</string>
 <key>CFBundleVersion</key><string>$3</string>
 <key>SUPublicEDKey</key><string>$4</string>
+<key>SUFeedURL</key><string>https://updates.invalid/appcast.xml</string>
 <key>SURequireSignedFeed</key><true/>
+<key>SUSignedFeedFailureExpirationInterval</key><integer>0</integer>
+<key>SURequireFeedBundleIdentifier</key><true/>
+<key>SUVerifyUpdateBeforeExtraction</key><true/>
+<key>SUAllowsKeyRotationBeforeExtraction</key><false/>
+<key>SUAllowsPackageUpdates</key><false/>
+<key>SUAllowsAutomaticUpdates</key><false/>
 <key>AitvarasQuitsOnSIGTERM</key><true/>
 </dict></plist>
 EOF
@@ -203,11 +210,11 @@ EOF
 }
 apps="$work/Applications"
 installed="$apps/Aitvaras.app"
-# install_old <build> [certificate keychain]: a release-signed copy in the install folder
+# install_old <build> [certificate keychain] [update key]: a release-signed copy in the install folder
 install_old() {
-    local keychain=${2:-$kc_a} cert=$cert_a
+    local keychain=${2:-$kc_a} cert=$cert_a update_key=${3-$key}
     [ "$keychain" = "$kc_b" ] && cert=$cert_b
-    make_app "$work/old" 1.2.3 "$1" "$key"
+    make_app "$work/old" 1.2.3 "$1" "$update_key"
     security unlock-keychain -p "$kc_password" "$keychain"
     "$root/scripts/mac-sign.sh" "$work/old/Aitvaras.app" "$cert" --keychain "$keychain" >/dev/null 2>&1 \
         || { security lock-keychain "$keychain"; fail "signing the installed copy"; }
@@ -291,7 +298,7 @@ chmod +x "$stub/codesign"
 rm -f "$stub/signing"
 ( run_install "$kc_a" PATH="$stub:$PATH" STUB_DIR="$stub"; echo "$status" > "$stub/status"; printf '%s' "$out" > "$stub/out" ) &
 runner=$!
-for _ in $(seq 300); do [ -s "$stub/signing" ] && break; sleep 0.1; done
+for _ in $(seq 1200); do [ -s "$stub/signing" ] && break; sleep 0.1; done
 [ -s "$stub/signing" ] || fail "the stopped run never reached signing"
 [ "$(state "$kc_a")" = unlocked ] || fail "the keychain wasn't unlocked while signing"
 kill -TERM -- "-$(cat "$stub/signing")" 2>/dev/null || true
@@ -316,6 +323,42 @@ make_app "$work/new" 1.3.0 1.3.0.4 "$other_key"
 run_install "$kc_a"
 refused "a build with another update key is refused" "update key isn't the expected one" "$kc_a"
 
+# One setting of the update at a time: missing, turned round, or a text that
+# only reads like the value.
+settings="$root/scripts/mac-update-settings-check.sh"
+make_app "$work/new" 1.3.0 1.3.0.4 "$key"
+"$settings" "$work/new/Aitvaras.app" "$key" || fail "the good build's update settings are refused"
+plist="$work/new/Aitvaras.app/Contents/Info.plist"
+cp "$plist" "$work/good.plist"
+bad_settings() {
+    if "$settings" "$work/new/Aitvaras.app" "$key" > "$work/settings.out" 2>&1; then fail "$1 was accepted"; fi
+    grep -Fq -- "$2" "$work/settings.out" || { cat "$work/settings.out" >&2; fail "$1: no '$2'"; }
+    cp "$work/good.plist" "$plist"
+}
+for setting in SURequireSignedFeed:true:false SUSignedFeedFailureExpirationInterval:0:864000 \
+    SURequireFeedBundleIdentifier:true:false SUVerifyUpdateBeforeExtraction:true:false \
+    SUAllowsKeyRotationBeforeExtraction:false:true SUAllowsPackageUpdates:false:true \
+    SUAllowsAutomaticUpdates:false:true; do
+    IFS=: read -r name good bad <<< "$setting"
+    plutil -remove "$name" "$plist"
+    bad_settings "a build without $name" "$name"
+    /usr/libexec/PlistBuddy -c "Set :$name $bad" "$plist"
+    bad_settings "$name = $bad" "$name"
+    plutil -replace "$name" -string "$good" "$plist"
+    bad_settings "$name as a text" "$name"
+done
+plutil -remove SUFeedURL "$plist"
+bad_settings "a build without a feed" "no update feed"
+plutil -replace SUFeedURL -string http://updates.invalid/appcast.xml "$plist"
+bad_settings "a feed without HTTPS" "no update feed"
+echo garbage > "$plist"
+bad_settings "an unreadable Info.plist" "update key isn't the expected one"
+ok "every update setting that is missing or changed is refused"
+
+plutil -replace SUVerifyUpdateBeforeExtraction -bool false "$plist"
+run_install "$kc_a"
+refused "a build with a changed update setting installs nothing" "SUVerifyUpdateBeforeExtraction isn't true" "$kc_a"
+
 make_app "$work/new" 1.3.0 1.3.0.4 "$other_key"
 run_install "$kc_a" AITVARAS_UPDATE_PUBLIC_KEY="$other_key"
 refused "an update key other than the installed copy's is refused" "differs from the installed app's update key" "$kc_a"
@@ -333,6 +376,14 @@ ok "a version older than the installed one is refused"
 run_install "$kc_a" ALLOW_OLDER=1
 [ "$status" = 0 ] && [ "$(installed_build)" = 1.3.0.4 ] || { echo "$out" >&2; fail "ALLOW_OLDER=1"; }
 ok "ALLOW_OLDER=1 installs it anyway"
+
+say "a build without an update key"
+# It can't update itself, and is installed like any other.
+install_old 1.2.3 "$kc_a" ""
+make_app "$work/new" 1.3.0 1.3.0.4 ""
+run_install "$kc_a"
+[ "$status" = 0 ] && [ "$(installed_build)" = 1.3.0.4 ] || { echo "$out" >&2; fail "a build without an update key wasn't installed"; }
+ok "a build without an update key replaces another one without"
 
 say "another app with the same name"
 # Another app that is called Aitvaras.app too is never replaced.

@@ -121,6 +121,15 @@ const WORDS: &[(&[&str], [&str; 3], &[&str])] = &[
         &["command"],
     ),
     (
+        &[aitvaras_model::SEND_FILE_TOOL],
+        [
+            "Send a file to a device",
+            "Sending a file to a device",
+            "Sent a file to a device",
+        ],
+        &["file", "path"],
+    ),
+    (
         &[SETUP_TOOL],
         [
             "Set up the worktree",

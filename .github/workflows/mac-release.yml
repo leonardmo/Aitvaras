@@ -6,11 +6,12 @@ name: Mac release
 #
 # A tag push (git tag v0.3.0 && git push origin v0.3.0) builds, signs and
 # uploads the archive and `aitvaras-mac-appcast.xml` to the tag's draft
-# release, which goes public once the server's files are there too
+# release, which goes public once the server's and the Android app's files are there too
 # (scripts/publish-release.sh). Without this workflow it stays a draft. Only
 # tags, and no manual run (CI builds the app on every change), so this
-# workflow signs nothing but a release. The secrets themselves are still
-# repository-wide until they move to an environment limited to tags (#357).
+# workflow signs nothing but a release. Its secrets are
+# in the environment `release`, which only tags named v* may use (#357), so
+# no workflow on a branch can read them.
 # Never runs on pull requests.
 #
 # Two ways to sign, picked by which secrets exist (CONTRIBUTING.md,
@@ -25,7 +26,8 @@ name: Mac release
 # Moving from self-signed to Developer ID changes the designated
 # requirement once: Keychain items and permissions are asked for again.
 #
-# Needs, added by the maintainer:
+# Needs, added by the maintainer, the secrets in the environment `release`
+# (CONTRIBUTING.md, "Signing secrets"):
 #   secret UPDATE_SIGNING_KEY            the Ed25519 update key (PEM), shared
 #                                        with server-release.yml; both ways
 #   variable AITVARASD_UPDATE_PUBLIC_KEY its public key (base64), built into
@@ -60,6 +62,7 @@ permissions:
 jobs:
   build:
     name: Build and sign
+    environment: release
     runs-on: xcode-27
     timeout-minutes: 90
     env:
@@ -284,8 +287,8 @@ jobs:
           scripts/mac-pi-check.sh "$app"
           plist="$app/Contents/Info.plist"
           [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist")" = "$VERSION" ]
-          [ "$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' "$plist")" = "$AITVARAS_UPDATE_PUBLIC_KEY" ]
-          [ "$(/usr/libexec/PlistBuddy -c 'Print :SURequireSignedFeed' "$plist")" = true ]
+          [ -n "$AITVARAS_UPDATE_PUBLIC_KEY" ]
+          scripts/mac-update-settings-check.sh "$app" "$AITVARAS_UPDATE_PUBLIC_KEY"
 
       # The API key goes from the secret into one file in the runner's
       # temporary folder and is deleted right after.
@@ -366,10 +369,12 @@ jobs:
     if: github.ref_type == 'tag' && needs.build.outputs.ready == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    # Shared with server-release.yml, so only one of them touches the draft.
+    # Shared with the other release workflows, so only one touches the draft.
+    # Without `max` only one may wait, and the third would cancel it.
     concurrency:
       group: publish-release-${{ github.ref_name }}
       cancel-in-progress: false
+      queue: max
     permissions:
       contents: write
     steps:

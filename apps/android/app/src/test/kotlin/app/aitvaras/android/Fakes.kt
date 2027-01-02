@@ -5,7 +5,9 @@ import app.aitvaras.android.device.MicrophoneException
 import app.aitvaras.android.device.MicrophoneProblem
 import java.util.Collections
 import kotlinx.coroutines.CompletableDeferred
+import uniffi.aitvaras_viewmodels.ToolMarkKind
 import uniffi.aitvaras_ffi.ActivityClearListener
+import uniffi.aitvaras_ffi.AppUpdateListener
 import uniffi.aitvaras_ffi.AitvarasCore
 import uniffi.aitvaras_ffi.CardDeskInterface
 import uniffi.aitvaras_ffi.MemoryScreenSubscription
@@ -13,14 +15,18 @@ import uniffi.aitvaras_ffi.NoHandle
 import uniffi.aitvaras_ffi.RemoteCore
 import uniffi.aitvaras_ffi.ScreenSubscription
 import uniffi.aitvaras_ffi.WindowScreenSubscription
+import uniffi.aitvaras_viewmodels.ActivityHit
 import uniffi.aitvaras_viewmodels.ActivityListener
+import uniffi.aitvaras_viewmodels.ActivitySearch
 import uniffi.aitvaras_viewmodels.AgentCopy
 import uniffi.aitvaras_viewmodels.ApprovalsListener
 import uniffi.aitvaras_viewmodels.AttachmentKind
 import uniffi.aitvaras_viewmodels.AttachmentView
+import uniffi.aitvaras_viewmodels.ChangesView
 import uniffi.aitvaras_viewmodels.ChatAgent
 import uniffi.aitvaras_viewmodels.ChatDraft
 import uniffi.aitvaras_viewmodels.ChatMode
+import uniffi.aitvaras_viewmodels.ChatModel
 import uniffi.aitvaras_viewmodels.ChatsListener
 import uniffi.aitvaras_viewmodels.CommandStart
 import uniffi.aitvaras_viewmodels.CommandStop
@@ -32,8 +38,10 @@ import uniffi.aitvaras_viewmodels.DeviceKeyStore
 import uniffi.aitvaras_viewmodels.DeviceListener
 import uniffi.aitvaras_viewmodels.DevicesListener
 import uniffi.aitvaras_viewmodels.DictationListener
+import uniffi.aitvaras_viewmodels.FilesListener
 import uniffi.aitvaras_viewmodels.DraftPick
 import uniffi.aitvaras_viewmodels.DraftPlace
+import uniffi.aitvaras_viewmodels.ExplainTarget
 import uniffi.aitvaras_viewmodels.GroupListener
 import uniffi.aitvaras_viewmodels.LoginRequest
 import uniffi.aitvaras_viewmodels.McpServerInput
@@ -44,9 +52,11 @@ import uniffi.aitvaras_viewmodels.MirrorsListener
 import uniffi.aitvaras_viewmodels.NewChatDefaultsView
 import uniffi.aitvaras_viewmodels.NewProject
 import uniffi.aitvaras_viewmodels.OutdatedAgent
+import uniffi.aitvaras_viewmodels.PackageInstaller
 import uniffi.aitvaras_viewmodels.PermissionsListener
 import uniffi.aitvaras_viewmodels.ProjectRow
 import uniffi.aitvaras_viewmodels.ProjectsListener
+import uniffi.aitvaras_viewmodels.PullRequestDraft
 import uniffi.aitvaras_viewmodels.SendTiming
 import uniffi.aitvaras_viewmodels.SettingsListener
 import uniffi.aitvaras_viewmodels.SettingsSearchHit
@@ -64,12 +74,26 @@ internal class SilentSubscription : ScreenSubscription(NoHandle) {
 }
 
 internal class SilentWindow : WindowScreenSubscription(NoHandle) {
-    override suspend fun end() = Unit
+    var ended = false
+    override suspend fun end() { ended = true }
     override fun setWindow(window: WindowRequest) = Unit
 }
 
 /** A device that sends only what the test tells it to. */
 internal class SilentRemote : RemoteCore(NoHandle) {
+    /** New keys for MCP servers this device got; it refuses them until it takes them. */
+    val keys = mutableListOf<List<String>>()
+    var takesKeys = false
+    override suspend fun replaceMcpSecret(serverId: String, setting: String, value: String) {
+        if (!takesKeys) throw IllegalStateException("x")
+        keys += listOf(serverId, setting, value)
+    }
+
+    override suspend fun addMcpKey(serverId: String, value: String) {
+        if (!takesKeys) throw IllegalStateException("x")
+        keys += listOf(serverId, value)
+    }
+
     var chats: ChatsListener? = null
     var details: DeviceListener? = null
     var projects: ProjectsListener? = null
@@ -102,6 +126,17 @@ internal class SilentRemote : RemoteCore(NoHandle) {
     override suspend fun outdatedAgent(agent: ChatAgent) = outdated?.takeIf { it.stays || it.version !in hidden }
     override suspend fun hideOutdatedAgent(agent: ChatAgent, version: String) { hidden += version }
 
+    /** The servers a project's `.mcp.json` lists there, and each answer to the offer. */
+    var listed = emptyList<String>()
+    var listedProblem: Exception? = null
+    val offerAnswers = mutableListOf<Boolean>()
+    override suspend fun listedServers(chat: String) = listed
+    override suspend fun answerListedServers(chat: String, review: Boolean) {
+        listedProblem?.let { throw it }
+        offerAnswers += review
+        listed = emptyList()
+    }
+
     /** Each chat deleted there, with whether it is stopped first. */
     val deleted = mutableListOf<Pair<String, Boolean>>()
     override suspend fun deleteChat(chatId: String, stop: Boolean) { deleted += chatId to stop }
@@ -127,6 +162,40 @@ internal class SilentRemote : RemoteCore(NoHandle) {
 
     override suspend fun sendMessage(chatId: String, text: String) { messages += chatId to text }
 
+    /** What the Changes page is told, and what it did there. An action waits for [gitDone]. */
+    var changes: ChangesView? = null
+    var gitProblem: Exception? = null
+    val git = mutableListOf<String>()
+    val gitDone = CompletableDeferred<String>()
+    override suspend fun chatChanges(chatId: String): ChangesView {
+        gitProblem?.let { throw it }
+        return changes!!
+    }
+    override suspend fun chatDiff(chatId: String, path: String) = "--- a/$path\n+++ b/$path\n@@ -3,2 +3,2 @@\n keep\n-old $path\n+new $path\n"
+    override suspend fun commitChanges(chatId: String, message: String, paths: List<String>): String {
+        git += "commit $message $paths"
+        return gitDone.await()
+    }
+    override suspend fun discardChanges(chatId: String, paths: List<String>) {
+        git += "discard $paths"
+        gitDone.await()
+    }
+    override suspend fun pushChatBranch(chatId: String): String {
+        git += "push"
+        return gitDone.await()
+    }
+    override suspend fun pullRequestPreview(chatId: String) = PullRequestDraft("Fix login", "It was broken.", "main", "fix-login", true)
+    override suspend fun openPullRequest(chatId: String, request: PullRequestDraft): String {
+        git += "request ${request.title} into ${request.base}"
+        return gitDone.await()
+    }
+    var recreateFails: Exception? = null
+    override suspend fun recreateWorktree(chatId: String) {
+        git += "recreate"
+        recreateFails?.let { throw it }
+    }
+    override suspend fun acceptGitState(chatId: String) { git += "accept" }
+
     /** Each card the user said no to. */
     val denied = mutableListOf<String>()
     override suspend fun deny(cardId: String, reason: String?) { denied += cardId }
@@ -134,6 +203,10 @@ internal class SilentRemote : RemoteCore(NoHandle) {
     override fun subscribeTranscript(chatId: String, window: WindowRequest, listener: TranscriptListener) = SilentWindow().also { transcripts[chatId] = listener }
     var approvals: ApprovalsListener? = null
     override fun subscribeApprovals(listener: ApprovalsListener) = SilentSubscription().also { approvals = listener }
+
+    /** What each agent's CLI there listed. */
+    var models = emptyMap<ChatAgent, List<ChatModel>>()
+    override fun agentModels(agent: ChatAgent) = models[agent].orEmpty()
 
     /** Each update asked for, and how often the page looked for new versions. */
     val updates = mutableListOf<Pair<ChatAgent, UpdateTo>>()
@@ -165,9 +238,41 @@ internal class SilentRemote : RemoteCore(NoHandle) {
         agents += name
     }
     override fun subscribeChats(listener: ChatsListener) = SilentSubscription().also { chats = listener }
+    override fun subscribeFiles(listener: FilesListener) = SilentSubscription()
     override fun subscribeDevice(listener: DeviceListener) = SilentSubscription().also { details = listener }
     override fun subscribeProjects(listener: ProjectsListener) = SilentSubscription().also { projects = listener }
     override fun subscribeSettings(listener: SettingsListener) = SilentSubscription()
+
+    /** Its log, as the last page that asked gets it, and each window asked for. */
+    var log: ActivityListener? = null
+    val logWindows = mutableListOf<SilentWindow>()
+    override fun subscribeActivity(window: WindowRequest, listener: ActivityListener) = SilentWindow().also {
+        log = listener
+        logWindows += it
+    }
+
+    /** What was searched for in its log. */
+    val searched = mutableListOf<String>()
+    override suspend fun searchActivity(query: String, limit: UInt): ActivitySearch {
+        searched += query
+        return ActivitySearch(1uL, listOf(ActivityHit(3uL, "Found there", 0uL)), listOf(query))
+    }
+    val explained = mutableListOf<ExplainTarget>()
+    override suspend fun explain(target: ExplainTarget): String? = "It lists files.".also { explained += target }
+
+    /** What each build cache takes there, each command allowed, and why neither can be changed. */
+    val caches = mutableMapOf<String, ULong>()
+    val allowed = mutableListOf<Pair<String, String>>()
+    var upkeepProblem: Exception? = null
+    override suspend fun projectCacheSize(projectId: String): ULong = caches[projectId] ?: 0uL
+    override suspend fun clearProjectCaches(projectId: String) {
+        upkeepProblem?.let { throw it }
+        caches -= projectId
+    }
+    override suspend fun allowCommand(projectId: String, command: String) {
+        upkeepProblem?.let { throw it }
+        allowed += projectId to command
+    }
 
     /** The commands there: each click, and what the device answers. */
     val clicks = mutableListOf<RunCommand>()
@@ -223,6 +328,20 @@ internal class SilentCore : AitvarasCore(NoHandle) {
         servers += input
         return input.name
     }
+    val marked = mutableListOf<List<Any>>()
+    override suspend fun setMcpToolMark(serverId: String, tool: String, mark: ToolMarkKind, definition: String) {
+        marked += listOf(serverId, tool, mark, definition)
+    }
+    val readdressed = mutableListOf<Pair<String, String>>()
+    override suspend fun setMcpServerAddress(serverId: String, address: String): String {
+        serverProblem?.let { throw it }
+        readdressed += serverId to address
+        return "new"
+    }
+    val removed = mutableListOf<String>()
+    override suspend fun deleteMcpServer(serverId: String) {
+        removed += serverId
+    }
     override suspend fun setMcpServerOn(serverId: String, projectId: String, on: Boolean) {
         switched += Triple(serverId, projectId, on)
     }
@@ -235,6 +354,26 @@ internal class SilentCore : AitvarasCore(NoHandle) {
         clearingDays = days
         clearer = listener
         return cleared.await()
+    }
+
+    /** The release there is, and the update asked for: its version, whom to ask, and who installs it. */
+    var release: () -> String? = { null }
+    var looks = 0
+    override suspend fun checkAndroidRelease(running: String, key: String, testFeed: String?): String? {
+        looks += 1
+        return release()
+    }
+    var updating: String? = null
+    lateinit var updateCard: AppUpdateListener
+    lateinit var packageInstaller: PackageInstaller
+    var updated = CompletableDeferred<Boolean>()
+    override suspend fun updateAndroidApp(
+        app: String, running: String, offered: String, key: String, testFeed: String?, folder: String, installer: PackageInstaller, listener: AppUpdateListener,
+    ): Boolean {
+        updating = offered
+        packageInstaller = installer
+        updateCard = listener
+        return updated.await()
     }
 
     /** Each card answered here, and how. */
@@ -336,6 +475,7 @@ internal class SilentCore : AitvarasCore(NoHandle) {
     override fun subscribeMcpServers(listener: McpServersListener) = SilentSubscription().also { mcpServers = listener }
     override fun subscribeMemories(filter: MemoryFilter, listener: MemoryListener) = MemoryScreenSubscription(NoHandle)
     var mirrors: MirrorsListener? = null
+    override fun subscribeFiles(listener: FilesListener) = SilentSubscription()
     override fun subscribeMirrors(listener: MirrorsListener) = SilentSubscription().also { mirrors = listener }
     override fun subscribeMirrorTranscript(chatId: String, window: WindowRequest, listener: TranscriptListener) = SilentWindow()
     override fun subscribePermissions(listener: PermissionsListener) = SilentSubscription()

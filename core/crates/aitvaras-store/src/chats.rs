@@ -242,6 +242,16 @@ impl ChatRecord {
         self.parent.is_some() || !(self.mode == Mode::FullAccess && self.user_started && leaves)
     }
 
+    /// Where the next turn runs: a switch to another agent that waits
+    /// applies with it, and ends a Full access chosen for the old one.
+    pub fn sandboxed_next(&self) -> bool {
+        let next = ChatRecord {
+            ran: String::new(),
+            ..self.clone()
+        };
+        next.sandboxed()
+    }
+
     /// [`ChatRecord::sandboxed`] once the user has chosen `mode`.
     pub fn sandboxed_in(&self, mode: Mode) -> bool {
         let chosen = ChatRecord {
@@ -250,6 +260,13 @@ impl ChatRecord {
             ..self.clone()
         };
         chosen.sandboxed()
+    }
+
+    /// Whether the chat can propose configuration changes (D16): one the
+    /// user started, or a subchat, whose proposals reach the user through
+    /// its parent (#595).
+    pub fn proposes(&self) -> bool {
+        self.user_started || self.parent.is_some()
     }
 
     /// Whether the user may choose where Pi runs: only in Full access chosen

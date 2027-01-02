@@ -238,7 +238,8 @@ The one entry for everything the user wants done.
   returns to the hits.
 - **Notice line** above the first project (a device away, an update, a device
   asking to pair). With an update it says which side needs it: "This phone needs an
-  update to sync with Mac" or "Mac needs an update".
+  update to sync with Mac" or "Mac needs an update". A device that sends something
+  this phone can't read has "Update this phone to see everything from Mac".
 
 ## Chat
 
@@ -259,8 +260,8 @@ The one entry for everything the user wants done.
   for you" or "Not responding", as in the panel. The Mac has the sidebar beside
   the chat for that; on the phone the list is out of sight, and so is the panel
   once the user scrolls up.
-- **No Changes view and no branch chip yet:** the files are on the device that
-  runs the chat, and the Mac shows changes only for its own chats too.
+- **Changes** is a page over the chat, opened by a chip with the branch
+  (changes-and-worktrees.md, "On the phone").
 - **Transcript** uses the full width with 20 dp at the sides. A long press
   selects text inside one message, not across rows as on the Mac, so the menu of
   the selection has **Copy message** too, for all of it. TalkBack has it as an
@@ -284,8 +285,9 @@ The one entry for everything the user wants done.
   with its usage, because a new subchat is a choice between them.
   When several wait, each says "1 of 3", also those below the transcript.
   A decided card becomes one quiet line; a plan's has **Show** for its text.
-- **Activity** has no **Explain**: the phone's own log has no commands of
-  agents, which run on other devices.
+- **Activity** opens with the phone's own log, which has no commands of agents:
+  they run on other devices. So **Explain** shows only in another device's log,
+  which the row above the days chooses (pages.md, "Activity").
 - **Activity panel, details and summary** are those of `activity-panel.md`, with
   the same rows, words and order as on the Mac. Two things differ:
   - The panel starts as the working pill and opens in place, because open it
@@ -446,6 +448,17 @@ own: beside the chat there is no room.
   as a copy. The phone runs no chats, so every picture comes from another device
   (`transcript-and-cards.md`, "Code and pictures").
 
+### What a chat may do
+
+*D49, designed and not built: `transcript-and-cards.md`, "What a chat may do".*
+
+- **The card** has its three answers in one row, the main one at the right; they stack when a label doesn't
+  fit. Where Once is the main one, For this chat is a quiet row below. "Show command" opens the command and its files in place. An area's whole row is the target of its checkbox.
+- **"This chat may also …"** stands in the one sheet for the chat's settings, below the permissions. Three rows show; "2 more" opens the rest
+  in place. In a copy whose device is away, the chip "May also use 2 things" under the title opens that part alone.
+- End is a button of its own, never a swipe. End All stands at the bottom right.
+- A notification opens the chat and allows nothing ("Notifications").
+
 ## Projects
 
 - The project page is a screen with the Mac's groups, one row per setting. A
@@ -470,8 +483,9 @@ own: beside the chat there is no room.
   its page with the sheet; what was written stays. A chat whose device has lost its
   last agent shows the same line in place of the composer.
 - **Worktree folder** is set on the device it belongs to, not on the phone.
-- **Builds** has only Setup command, for a Git project. Build caches belong to
-  a device that runs agents, so their size and Clear are on the Mac.
+- **Builds** has Setup command for a Git project, and for every project a row
+  per other device that runs chats with its build caches and **Clear** (pages.md,
+  "Builds"). The phone itself has none. With neither, the group is left out.
 
 ## Settings
 
@@ -486,12 +500,12 @@ own: beside the chat there is no room.
   rows below it, and each opens a sheet with three sliders (color, strength,
   brightness): Android has no color picker of its own.
 - A device's page has its connection, agents with their sign-in, "May use this
-  device" and its own settings. What only a Mac or a server does (updates of
-  the phone app, shortcuts, network addresses) is left out. While it can't be
+  device" and its own settings. What only a Mac or a server does (its own
+  updates, shortcuts, network addresses) is left out. While it can't be
   reached its rows are greyed, and the text below its state says why and what to do:
   it is offline, it can't be reached from here, or one side needs an update.
-- **Permissions** shows allowed commands as on the Mac, each with Remove. Adding
-  one is left to the Mac: an entry belongs to a folder there.
+- **Permissions** shows allowed commands as on the Mac, each with Remove, and **Allow
+  Command…** below them. The device is always another one: no chat runs here.
 - **Signing in an agent:** the page opens in the phone's browser. The phone
   passes the browser's answer to the device; when it can't, the account's row
   offers the code instead. Everything about it is in that row, as on the Mac, with
@@ -502,8 +516,31 @@ own: beside the chat there is no room.
   `devices-and-sign-in.md`, "May use this device"; the card is on top of
   Settings, where a waiting device's card is, and a line above the chats leads
   there.
+- **Files** (`devices-and-sign-in.md`, "Files between devices") is a group on This phone
+  and on each device's page. A tap on a row opens the file, a long press the sheet with
+  the rest.
 - **This phone** starts with its name; empty, it is the phone's name in Android's
-  settings.
+  settings. Then **Version**, as on the Mac's page (`devices-and-sign-in.md`).
+
+### Updates
+
+The words, the buttons and the card are the Mac's: "Aitvaras 0.4.0" with what the last
+check found, **Update to 0.5.0…**, and a card "Update this phone?" that names both versions
+and has **Update** and Cancel. Below are **Check for updates automatically** and **Keep this
+version**. On purpose different:
+
+- **No "Update on its own".** Android asks before every installation and closes the app
+  for it. Going around that needs a permission to replace apps unseen, which Aitvaras
+  doesn't ask for.
+- **The card's last sentence** says what comes: "Android asks once more and closes the
+  app. Open it again afterwards."
+- **Allow updates first:** a row with **Open settings** while Android doesn't let Aitvaras
+  install apps. It comes before the download, because Android may close the app when that
+  is switched.
+- While it downloads, the row has a spinner. Android's question comes only when Aitvaras
+  is in front; until then the row waits. Cancelling or leaving it is no error: the button is back.
+- Another device's page that says this phone needs an update has **Update This Phone…**,
+  which opens this group.
 
 ## Sheets and dialogs
 
@@ -562,8 +599,10 @@ As in [launch-and-notices.md](launch-and-notices.md), except for this:
 
 ## Notifications
 
-- Two channels: **Needs you** (approvals, questions, plans, waiting devices)
-  and **Chats** (finished, failed, stopped).
+- Three channels: **Needs you** (approvals, questions, plans, waiting devices),
+  **Chats** (finished, failed, stopped) and **Files** (one that arrived from another
+  device). Pressing one about a file opens the file; an app package shows its dialog
+  first.
 - **The number on the icon** (`launch-and-notices.md`) shows where the launcher
   supports it; others show a dot. Launchers take it from a notification, so while
   anything waits a silent one, "2 answers needed", is in the list, in a channel of its

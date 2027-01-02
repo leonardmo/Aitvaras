@@ -29,6 +29,9 @@ use aitvaras_testkit::{ManualClock, Reply, ScriptedModel};
 use aitvaras_tools::{Gateway, MemorySecrets};
 use serde_json::json;
 
+/// The start of what an agent gets when its list falls behind.
+const REMINDED: &str = "Your step list is behind your work.";
+
 struct World {
     dir: tempfile::TempDir,
     _sockets: tempfile::TempDir,
@@ -112,6 +115,7 @@ async fn steps(world: World, launcher: CliLauncher, kind: AgentKind, ask: &str) 
     for row in rows {
         println!("{}", row.json);
         assert!(!row.json.contains("aitvaras_set_steps"), "a row of its own");
+        assert!(!row.json.contains(REMINDED), "the reminder shows");
         if let Ok(Row::Tool { name, input, .. }) = serde_json::from_str(&row.json)
             && name == PLAN_TOOL
         {
@@ -145,11 +149,12 @@ async fn a_list_from_pi_reaches_the_chat() {
         )
     };
     let garbage = Reply::call("mcp__aitvaras__aitvaras_set_steps", json!({ "steps": [] }));
-    let script = [
-        list("in_progress", "pending"),
-        garbage,
-        list("done", "in_progress"),
-    ];
+    // Ten actions without a new list, and two more.
+    let looks = (0..12).map(|_| Reply::call("read", json!({ "path": "notes.txt" })));
+    let script = [list("in_progress", "pending"), garbage]
+        .into_iter()
+        .chain(looks)
+        .chain([list("done", "in_progress")]);
     let model = ScriptedModel::start(script).await;
     let address = ServerAddress::parse(&format!("http://127.0.0.1:{}", model.port)).unwrap();
     let server = world
@@ -170,6 +175,15 @@ async fn a_list_from_pi_reaches_the_chat() {
     let steps = steps(world, launcher, AgentKind::Pi, "Fix it.").await;
     assert_eq!(steps, ["completed", "in_progress"]);
     assert!(model.rest().is_empty());
+    // The model has it once, from the answer to the tenth action on.
+    let reminders: Vec<usize> = model
+        .asked()
+        .iter()
+        .map(|asked| asked.to_string().matches(REMINDED).count())
+        .collect();
+    assert_eq!(reminders.len(), 16, "no request of its own");
+    assert_eq!(reminders[..12], [0; 12]);
+    assert_eq!(reminders[12..], [1; 4]);
 }
 
 #[tokio::test(flavor = "multi_thread")]

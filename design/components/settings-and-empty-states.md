@@ -27,10 +27,14 @@ jumps to its setting.
   on Pi is a row with the command in mono, exactly as it is stored, and "For
   chats on Pi, in" its folder as the hint. While there is one, the page says
   "An allowed command can still do anything the sandbox allows: the agent can
-  change the files it runs." On the Mac, **Allow Command…** adds one: a popup
-  with the project and the command. A refused one says why there. The phone
-  shows and removes them but adds none: an entry belongs to a folder on the
-  device that runs the chat.
+  change the files it runs." **Allow Command…** adds one: a popup (on
+  the phone a sheet) with the project, the device whose folder it is for, and the
+  command. The devices are those that can be reached, run chats and have a folder
+  for the project; with only one, it is a line of text. If
+  the device shown goes out of reach, no other takes its place: the popup asks
+  for one ("Choose a device"), and Allow is greyed until then. With none, it says "No
+  device that can be reached has a folder for this project." An older version is
+  left out. A refused command says why there, and what was typed stays.
   Chats ends with **Explain commands** (transcript-and-cards.md, "Cards"): one menu
   per agent, which holds on, off and the model, so there is no switch beside it: "Off",
   then "Small model" (for local models "The chat's own model", so none is loaded for
@@ -70,6 +74,11 @@ Read these before adding a setting. Tests check rules 1, 3 and 8.
 8. **Search finds every setting** and jumps to it. A project's setting opens
    General's page, which shows them all; the setup command opens a project with a
    repository, which the hit names, and isn't found while there is none.
+   Groups the apps fill themselves (Agents, Agent versions, Model servers, Web
+   search, Dictation) are found by their heading and open their page. Agents
+   don't run on a phone, so there those open the page of the first device it may
+   use, which the hit names, and aren't found while there is none; Dictation is
+   on the phone's own page.
 
 And before adding one at all: pick a good default first. It becomes a
 setting only if people really want different things.

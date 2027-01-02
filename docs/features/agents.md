@@ -30,6 +30,10 @@ Decisions: D4, D12, D13, D14, D15, D17, D34.
   the button, unless a local model can run it or a model server just doesn't
   answer. An update from a version without the list keeps every installed
   CLI. The model picker lists only what is set up on the chat's device.
+  - A device tells the others, and agents that ask which devices exist, only
+    the agents that can run there at that moment: the CLI is installed, and not
+    all of its accounts were removed. A missing CLI is reported with its
+    install command, which Add Agent… shows on every device.
 - **Account profiles.** Users add named accounts per agent, for example two
   Claude accounts and one Codex account. From the second one on, an account
   needs a name, which the picker, the chat and a handover show.
@@ -156,6 +160,9 @@ Every agent process starts through one place (`ProcessSpec` in
   that never leave the sandbox don't get it: whether one may comes only
   from its launch spec (`sandbox::may_leave_sandbox`: the Workspace preset
   inside the sandbox), which the gateway's launch context is built from.
+  A Full access launch without a sandbox still lists it, because a resumed
+  agent remembers it. There it runs nothing and answers that the agent's own
+  commands run outside already.
   In Lockdown both adapters also decline the tool by name, before a card.
 - **One command with ports (macOS):** the gateway tool `run_with_ports` (D31,
   `aitvaras-tools/src/ports.rs`) runs one command in the project folder in the
@@ -426,7 +433,8 @@ A small model says in one sentence what a command does (D30). How it looks is in
 - **One gateway per peer** serves every agent it launches, the built-in agent
   too. It exposes:
   - **Aitvaras tools**, scoped per project: memory, knowledge, calendar/tasks,
-    mail read, activity, settings proposals, mesh capabilities.
+    mail read, activity, settings proposals, mesh capabilities, and sending a
+    file to one of the user's devices (D51).
   - **The user's MCP servers**, namespaced as `<server>__<tool>`. The gateway
     starts stdio servers itself (working folder = the project, secrets put
     into their environment) and calls HTTP servers. Plain HTTP only for
@@ -556,6 +564,12 @@ A small model says in one sentence what a command does (D30). How it looks is in
   - It changes nothing but what the chat shows, so it has no card and no entry
     in the activity log. The gateway only checks the list; the adapter reads
     the steps from the agent's own call, so they can't reach another chat.
+  - After ten actions without a new list, an agent whose list still has open
+    steps gets a short reminder along with something it reads anyway: Claude
+    Code after a tool call, Pi with a tool's result, Codex as a note in its
+    thread. It costs no turn and no request, and the chat doesn't show it.
+    Before its final reply the agent checks the list once. Aitvaras never
+    marks a step itself.
   - At most 30 steps of 200 characters, shown as plain text. A list with a bad
     step is refused whole, and the last one stays.
   - A subagent's list isn't shown. The Aitvaras chat and background jobs don't
@@ -573,7 +587,10 @@ A small model says in one sentence what a command does (D30). How it looks is in
   one-line note about new tools to the next turn.
 - **Where the agent runs.** Each turn carries one line built from facts:
   "You run on Server (Linux, arm64) in `<project path>`; devices: Mac
-  (online), Phone (offline)." The gateway tool `aitvaras_devices` (a read)
+  (online), Phone (offline)." It ends with the chat's mode and whether the
+  turn runs inside the sandbox; outside it, it adds that the agent runs its
+  commands itself and what it heard about the sandbox's limits doesn't hold
+  now. A mode changed during a turn is in the next turn's line. The gateway tool `aitvaras_devices` (a read)
   gives current details: devices, online state, capabilities and models.
   In local-only mode it lists only local models. Addresses, ports and keys
   never appear.
@@ -620,7 +637,9 @@ A small model says in one sentence what a command does (D30). How it looks is in
   - "Always allow in this project" creates an exact grant for the tool as
     the server defines it. Changing a mark or the mode keeps it; when the
     server changes the tool, only that tool's grant drops, and a "read"
-    mark goes back to "change" until the user confirms it.
+    mark goes back to "change" until the user confirms it. A "critical" one
+    stays. A server that is removed, or moved to another host in Settings,
+    loses all its grants (`design/components/mcp-servers.md`, "One server").
   - Changes get one activity entry per call; reads are rolled up per turn
     and server (D14).
 - **Aitvaras answers MCP's other requests itself.** A form a server asks for

@@ -172,8 +172,8 @@ release-mac: ## Release build of the Mac app into apps/macos/.build-release (to 
 			plist="$$app/Contents/Info.plist"; \
 			[ "$$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$$plist")" = '$(word 2,$(MAC_VERSION))' ] \
 				&& [ "$$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$$plist")" = '$(word 1,$(MAC_VERSION))' ] \
-				&& [ "$$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' "$$plist")" = '$(AITVARAS_UPDATE_PUBLIC_KEY)' ] \
-				|| { echo "The app's version or update key isn't what was built in."; exit 1; }; \
+				|| { echo "The app's version isn't what was built in."; exit 1; }; \
+			scripts/mac-update-settings-check.sh "$$app" '$(AITVARAS_UPDATE_PUBLIC_KEY)'; \
 		fi
 	@echo 'Built: $(MAC_DIR)/.build-release/Build/Products/Release/Aitvaras.app'
 
@@ -207,6 +207,24 @@ app-android: bindings-android ## Debug build of the Android app
 		cmp -s "$(ANDROID_ENGINE)" $(ANDROID_LIBRARIES)/libaitvaras-dictate.so || cp "$(ANDROID_ENGINE)" $(ANDROID_LIBRARIES)/libaitvaras-dictate.so; \
 	else rm -f $(ANDROID_LIBRARIES)/libaitvaras-dictate.so; fi
 	cd apps/android && ./gradlew -q :app:assembleDebug
+
+# What a release holds, unsigned: the core and the speech engine for arm64,
+# shrunk, with the version and the public update key from the environment
+# (.github/workflows/android-release.yml, scripts/install-android.sh).
+release-android: ## Release build of the Android app, unsigned (AITVARAS_ANDROID_VERSION, AITVARAS_UPDATE_PUBLIC_KEY)
+	@printf '%s' "$$AITVARAS_ANDROID_VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+ [0-9]+$$' || { echo 'AITVARAS_ANDROID_VERSION="$$(scripts/android-version.sh)" make release-android'; exit 1; }
+	scripts/core-android.sh --release
+	scripts/dictate-build.sh android-aarch64 "$(ANDROID_ENGINE)"
+	cp "$(ANDROID_ENGINE)" $(ANDROID_LIBRARIES)/libaitvaras-dictate.so
+	cd apps/android && ./gradlew -q :app:$(or $(ANDROID_TASK),assembleRelease)
+
+# Updates the app on a connected phone from this checkout, signed as a
+# release (CONTRIBUTING.md, "Android releases"). Asks for the key's password.
+install-android: ## Build, sign as a release, check and install Aitvaras on the connected phone (SERIAL=<adb serial> with several)
+	scripts/install-android.sh
+
+test-android-release: ## Tests the Android release scripts with throwaway keys: another signature, a changed package, wrong versions (needs the SDK)
+	scripts/test-android-release.sh
 
 # The design system (design/README.md): tokens, generated code, contrast,
 # motion choreography and the composer sizing tests. npm ci runs only when

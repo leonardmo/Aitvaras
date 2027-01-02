@@ -35,7 +35,17 @@ Decisions: D1, D5, D7, D8, D9, D11.
     aren't told and still list it as waiting until it is turned down there,
     and it can pair again. On a Mac it is the Stop Waiting button under
     "Waiting for your OK"; on the server, `aitvarasd stop-waiting`. Where
-    nothing waits, it is refused and changes nothing.
+    nothing waits, it is refused and changes nothing. When it can't be
+    stored, the device goes on waiting and says so, also when the app is
+    closed meanwhile. A device that already belongs with the one it asked
+    forgets nobody: only the waiting ends. One that got into another group
+    meanwhile forgets every device it had asked and that isn't in its group,
+    so that a late yes lets none of them in; devices that wait for a yes in
+    its own group go on waiting.
+  - A pairing that fails ends an earlier waiting for the same device too, as
+    its key is dropped: the device isn't shown as removed.
+  - Only the other device can turn this one down. That this one dropped the
+    other's key itself never counts as that.
   - Pairing a device on a second device with a screen is an OK too: the
     user did the same check there. That's how a server with a new key gets
     back in between two devices that reach each other only through it.
@@ -63,7 +73,8 @@ Decisions: D1, D5, D7, D8, D9, D11.
 - **Server.** `aitvarasd` prints the pairing link and its QR code in its log
   on first start, and on request.
 - **Removing a device** (Unpair, or `aitvarasd unpair`) revokes its key on
-  this device and drops its open connections. Every other device does the
+  this device and drops its open connections, within half a second also when
+  the database is busy. Every other device does the
   same once it hears of the removal, at its next sync. Until then it still
   trusts the removed device, so a stolen one should be removed on a device
   that's online with the others, such as the server. Its owned chats stay on it, and their mirrors stay readable.
@@ -82,7 +93,9 @@ Decisions: D1, D5, D7, D8, D9, D11.
     device that waits for the OK, or has none yet, that removes a device
     only forgets it on itself: nothing goes into the log, so nothing counts
     for the others, also after it's let in, and it can pair with that
-    device again later.
+    device again later. What counts is how the device stands when the
+    removal is stored. One that is let in at that moment keeps the other
+    device and says so, and the user can remove it again for all devices.
   - Nothing a removed device signed counts for a key that isn't in yet: a
     key it introduced or approved, before its removal or through a device
     that hasn't heard of it, only waits, and stops showing once its only
@@ -227,6 +240,10 @@ Decisions: D1, D5, D7, D8, D9, D11.
     cancelled read leaves other devices unreachable with Try Again (the
     dialog and Settings → Add device); the app never takes it for a missing
     key and never makes a new one, so paired devices keep knowing this Mac.
+- **Each device's activity log stays on it.** Another device with a screen that may
+  use it can read, search and explain it while both are online, in Activity; nothing of it
+  is stored there. Long details are cut on the way, since a message between
+  devices is at most 1 MiB. The log can't be changed or cleared from elsewhere.
 - **Remote capability calls**
   - **Policy:** the owning device's policy applies. Approval cards appear on
     whichever device the user is at.
@@ -236,14 +253,90 @@ Decisions: D1, D5, D7, D8, D9, D11.
     clear "device offline" result: connecting gives up after 3 seconds, and
     for 1 second after that (longer each time it fails again, up to 10
     seconds), calls fail at once. It never hangs a turn.
+- **Files** go to another device by themselves, see "Sending a file to a device".
 - **Phones in the background.** Android keeps a lightweight connection while
   allowed. iOS (later) is woken by Apple push for a request and answers within
   its background window. Some capabilities, like file access, may need the app
   open, and the result says so.
 
+## Sending a file to a device
+
+Within D51. Any file, from any of the user's devices to any other one.
+
+- **Who sends.** An agent, with the tool `aitvaras_send_file`: a path in its chat's
+  folder, the device as `aitvaras_devices` names it, and a short note if it likes.
+  Or the user, with **Send File…** on the page of the device that gets it, or **Send to
+  Device…** on a file in a project's files. A server has no button; its agents send.
+- **The tool** is offered in chats that work in a folder, subchats included, and not
+  in the Aitvaras chat or to background jobs. Its card says "Send “Report.pdf”
+  (2.1 MB) to “Phone”". The device is fixed when the card shows; two devices with the
+  same name are refused with both codes, and the agent names the code. A yes is for this
+  one file: the card offers nothing that lasts.
+- **Which files.** A regular file inside the chat's folder, after following links, up
+  to 400 MB. Folders, devices, files with a second hard link and everything agents may
+  not read (keys, logins, browser data) are refused as in "Attachments". The file is
+  copied once the call is allowed, from the same open file that was checked, and the
+  copy is what is sent.
+- **The way.** The sender stores the file and a row in its own database, then offers
+  it: a random id, the name, size, SHA-256, the note, and which chat and agent sent
+  it. The receiver answers only a device that belongs to the user's devices, checks
+  its switch, the size and its free space, and fetches the file in pieces of 512 KB.
+  Only what arrived whole and with the right hash is kept. It then answers, and the
+  sender deletes its copy.
+  - The same offer again, after a lost answer, is answered with "I have it" and
+    stored once.
+  - Broken off in the middle, nothing is left there, and the next try starts over.
+  - A piece is served only to the device the file is for, and only while the file
+    waits.
+- **Away.** The tool answers at once: sent, or "waits until Phone is reachable".
+  The sender tries again each time it reaches that device, a resting phone included:
+  a file is something the phone tells the user about (D9). A phone with "Stay
+  connected" off gets it when Aitvaras is opened.
+- **When it can't arrive,** the row and the agent's answer say why: "“Receive files” is
+  off on Phone", it hasn't enough space, too many files wait there, its version doesn't
+  know this yet, or the sender's own copy changed or is gone. It isn't tried again by
+  itself, except when that device was the one to update: then once each time it is
+  reached. The user can try again or delete it.
+- **Limits,** so neither an agent nor a hacked device can fill a disk:
+  - 400 MB for one file, and one file at a time from each device.
+  - 50 files of one device wait to be opened; more are refused until the user opened or
+    deleted some. On a server, listing them with `aitvarasd files` counts as opening.
+  - 50 files wait on the sender for one device; more are refused there, and the sender is told.
+  - A nearly full disk: 1 GB stays free on both devices. What doesn't fit is refused
+    before anything of it is copied or fetched, and what is there stays.
+- **What the receiver keeps.** The file in `files/` in its state folder, readable by the
+  user only and never by agents, until the user deletes it. The name is the sender's
+  word: its last part only, without control characters and those that turn the reading
+  direction, so "fdp.exe" can't look like "exe.pdf". On a Mac the file is marked as
+  downloaded (quarantine), so macOS checks what the user opens from it.
+- **Telling the user.** One notification for each file, "“Report.pdf” from Home server",
+  with the sender's note below it, or else the chat's name. It never waits for another device that is in use (D41): the
+  file is on this one. On a locked phone it says only "A file arrived".
+- **Opening** is the user's click: Quick Look on the Mac, the app the user has for it on
+  the phone. A server shows nothing: `aitvarasd files` lists what it got with the
+  path, and `aitvarasd files --delete <id>` deletes one.
+- **An app package on the phone,** whatever its name says and also one from a chat, goes
+  to Android's installer. Aitvaras first says what
+  it is: the app's name, its package name, the version and who sent it. Android then asks
+  once more, says whether it replaces an installed one (only Android knows, without a
+  permission to list every app), and refuses a package that is
+  signed differently from the installed one. Each build of an own app must therefore be signed
+  with the same key.
+  - **The permission.** Android lets an app hand over packages only after the user
+    allowed it in Android's settings ("Install unknown apps"). Aitvaras asks for it only
+    when the user opens an app package and it is missing, never at the start and never because a
+    file arrived. It is the same permission its own updates need. Android may close
+    Aitvaras when the answer changes; the file is still there afterwards.
+- **Unpaired:** files that wait for that device are deleted, and nothing more is taken
+  from it, not even a file that was on its way. What came from it before stays.
+- **The log.** On the sender `device.file.send` for the user's and the tool's own entry for
+  an agent's, on the receiver `device.file.receive` with file name, size, the other
+  device, chat and agent; a refused one too.
+
 ## Updates
 
-Within D32. M1 has the Mac's; the server's is in `aitvarasd update`.
+Within D32. The server's is in `aitvarasd update`; what follows is the Mac's, and
+"On a phone" says what differs there.
 
 - **This Mac → Version** shows the running version and what the last
   check found: up to date, "Version X is available", or why it can't
@@ -314,6 +407,26 @@ Within D32. M1 has the Mac's; the server's is in `aitvarasd update`.
   - A build signed with another certificate but a valid update signature
     would still install: the update key is the trust root, and it never
     leaves the release workflow and its offline backup.
+- **On a phone** (This phone → Version) the button, the check and its switch, and
+  **Keep this version** are the same. What differs:
+  - After **Update** on the card the app downloads the package, checks it and
+    hands it to Android, which asks once more, closes the app and replaces it.
+    Nothing opens it again, so the card says so. For this reason there is no
+    "Update on its own".
+  - Android wants the user's OK, once, before an app may install apps. Aitvaras
+    asks for it before it downloads anything, because Android may close the app
+    when the answer changes.
+  - It accepts a manifest (`aitvaras-android-update.json` on the latest release)
+    with a valid signature of the update key, for the Android app, with a newer
+    version and a build for this phone; then a package whose SHA-256 is the
+    manifest's, with this app's package name and certificate, the version the
+    user approved and a higher version code. The manifest of the server, which the
+    same key signs, is refused. What fails is deleted, and the page and the
+    activity log say why.
+  - The core checks manifest and package (`aitvaras-updates`, the same code as
+    the server's); the app checks what only Android can read from a package, and
+    Android checks the certificate again.
+  - A debug build has no update key and says "A debug build doesn't update itself."
 - **Another version on another device.** A device on the same major
   version syncs and shows "update available". One on another major
   version syncs nothing; the Devices page says which side needs the
@@ -347,6 +460,33 @@ Within D32. M1 has the Mac's; the server's is in `aitvarasd update`.
 - **Semantic contradictions** (two facts that disagree) go to the memory
   consolidator. It decides and notifies (D20). Users never see a sync conflict
   screen.
+
+## Staying reachable
+
+- **After a sleep or a change of network** a device looks for the others once,
+  also when several such events come together, and ends connections that died
+  meanwhile. The Mac listens for its wake-up and for a new network path, the
+  phone for a new network and every 15 minutes while it stays connected. A
+  server doesn't sleep; it notices a dead connection within a minute.
+- **The Mac app isn't napped while it is needed** (#585): a chat or a command
+  runs there, a chat waits for an answer, someone signs an agent in, or another
+  device has one of its chats open. macOS slows down apps in the background,
+  and the core with them. The app holds off only the nap, never the Mac's
+  sleep, and only until the last of these ends. A device that vanished with a
+  chat open counts for a minute. Lists that other devices keep up to date don't
+  count, so an idle app naps as before.
+  - Android has no such nap, but freezes or ends apps in the background. Its
+    service ("Stay connected") prevents that while a device is paired; no chat
+    runs on a phone.
+  - The server is a system service, which Linux doesn't slow down.
+- **A screen this version can't read** (from a newer version on the other
+  device) is asked for three times, then only every ten minutes, when the app
+  looks for its devices, when the other device runs another version, or when
+  the user scrolls to another part. What notifies the user (the chats, the
+  cards, the device's page), and a chat that shows but for some updates, is
+  asked for every ten seconds instead, and every five minutes while the app
+  rests. The user is told to update this device
+  (`transcript-and-cards.md`, "While a chat loads").
 
 ## Chats across devices
 

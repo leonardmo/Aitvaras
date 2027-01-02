@@ -54,6 +54,10 @@ impl ConfigurationTool {
 
 impl AitvarasTool for ConfigurationTool {
     fn for_launch(&self, launch: &LaunchContext) -> Option<Arc<dyn Tool>> {
+        // The store would refuse every call.
+        if self.submit && !launch.proposes() {
+            return None;
+        }
         let project = launch.project?;
         let chat = launch.chat?;
         let input = launch.state.borrow().turn.clone();
@@ -1356,6 +1360,19 @@ mod tests {
             let tool = submit.for_launch(&launch).unwrap();
             tool.run(json!({ "changes": [change] })).await
         };
+        // A chat that can't propose reads the settings, and isn't offered more.
+        let (_mode, state) = tokio::sync::watch::channel(CallState {
+            mode: Mode::Auto,
+            turn: None,
+        });
+        let spec = LaunchSpec::new(dir.path(), Profile::default_home("example"));
+        let launch = LaunchContext::new(&spec, "pi", Some(chat), Some(project), state);
+        for proposes in [true, false] {
+            let launch = launch.clone().with_proposals(proposes);
+            let offered = ConfigurationTool::all(store, &secrets, dir.path())
+                .map(|tool| tool.for_launch(&launch).is_some());
+            assert_eq!(offered, [true, proposes]);
+        }
         let propose =
             async |turn: &str, change: Value| propose_in(chat, project, turn, change).await;
         for command in [

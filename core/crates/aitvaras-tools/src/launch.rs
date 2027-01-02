@@ -77,6 +77,8 @@ pub struct LaunchContext {
     pub(crate) steps: bool,
     /// The chat is a subchat (#595).
     pub subchat: bool,
+    /// The chat can propose configuration changes (D16).
+    proposes: bool,
     /// The Auto reviewer for the launch's calls; `None` without one.
     pub(crate) reviewer: Option<CallReviewer>,
     /// Changes through the user's servers ask in Auto too, or need a grant.
@@ -113,6 +115,7 @@ impl LaunchContext {
             title_input: None,
             steps: false,
             subchat: false,
+            proposes: true,
             reviewer: None,
             server_changes_ask: false,
             reach: Reach {
@@ -155,6 +158,17 @@ impl LaunchContext {
         self
     }
 
+    /// Whether the store takes configuration proposals from the launch's
+    /// chat (D16). Only says which tools it is offered: the store decides.
+    pub fn with_proposals(mut self, proposes: bool) -> Self {
+        self.proposes = proposes;
+        self
+    }
+
+    pub fn proposes(&self) -> bool {
+        self.proposes
+    }
+
     /// The Auto reviewer for the launch's calls (D33).
     pub fn with_reviewer(mut self, reviewer: Option<CallReviewer>) -> Self {
         self.reviewer = reviewer;
@@ -190,6 +204,11 @@ impl LaunchContext {
     pub fn with_title_input(mut self, input: Option<String>) -> Self {
         self.title_input = input;
         self
+    }
+
+    /// Whether the launch runs outside the sandbox as a whole (Full access).
+    pub fn unsandboxed(&self) -> bool {
+        self.unsandboxed
     }
 
     /// Whether the launch may ask to run a command outside the sandbox.

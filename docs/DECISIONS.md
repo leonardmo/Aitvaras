@@ -222,7 +222,8 @@ Confirmed by the #108 spike (`core/crates/aitvaras-mesh`).
   device checks, about every two minutes (a sleeping phone's own timers
   stand still), and it sends only what can become a notification, and at
   once what changes about the user's devices: one waits for a yes, asks to
-  use another one (D35), was let in or removed, or is reached elsewhere. The rest waits until the phone is
+  use another one (D35), was let in or removed, or is reached elsewhere. A file for
+  the phone (D51) comes too. The rest waits until the phone is
   in use again or asks by itself, about every 15 minutes. A device can say
   this only of itself, over its own connection. It opens nothing and keeps
   nothing open: removing a resting device cuts it off at once. A device on
@@ -514,7 +515,10 @@ format (UUIDv7) and ownership and version fields from the start.
   wrote (for MCP tools, what the server sends, annotations included), not
   the mark, so changing a mark or a mode never drops a grant. When a server
   changes a tool, only that tool loses its grant, and a "read" mark goes
-  back to "change" until the user confirms it.
+  back to "change" until the user confirms it. A mark the user made
+  "critical" stays. A grant for an MCP tool is for one
+  server, not for its name: once that is removed, or moved to another host, no
+  grant of it lets the next one of that name run, also one that syncs later.
 - **Always allow shows only where it works.** A call that asks every time is
   answered once, and the core refuses to store anything else for it. Entries
   that let nothing run, stored before this rule or made useless by a later one,
@@ -579,6 +583,8 @@ format (UUIDv7) and ownership and version fields from the start.
   herself.
 
 ### D30: Commands are explained in plain language ✅
+*D49 (not built) replaces the warnings by program and the fixed list with effects.*
+
 People who can't read shell commands still get approval cards, so each
 command comes with something they can judge.
 - **Warnings** come from fixed local rules: deletes files, runs something
@@ -785,7 +791,9 @@ command comes with something they can judge.
 
   Reads are allowed everywhere except keys and credentials (`~/.ssh`,
   `~/.gnupg`, cloud CLIs, `.netrc`, keyrings, package registries' tokens
-  such as `.npmrc`, `.pypirc`, `pip.conf`, `~/.gradle/gradle.properties` and
+  such as `.npmrc`, `.pypirc`, `pip.conf`, `~/.gradle/gradle.properties`,
+  `adb`'s key (`~/.android/adbkey`), the password files of Postgres and MySQL
+  (`~/.pgpass`, `~/.pg_service.conf`, `~/.my.cnf`, `~/.mylogin.cnf`) and
   `~/.cargo/credentials.toml`, also where a variable such as `CARGO_HOME`
   in the account's settings or in Aitvaras's own environment moves them;
   `XDG_CONFIG_HOME` moves everything listed in `~/.config`), browser
@@ -925,9 +933,10 @@ command comes with something they can judge.
   folder. In the CLI's home: what a later launch
   loads, its settings (which also enable plugins; the managed ones
   included), commands, subagents,
-  skills, memory file, rules, workflows, output styles, hook scripts and
-  `loop.md` (Claude Code), and its config, `AGENTS.md`,
-  `AGENTS.override.md`, prompts, command rules, skills, subagents, hooks,
+  skills, memory file, rules, workflows, output styles, hook scripts,
+  `loop.md` and `daemon.json` (Claude Code), and its config, `AGENTS.md`,
+  `AGENTS.override.md`, prompts, command rules, skills, subagents, hooks with
+  the folder for their scripts,
   `.env` and `environments.toml` (Codex; #363), in every account's home.
   Pi's folder is new for every launch, and its settings, model list, MCP servers,
   sign-in file and instructions in it are read-only. It loads no extension
@@ -973,7 +982,10 @@ command comes with something they can judge.
   `PATH`. Codex's `tmp`,
   where it keeps a session's helper commands, is read-only as well: each
   launch gets its own `apply_patch` in its temp folder instead. So is Claude
-  Code's `rm-guard` folder, also except in container mode. Before
+  Code's `rm-guard` folder, also except in container mode, and so are the
+  folders a CLI acts on without asking and Aitvaras's launches don't use:
+  Claude Code's `jobs`, `daemon`, `seed-admin` and `dev-mods`, and Codex's
+  `packages` and `app-server-daemon`. Before
   every start of a CLI, a sign-in, status check or sign-out included,
   Aitvaras also takes `env` and `mcpServers` out of the first, refuses the
   second unless it is empty, and empties the third. If it can't, the CLI
@@ -1088,7 +1100,8 @@ command comes with something they can judge.
   runs an agent's commands itself (D42). For anything else an agent can ask to run one command outside
   the sandbox (`run_outside_sandbox`): that always shows a card with its
   warnings (D30), in every mode, Full access included, can't be granted
-  for later, and is logged. Full access turns the sandbox off for a whole
+  for later, and is logged. In a turn without a sandbox the tool runs
+  nothing and says so. Full access turns the sandbox off for a whole
   chat, only in chats the user started that aren't subchats (D34), and the chat
   header says so. With Pi
   Full access stays inside, whatever its model counts as; leaving is a
@@ -1126,9 +1139,10 @@ reviewer judges intent, and a short fixed list (D30) always asks.
 - **What it sees:** the user's messages in this chat, the project's
   description, folders and git remotes from Aitvaras's project settings,
   and the call itself (for a command, with its warnings, D30). It never
-  sees the agent's own text, tool results or files in the project: those
+  sees the agent's own text or tool results: those
   can carry injected text (D19). It judges what the user asked for, not
-  what the agent argues.
+  what the agent argues. Files: not today; with D49 (not built) it gets the scripts a
+  command runs, judges only what leaves the sandbox, and a stop goes to the agent first.
 - **What it looks for:** actions the user didn't ask for that destroy work
   or data, send data out, run downloaded code, weaken security or
   settings, or leave something behind that runs later (git hooks, startup
@@ -1258,6 +1272,14 @@ readable diff that the user approves or rejects.
   learning platform, homelab product, transit API or messenger bot.
   Integrations like these are made by agents using MCP servers, APIs with the
   user's own keys, or the terminal.
+- **General, never one program's case.** The same holds for features and rules:
+  nothing is built for one program, service or command, such as a starter for
+  one database, a gate that knows one tool's commands or a list of commands that
+  are fine. They differ per system, are never complete and get outdated. What
+  Aitvaras itself is built on is no such case: the agent CLIs, git and its
+  hosts, SSH, protocols and formats. The rules about single commands (D30, D33,
+  D42) are from before this and get replaced by a general approach, measured
+  first; until then none is added.
 - One MCP gateway gives every agent the same Aitvaras tools and the user's
   MCP servers, with Aitvaras's policy in front.
 
@@ -1439,8 +1461,9 @@ background process, or a job that runs on a schedule or a trigger.
   is a draft until the files of every platform are uploaded, and only then
   becomes the latest one, which all devices read.
 - **Signed:** every update is checked against one Ed25519 update key before
-  it installs; a failed check installs nothing. The key is a GitHub Actions
-  secret only the release workflow can use; the public key ships in the
+  it installs; a failed check installs nothing. The key and
+  every signing certificate are GitHub Actions secrets that only a release
+  tag's workflow can read (the environment `release`); the public key ships in the
   apps. The signed manifest names each archive's SHA-256, and a version
   that isn't newer than the running one is refused, so an old signed
   release can't be replayed as a downgrade.
@@ -1487,7 +1510,21 @@ background process, or a job that runs on a schedule or a trigger.
     the user turned "Update on its own" on, Sparkle downloads and checks a
     new version in the background and installs it when they quit the app.
   - **Android:** outside a store, the app downloads the APK and hands it
-    to the system installer; store builds update through the store.
+    to the system installer, which asks once more; store builds update through
+    the store. Before that it checks a signed manifest of its own
+    (`aitvaras-android-update.json`), the APK's SHA-256, the version, and that
+    the APK has the same package name and certificate as the running app. Both
+    the update key and the certificate have to agree, so neither key alone
+    replaces an installed app. There is no "Update on its own": the app doesn't
+    ask for the permission to replace itself unseen. Releases are signed with
+    one key the maintainer made and keeps a backup of. Android never takes an
+    update signed with another one, so if it is lost, everyone has to remove the
+    app, install it again and pair again. Debug builds have another package name
+    (`.debug`), no update key, and never update themselves. Google's developer
+    verification (announced for all certified Android devices in 2027) will
+    refuse apps of unregistered developers, updates included, unless the user
+    allows them or a cable installs them: the maintainer registers the package
+    name and the key before then (`CONTRIBUTING.md`, "Android releases").
   - **iOS:** App Store or TestFlight only.
   - **Windows/Linux desktop:** decided in M4.
 - **A harness that ships with Aitvaras** (Pi, D12) is pinned to a version we
@@ -1567,7 +1604,8 @@ background process, or a job that runs on a schedule or a trigger.
   default is Never. A device nobody may use is a client: it controls others
   and can't be used itself.
 - **Servers and Macs can be used, phones never.** A phone refuses every use,
-  also a chat moved to it, whatever its list says.
+  also a chat moved to it, whatever its list says. A file the user gets there
+  (D51) is no use.
 - **It opens the device.** A Mac with such a yes listens for connections, also
   when the user has a server (D9), on the addresses chosen in "Reachable on".
   Only paired devices get past the handshake. Beside a server and without any
@@ -1804,6 +1842,7 @@ access. A card should be rare, worth denying and understandable. So the user app
   created again, temporary files. What the fixed rules can't read to the end, the reviewer reads whole.
 - **Every step is a line in the chat and in the activity log,** also one that only looks.
 - `run_outside_sandbox` (D31) doesn't change.
+- D49 (not built) replaces the fixed list with effects.
 - Changing it is security-relevant (AGENTS.md).
   → [features/areas.md](features/areas.md)
 
@@ -1883,3 +1922,69 @@ subchat's text, so it is never chosen without a word.
   agent's oldest account, and the card says that it can't name it.
 - Changing this is security-relevant (AGENTS.md).
   → [features/chat.md](features/chat.md), "Subchats"
+
+### D49: Each chat says what it may do ✅
+"Always allow" doesn't say what is allowed from then on, a card for every command outside the sandbox is clicked away, and lists of commands
+differ between programs and systems and grow old. So approvals rest on limits, a way back and effects, and a chat gets things it may use, in plain words.
+*Designed and tested, not built: until then D14, D30, D31, D33 and D42 hold as written. The maintainer approved it on 2027-01-02, after seeing the comparison.*
+- **No special cases.** Nothing that decides what runs names a command, program, service, image or port. Four kinds cover everything: a folder, a network address, a server (D42), a program.
+  There is none for databases, containers or phones.
+- **In the sandbox everything runs at once,** with a snapshot of the project before it. What a command breaks there can be undone, so nobody is asked and nothing waits. Replaces D33's review and D14's list of reads there.
+  The snapshot covers Git's own data and ignored files too, and never what no agent may read, any agent's home or sign-in (D13), the chat's own included, the keychain or Aitvaras's own state. **Not covered, and accepted:** an ignored file or folder over 1,000 files or 200 MB, such as installed packages, and the home of the chat's own agent, which its commands can write.
+  **Not accepted, to be closed first:** a command that can write in the system's keychain folder, with all of the user's saved passwords. On a Mac that is every command of Claude Code, which renews its sign-in there, and every command in a project that holds the folder, such as the
+  home folder. Wherever the sandbox allows it, commands are judged as today (D30, D33) and don't run at once, until the sandbox keeps them out.
+- **Ask and "Only look" need no list either.** The reviewer answers one more question: does it change anything? In Ask a command that doesn't runs, where it can write nothing and reach nothing; every other one is a card. On a server
+  with "Only look" the question comes on top of the effects, and a change is refused for good. Full access outside the sandbox asks nothing there, as today.
+- **Full access that stays in the sandbox** (D31: local models, subchats, chats an agent started) still gets a card for everything that is opened, servers included.
+- **What uses something opened is judged by its effect** (D33's reviewer, one question for any program): loss, leak, secrets, access, something that runs later, foreign code,
+  harm to others, something unseen. This replaces D30's fixed list and its warnings by program, and D42's list.
+- **A stop goes to the agent first,** with the reason, as in Claude Code. A card comes when it finds no other way, or after three stops in a row or twenty in a chat. Changes D33's "A block is a card". Every stop
+  shows on its row and in the chat's list.
+- **A program is opened by a stand-in:** the command stays in the sandbox, and only that one program runs outside, with the user's rights. It can do what it is made for, and the card says so. The yes opens the way;
+  the reviewer still judges each call. Changes D31's "always asks".
+- **The reviewer reads the scripts a command runs,** the ones these name, and what the chat changed in the project, as data. Changes D33's "never files". What can't be shown is named.
+- **What was checked is what runs.** Aitvaras pauses all other sandboxed programs that can write these files, puts the list of files together again, starts the command, lets the others go on after a second, and, where the sandbox doesn't hold
+  the command, stops it when one of the scripts changes later. In tests comparing or watching alone let swapped scripts through; this didn't.
+- **Cards say the goal and the effect, never the steps,** in everyday words, written by a model from what really runs. Once or For this chat; nothing is allowed for the whole project from a card. Changes D14's three choices and D42's checkbox.
+  Stored permissions stay as they are.
+- **Local models have no usable reviewer** (D33). In the sandbox their commands run and can be undone; opening something is a card that says that nobody checks what it does there.
+  A yes given while a reviewer checked doesn't count once there is none.
+- **A connected phone with debugging on is a risk the user accepts** by turning debugging on, also that an agent could tap the answers to its own cards if Aitvaras is on that phone. Aitvaras has no rule about it. For later: an agent that runs on the phone itself must not be able to answer its own cards.
+- **One view, "This chat may also …",** in the Mode chip's menu and the phone's settings sheet, with End for each and for all.
+- **Mac, Android and Linux get it together.** Each launch's own network on Linux (D31) comes first or in the same change. The server's container image has none and offers no network addresses.
+- **The device that runs the chat** holds and enforces it. Devices that may use it (D35) show it and can end it.
+- **The old rules go in the same change** that puts this in, never before, and none is added until then.
+- Changing it is security-relevant (AGENTS.md).
+  → [features/chat-permissions.md](features/chat-permissions.md), [the comparison](research/2027-01-02-approvals-compared.md)
+
+### D51: Any file can go to one of the user's own devices 🔍
+"Send the PDF to my phone", "put the new build on my phone": one way for every
+kind of file, sent by the user or by an agent.
+- **A file is delivered, not pushed in.** The sending device offers it. The
+  receiving device decides, fetches it, checks its size and SHA-256 and keeps it
+  in a folder of its own. It never opens, runs, unpacks or installs a file by
+  itself, and no agent there is told about it (D19). The user opens it.
+- **Phones take files too.** That is no use of the device (D35): nothing runs, no
+  chat starts, nothing of the phone's is read. So it needs no "May use this device",
+  only that both devices belong to the user's devices. It is the one
+  thing a phone accepts that another device starts.
+- **The receiving device's policy decides** (D14). Each device has a switch,
+  **Receive files**, on by default, and only the user can change it, at the device or
+  on one that may use it. What arrives, and what is turned down, is in that device's
+  activity log with the sending device, chat and agent.
+- **Sending is a change** (`reversibleWrite`): Ask shows a card with the file, its
+  size and the device; Auto asks the reviewer. A yes is for one file;
+  the card offers nothing that lasts. The sending device copies the file when it is
+  approved, so what arrives is what was approved. An agent can send only files its
+  chat may read, out of the chat's folder.
+- **A device that is away gets it later.** The sending device keeps the copy until it
+  is delivered, or until the user deletes it. Unpairing deletes it.
+- **Apps go to the system's own installer.** On Android, Open on an app package hands
+  it to Android, which asks the user. That is the only place where the kind of a file
+  decides something. Aitvaras needs Android's permission to install apps for it,
+  which it already has for its own updates (D32), and asks for it only when the user
+  opens such a file.
+- **Not done:** sending a folder (the agent packs it), sending to somebody else's
+  device, an agent that reads what arrived.
+- Changing it is security-relevant (AGENTS.md).
+  → [features/devices-and-sync.md](features/devices-and-sync.md), "Sending a file to a device"

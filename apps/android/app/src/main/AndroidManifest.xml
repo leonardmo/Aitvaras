@@ -16,6 +16,10 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Giving Android the next version of this app (D32), or an app package
+         the user opened from another device (D51). Android asks the user each
+         time; the permission that would skip this stays out. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
@@ -61,6 +65,12 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+        <receiver android:name=".device.InstallAnswer" android:exported="false" />
+        <!-- The public half of the update key; empty in a debug build, which
+             never updates itself. The feed is empty outside the updateTest
+             build type (app/build.gradle.kts). -->
+        <meta-data android:name="app.aitvaras.update-key" android:value="${updateKey}" />
+        <meta-data android:name="app.aitvaras.test-feed" android:value="${testFeed}" />
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.files"

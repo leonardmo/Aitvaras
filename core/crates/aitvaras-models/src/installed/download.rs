@@ -347,16 +347,24 @@ fn client_with(
     https_only: bool,
     redirects: reqwest::redirect::Policy,
 ) -> io::Result<reqwest::Client> {
+    client_builder()?
+        .redirect(redirects)
+        .https_only(https_only)
+        .build()
+        .map_err(io::Error::other)
+}
+
+/// What every download of an app shares: how long it waits, what it says
+/// about itself, and on Android the system's certificates.
+pub fn client_builder() -> io::Result<reqwest::ClientBuilder> {
     let client = reqwest::Client::builder()
         .connect_timeout(CONNECT)
         .read_timeout(SILENCE)
-        .redirect(redirects)
-        .https_only(https_only)
         .referer(false)
         .user_agent("aitvaras");
     #[cfg(target_os = "android")]
     let client = client.tls_certs_only(super::roots::of_the_system()?);
-    client.build().map_err(io::Error::other)
+    Ok(client)
 }
 
 /// Where a file is while it isn't whole.

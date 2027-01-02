@@ -120,6 +120,59 @@ fn shell(command: &str) -> Value {
     json!({ "command": command })
 }
 
+struct Here;
+
+#[async_trait::async_trait]
+impl aitvaras_chat::TurnContext for Here {
+    fn device(&self) -> Option<String> {
+        None
+    }
+
+    fn facts(&self, _: &std::path::Path) -> Option<String> {
+        Some("You run on Mac.".into())
+    }
+}
+
+/// Every turn says which mode it runs in: a resumed agent remembers what
+/// held in another one, such as a tool for leaving the sandbox.
+#[tokio::test(flavor = "multi_thread")]
+async fn every_turn_says_its_mode_and_whether_it_has_a_sandbox() {
+    let mut w = running(AgentKind::Claude, Mode::Auto, Says::NoReviewer).await;
+    w.s.service.set_context(Arc::new(Here));
+    let facts = |agent: &FakeAgent| agent.catch_ups().last().cloned().flatten();
+    for (at, (mode, says)) in [
+        (Mode::Auto, "now: Auto, inside Aitvaras's sandbox."),
+        (
+            Mode::FullAccess,
+            "now: Full access, outside Aitvaras's sandbox.",
+        ),
+        (Mode::Ask, "now: Ask, inside Aitvaras's sandbox."),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        w.agent.end_turn();
+        w.s.finish_turn(w.chat, None).await;
+        w.s.service.set_mode(w.chat, mode).await.unwrap();
+        w.s.service.send(w.chat, "next").await.unwrap();
+        // A new process for each mode but the first, which goes on.
+        w.s.wait_until("the process", |_| {
+            (w.fake.launched() > at
+                && facts(&w.fake.latest()).is_some_and(|said| said.contains(says)))
+            .then_some(())
+        })
+        .await;
+        w.agent = w.fake.latest();
+        let said = facts(&w.agent).unwrap();
+        assert!(said.starts_with("You run on Mac. "), "{said}");
+        assert!(said.contains(says), "{said}");
+        assert_eq!(
+            said.contains("run_outside_sandbox"),
+            mode == Mode::FullAccess
+        );
+    }
+}
+
 /// The maintainer's case: a chat that keeps asking. The open cards that
 /// Full access wouldn't have shown are answered, every later call runs, and
 /// the chat stops waiting. The log names Full access.

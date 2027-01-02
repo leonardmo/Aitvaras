@@ -8,6 +8,11 @@ import app.aitvaras.android.ui.chat.WaitingFrom
 import app.aitvaras.android.ui.chat.WaitingBar
 import app.aitvaras.android.ui.settings.AccessAskCardView
 import app.aitvaras.android.ui.settings.AccessGroup
+import app.aitvaras.android.session.PlacedFile
+import app.aitvaras.android.ui.Group
+import app.aitvaras.android.ui.settings.FileLine
+import uniffi.aitvaras_viewmodels.FileRow
+import uniffi.aitvaras_viewmodels.FileState
 import uniffi.aitvaras_viewmodels.AccessLine
 import uniffi.aitvaras_viewmodels.AccessAskLine
 import uniffi.aitvaras_viewmodels.AccessAskCard
@@ -200,7 +205,7 @@ class SharedSamplesTest {
         }
     }
 
-    private fun samples(): Map<String, @Composable () -> Unit> = activity() + cards() + subchats() + access() + mapOf(
+    private fun samples(): Map<String, @Composable () -> Unit> = activity() + cards() + subchats() + access() + files() + mapOf(
         "chats-list" to { ChatList() },
         "composer-row" to { ComposerRow() },
         "composer-accounts" to {
@@ -217,6 +222,24 @@ class SharedSamplesTest {
             Column(Modifier.background(T.Color.Surface.card()).padding(vertical = T.Space.lg)) { UsageBody(UsageReading.of(usage.limits, Instant.now()), null, Instant.now()) }
         },
     )
+
+    /** "Files between devices" (devices-and-sign-in.md), in the core's words. */
+    private fun files(): Map<String, @Composable () -> Unit> {
+        fun rows(vararg rows: FileRow): @Composable () -> Unit = {
+            Group(title = "Files") { for (row in rows) FileLine(PlacedFile(row, here = true), {}, {}, {}) }
+        }
+        fun file(name: String, line: String, state: FileState, note: String? = null) = FileRow(name, "a", name, line, note, 1_798_700_000_000uL, state)
+        return mapOf(
+            "files-arrived" to rows(
+                file("Report.pdf", "From Home server, chat “Garden” · 2.1 MB", FileState.NEW, "The version with the new chart"),
+                file("plan.png", "From Phone · 840 KB", FileState.OPENED),
+            ),
+            "files-waiting" to rows(
+                file("garden.apk", "Waits for Phone · 12 MB", FileState.WAITING),
+                file("data.csv", "Home server doesn't have enough space", FileState.STUCK),
+            ),
+        )
+    }
 
     /** "May use this device" (devices-and-sign-in.md), in the core's words. */
     private fun access(): Map<String, @Composable () -> Unit> {
@@ -276,6 +299,8 @@ class SharedSamplesTest {
         if (phase == TurnPhase.WORKING) null else started + 104_000u, 0u,
     )
 
+    private fun words(text: String, kind: SpanKind = SpanKind.TEXT, bold: Boolean = false, link: String? = null) = MdSpan(text, kind, bold, false, false, link, null)
+
     private fun activity(): Map<String, @Composable () -> Unit> {
         val running = call(
             7, ActivityKind.TERMINAL, "Bash", "cargo test sync", ToolRowState.RUNNING,
@@ -283,12 +308,26 @@ class SharedSamplesTest {
         )
         val finished = turn(
             TurnPhase.FINISHED, 4,
-            narration = "Finished: The sync test waits for the merged event instead of a fixed 200 ms, and passed 20 times in a row. The same wait is still in two other tests.",
+            narration = "The sync test waits for the merged event instead of a fixed 200 ms, and passed 20 times in a row. The same wait is still in two other tests.",
         ).copy(
             changes = listOf(FileChange("sync_test.rs", 14u, 6u), FileChange("sync_events.rs", 3u, 0u)),
             checks = listOf(CheckResult("cargo test sync", true)), commands = 7u,
+            // As the core sends it: each link with its host.
+            said = listOf(
+                MdBlock(
+                    0u, 0u, null,
+                    MdBlockKind.Paragraph(
+                        listOf(
+                            words("The sync test waits for the "), words("merged", SpanKind.CODE), words(" event instead of a fixed 200 ms, and passed "),
+                            words("20 times", bold = true), words(" in a row. The same wait is still in two other tests, see "),
+                            words("the notes", link = "https://example.org/sync"), words(" (example.org)."),
+                        ),
+                    ),
+                ),
+            ),
         )
-        val failed = turn(TurnPhase.FINISHED, narration = "Finished: The change is in, but one test still fails.").copy(
+        val failed = turn(TurnPhase.FINISHED, narration = "The change is in, but one test still fails.").copy(
+            open = true,
             changes = (1..6).map { FileChange("src/module_$it/very_long_file_name_$it.rs", 10u, 2u) }, files = 6u,
             checks = listOf(CheckResult("cargo clippy", null), CheckResult("cargo test", false)),
             alerts = listOf("1 command with a warning failed: Deletes files"), warned = "2 commands ran on another computer", commands = 3u, memories = 1u,
@@ -342,7 +381,6 @@ class SharedSamplesTest {
 
     private fun step(number: Int, vararg spans: MdSpan) = MdBlock(0u, 1u, ListMarker("$number.", null), MdBlockKind.Paragraph(spans.toList()))
 
-    private fun span(text: String, kind: SpanKind = SpanKind.TEXT) = MdSpan(text, kind, false, false, false, null, null)
 
     private val KEY = "ssh-ed25519 SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"
     private val OTHER_KEY = "ssh-ed25519 SHA256:n4bQgYhMfWWaL+qgxVrQFaO/TxsrC4Is0V1sFbDwCgg"
@@ -368,8 +406,8 @@ class SharedSamplesTest {
         val picked = CardInputs().apply { pick("5 seconds", question) }
         val plan = Markdown(
             "", listOf(
-                step(1, span("Replace the fixed wait with the "), span("merged", SpanKind.CODE), span(" event")),
-                step(2, span("Add a 5 s timeout with a clear message")), step(3, span("Run the test 20 times on CI")),
+                step(1, words("Replace the fixed wait with the "), words("merged", SpanKind.CODE), words(" event")),
+                step(2, words("Add a 5 s timeout with a clear message")), step(3, words("Run the test 20 times on CI")),
             ),
         )
         val proposal = ProposalView(

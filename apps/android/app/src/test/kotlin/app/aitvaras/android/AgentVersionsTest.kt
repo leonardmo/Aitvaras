@@ -3,6 +3,7 @@ package app.aitvaras.android
 import androidx.compose.foundation.layout.Column
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import app.aitvaras.android.device.PhoneNotifier
@@ -11,14 +12,20 @@ import app.aitvaras.android.session.Session
 import app.aitvaras.android.ui.AitvarasTheme
 import app.aitvaras.android.session.Transcript
 import app.aitvaras.android.ui.chat.DecisionCards
+import app.aitvaras.android.ui.chat.countedBelow
+import uniffi.aitvaras_viewmodels.CoreException
 import app.aitvaras.android.ui.settings.AgentInstall
 import app.aitvaras.android.ui.settings.AgentVersions
+import app.aitvaras.android.ui.chat.ModelChip
+import app.aitvaras.android.ui.chat.RunSettings
+import app.aitvaras.android.ui.settings.installCommand
 import app.aitvaras.android.ui.settings.offersInstall
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -31,6 +38,7 @@ import uniffi.aitvaras_viewmodels.ApprovalCardView
 import uniffi.aitvaras_viewmodels.ApprovalsPatch
 import uniffi.aitvaras_viewmodels.ChatAgent
 import uniffi.aitvaras_viewmodels.ChatMode
+import uniffi.aitvaras_viewmodels.ChatModel
 import uniffi.aitvaras_viewmodels.ChatState
 import uniffi.aitvaras_viewmodels.ChatSummary
 import uniffi.aitvaras_viewmodels.ChatsPatch
@@ -41,6 +49,7 @@ import uniffi.aitvaras_viewmodels.DeviceRow
 import uniffi.aitvaras_viewmodels.DeviceUpdate
 import uniffi.aitvaras_viewmodels.DevicesPatch
 import uniffi.aitvaras_viewmodels.OutdatedAgent
+import uniffi.aitvaras_viewmodels.ToolRow
 import uniffi.aitvaras_viewmodels.UpdateTo
 
 /** The CLIs' versions on a device's page (devices-and-sign-in.md, "Agent versions"). */
@@ -105,6 +114,25 @@ class AgentVersionsTest {
         assertEquals(listOf(ChatAgent.CLAUDE_CODE to UpdateTo.NEWEST), phone.remote.updates)
     }
 
+    /** #565: a report names the program, not the agent's title. */
+    @Test
+    fun aMissingAgentShowsItsInstallCommand() {
+        val tools = listOf(ToolRow("claude", false, "install claude", ""), ToolRow("codex", true, null, ""))
+        assertEquals("install claude", ChatAgent.CLAUDE_CODE.installCommand(tools))
+        assertNull(ChatAgent.CODEX.installCommand(tools))
+        assertNull(ChatAgent.CLAUDE_CODE.installCommand(emptyList()))
+    }
+
+    /** #565: the first report may come after the composer opened. */
+    @Test
+    fun theModelsFillInOnceTheDeviceToldThem() {
+        compose.setContent { AitvarasTheme(dark = false) { ModelChip(RunSettings(device, emptyList(), ChatAgent.CLAUDE_CODE, "", "", ChatMode.ASK, {}, {}, {}, {}, {})) {} } }
+        compose.onNodeWithContentDescription("Claude Code").assertExists()
+        phone.remote.models = mapOf(ChatAgent.CLAUDE_CODE to listOf(ChatModel("sonnet", "Sonnet", "", emptyList(), null, isDefault = true, more = false)))
+        phone.devices.onPatches(listOf(DevicesPatch.Reset(listOf(DeviceRow("server", "Home server", true, DeviceLink.ONLINE, null, false, null, true, agentsReported = 1u)))))
+        compose.onNodeWithContentDescription("Claude Code, Sonnet").assertExists()
+    }
+
     @Test
     fun aMissingCliIsInstalledFromAddAgent() {
         val missing = old.copy(line = "Not installed.", status = null, update = "Install", goBack = null, setUp = false, missing = true)
@@ -162,5 +190,37 @@ class AgentVersionsTest {
         // The device is away: its page couldn't update it now.
         phone.devices.onPatches(listOf(DevicesPatch.Reset(listOf(DeviceRow("server", "Home server", true, DeviceLink.OFFLINE, null, false, null, true)))))
         compose.onNodeWithText("Claude Code on Home server is too old").assertDoesNotExist()
+    }
+
+    /** A project's own list (mcp-servers.md): offered once, as on the Mac. A failed answer leaves the offer. */
+    @Test
+    fun aProjectsOwnServersAreOfferedOnce() {
+        val title = "This project lists 2 MCP servers"
+        phone.remote.listed = listOf("files", "tracker")
+        val transcript = Transcript { }
+        compose.setContent { AitvarasTheme(dark = false) { DecisionCards(session, device, "c", transcript, emptyList()) } }
+        compose.onNodeWithText(title).assertIsDisplayed()
+        compose.onNodeWithText("files, tracker").assertIsDisplayed()
+        assertEquals(1, countedBelow(device, "c", transcript, emptyList()).size)
+
+        fun link(link: DeviceLink) = phone.devices.onPatches(listOf(DevicesPatch.Reset(listOf(DeviceRow("server", "Home server", true, link, null, false, null, true)))))
+        link(DeviceLink.OFFLINE)
+        compose.onNodeWithText(title).assertDoesNotExist()
+        link(DeviceLink.ONLINE)
+        compose.onNodeWithText(title).assertIsDisplayed()
+
+        phone.remote.listedProblem = CoreException.Unreachable("Home server is offline.")
+        compose.onNodeWithText("Not Now").performClick()
+        compose.waitForIdle()
+        assertEquals("Home server is offline.", session.lastError)
+        compose.onNodeWithText(title).assertIsDisplayed()
+
+        phone.remote.listedProblem = null
+        compose.mainClock.advanceTimeBy(8_100)
+        compose.onNodeWithText("Review").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(true), phone.remote.offerAnswers)
+        compose.onNodeWithText(title).assertDoesNotExist()
+        assertEquals(0, countedBelow(device, "c", transcript, emptyList()).size)
     }
 }

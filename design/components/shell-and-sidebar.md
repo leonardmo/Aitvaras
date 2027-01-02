@@ -140,7 +140,10 @@ Return keeps the text, Escape drops it. No pop-up.
 
 **Two versions that don't fit.** The notice line names the side that has to
 update: "Home server needs an update", or "This Mac needs an update to sync with
-Home server" when this one is older.
+Home server" when this one is older. Two that fit, where one sends something the
+other can't read, are the same line with less weight: "Update this Mac to see
+everything from Home server". The device's page says it too, on a Mac with Update This
+Mac….
 
 **Menus.** A chat: New Subchat (not in a subchat), Stop All (while a subchat runs),
 Rename, Choose Glyph…, Move to, Allow Cloud Models… (only in a restricted chat),

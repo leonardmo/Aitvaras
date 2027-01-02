@@ -464,6 +464,13 @@ final class SessionTests: XCTestCase {
         XCTAssertTrue(sent)
         try await until("the second notice") { chat.transcript.window.rows.count == 4 }
 
+        // A model its CLI doesn't list is refused, so nothing says that it applies next.
+        let before = session.chats.rows.first?.model
+        let changed = await session.setModel(ModelChoice(agent: .codex, model: "not-listed", effort: ""), for: chat)
+        XCTAssertFalse(changed)
+        XCTAssertNotNil(session.lastError)
+        XCTAssertEqual(session.chats.rows.first?.model, before)
+
         // Back to a new chat: the transcript subscription closes.
         session.select(.newChat(project: nil))
         XCTAssertNil(session.openChat)

@@ -13,7 +13,7 @@ use aitvaras_agents::codex::CodexAdapter;
 use aitvaras_agents::launch::{LaunchSpec, Profile};
 use aitvaras_agents::pi::PiAdapter;
 use aitvaras_agents::{
-    Agent, AgentEvent, InputId, PermissionPolicy, SessionStart, TurnInput, TurnOutcome,
+    Agent, AgentEvent, InputId, PermissionPolicy, SessionStart, TurnInput, TurnOrigin, TurnOutcome,
 };
 use aitvaras_testkit::Sink;
 use aitvaras_testkit::record::pi_access;
@@ -364,4 +364,81 @@ async fn claude_gives_a_message_back_late() {
     sink.push(claude_result());
     let events = events(&agent).await;
     assert_eq!(end(&events), (vec![], TurnOutcome::Completed));
+}
+
+/// The same, but the turn ended first, and the next one was opened for the
+/// message: it ends, or a turn the CLI starts later would count as this one.
+#[tokio::test(start_paused = true)]
+async fn claude_gives_a_message_back_after_the_turn() {
+    let first = AtomicBool::new(true);
+    let sink = Arc::new(Sink::new(move |frame| match frame["type"].as_str() {
+        Some("control_request") if frame["request"]["subtype"] == "cancel_async_message" => {
+            vec![]
+        }
+        Some("control_request") => vec![json!({ "type": "control_response", "response": {
+            "subtype": "success", "request_id": frame["request_id"],
+            "response": { "commands": [] }
+        }})],
+        Some("user") if first.swap(false, Ordering::SeqCst) => vec![frame.clone()],
+        _ => vec![],
+    }));
+    let agent = claude(&sink).await;
+    agent.send(text(1, "go")).await.unwrap();
+    agent.steer(text(2, "also this")).await.unwrap();
+    assert!(!agent.take_back(id(2)).await, "no answer in time");
+    let cancel = sink.sent().pop().unwrap();
+    sink.push(claude_result());
+    let opened = |event: &AgentEvent| {
+        matches!(
+            event,
+            AgentEvent::TurnStarted {
+                origin: TurnOrigin::User
+            }
+        )
+    };
+    let before = events(&agent).await;
+    assert!(before.last().is_some_and(opened), "{before:?}");
+    sink.push(json!({ "type": "control_response", "response": {
+        "subtype": "success", "request_id": cancel["request_id"],
+        "response": { "cancelled": true }
+    }}));
+    let after = events(&agent).await;
+    assert_eq!(
+        after,
+        [AgentEvent::TurnUnread {
+            inputs: vec![id(2)]
+        }]
+    );
+    // A turn of the CLI's own is one again.
+    sink.push(json!({ "type": "assistant", "message": {
+        "id": "m9", "model": "m", "content": [{ "type": "text", "text": "Done." }]
+    }}));
+    let own = events(&agent).await;
+    assert!(
+        own.iter().any(|event| matches!(
+            event,
+            AgentEvent::TurnStarted {
+                origin: TurnOrigin::Autonomous(_)
+            }
+        )),
+        "{own:?}"
+    );
+}
+
+/// Claude Code is asked to call back after its tools only where the agent has
+/// Aitvaras's step list.
+#[tokio::test(start_paused = true)]
+async fn claude_hears_of_the_step_reminder_at_the_start() {
+    for offered in [true, false] {
+        let sink = Arc::new(Sink::new(|frame| {
+            vec![json!({ "type": "control_response", "response": {
+                "subtype": "success", "request_id": frame["request_id"],
+                "response": { "commands": [] }
+            }})]
+        }));
+        let agent = ClaudeAdapter::new(sink.clone(), CWD, None).with_steps(offered);
+        agent.start(SessionStart::New).await.unwrap();
+        let hooks = &sink.sent()[0]["request"]["hooks"]["PostToolUse"];
+        assert_eq!(hooks.is_array(), offered, "{hooks}");
+    }
 }

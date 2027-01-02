@@ -66,7 +66,11 @@ issues from that app that are still wanted.
       line per left-out stretch, then every file touched in the chat, then
       the newest messages filling the rest), **Send everything** (only
       while it fits in 75 % of a known window), and **Cancel** (the message
-      goes back into the editor, with its attachments). A slash command
+      goes back into the editor, with its attachments; from a card on
+      another device only the text does, and the app says that the files
+      stayed there; what waits behind it goes on, also after a summary
+      that failed, whose CLI ended or didn't start, but not after the
+      user's Stop). A slash command
       sent alone (`/compact`, not a message that starts with a path) never
       raises it: it runs on the agent the chat still runs on, and the
       switch waits for the next message.
@@ -262,7 +266,10 @@ issues from that app that are still wanted.
     followed, not fixed. The project remembers the name, so its next chats
     start on whatever the CLI offers under it then; a chat keeps its model and
     offers "Switch to" the newer one once, with "Keep" to stay
-    (`design/components/composer.md`, "Newer model"). A model without such a
+    (`design/components/composer.md`, "Newer model"). A moved chat keeps its
+    model, its effort and the name it follows, as far as the other device's
+    CLI offers them: without that model it starts on the newest of its name
+    there, else on the CLI's default. A local model stays behind. A model without such a
     name is one version and stays. A device whose CLI is older than another
     device's and lacks a model that one names says "<device> needs a <CLI>
     update for <model>" in the picker. Switching the agent
@@ -557,7 +564,7 @@ issues from that app that are still wanted.
     wait with the message in the sender's outbox. A remote message can carry
     up to 32 attachments totaling 400 MiB.
   - A new chat on another device can start with attachments and in its own
-    worktree (the phone does; the Mac app not yet). The owner fetches the
+    worktree. The owner fetches the
     files first, checks again that the other device may use it, and then makes
     the chat. A start it refuses leaves neither a chat nor a worktree, and the
     files stay with the message being written. A chat whose agent then can't
@@ -625,13 +632,14 @@ that of the project used last.
     several wait, each says "1 of 3". An answered card moves into the details,
     with the answer. A proposal still open when the turn ends stays at the end
     of the chat until it's answered, and the chat keeps saying "Needs you".
-  - **After the turn** the panel becomes a short summary: what was done, which
-    files changed with + and − lines, what was checked, what is open. The
-    answer follows below it.
+  - **After the turn** the whole answer shows, and below it a short box: what
+    was done, which files changed with + and − lines, what was checked, what is
+    open. It is green, or amber when something is open or waits for the user.
+    Saving a memory after the answer doesn't change that it is the answer.
   - **Facts come from Aitvaras, words from the agent.** Files, lines, checks,
     commands and the time are read from the calls; the agent writes two or
-    three sentences, the "Finished:" paragraph, which shows only in the
-    summary. There is no extra model call. What isn't known isn't claimed: a
+    three sentences, the "In short:" paragraph at the end of its reply, which
+    shows only in the box. There is no extra model call. What isn't known isn't claimed: a
     test whose result can't be told is never "passed".
   - **Steps are the agent's.** Aitvaras asks it for a step list on longer
     tasks and never invents one. Claude Code and Pi have no tool for it, so
@@ -810,7 +818,9 @@ that of the project used last.
     message the agent never took is sent again instead, and a handover
     summary is asked for again. The user's own Stop in between wins.
   - Anything the CLI sends is a sign of life, also what the chat doesn't show.
-    The next one turns the panel back to normal by itself.
+    The next one turns the panel back to normal by itself. The notification goes
+    then too, or when the turn is stopped; about a chat that failed it stays
+    until the user goes on with it.
   - **Not silence:** a running command (from 10 seconds on, its running time
     shows beside its name), a card that waits for the user, the Auto reviewer,
     a compaction, and the time the device sleeps.
@@ -894,9 +904,16 @@ that of the project used last.
     nothing switches back when the limit resets. Until
     profiles and models exist in the core, the choices are the other agent
     CLIs.
-  - Auto-continue fires at the reset time the agent reported, plus 30
-    seconds. Without one it waits for the user. It stays with the device
-    where the limit was hit: a Move doesn't take it along.
+  - Auto-continue fires at the limit's reset, plus 30 seconds and never
+    sooner than a minute. When the agent doesn't say which limit it was,
+    Aitvaras asks it for new figures and takes the fullest limit that counts
+    for the model, if at least 90% of it is used; of several that are used
+    up, the last to reset. A limit the agent named isn't swapped for a guess. Newer
+    figures correct the limit and the time while the chat waits, to a later
+    one only when that limit is used up. A reset that
+    has passed is never used, and without a known one the chat waits for the
+    user and says so. It stays with the device where the limit was hit: a
+    Move doesn't take it along.
 - **Turns the agent starts itself** (a wake-up, a finished background task, a
   monitor) get a compact marker instead of a user bubble, and are recorded as
   autonomous with their reason.
@@ -1023,7 +1040,10 @@ above; the Mac or the phone in the user's hand only shows it.
   answers, tool calls with their arguments, tool output (the up to 16 KB a
   row shows), thinking and attachment names. Matching ignores case and
   accents. Each word matches a prefix, and all words must match the same
-  row. The index updates with stored rows and rebuilds on open if missing.
+  row. The index updates with stored rows. When an update reads them differently,
+  or the index is missing, the writer makes it again bit by bit while it has
+  nothing else to do, also across restarts; the app never waits for that at the
+  start, and what was found before is found meanwhile.
   A partial answer stays live until it becomes a row. New rows keep the
   activity panel's thinking summary (up to 1,200 bytes) alongside the
   following tool, plan, request or answer. Memory, project history,
@@ -1309,8 +1329,8 @@ its agent did. No model writes them.
 
 **Configuration proposals** (D16) of a subchat go the same way: the parent can
 turn one down with a reason or pass it on, with the same two tools. Only the user
-approves. Today a chat the user didn't start can't propose at all; a subchat can,
-because its proposals reach the user only this way.
+approves. Today a chat the user didn't start can't propose at all, and isn't
+offered the tool; a subchat can, because its proposals reach the user only this way.
 
 **Approvals and plans** go to the user at once, because an approval is never a
 model's to give (D14). The card appears in the subchat and in its parent, with
@@ -1345,7 +1365,7 @@ tokens, and the agent doesn't see them.
   Deleting a subchat leaves the parent.
 - **Move.** The parent can move between turns once no start is waiting. Its
   subchats stay under it. A subchat stays on the device it was started on until
-  Move can carry its pinned model.
+  Move can carry its parent.
 - **Continue Here** from a copy of a subchat makes a normal chat.
 
 Only the user can replace a subchat's model after it is retired.
@@ -1402,7 +1422,12 @@ are deferred.
     worktree after the Move commits and keeps the branch; a worktree with
     ignored files only it has (they never move) stays, listed among the
     worktrees no chat owns.
-- **The Changes view** shows status and diffs.
+- **The Changes view** shows status and diffs, on the Mac and on the phone,
+  for chats on any device (`design/components/changes-and-worktrees.md`). Git,
+  its hooks, the policy and the card are on the device that runs the chat; the
+  activity log there says which device asked. Only a device with a screen can
+  ask. An action is started once under an ID, so a broken connection neither
+  ends nor repeats it, and the app asks for its result until there is one.
   - **Commit** uses the user's identity and native hooks, with no attribution.
     The protected default Git hooks can run. For custom hooks, Commit and
     Push check the repository's worktrees, all registered chat worktrees,

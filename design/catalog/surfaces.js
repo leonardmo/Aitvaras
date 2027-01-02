@@ -111,21 +111,29 @@ const modelServers = () => group('Model servers',
   row('Another server', 'Ollama, LM Studio, llama.cpp or another one with an OpenAI-compatible address', btn('Add Server…')));
 const webSearch = () => group('Web search',
   row('Brave Search', 'With your key', btn('•••', 'plain'), { lead: tile('globe') }));
+// Files between devices (devices-and-sign-in.md): what waits for the device, then what arrived.
+const receiveFiles = () => row('Receive files', 'From your other devices. Nothing opens or runs by itself.', sw(true));
+const files = () => group('Files', receiveFiles(),
+  row('Report.pdf <i class="s-new" title="Not opened yet"></i>', 'From Home server, chat “Garden” · 2.1 MB · 14:05<br>“The version with the new chart”', btn('Open') + btn(ic('ellipsis', 14), 'plain'), { lead: tile('doc') }),
+  row('plan.png', 'From Phone · 840 KB · Dec 28, 2026, 9:12', btn('Open') + btn(ic('ellipsis', 14), 'plain'), { lead: tile('doc') }));
+const serverFiles = () => group('Files', receiveFiles(), row('Send a file to Home server', '', btn('Send File…')),
+  row('data.csv', '<span class="s-late">Home server doesn’t have enough space. · 310 MB · 13:20</span>', btn('Try Again') + btn(ic('ellipsis', 14), 'plain'), { lead: tile('doc') }));
+
 const settingsPages = {
   chats: () => `<h3>Chats</h3>
     ${group('New chats start with', row('Model', 'A project you’ve used before starts with its last choice', popup('Claude, Opus, Medium')), row('Mode', '', popup('Auto')))}
     ${group('While a chat runs', row('Full access ends after', 'Then the chat goes back to its earlier mode', popup('60 minutes')), row('Continue when a usage limit resets', 'Once, for a chat the limit stopped', sw(true)))}`,
   mcp: () => `<h3>MCP servers</h3><p class="s-sub">Set a server up once; every agent on every device can use it.</p>
-    ${group('', row('Calendar', 'Runs on each device, all projects', sw(true) + `<span class="s-next" data-ui="page:mcp-one">${ic('chevronRight', 14, 'dim')}</span>`, { lead: tile('calendar') }),
-      row('Issue tracker', 'mcp.example.com, 2 projects', sw(true) + `<span class="s-next" data-ui="page:mcp-one">${ic('chevronRight', 14, 'dim')}</span>`, { lead: tile('globe') }),
-      row('Photo library', 'Home server only, unencrypted, home network', sw(false) + `<span class="s-next" data-ui="page:mcp-one">${ic('chevronRight', 14, 'dim')}</span>`, { lead: tile('image') }))}
+    ${group('', row('Issue tracker', 'https://mcp.example.com/mcp<br>On in 2 projects', `<span class="s-next" data-ui="page:mcp-one">${ic('chevronRight', 14, 'dim')}</span>`, { lead: tile('globe') }),
+      row('Calendar', 'calendar-mcp --read-only<br>On in all projects', `<span class="s-next" data-ui="page:mcp-one">${ic('chevronRight', 14, 'dim')}</span>`, { lead: tile('calendar') }),
+      row('Photo library', 'http://192.0.2.20/mcp<br>Off everywhere', `<span class="s-next" data-ui="page:mcp-one">${ic('chevronRight', 14, 'dim')}</span>`, { lead: tile('image') }))}
     <div class="row"><button class="btn secondary sm" data-ui="page:mcp-add">Add server…</button><span class="label">or ask an agent to set one up</span></div>`,
-  'mcp-one': () => `<button class="btn plain sm s-back" data-ui="page:mcp">${ic('chevronLeft', 14)}MCP servers</button><h3>Calendar</h3>
-    ${group('', row('Command', '<code>calendar-mcp --read-only</code>', btn('Edit…')), row('Secrets', 'CALENDAR_TOKEN is set on this device', btn('Replace…')), row('Runs only on this device’s data', 'Stays on when Aitvaras is set to local only', sw(true)))}
-    ${group('Projects', row('All projects', '', sw(false)), row('Garden planner', '', sw(true)), row('Website', '', sw(false)))}
-    ${group('Tools', row('list_events', '', popup('Reads')), row('add_event', '', popup('Changes')), row('delete_event', '', popup('Critical')))}
-    <p class="label">Ask runs reads alone. Auto also runs changes. Critical tools always ask, except in Full access.</p>
-    ${btn('Remove server…', 'destructive')}`,
+  'mcp-one': () => `<button class="btn plain sm s-back" data-ui="page:mcp">${ic('chevronLeft', 14)}MCP servers</button><h3>Issue tracker</h3>
+    ${group('Server', row('https://mcp.example.com/mcp', 'Web address', btn('Edit…')), row('Authorization', 'Each device keeps its own, and never shows it', btn('Replace…')), row('Key', 'None yet. Only for a server that asks for one. Shown instead of Authorization while it has no key', btn('Add Key…')), row('On this Mac', 'Connected, 3 tools', btn('Check Again')))}
+    ${group('Projects', row('Garden planner', '', sw(true)), row('Website', '', sw(false)))}
+    ${group('Tools', row('close_issue', '', popup('Critical')), row('create_issue', 'The server changed it since you set this', popup('Changes')), row('find_issues', '', popup('Reads')))}
+    <p class="label">Ask runs reads by itself. Auto also runs changes. Critical tools always ask, except in Full access.</p>
+    ${btn('Remove Server…', 'destructive')}`,
   'mcp-add': () => `<h3>MCP servers</h3>${sheet('Add a server', `<div class="s-form"><span>Name</span>${field('Issue tracker')}<span>Kind</span>${seg(['Web address', 'Command'], 0)}<span>Address</span>${field('https://mcp.example.com')}<span>Header</span><span class="row" style="gap:6px;flex-wrap:nowrap">${field('Authorization')}${field('•••••••••••')}</span><span>Projects</span>${popup('All projects')}</div><div class="label" style="margin-top:8px">Secret values go to the Keychain. Agents never see them.</div>`, btn('Cancel', 'secondary', { size: '' }).replace('<button', '<button data-ui="page:mcp"') + btn('Add Server', 'primary', { size: '' }), { width: 440 })}`,
   permissions: () => `<h3>Permissions</h3><p class="s-sub">What you allowed for good. Removing one means you’re asked again.</p>
     ${group('Website', row('Claude Code: Bash', 'Allowed 3 days ago', btn('Remove', 'plain')), row('Issue tracker: create_issue', 'Allowed 2 weeks ago', btn('Remove', 'plain')))}
@@ -139,6 +147,7 @@ const settingsPages = {
     ${versions()}
     ${modelServers()}
     ${webSearch()}
+    ${files()}
     ${group('Notifications', row('When a chat needs you', '', sw(true)))}
     ${group('May use this Mac', row('Phone', 'Can sync and read chat copies, but can’t run anything.', seg(['Always', 'Never'], 1)))}
     ${group('Network', row('Reachable on', '', popup('All networks')))}
@@ -154,6 +163,7 @@ const settingsPages = {
     ${versions(row('Codex', 'Version 0.9.0. Aitvaras’s own copy. The update didn’t work. Not enough space on the disk.', btn('Try Again'), { lead: tile('cloud') }))}
     ${modelServers()}
     ${webSearch()}
+    ${serverFiles()}
     ${group('May use Home server', row('This Mac', 'Can sync and read chat copies, but can’t run anything.', seg(['Always', 'Never'], 1), { off: true }), `<div class="s-pad"><p>Allow this Mac on Phone: Settings → Home server. So a new or hacked device can’t give itself access.</p>${btn('Ask on Phone', 'primary')}</div>`, row('Phone', 'Can run chats, change settings and answer questions there.', seg(['Always', 'Never'], 0)))}
     ${group('Network', row('Reachable on', '', popup('Chosen addresses')), row('Port', '', field('4242', '', 'short')))}
     ${group('Activity', row('Clear entries older than', '', popup('90 days') + btn('Clear…')))}
@@ -223,7 +233,7 @@ const memoryPage = () => mainWindow(`${header(`${ic('memory')}Memory<span class=
     <div class="group-title">Memories</div><div class="group">${memoryRow('The tomatoes are sown in the first week of April', 'From “Plan the week”, yesterday', tag('folder', 'Garden planner'))}${memoryRow('Tests for the site run with npm test', 'From “Fix flaky sync test”, last week', tag('folder', 'Website'))}${memoryRow('Is allergic to peanuts', 'You added it, last month', tag('lock', 'Local models only'))}</div>
   </div></div>`, { page: 'memory' });
 const activityRow = (name, tone, title, sub, time, extra = '') => `<div class="s-act"><span class="s-tile ${tone}">${ic(name, 12)}</span><div class="text">${title}<div class="hint">${sub}</div></div>${extra}<span class="label num">${time}</span></div>`;
-const activityPage = () => mainWindow(`${header(`${ic('activity')}Activity<span class="grow"></span><span class="s-field s-search w">${ic('search', 13)}<span class="ph">Search activity</span></span>`)}
+const activityPage = () => mainWindow(`${header(`${ic('activity')}Activity<span class="grow"></span>${popup('This Mac')}<span class="s-field s-search w">${ic('search', 13)}<span class="ph">Search activity</span></span>`)}
   <div class="s-page s-scroll"><div class="s-col">
     <div class="group-title">Waiting for you</div>${card('download', 'Update this device', '<p>aitvarasd 1.3 to the newest release</p>', allow(false), { sub: 'Home server' })}
     <div class="group-title" style="margin-top:16px">Today</div><div class="group">
@@ -278,7 +288,7 @@ const inventory = [
   ['Settings', [
     ['Settings: chats, permissions, appearance, search', N, 'settings', '#232'],
     ['Devices: this Mac, a server, an offline phone, pairing, unpair', N, 'settings', 'in the app, moves here'],
-    ['MCP servers: list, one server, add', N, 'settings', 'core only'],
+    ['MCP servers: list, one server, add', N, 'settings', 'in the app'],
     ['Signing in an agent', N, 'signin', 'in the app'],
   ]],
 ];
@@ -438,7 +448,7 @@ export function addSurfaces(helpers) {
     <div class="group s-list">${[['garden', ''], ['website', 'git'], ['recipes', 'git'], ['travel', '']].map(([n, g]) => `<div class="s-file ${n === 'website' ? 'on' : ''}">${ic('folder', 14)}<span class="title">${n}</span>${g ? tag('branch', 'git') : ''}${ic('chevronRight', 12, 'dim')}</div>`).join('')}</div><label class="s-checkline">${sw(false)}<span>Show hidden folders</span></label>`, btn('Cancel', 'secondary', { size: '' }) + btn('Use “website”', 'primary', { size: '' }), { width: 460, sub: 'On Home server', left: btn('Use Default', 'plain', { size: '' }) })}
     ${lbl('Empty')}${sheet('Folder for Website', `<div class="group s-list"><div class="s-empty small"><p>No folders here</p></div></div>`, btn('Cancel', 'secondary', { size: '' }) + btn('Use This Folder', 'primary', { size: '' }), { width: 460, sub: 'On Home server', left: btn('Use Default', 'plain', { size: '' }) })}</div>`));
 
-  section('activity-page', 'Activity page', 'What Aitvaras did and why. Waiting approvals come first, in full. Below, one line per action; press it for the details. Opens from the sidebar’s activity icon.', () => h`${one(() => activityPage())}
+  section('activity-page', 'Activity page', 'What Aitvaras did and why. Waiting approvals come first, in full. Below, one line per action; press it for the details. The menu in the header chooses whose log it is. Opens from the sidebar’s activity icon.', () => h`${one(() => activityPage())}
     ${lbl('Details of one entry, and an empty page')}${two(() => h`<div class="s-duo even"><div class="s-menu glass s-ctx"><b>Ran 14 commands</b><p>3 deleted files</p><div class="s-code">rm -rf target</div><p class="label">Claude Code, Website, Full access, 14:32 on This Mac</p></div><div class="empty">${mark(64, { gray: true })}<h3>Nothing yet</h3><p>What agents do shows up here.</p></div></div>`)}`);
 
   section('memory', 'Memory page', 'Everything remembered, with where it came from. Search and three filters. The ••• menu of an entry: Edit, Always Known, Local Models Only, Show History, Move to Trash.', () => h`${one(() => memoryPage())}
@@ -451,7 +461,7 @@ export function addSurfaces(helpers) {
     ${group('Files and devices', row('Files', 'Each device downloads the code by itself. Unpushed work and ignored files such as .env don’t come along.', popup('Git')))}
     ${group('Chats', row('New chats start with', '', popup('Last used')), row('New chats run on', '', popup('This Mac')), row('Copies on', 'Lets other devices read these chats', popup('All devices')))}
     ${group('Worktrees', row('Folder', '~/Aitvaras/Worktrees/Website', btn('Change…')), row('aitvaras/chat-21bc', 'No chat uses it anymore', btn('Show in Finder')))}
-    ${group('Builds', row('Setup command', 'Runs once in each new worktree, inside the sandbox, before the agent starts.', field('npm ci')), row('Build caches', '412 MB on this Mac', btn('Clear')))}
+    ${group('Builds', row('Setup command', 'Runs once in each new worktree, inside the sandbox, before the agent starts.', field('npm ci')), row('Build caches', '412 MB on this Mac', btn('Clear')), row('Build caches', '1.2 GB on Home server', btn('Clear')))}
     ${group('What agents may use', row('Skills and instructions in this folder', '4 found', btn('Show', 'plain')), row('MCP servers', 'Calendar, Issue tracker', btn('Change…')))}
   </div></div>`, { height: 960, page: 'project' })));
 

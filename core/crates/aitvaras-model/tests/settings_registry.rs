@@ -5,8 +5,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use aitvaras_model::settings::{
-    CHAT_TEXT_SIZES, Page, PageGroup, REGISTRY, STAY_CONNECTED, SearchHit, SettingClass,
-    SettingKind, ValueType, find, id, search,
+    CHAT_TEXT_SIZES, LISTED_GROUPS, Page, PageGroup, REGISTRY, STAY_CONNECTED, SearchHit,
+    SettingClass, SettingKind, ValueType, find, id, search,
 };
 use serde_json::json;
 
@@ -69,6 +69,16 @@ fn search_finds_every_entry() {
                 search(query).contains(&SearchHit::Setting(def)),
                 "searching {query:?} doesn't find {}",
                 def.id
+            );
+        }
+    }
+    for group in LISTED_GROUPS {
+        let queries = std::iter::once(group.title).chain(group.search.iter().copied());
+        for query in queries {
+            assert!(
+                search(query).contains(&SearchHit::Group(group)),
+                "searching {query:?} doesn't find {}",
+                group.title
             );
         }
     }

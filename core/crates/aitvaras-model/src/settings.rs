@@ -245,6 +245,7 @@ pub mod id {
     pub const NOTIFICATIONS: &str = "device.notifications";
     pub const NOTIFICATIONS_SOUND: &str = "device.notifications.sound";
     pub const STAY_CONNECTED: &str = "device.stayConnected";
+    pub const RECEIVE_FILES: &str = "device.files.receive";
     pub const NETWORK_ADDRESSES: &str = "device.network.addresses";
     pub const NETWORK_PORT: &str = "device.network.port";
     pub const UPDATES_KEEP_VERSION: &str = "device.updates.keepVersion";
@@ -319,6 +320,10 @@ const NOTIFY: Place = Place {
 const NETWORK: Place = Place {
     page: Page::Device,
     group: "Network",
+};
+const FILES: Place = Place {
+    page: Page::Device,
+    group: "Files",
 };
 const ACTIVITY: Place = Place {
     page: Page::Device,
@@ -644,6 +649,19 @@ pub const REGISTRY: &[SettingDef] = &[
         ..BASE
     },
     SettingDef {
+        id: id::RECEIVE_FILES,
+        name: "Receive files",
+        hint: "From your other devices. Nothing opens or runs by itself.",
+        search: &["send", "share", "download", "transfer", "inbox"],
+        value: ValueType::Bool,
+        default: DefaultValue::Bool(true),
+        place: FILES,
+        kind: SettingKind::ThisDevice,
+        // What this device lets in is the user's word only (D51).
+        class: SettingClass::UserOnly,
+        ..BASE
+    },
+    SettingDef {
         id: id::ACTIVITY_CLEAR,
         name: "Clear entries older than",
         hint: "On this device, for good.",
@@ -819,12 +837,75 @@ impl SettingDef {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SearchHit {
     Setting(&'static SettingDef),
+    Group(&'static ListedGroup),
     Page(Page),
 }
 
-/// Settings and pages matching every word of `query`, each word as the
+/// A group on a page that the apps fill themselves, with more than one value
+/// (agents, dictation), so none of it is in the registry. Search finds it by
+/// its heading and by what is in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ListedGroup {
+    pub page: Page,
+    pub title: &'static str,
+    pub search: &'static [&'static str],
+    /// Only a device that runs agents has it, so a phone shows another's.
+    pub runs_agents: bool,
+}
+
+/// Every one of them, in the order of the page.
+pub const LISTED_GROUPS: &[ListedGroup] = &[
+    ListedGroup {
+        page: Page::Device,
+        runs_agents: true,
+        title: "Agents",
+        search: &[
+            "accounts",
+            "sign in",
+            "sign out",
+            "login",
+            "log in",
+            "add agent",
+            "usage",
+        ],
+    },
+    ListedGroup {
+        page: Page::Device,
+        runs_agents: true,
+        title: "Agent versions",
+        search: &["update", "cli", "newest", "previous"],
+    },
+    ListedGroup {
+        page: Page::Device,
+        runs_agents: true,
+        title: "Model servers",
+        search: &["local models", "add server", "address"],
+    },
+    ListedGroup {
+        page: Page::Device,
+        runs_agents: true,
+        title: "Web search",
+        search: &["internet", "search engine", "provider", "key"],
+    },
+    ListedGroup {
+        page: Page::Device,
+        runs_agents: false,
+        title: "Dictation",
+        search: &[
+            "speech",
+            "voice",
+            "microphone",
+            "language",
+            "transcribe",
+            "speak",
+            "talk",
+        ],
+    },
+];
+
+/// Settings, groups and pages matching every word of `query`, each word as the
 /// start of a word in the name, hint, search words or place. Settings first,
-/// in registry order, then pages. An empty query finds nothing.
+/// in registry order, then groups, then pages. An empty query finds nothing.
 pub fn search(query: &str) -> Vec<SearchHit> {
     let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
     if words.is_empty() {
@@ -842,6 +923,14 @@ pub fn search(query: &str) -> Vec<SearchHit> {
         .filter(|def| matches(&def.haystack()))
         .map(SearchHit::Setting)
         .collect();
+    hits.extend(
+        (LISTED_GROUPS.iter())
+            .filter(|group| {
+                let words = group.search.join(" ");
+                matches(&format!("{} {words}", group.title.to_lowercase()))
+            })
+            .map(SearchHit::Group),
+    );
     for page in Page::ALL {
         let mut haystack = page.title().to_lowercase();
         for word in page.search_words() {

@@ -10,6 +10,8 @@ public final class ActivityFollowState {
     public internal(set) var isFollowing = true
     public internal(set) var newer: UInt64 = 0
     public internal(set) var total: UInt64 = 0
+    /// Its rows came, so an empty list means an empty log.
+    public internal(set) var hasLoaded = false
 }
 
 /// The activity list: a windowed list of fixed-height rows, newest first,
@@ -54,6 +56,8 @@ public final class ActivityListController: NSObject {
     private let request: (WindowRequest) -> Void
     /// What explains an entry's command; nil where nothing does.
     var explain: @MainActor (ActivityRow) -> AskExplanation? = { _ in nil }
+    /// Decides which day is "Today"; a test sets its own.
+    var now: () -> Date = { .now }
     private var lastRequest: WindowRequest
     private var bySeq: [UInt64: ActivityRow] = [:]
     /// Inside the controller's own scroll or table update.
@@ -109,9 +113,10 @@ public final class ActivityListController: NSObject {
             self, selector: #selector(resized),
             name: NSView.frameDidChangeNotification, object: scroll.contentView
         )
-        // "Today" becomes "Yesterday".
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(dayChanged), name: .NSCalendarDayChanged, object: nil)
+        // "Today" becomes "Yesterday", or another time zone has other days.
+        for name in [Notification.Name.NSCalendarDayChanged, .NSSystemTimeZoneDidChange] {
+            NotificationCenter.default.addObserver(self, selector: #selector(dayChanged), name: name, object: nil)
+        }
     }
 
     // MARK: Patches
@@ -122,6 +127,7 @@ public final class ActivityListController: NSObject {
         let change = window.apply(patches)
         state.newer = window.newer
         state.total = window.total
+        state.hasLoaded = true
 
         adjust {
             if change.touchesRows { update(reset: change.reset) }
@@ -187,12 +193,14 @@ public final class ActivityListController: NSObject {
         return .init(top: isDay(index - 1), bottom: isDay(index + 1))
     }
 
-    @objc private func dayChanged(_ note: Notification) {
+    /// macOS sends this on a background thread. Bound to the main one, the
+    /// method would end the app before its first line.
+    @objc private nonisolated func dayChanged(_ note: Notification) {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             let anchor = state.isFollowing ? nil : captureAnchor()
             adjust {
-                tableView.reloadData()
+                update(reset: true)
                 tableView.tile()
                 if let anchor, let index = index(of: anchor.seq) {
                     setTop(tableView.rect(ofRow: index).minY + anchor.offset)
@@ -361,7 +369,7 @@ extension ActivityListController: NSTableViewDataSource, NSTableViewDelegate {
         case .day(let day):
             let view = tableView.makeView(withIdentifier: ActivityDayView.identifier, owner: nil)
                 as? ActivityDayView ?? ActivityDayView()
-            view.show(ActivityWords.day(day))
+            view.show(ActivityWords.day(day, now: now()))
             return view
         case .entry(let seq):
             guard let entry = bySeq[seq] else { return nil }

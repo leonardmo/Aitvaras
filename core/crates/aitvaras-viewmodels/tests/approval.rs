@@ -1230,8 +1230,14 @@ async fn a_forgotten_key_paired_again_is_trusted_again() {
     laptop.core.pair(&server.link()).await.unwrap();
     eventually(async || !server.waiting().await.is_empty()).await;
     server.core.unpair(&mac.id()).await.unwrap();
-    server.core.unpair(&laptop.id()).await.unwrap();
-    // The server is alone now, so the laptop is the first screen again.
+    // The server is alone now, so an ask of the laptop's just then lets it
+    // in as the first screen. The server says so, and the user removes it
+    // again.
+    if let Err(e) = server.core.unpair(&laptop.id()).await {
+        assert!(e.to_string().contains("was let in just now"), "{e}");
+        server.core.unpair(&laptop.id()).await.unwrap();
+    }
+    // The laptop is the first screen again.
     laptop.core.pair(&server.link()).await.unwrap();
     let id = laptop.mesh.local_id();
     eventually(async || server.accepts(&laptop) && server.mesh.trust().is_pinned(&id)).await;
@@ -1455,6 +1461,22 @@ async fn stop_waiting_forgets_on_this_device_only() {
     joined(&laptop.core).await;
 }
 
+/// A key it trusts already, and not only one it let in to wait, goes too.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn stop_waiting_forgets_a_device_it_already_trusts() {
+    let net = MemoryNetwork::new();
+    let (server, mac) = two(&net).await;
+    let laptop = peer(&net, "Laptop").await;
+    laptop.core.pair(&server.link()).await.unwrap();
+    let mac_id = mac.mesh.local_id();
+    net.set_online(mac_id, false);
+    laptop.mesh.trust().pin(mac_id);
+    assert!(laptop.mesh.trust().is_pinned(&mac_id));
+    laptop.core.stop_waiting().await.unwrap();
+    assert!(!laptop.mesh.trust().is_pinned(&mac_id));
+    assert_eq!(laptop.state().await, GroupState::Alone);
+}
+
 /// Paired with two of the user's devices, Stop Waiting leaves it waiting
 /// on nobody: it forgets both, so neither can reach it, make it wait again
 /// or bring it in, even when the user says yes where it still shows.
@@ -1557,6 +1579,112 @@ async fn stop_waiting_is_refused_unless_waiting() {
     assert_eq!(removals(&mac), before);
 }
 
+/// In a group through another device by now, it still forgets the one it
+/// waited for: a later yes there doesn't bring that one into its group.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn stop_waiting_after_joining_elsewhere_forgets_the_one_it_waited_for() {
+    let net = MemoryNetwork::new();
+    let (server, mac, phone) = three(&net).await;
+    let other = peer(&net, "Server 2").await;
+    let laptop = peer(&net, "Laptop").await;
+    laptop.core.pair(&server.link()).await.unwrap();
+    laptop.core.pair(&mac.link()).await.unwrap();
+    let (server_id, mac_id) = (server.mesh.local_id(), mac.mesh.local_id());
+    net.set_online(server_id, false);
+    net.set_online(mac_id, false);
+    laptop.core.pair(&other.link()).await.unwrap();
+    eventually(async || laptop.accepts(&other)).await;
+    assert!(matches!(laptop.state().await, GroupState::Waiting { .. }));
+    // Somebody else waits for a yes in the laptop's own group, which has
+    // two screens: a first one is let in at once.
+    let old_tablet = peer(&net, "Old tablet").await;
+    old_tablet.core.pair(&laptop.link()).await.unwrap();
+    eventually(async || laptop.accepts(&old_tablet)).await;
+    let tablet = peer(&net, "Tablet").await;
+    tablet.core.pair(&laptop.link()).await.unwrap();
+    let tablet_id = tablet.mesh.local_id();
+    assert!(laptop.mesh.trust().is_waiting(&tablet_id));
+    laptop.core.stop_waiting().await.unwrap();
+    assert_eq!(laptop.state().await, GroupState::Member);
+    let trust = laptop.mesh.trust();
+    for id in [&server_id, &mac_id] {
+        assert!(!trust.is_waiting(id) && !trust.is_pinned(id));
+    }
+    assert!(trust.is_waiting(&tablet_id));
+
+    net.set_online(server_id, true);
+    net.set_online(mac_id, true);
+    let code = accepted::short_code(&laptop.id());
+    eventually(async || {
+        phone.catch_up().await;
+        phone.waiting().await.iter().any(|w| w.code == code)
+    })
+    .await;
+    let device = shown(&phone.core, &code).await;
+    let _ = phone
+        .core
+        .approve_device(&device.id, device.has_screen)
+        .await;
+    for _ in 0..5 {
+        for device in [&server, &mac, &phone, &laptop, &other] {
+            device.catch_up().await;
+        }
+    }
+    assert!(laptop.accepts(&other), "left its own group");
+    assert!(!laptop.accepts(&server) && !laptop.accepts(&mac));
+    assert!(!other.accepts(&server) && !other.accepts(&mac));
+}
+
+/// Stop Waiting forgets several devices, and only the first can be stored:
+/// this one goes on waiting, so the user can stop it again. Without a group
+/// of its own, and in another one by now.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stop_waiting_stored_in_part_goes_on_waiting() {
+    for elsewhere in [false, true] {
+        let net = MemoryNetwork::new();
+        let (server, mac, _phone) = three(&net).await;
+        let other = peer(&net, "Server 2").await;
+        let laptop = peer(&net, "Laptop").await;
+        laptop.core.pair(&server.link()).await.unwrap();
+        laptop.core.pair(&mac.link()).await.unwrap();
+        let asked = [server.mesh.local_id(), mac.mesh.local_id()];
+        for id in asked {
+            net.set_online(id, false);
+        }
+        if elsewhere {
+            laptop.core.pair(&other.link()).await.unwrap();
+            eventually(async || laptop.accepts(&other)).await;
+        }
+        let run = async |sql: &'static str| {
+            let store = laptop.core.store().clone();
+            store
+                .write(move |ctx| Ok(ctx.conn().execute_batch(sql)?))
+                .await
+                .unwrap();
+        };
+        // The list of forgotten devices takes no second one.
+        run("CREATE TRIGGER full BEFORE UPDATE ON meta \
+             WHEN CAST(NEW.value AS TEXT) LIKE '[\"%\",\"%' \
+             BEGIN SELECT RAISE(ABORT, 'full'); END; \
+             CREATE TRIGGER full_too BEFORE INSERT ON meta \
+             WHEN CAST(NEW.value AS TEXT) LIKE '[\"%\",\"%' \
+             BEGIN SELECT RAISE(ABORT, 'full'); END;")
+        .await;
+        laptop.core.stop_waiting().await.unwrap_err();
+        assert!(
+            matches!(laptop.state().await, GroupState::Waiting { .. }),
+            "elsewhere {elsewhere}"
+        );
+        run("DROP TRIGGER full; DROP TRIGGER full_too;").await;
+        laptop.core.stop_waiting().await.unwrap();
+        assert!(!matches!(laptop.state().await, GroupState::Waiting { .. }));
+        for id in &asked {
+            let trust = laptop.mesh.trust();
+            assert!(!trust.is_waiting(id) && !trust.is_pinned(id));
+        }
+    }
+}
+
 /// A server with a new key that waits stops waiting the same way, and
 /// removes nobody.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1575,8 +1703,8 @@ async fn a_waiting_server_stops_waiting_and_removes_nobody() {
     assert_eq!(removals(&server), before);
     for device in [&mac, &phone] {
         device.catch_up().await;
-        assert!(device.accepts(&phone) && mac.accepts(device));
     }
+    assert!(mac.accepts(&phone) && phone.accepts(&mac));
 }
 
 /// Holds `peer`'s store writer until the returned sender is dropped or
@@ -1723,6 +1851,8 @@ struct PinGate {
     held: std::sync::Mutex<Option<Held>>,
     /// The mesh can't take a new key.
     refuses_keys: std::sync::atomic::AtomicBool,
+    /// No request of this device gets an answer.
+    fails_requests: std::sync::atomic::AtomicBool,
     /// Where the core told it to answer.
     reach: std::sync::Mutex<Vec<std::net::IpAddr>>,
 }
@@ -1790,6 +1920,9 @@ impl Mesh for Gated {
         body: Vec<u8>,
         deadline: Duration,
     ) -> Result<(Vec<u8>, aitvaras_mesh::VersionCheck), aitvaras_mesh::MeshError> {
+        if self.gate.fails_requests.load(Ordering::SeqCst) {
+            return Err(aitvaras_mesh::MeshError::Timeout);
+        }
         self.inner.request_with_check(to, body, deadline).await
     }
     async fn send(
@@ -2023,6 +2156,329 @@ async fn a_key_lost_while_running_starts_over_at_the_next_pairing() {
     eventually(async || mac.mesh.trust().is_pinned(&server_id)).await;
 }
 
+/// This device dropped the key itself (#339): that its own mesh then refuses
+/// to ask isn't the other device turning this one down, also when the key is
+/// trusted again before the answer counts.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_key_dropped_here_doesnt_count_as_turned_down() {
+    let net = MemoryNetwork::new();
+    let (server, _mac) = two(&net).await;
+    let laptop = peer(&net, "Laptop").await;
+    laptop.core.pair(&server.link()).await.unwrap();
+    let waits = laptop.state().await;
+    assert!(matches!(waits, GroupState::Waiting { .. }));
+    let server_id = server.mesh.local_id();
+    for n in 0..50u32 {
+        laptop.mesh.trust().revoke(&server_id);
+        // Any change to the devices makes it ask again.
+        let other = format!("{n:064x}");
+        let store = laptop.core.store();
+        store
+            .write(move |ctx| ctx.set_to_tell(&other, true))
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(u64::from(n % 10))).await;
+        laptop.mesh.trust().wait(server_id);
+        assert_eq!(laptop.state().await, waits, "after {n}");
+    }
+    // It still hears of a real one.
+    server.core.unpair(&laptop.id()).await.unwrap();
+    eventually(async || matches!(laptop.state().await, GroupState::Removed { .. })).await;
+}
+
+/// Another connection has the device's database, so none of its writes can
+/// start. A round with the other devices would hold the test up for each of
+/// its own writes, so none runs then, nor while the second value lives.
+async fn lock_database(peer: &Peer) -> (rusqlite::Connection, impl Drop + '_) {
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let quiet = peer.core.pairing_settled().await;
+    let other = rusqlite::Connection::open(peer.dir.path().join("core.sqlite")).unwrap();
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    (other, quiet)
+}
+
+/// The app drops Stop Waiting on the way, as when it is closed (#339). What
+/// was asked for still happens as a whole, or not at all when it can't be
+/// stored: never a key that is gone while the device goes on waiting.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_dropped_stop_waiting_leaves_nothing_half_done() {
+    for fails in [false, true] {
+        let net = MemoryNetwork::new();
+        let (server, _mac) = two(&net).await;
+        let laptop = peer(&net, "Laptop").await;
+        laptop.core.pair(&server.link()).await.unwrap();
+        let waits = laptop.state().await;
+        assert!(matches!(waits, GroupState::Waiting { .. }));
+        let server_id = server.mesh.local_id();
+        let (other, quiet) = lock_database(&laptop).await;
+        let core = laptop.core.clone();
+        let stop = tokio::spawn(async move { core.stop_waiting().await });
+        drop(quiet);
+        // In between: the key is gone, and that isn't stored.
+        eventually(async || !laptop.mesh.trust().is_waiting(&server_id)).await;
+        stop.abort();
+        assert!(stop.await.unwrap_err().is_cancelled());
+        if !fails {
+            drop(other);
+            eventually(async || laptop.state().await == GroupState::Alone).await;
+            assert!(!laptop.mesh.trust().is_waiting(&server_id));
+            let forgotten = laptop.core.store().read(accepted::forgotten).unwrap();
+            assert!(forgotten.contains(&server.id()));
+            continue;
+        }
+        // Writes go one after another: once this one failed, so has that.
+        let next = laptop.core.store().write(|_| Ok(())).await;
+        assert!(next.is_err());
+        drop(other);
+        eventually(async || laptop.mesh.trust().is_waiting(&server_id)).await;
+        assert_eq!(laptop.state().await, waits);
+        laptop.core.stop_waiting().await.unwrap();
+        assert_eq!(laptop.state().await, GroupState::Alone);
+    }
+}
+
+/// A pairing that fails drops the other device's key. This device waited
+/// for that one since an earlier pairing: it doesn't any more, and it isn't
+/// shown as removed (#339).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_failed_pairing_ends_the_waiting_from_an_earlier_one() {
+    let net = MemoryNetwork::new();
+    let server = peer(&net, "Server").await;
+    let mac = peer(&net, "Mac").await;
+    mac.core.pair(&server.link()).await.unwrap();
+    joined(&server.core).await;
+    let gate = Arc::new(PinGate::default());
+    let dir = Arc::new(tempfile::tempdir().unwrap());
+    let laptop = start_with(&net, "Laptop", Arc::default(), dir, Some(gate.clone())).await;
+    laptop.core.pair(&server.link()).await.unwrap();
+    assert!(matches!(laptop.state().await, GroupState::Waiting { .. }));
+    // The key pairs, and what the two tell each other then fails.
+    gate.fails_requests.store(true, Ordering::SeqCst);
+    laptop.core.pair(&server.link()).await.unwrap_err();
+    assert_eq!(laptop.state().await, GroupState::Alone);
+    assert!(!laptop.mesh.trust().is_waiting(&server.mesh.local_id()));
+    gate.fails_requests.store(false, Ordering::SeqCst);
+    for _ in 0..25 {
+        assert_eq!(laptop.state().await, GroupState::Alone);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    // The same link again works.
+    laptop.core.pair(&server.link()).await.unwrap();
+    let_in(&mac.core, &laptop.core).await;
+}
+
+/// The same, and the database is locked: the earlier waiting can't be ended,
+/// so it goes on with its key, and an OK still lets this device in.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_failed_pairing_that_cant_be_stored_goes_on_waiting() {
+    let net = MemoryNetwork::new();
+    let server = peer(&net, "Server").await;
+    let mac = peer(&net, "Mac").await;
+    mac.core.pair(&server.link()).await.unwrap();
+    joined(&server.core).await;
+    let gate = Arc::new(PinGate::default());
+    let dir = Arc::new(tempfile::tempdir().unwrap());
+    let laptop = start_with(&net, "Laptop", Arc::default(), dir, Some(gate.clone())).await;
+    laptop.core.pair(&server.link()).await.unwrap();
+    let waits = laptop.state().await;
+    assert!(matches!(waits, GroupState::Waiting { .. }));
+    gate.fails_requests.store(true, Ordering::SeqCst);
+    let link = server.link();
+    let (other, quiet) = lock_database(&laptop).await;
+    drop(quiet);
+    laptop.core.pair(&link).await.unwrap_err();
+    drop(other);
+    assert_eq!(laptop.state().await, waits);
+    assert!(laptop.mesh.trust().is_waiting(&server.mesh.local_id()));
+    gate.fails_requests.store(false, Ordering::SeqCst);
+    let_in(&mac.core, &laptop.core).await;
+}
+
+/// A first pairing that fails leaves no key behind, also when the database
+/// is locked.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_failed_first_pairing_that_cant_be_stored_waits_for_nobody() {
+    let net = MemoryNetwork::new();
+    let server = peer(&net, "Server").await;
+    let gate = Arc::new(PinGate::default());
+    let dir = Arc::new(tempfile::tempdir().unwrap());
+    let laptop = start_with(&net, "Laptop", Arc::default(), dir, Some(gate.clone())).await;
+    gate.fails_requests.store(true, Ordering::SeqCst);
+    let link = server.link();
+    let (_lock, quiet) = lock_database(&laptop).await;
+    drop(quiet);
+    laptop.core.pair(&link).await.unwrap_err();
+    assert!(!laptop.mesh.trust().is_waiting(&server.mesh.local_id()));
+}
+
+/// Two devices removed at once while the database is locked: both are out
+/// and know who removed them before anything is stored, and both removals
+/// are stored once the database is free.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_removals_at_once_dont_wait_for_each_other() {
+    let net = MemoryNetwork::new();
+    let (server, mac, phone) = three(&net).await;
+    let removed = [&server, &phone];
+    let (lock, quiet) = lock_database(&mac).await;
+    drop(quiet);
+    let started = tokio::time::Instant::now();
+    let unpairs = removed.map(|peer| {
+        let (core, id) = (mac.core.clone(), peer.id());
+        tokio::spawn(async move { core.unpair(&id).await })
+    });
+    for peer in removed {
+        let farewell = peer.mesh.farewells();
+        eventually(async || {
+            !mac.mesh.trust().is_pinned(&peer.mesh.local_id())
+                && farewell.borrow().as_ref().is_some_and(|f| f.by == "Mac")
+        })
+        .await;
+    }
+    // The database keeps a write waiting for five seconds.
+    let cut_off = started.elapsed();
+    assert!(cut_off < Duration::from_secs(3), "out after {cut_off:?}");
+    drop(lock);
+    for unpair in unpairs {
+        unpair.await.unwrap().unwrap();
+    }
+    for peer in removed {
+        let id = peer.id();
+        let standing = mac
+            .core
+            .store()
+            .read(move |conn| aitvaras_store::devices::standing(conn, &id))
+            .unwrap();
+        assert_eq!(standing, aitvaras_store::devices::Standing::Removed);
+    }
+}
+
+/// An answer that is stored while the server's key is gone for a moment
+/// (an unpair that then can't be stored) doesn't end the waiting.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_answer_without_its_key_doesnt_end_the_waiting() {
+    let net = MemoryNetwork::new();
+    let (server, _mac) = two(&net).await;
+    let laptop = peer(&net, "Laptop").await;
+    laptop.core.pair(&server.link()).await.unwrap();
+    let waits = laptop.state().await;
+    assert!(matches!(waits, GroupState::Waiting { .. }));
+    let server_id = server.mesh.local_id();
+    let info = aitvaras_peer::JoinInfo {
+        role: DeviceRole::Server,
+        name: "Server".into(),
+        grouped: true,
+        accepts: false,
+        approvers: vec!["Mac".into()],
+        records: Vec::new(),
+        yours: Vec::new(),
+        group: Vec::new(),
+    };
+    let (release, block) = hold_writer(&laptop).await;
+    let client = server.client(&laptop);
+    let late = tokio::spawn(async move { client.join(info).await });
+    // The answer is behind the held write by then.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    laptop.mesh.trust().revoke(&server_id);
+    release.send(()).unwrap();
+    block.await.unwrap().unwrap();
+    // And this one behind the answer.
+    laptop.core.store().write(|_| Ok(())).await.unwrap();
+    laptop.mesh.trust().wait(server_id);
+    assert_eq!(laptop.state().await, waits);
+    let _ = late.await;
+}
+
+/// Unpairing while this device is being let in, or removed (#339): what
+/// counts is how it stands when the removal is stored.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_unpair_goes_by_how_the_device_stands_when_it_is_stored() {
+    for let_in in [true, false] {
+        let net = MemoryNetwork::new();
+        let (server, mac) = two(&net).await;
+        if let_in {
+            let me = mac.core.store();
+            me.write(|ctx| ctx.set_removed_by(Some("Server")))
+                .await
+                .unwrap();
+        }
+        // The change is ahead of the unpair in the queue of writes.
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let (started, running) = tokio::sync::oneshot::channel::<()>();
+        let store = mac.core.store().clone();
+        let change = tokio::spawn(async move {
+            store
+                .write(move |ctx| {
+                    let _ = started.send(());
+                    let _ = held.recv();
+                    ctx.set_removed_by((!let_in).then_some("Server"))
+                })
+                .await
+        });
+        running.await.unwrap();
+        let (core, id) = (mac.core.clone(), server.id());
+        let unpair = tokio::spawn(async move { core.unpair(&id).await });
+        // Only gives one that reads first the time to do so.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        release.send(()).unwrap();
+        change.await.unwrap().unwrap();
+        let unpaired = unpair.await.unwrap();
+        // Never a removal for every device: one that was removed can't make
+        // it, and one that didn't belong yet wasn't asked for it.
+        assert_ne!(mac.standing(&server), Standing::Removed);
+        let server_id = server.mesh.local_id();
+        assert!(!mac.mesh.trust().is_removed(&server_id));
+        if let_in {
+            // The user hears that the server is still paired, and it is.
+            let error = unpaired.unwrap_err().to_string();
+            assert!(error.contains("still paired"), "{error}");
+            eventually(async || mac.mesh.trust().is_pinned(&server_id)).await;
+            mac.core.unpair(&server.id()).await.unwrap();
+            assert_eq!(mac.standing(&server), Standing::Removed);
+        } else {
+            unpaired.unwrap();
+            let forgotten = mac.core.store().read(accepted::forgotten).unwrap();
+            assert!(forgotten.contains(&server.id()));
+            assert!(!mac.mesh.trust().is_pinned(&server_id));
+        }
+    }
+}
+
+/// The database is locked while the user unpairs or stops waiting (#339).
+/// A device that belongs trusts the other one no longer all the same; one
+/// that waits goes on as before, and says that it didn't work.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_unpair_that_cant_be_stored_leaves_no_state_in_between() {
+    let net = MemoryNetwork::new();
+    let (server, mac) = two(&net).await;
+    let laptop = peer(&net, "Laptop").await;
+    laptop.core.pair(&server.link()).await.unwrap();
+    let waits = laptop.state().await;
+    assert!(matches!(waits, GroupState::Waiting { .. }));
+    let server_id = server.mesh.local_id();
+    let (mac_lock, mac_quiet) = lock_database(&mac).await;
+    let (laptop_lock, laptop_quiet) = lock_database(&laptop).await;
+    drop((mac_quiet, laptop_quiet));
+    let id = server.id();
+    let started = tokio::time::Instant::now();
+    let cut_off = async {
+        eventually(async || !mac.mesh.trust().is_pinned(&server_id)).await;
+        started.elapsed()
+    };
+    let (member, waiting, cut_off) =
+        tokio::join!(mac.core.unpair(&id), laptop.core.stop_waiting(), cut_off);
+    assert!(member.is_err() && waiting.is_err());
+    // The database keeps the write waiting for five seconds.
+    assert!(cut_off < Duration::from_secs(3), "out after {cut_off:?}");
+    drop((mac_lock, laptop_lock));
+    assert!(mac.mesh.trust().is_removed(&server_id));
+    assert_eq!(laptop.state().await, waits);
+    assert!(laptop.mesh.trust().is_waiting(&server_id));
+    // It works once the database does.
+    laptop.core.stop_waiting().await.unwrap();
+    assert_eq!(laptop.state().await, GroupState::Alone);
+    assert!(!laptop.mesh.trust().is_waiting(&server_id));
+}
+
 /// A device that already belongs and waits on one of the group's devices
 /// (one whose list was behind answered that it doesn't accept it yet, and
 /// is away since): Stop Waiting records no removal and tells nobody, and
@@ -2050,11 +2506,11 @@ async fn stop_waiting_on_a_device_that_belongs_keeps_it_in() {
     assert_eq!(removals(&phone), before, "a removal in the log");
     // It forgets the device it waited on only, not the rest of its group.
     let forgotten = phone.core.store().read(accepted::forgotten).unwrap();
+    assert!(forgotten.is_empty(), "forgot one: {forgotten:?}");
     assert!(
-        !forgotten.contains(&server.id()),
-        "forgot the server: {forgotten:?}"
+        phone.mesh.trust().is_pinned(&mac_id),
+        "dropped the key of a device it belongs with"
     );
-    eventually(async || phone.mesh.trust().is_pinned(&mac_id)).await;
     net.set_online(mac_id, true);
     for device in [&server, &mac] {
         device.catch_up().await;

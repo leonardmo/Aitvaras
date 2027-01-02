@@ -32,8 +32,10 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -49,6 +51,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -90,13 +93,13 @@ import app.aitvaras.android.ui.drawable
 import app.aitvaras.android.ui.fadedEnd
 import app.aitvaras.android.ui.horizontal
 import app.aitvaras.android.ui.memory.MemorySheet
-import app.aitvaras.android.ui.projects.FileWords
 import app.aitvaras.android.ui.runningFlow
 import app.aitvaras.android.ui.surface
 import app.aitvaras.android.ui.systemTop
 import app.aitvaras.tokens.AitvarasGlyph
 import app.aitvaras.tokens.AitvarasTokens as T
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import uniffi.aitvaras_ffi.RemoteCore
 import uniffi.aitvaras_viewmodels.AttachmentView
 import uniffi.aitvaras_viewmodels.ChatState
@@ -131,7 +134,7 @@ fun ChatScreen(session: Session, chat: OpenChat) {
             DockRoom(room, density, with(density) { header.toDp() } + 10.dp - GAP / 2, 20.dp, 42.dp - GAP / 2),
             cardsBelow = chat.device?.let { countedBelow(it, chat.id, chat.transcript, chat.subchats.rows).size } ?: 0,
         )
-        if (!chat.transcript.hasLoaded) key(chat) { LoadingChat(chat.device?.loading ?: "Opening the chat…", chat.device?.let { it.isCurrent || it.row.link == DeviceLink.CONNECTING } != false, Modifier.align(Alignment.Center)) }
+        if (!chat.transcript.hasLoaded) key(chat) { LoadingChat(chat.device?.loading(chat.id) ?: "Opening the chat…", chat.device?.let { it.isCurrent && chat.id !in it.row.unreadChats || it.row.link == DeviceLink.CONNECTING } != false, Modifier.align(Alignment.Center)) }
         chat.device?.let { device ->
             Box(
                 Modifier.align(Alignment.BottomCenter).offset { IntOffset(0, -dock.room - T.Space.sm.roundToPx()) }.onSizeChanged { cards = it.height }
@@ -168,8 +171,9 @@ internal fun LoadingChat(text: String, comes: Boolean, modifier: Modifier = Modi
 private const val SLOW_MS = 500L
 
 /** What a chat there that hasn't loaded yet waits for. */
-internal val PairedDevice.loading: String
-    get() = when {
+internal fun PairedDevice.loading(chat: String): String =
+    when {
+        isCurrent && chat in row.unreadChats -> "Update this phone to see this chat."
         isCurrent -> "Getting the chat from ${row.name}…"
         row.link == DeviceLink.OFFLINE -> "${row.name} can't be reached now. The chat comes when it's back."
         row.link == DeviceLink.CONNECTING -> awayWords
@@ -214,6 +218,14 @@ private fun Header(session: Session, chat: OpenChat, modifier: Modifier) {
         Column(Modifier.padding(start = (T.Control.touch + T.Space.sm) * 2)) {
             if (summary?.restricted == true) RestrictedChip(summary, Modifier.padding(top = T.Space.xs), device?.let { { session.act { it.core.liftRestriction(chat.id) } } })
             if (summary?.sandboxed == false) UnsandboxedChip(Modifier.padding(top = T.Space.xs))
+            if (session.hasChanges(chat)) {
+                val worktree = summary?.worktree
+                val gone = worktree?.gone == true
+                Chip(
+                    if (gone) "Worktree is gone" else worktree?.branch ?: "Changes", Modifier.semantics { onClick("Show changes", null) },
+                    R.drawable.sym_fork_right, risky = gone, height = HEADER_CHIP,
+                ) { session.openChanges(chat) }
+            }
             val commands = with(session) { chat.commands }
             commands?.running(chat.id)?.let { running -> Chip("Command running", symbol = R.drawable.sym_terminal, height = HEADER_CHIP) { commands.open(running) } }
             LinkedChats(session, chat)
@@ -328,6 +340,24 @@ private fun TranscriptList(
         val above = if (transcript.streaming != null && transcript.newer == 0L) 1 else 0
         list.scrollToItem(match + above)
     }
+    val scope = rememberCoroutineScope()
+
+    /** Opened from the box below a long answer, all of them can be out of sight: then the first one goes to the top. */
+    suspend fun showDetails(turn: ULong) {
+        // The next frame has the rows that opened.
+        withFrameNanos { }
+        val details = transcript.workOf(turn)
+        val shown = list.layoutInfo.visibleItemsInfo
+        if (details.isEmpty() || shown.any { it.key in details }) return
+        follows = false
+        val above = if (transcript.streaming != null && transcript.newer == 0L) 1 else 0
+        val index = transcript.entries.asReversed().indexOfFirst { it.key == details.first() } + above
+        list.scrollToItem(index)
+        // The list counts from its end, so the row is at the bottom now.
+        val height = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }?.size ?: return
+        val room = with(list.layoutInfo) { viewportSize.height - beforeContentPadding - afterContentPadding }
+        if (height < room) list.scrollToItem(index, height - room)
+    }
     LoadsMore(list, transcript, follows)
     FillsScreen(list, transcript, follows)
 
@@ -371,7 +401,10 @@ private fun TranscriptList(
                     Box(Modifier.padding(vertical = GAP / 2)) {
                         TurnPanel(
                             entry.activity, Modifier.onGloballyPositioned { top[0] = it.positionInRoot().y }, memory = actions.panels, detailsOpen = entry.detailsOpen,
-                            toggleDetails = { transcript.toggleDetails(entry.turn) }, stop = actions.stopAndContinue,
+                            toggleDetails = {
+                                transcript.toggleDetails(entry.turn)
+                                scope.launch { showDetails(entry.turn) }
+                            }, stop = actions.stopAndContinue,
                         ) { grew(it, top[0]) }
                     }
                 }
@@ -485,14 +518,16 @@ internal class Actions(private val session: Session, private val chat: String, p
         ) { path ->
             // The core names the copy, always like a picture.
             val name = path.substringAfterLast('/')
-            session.act { if (!session.files.open(path, name, FileWords.type(name))) session.lastError = "No app on this phone opens $name." }
+            session.act { session.fileActions.show(path, name, FROM_CHAT) }
         }
     }
 
     override fun openFile(seq: ULong, file: AttachmentView) = ask {
         val path = it.openAttachment(chat, seq, file.id)
-        if (!session.files.open(path, file.name, file.mediaType)) session.lastError = "No app on this phone opens ${file.name}."
+        session.fileActions.show(path, file.name, FROM_CHAT, file.mediaType)
     }
 }
+
+private const val FROM_CHAT = "From a chat"
 
 val ChatState.runs get() = this == ChatState.RUNNING || this == ChatState.NEEDS_YOU

@@ -15,6 +15,7 @@ const APP_ENV: &str = "AITVARAS_BROKEN_PIPE_APP";
 
 struct Silent;
 impl NotificationSink for Silent {
+    fn take_down(&self, _: String) {}
     fn post(&self, _: NotificationRequest) {}
 }
 

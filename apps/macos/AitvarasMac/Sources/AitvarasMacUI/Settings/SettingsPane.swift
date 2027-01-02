@@ -45,9 +45,9 @@ struct SettingsPane: View {
         case .dictation:
             WordsPage(model: model)
         case .mcpServers:
-            McpServersPage(model: model, projects: session.projects.rows)
+            McpServersPage(model: model, projects: session.projects.rows, devices: session.devices)
         case .permissions:
-            PermissionsPage(model: model, projects: session.projects.rows)
+            PermissionsPage(session: session)
         case .thisMac:
             ThisMacPage(session: session)
         case .appearance:

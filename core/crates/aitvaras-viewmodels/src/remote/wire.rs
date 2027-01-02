@@ -23,6 +23,15 @@ use crate::updates::{AgentCopy, UpdateTo};
     rename_all_fields = "camelCase"
 )]
 pub enum AppMessage {
+    /// A file for the user of that device (D51). Answered once it's there.
+    OfferFile {
+        offer: super::files::FileOffer,
+    },
+    /// A piece of a file this device was offered.
+    FileChunk {
+        id: uuid::Uuid,
+        offset: u64,
+    },
     WorkerOptions {
         project: aitvaras_model::ProjectId,
         /// The device that asks knows accounts (D47). An older one gets each
@@ -476,6 +485,21 @@ pub struct MoveOffer {
     /// Its subchats with their devices (#595).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub subchats: Vec<(aitvaras_model::ChatId, String)>,
+    /// What it runs on; the target takes it if its own CLI offers it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<MovedModel>,
+}
+
+/// The model of a moving chat (#637).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MovedModel {
+    pub model: String,
+    #[serde(default)]
+    pub effort: String,
+    /// The kind it follows ("opus"); empty for one version.
+    #[serde(default)]
+    pub kind: String,
 }
 
 /// A wake-up that moves with its chat.
@@ -551,11 +575,17 @@ pub enum ScreenSpec {
     Waiting,
     /// The device's own settings (#232); the others reach it by sync.
     Settings,
+    /// The files that device got and those that wait there (D51).
+    Files,
     /// The commands the user runs there (D43).
     Commands,
     /// One command's output.
     CommandOutput {
         run: String,
+    },
+    /// The device's own activity log (D8).
+    Activity {
+        window: WindowRequest,
     },
 }
 
@@ -576,6 +606,15 @@ pub struct Confirmed {
     rename_all_fields = "camelCase"
 )]
 pub enum Action {
+    /// Deletes a file of that device (D51).
+    DeleteFile {
+        device: String,
+        id: String,
+    },
+    /// Tries again to send a file that waits there.
+    RetryFile {
+        id: String,
+    },
     /// The user runs a suggested command there (D43).
     Command {
         action: super::commands::CommandAction,
@@ -842,6 +881,37 @@ pub enum Action {
     CreateProjectFolder {
         project: String,
     },
+    /// The Changes view of a chat there.
+    Changes {
+        action: super::changes::ChangesAction,
+    },
+    /// The servers a chat's project lists in its `.mcp.json` there, while
+    /// nobody answered the offer to look at them.
+    ListedServers {
+        chat: String,
+    },
+    AnswerListedServers {
+        chat: String,
+        review: bool,
+    },
+    /// How much room a project's build caches take there (D31).
+    ProjectCacheSize {
+        project: String,
+    },
+    ClearProjectCaches {
+        project: String,
+    },
+    /// Chats on Pi may run one command in the project's folder there, as the
+    /// user typed it.
+    AllowCommand {
+        project: String,
+        command: String,
+    },
+    /// Searches the device's activity log.
+    SearchActivity {
+        query: String,
+        limit: u32,
+    },
     StartLogin {
         cli: SignInCli,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -967,6 +1037,16 @@ pub enum Action {
         proposal: String,
         server: String,
     },
+    /// A new value for one of an MCP server's secrets on the device that
+    /// gets this. `server` in it is the server's ID.
+    ReplaceMcpSecret {
+        secret: crate::proposals::ProposalCredential,
+    },
+    /// The first key of a web server nobody gave one yet, for the device that
+    /// gets this. It has no name, so `field` in it is empty.
+    AddMcpKey {
+        secret: crate::proposals::ProposalCredential,
+    },
 }
 
 impl Action {
@@ -991,6 +1071,10 @@ impl Action {
     rename_all_fields = "camelCase"
 )]
 pub enum Reply {
+    /// The file stays where it is, for this reason.
+    FileRefused {
+        problem: aitvaras_store::device_files::FileProblem,
+    },
     WorkerOptions {
         capacity: crate::core::workers::Capacity,
     },
@@ -1058,6 +1142,18 @@ pub enum Reply {
     },
     Folder {
         listing: FolderListing,
+    },
+    CacheSize {
+        bytes: u64,
+    },
+    ListedServers {
+        names: Vec<String>,
+    },
+    Changes {
+        reply: super::changes::ChangesReply,
+    },
+    ActivityHits {
+        search: crate::ActivitySearch,
     },
     AgentCopies {
         copies: Vec<AgentCopy>,

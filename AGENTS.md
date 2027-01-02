@@ -41,7 +41,7 @@ Use `make` targets so every agent runs the same thing:
 |---|---|
 | `make setup` | Once per clone: installs the git hooks (pre-commit, commit-msg, pre-push) for all worktrees and the private denylist template. |
 | `make privacy` | Privacy and secret sweep over tracked files, including the private denylist. |
-| `make rules` | The hard rules a script can check: no model provider's API address in the code, no email sending, no edits to migrations already on `main`, no test that reaches the user's Keychain items. |
+| `make rules` | The hard rules a script can check: no model provider's API address in the code, no email sending, no new hard-coded lists of programs or words, no edits to migrations already on `main`, no test that reaches the user's Keychain items. |
 | `make core` | The Rust workspace: fmt, clippy, tests, cargo-deny (as the CI "Core (Rust)" job). |
 | `make bindings` | Builds the core as an arm64 static library for the Mac app and regenerates its Swift bindings (commit them). |
 | `make bindings-check` | Fails if the checked-in Swift bindings differ from the core. |
@@ -52,6 +52,7 @@ Use `make` targets so every agent runs the same thing:
 | `make bindings-android` | Builds the core for Android (needs the NDK) and regenerates its Kotlin bindings (commit them). |
 | `make test-android` | The Android app's unit and layout tests (`apps/android`), on the JVM. |
 | `make app-android` | Builds the Android app (debug). |
+| `make test-android-release` | The Android release's scripts with throwaway keys (needs the SDK and a JDK). `make install-android` installs a signed build on the maintainer's phone; agents never run it. |
 | `make dictate-android` | The same speech engine for the Android app (needs the NDK and CMake). Without it `make app-android` builds an app without dictation and says so. |
 | `make check` | privacy + rules + Pi's download check + core + bindings-check + design. Run it before every commit. |
 | `make disk` / `make disk-clean` | Build size and state of every worktree / remove merged worktrees and idle builds (see "Clean up" below). |
@@ -94,6 +95,19 @@ with `swift test --filter <Suite>` in `apps/macos/AitvarasMac`.
   libraries over writing security code yourself.
 - **No setup-specific connectors (D17).** Nothing that ships may be tied to
   one person's institutions, services, places or hosts.
+- **General, never one program's case (D17).** Aitvaras is a platform for any
+  task, program, service and system. Solve the general problem: no rules about
+  single commands, no lists of programs, services or words that decide
+  something, no feature that works for one product only ("start Postgres").
+  Such lists differ per system, are never complete and get outdated. What one
+  person or one service needs is an MCP server, a skill or a command the agent
+  runs. Aitvaras's own base is no special case: the agent CLIs it drives, git
+  and its hosts, SSH, and a protocol or format. If you see no general way, ask the
+  maintainer before you build it. `make rules` fails on a new or longer
+  plain list (`scripts/word-lists.txt` holds the existing ones and says which may
+  grow); other shapes are for the reviewer. A list that only closes something, such as
+  files an agent may never read, may grow to stop a leak. Rules about commands are the
+  exception: none is added.
 - **Apple Silicon only** for Mac builds.
 - **No risky workflows.** GitHub Actions use `pull_request` for anything
   that touches a PR's code. `pull_request_target` and `workflow_run` run

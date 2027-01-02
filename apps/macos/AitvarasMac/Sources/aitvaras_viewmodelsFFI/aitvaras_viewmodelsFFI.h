@@ -264,6 +264,13 @@ typedef void (*UniffiCallbackInterfaceAppInstallerMethod0)(uint64_t, RustBuffer,
     );
 
 #endif
+#ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_PACKAGE_INSTALLER_METHOD0
+#define UNIFFI_FFIDEF_CALLBACK_INTERFACE_PACKAGE_INSTALLER_METHOD0
+typedef void (*UniffiCallbackInterfacePackageInstallerMethod0)(uint64_t, RustBuffer, RustBuffer, RustBuffer* _Nonnull, 
+        RustCallStatus *_Nonnull uniffiCallStatus
+    );
+
+#endif
 #ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_APPROVALS_LISTENER_METHOD0
 #define UNIFFI_FFIDEF_CALLBACK_INTERFACE_APPROVALS_LISTENER_METHOD0
 typedef void (*UniffiCallbackInterfaceApprovalsListenerMethod0)(uint64_t, RustBuffer, void* _Nonnull, 
@@ -302,6 +309,20 @@ typedef void (*UniffiCallbackInterfaceTerminalListenerMethod0)(uint64_t, RustBuf
 #ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_DICTATION_LISTENER_METHOD0
 #define UNIFFI_FFIDEF_CALLBACK_INTERFACE_DICTATION_LISTENER_METHOD0
 typedef void (*UniffiCallbackInterfaceDictationListenerMethod0)(uint64_t, RustBuffer, void* _Nonnull, 
+        RustCallStatus *_Nonnull uniffiCallStatus
+    );
+
+#endif
+#ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_WORK_LISTENER_METHOD0
+#define UNIFFI_FFIDEF_CALLBACK_INTERFACE_WORK_LISTENER_METHOD0
+typedef void (*UniffiCallbackInterfaceWorkListenerMethod0)(uint64_t, int8_t, void* _Nonnull, 
+        RustCallStatus *_Nonnull uniffiCallStatus
+    );
+
+#endif
+#ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_FILES_LISTENER_METHOD0
+#define UNIFFI_FFIDEF_CALLBACK_INTERFACE_FILES_LISTENER_METHOD0
+typedef void (*UniffiCallbackInterfaceFilesListenerMethod0)(uint64_t, RustBuffer, void* _Nonnull, 
         RustCallStatus *_Nonnull uniffiCallStatus
     );
 
@@ -445,6 +466,15 @@ typedef struct UniffiVTableCallbackInterfaceAppInstaller {
 } UniffiVTableCallbackInterfaceAppInstaller;
 
 #endif
+#ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_PACKAGE_INSTALLER
+#define UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_PACKAGE_INSTALLER
+typedef struct UniffiVTableCallbackInterfacePackageInstaller {
+    UniffiCallbackInterfaceFree _Nonnull uniffiFree;
+    UniffiCallbackInterfaceClone _Nonnull uniffiClone;
+    UniffiCallbackInterfacePackageInstallerMethod0 _Nonnull install;
+} UniffiVTableCallbackInterfacePackageInstaller;
+
+#endif
 #ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_APPROVALS_LISTENER
 #define UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_APPROVALS_LISTENER
 typedef struct UniffiVTableCallbackInterfaceApprovalsListener {
@@ -497,6 +527,24 @@ typedef struct UniffiVTableCallbackInterfaceDictationListener {
     UniffiCallbackInterfaceClone _Nonnull uniffiClone;
     UniffiCallbackInterfaceDictationListenerMethod0 _Nonnull onDictation;
 } UniffiVTableCallbackInterfaceDictationListener;
+
+#endif
+#ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_WORK_LISTENER
+#define UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_WORK_LISTENER
+typedef struct UniffiVTableCallbackInterfaceWorkListener {
+    UniffiCallbackInterfaceFree _Nonnull uniffiFree;
+    UniffiCallbackInterfaceClone _Nonnull uniffiClone;
+    UniffiCallbackInterfaceWorkListenerMethod0 _Nonnull onWork;
+} UniffiVTableCallbackInterfaceWorkListener;
+
+#endif
+#ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_FILES_LISTENER
+#define UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_FILES_LISTENER
+typedef struct UniffiVTableCallbackInterfaceFilesListener {
+    UniffiCallbackInterfaceFree _Nonnull uniffiFree;
+    UniffiCallbackInterfaceClone _Nonnull uniffiClone;
+    UniffiCallbackInterfaceFilesListenerMethod0 _Nonnull onPatches;
+} UniffiVTableCallbackInterfaceFilesListener;
 
 #endif
 #ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_MCP_SERVERS_LISTENER
@@ -695,6 +743,26 @@ void uniffi_aitvaras_viewmodels_fn_init_callback_vtable_appinstaller(const Uniff
 RustBuffer uniffi_aitvaras_viewmodels_fn_method_appinstaller_install(uint64_t ptr, RustBuffer version, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_CLONE_PACKAGEINSTALLER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_CLONE_PACKAGEINSTALLER
+uint64_t uniffi_aitvaras_viewmodels_fn_clone_packageinstaller(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FREE_PACKAGEINSTALLER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FREE_PACKAGEINSTALLER
+void uniffi_aitvaras_viewmodels_fn_free_packageinstaller(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_INIT_CALLBACK_VTABLE_PACKAGEINSTALLER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_INIT_CALLBACK_VTABLE_PACKAGEINSTALLER
+void uniffi_aitvaras_viewmodels_fn_init_callback_vtable_packageinstaller(const UniffiVTableCallbackInterfacePackageInstaller* _Nonnull vtable
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_METHOD_PACKAGEINSTALLER_INSTALL
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_METHOD_PACKAGEINSTALLER_INSTALL
+RustBuffer uniffi_aitvaras_viewmodels_fn_method_packageinstaller_install(uint64_t ptr, RustBuffer path, RustBuffer version, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_CLONE_APPROVALSLISTENER
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_CLONE_APPROVALSLISTENER
 uint64_t uniffi_aitvaras_viewmodels_fn_clone_approvalslistener(uint64_t handle, RustCallStatus *_Nonnull out_status
@@ -813,6 +881,46 @@ void uniffi_aitvaras_viewmodels_fn_init_callback_vtable_dictationlistener(const 
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_METHOD_DICTATIONLISTENER_ON_DICTATION
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_METHOD_DICTATIONLISTENER_ON_DICTATION
 void uniffi_aitvaras_viewmodels_fn_method_dictationlistener_on_dictation(uint64_t ptr, RustBuffer view, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_CLONE_WORKLISTENER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_CLONE_WORKLISTENER
+uint64_t uniffi_aitvaras_viewmodels_fn_clone_worklistener(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FREE_WORKLISTENER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FREE_WORKLISTENER
+void uniffi_aitvaras_viewmodels_fn_free_worklistener(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_INIT_CALLBACK_VTABLE_WORKLISTENER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_INIT_CALLBACK_VTABLE_WORKLISTENER
+void uniffi_aitvaras_viewmodels_fn_init_callback_vtable_worklistener(const UniffiVTableCallbackInterfaceWorkListener* _Nonnull vtable
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_METHOD_WORKLISTENER_ON_WORK
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_METHOD_WORKLISTENER_ON_WORK
+void uniffi_aitvaras_viewmodels_fn_method_worklistener_on_work(uint64_t ptr, int8_t needed, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_CLONE_FILESLISTENER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_CLONE_FILESLISTENER
+uint64_t uniffi_aitvaras_viewmodels_fn_clone_fileslistener(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FREE_FILESLISTENER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_FREE_FILESLISTENER
+void uniffi_aitvaras_viewmodels_fn_free_fileslistener(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_INIT_CALLBACK_VTABLE_FILESLISTENER
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_INIT_CALLBACK_VTABLE_FILESLISTENER
+void uniffi_aitvaras_viewmodels_fn_init_callback_vtable_fileslistener(const UniffiVTableCallbackInterfaceFilesListener* _Nonnull vtable
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_METHOD_FILESLISTENER_ON_PATCHES
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_METHOD_FILESLISTENER_ON_PATCHES
+void uniffi_aitvaras_viewmodels_fn_method_fileslistener_on_patches(uint64_t ptr, RustBuffer patches, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_FN_CLONE_MCPSERVERSLISTENER
@@ -1500,6 +1608,12 @@ uint16_t uniffi_aitvaras_viewmodels_checksum_method_appinstaller_install(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_PACKAGEINSTALLER_INSTALL
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_PACKAGEINSTALLER_INSTALL
+uint16_t uniffi_aitvaras_viewmodels_checksum_method_packageinstaller_install(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_APPROVALSLISTENER_ON_PATCHES
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_APPROVALSLISTENER_ON_PATCHES
 uint16_t uniffi_aitvaras_viewmodels_checksum_method_approvalslistener_on_patches(void
@@ -1533,6 +1647,18 @@ uint16_t uniffi_aitvaras_viewmodels_checksum_method_terminallistener_on_patches(
 #ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_DICTATIONLISTENER_ON_DICTATION
 #define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_DICTATIONLISTENER_ON_DICTATION
 uint16_t uniffi_aitvaras_viewmodels_checksum_method_dictationlistener_on_dictation(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_WORKLISTENER_ON_WORK
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_WORKLISTENER_ON_WORK
+uint16_t uniffi_aitvaras_viewmodels_checksum_method_worklistener_on_work(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_FILESLISTENER_ON_PATCHES
+#define UNIFFI_FFIDEF_UNIFFI_AITVARAS_VIEWMODELS_CHECKSUM_METHOD_FILESLISTENER_ON_PATCHES
+uint16_t uniffi_aitvaras_viewmodels_checksum_method_fileslistener_on_patches(void
     
 );
 #endif

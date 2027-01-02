@@ -120,6 +120,7 @@ const activityPlace = () => place('activity', 'Activity', `
     <div class="group-title">Waiting for you</div>
     ${card('terminal', 'Run a command', command('npm run build &amp;&amp; npm test'), btn('Deny', 'secondary', 'answer:Denied: npm run build && npm test') + btn('Allow once', 'primary', 'answer:Allowed: npm run build &amp;&amp; npm test'), { sub: 'Website, Draft release notes', cls: 'ask-notes' })}
     ${approval('week', 'Garden planner, Plan the week', 'Add 3 events', 'To the calendar “Garden”', 'calendar')}
+    <div class="group">${setting('Log of', '', next('This phone'))}</div>
     ${group('Today', actRow('check', 'ok', 'Ran 14 commands', 'Fix flaky sync test, without asking', '14:32'), actRow('check', 'ok', 'Commit 3 files', 'Fix flaky sync test, you allowed it once', '14:10'), actRow('x', '', 'Push to origin', 'Fix flaky sync test, you denied it', '13:58'), actRow('exclamation', 'bad', 'Add 3 calendar events', 'Plan the week, the server didn’t answer', '11:05'))}
     ${group('Yesterday', actRow('check', 'ok', 'Moved a chat to Home server', 'Draft release notes', '18:20'))}`,
 { actions: round('search', 'Search activity') });
@@ -301,6 +302,17 @@ export function addPhone(helpers) {
     () => phone(`${term({ head: `<span class="spin-dot"></span><b>Running</b>${btn('Stop')}`, time: '0:12', place: false, out: question, keys: termKeys(true) })}${keyboard()}`, { caption: 'Typing', note: 'The output keeps the room; Ctrl holds for the next key', attrs: 'data-keys' }),
     () => phone(term({ head: `${ic('wifiOff', 18)}<b>Home server can’t be reached. What runs there goes on.</b>`, time: '2:31', cmd: 'sudo apt upgrade', out: '<div>Unpacking website-tools (2.4) …</div>', foot: btn('Stop') }), { caption: 'Its device is away' })));
 
+  const changed = (letter, name, dir, cls = '') => `<div class="setting"><span class="s-change ${cls}">${letter}</span><span class="text">${name}${dir ? `<span class="hint">${dir}</span>` : ''}</span>${ic('chevronRight', 17)}</div>`;
+  const diffRow = (cls, n, text) => `<div class="s-dl ph-dl ${cls}"><span class="ln">${n}</span><span class="sg">${{ add: '+', del: '−' }[cls] ?? ''}</span><span>${text}</span></div>`;
+  const changesPage = (title, sub, body, foot) => `<div class="ph-term"><div class="ph-term-head"><button class="btn plain icon-only" aria-label="Back">${ic('chevronLeft', 20)}</button><span class="ph-text"><b>${title}</b><span class="dim">${sub}</span></span></div>${body}<span class="grow"></span>${foot}</div>`;
+  const inBranch = (n) => `${n} in aitvaras/chat-7f3a`;
+  const commitFoot = `<div class="ph-well">Wait for the merged event</div><div class="ph-term-foot">${btn('Discard…', 'destructive')}${btn('Commit', 'primary')}</div>`;
+  section('phone-changes', 'Changes', 'The files a chat changed, on the device it runs on. A chip with the branch opens the page; a file opens its diff.', () => set(
+    () => phone(changesPage('Changes', inBranch('3 files'), `${changed('M', 'sync_test.rs', 'src/sync')}${changed('N', 'timeout.rs', 'src/sync')}${changed('M', 'ci.yml', '')}`, commitFoot), { caption: 'The files' }),
+    () => phone(changesPage('sync_test.rs', 'src/sync', `<div class="s-diff">${diffRow('', 41, 'async fn merges_both_logs() {')}${diffRow('del', 42, '    sleep(Duration::from_millis(200)).await;')}${diffRow('add', 42, '    timeout(FIVE_SECONDS, sync.merged()).await.expect("the logs never merged");')}${diffRow('', 43, '    assert_eq!(log.entries().len(), 3);')}</div>`, commitFoot), { caption: 'One file', note: 'Long lines break' }),
+    () => phone(changesPage('Changes', 'aitvaras/chat-7f3a', '<div class="ph-empty"><h2>Everything is committed</h2><p>aitvaras/chat-7f3a is 1 commit ahead of origin.</p></div>', `<p class="dim">1 commit to push</p><div class="ph-term-foot">${btn('Push…')}${btn('Create Pull Request…', 'primary')}</div>`), { caption: 'Committed' }),
+    () => phone(changesPage('Changes', '', `<div class="ph-empty"><h2>Can’t show the changes</h2><p>Home server is offline.</p>${btn('Try Again', 'primary')}</div>`, ''), { caption: 'Its device is away' })));
+
   const fileChip = (name, sub, iconName) => `<span class="ph-file">${ic(iconName, 18)}<span><b>${name}</b><span>${sub}</span></span><button aria-label="Remove">${ic('x', 14)}</button></span>`;
   section('phone-composer', 'Composer', 'One line until you type. Then it grows upward with the model, and Send turns Dusk. In a running chat Send becomes Stop.', () => set(
     () => chat({ ...samples.week, state: null }, bodies.week(), { caption: 'One line' }),
@@ -327,7 +339,7 @@ export function addPhone(helpers) {
     () => page('Garden planner', '', `${group('Instructions', setting('Short answers. Metric units. Name plants in English.', '', next()))}
       ${group('Folders', setting('Home server', '~/projects/garden', next(), { lead: tile('server') }), setting('Mac', 'No folder yet', btn('Choose…'), { lead: tile('laptop') }))}
       ${group('New chats', setting('Model', '', next('Opus, Medium')), setting('Permissions', '', next('Auto')))}
-      ${group('Builds', setting('Setup command', 'npm ci', next()))}`, { caption: 'Project' })));
+      ${group('Builds', setting('Setup command', 'npm ci', next()), setting('Build caches', '1.2 GB on Home server', btn('Clear')))}`, { caption: 'Project' })));
 
   section('phone-devices', 'Devices and pairing', 'The first start is the dragon and one decision. A device’s page starts with how it is doing.', () => set(
     () => welcome(`<div class="ph-hero">${mark(132)}<h1>Aitvaras</h1><p>Your agents run on your Mac or server. Pair this phone to follow them, answer them and start new work.</p></div><div class="ph-foot">${btn(`${ic('qrCode', 20)}Scan Code`, 'primary')}${btn('Paste Link', 'plain')}</div>`, { caption: 'First start' }),
@@ -341,6 +353,11 @@ export function addPhone(helpers) {
       ${group('May use Home server', setting('This phone', 'Can run chats, change settings and answer questions there.', sw(true)), setting('Mac', 'Can sync and read chat copies, but can’t run anything.', sw(false)))}
       ${group('Updates', setting('Update on its own', 'When no chat is running', sw(true)))}
       <button class="btn destructive ph-unpair">Unpair…</button>`, { caption: 'A device' }),
+    () => page('This phone', '', `${group('', setting('Name', 'Phone', next()))}
+      ${group('Version', setting('Aitvaras 0.4.0', 'Version 0.5.0 is available.', btn('Update to 0.5.0…', 'primary')))}
+      ${group('Updates', setting('Check for updates automatically', 'Once a day', sw(true)), setting('Keep this version', '', sw(false)))}`, { caption: 'This phone', note: 'No “Update on its own”: Android asks before every installation' }),
+    () => page('This phone', '', `${group('Files', setting('Receive files', 'From your other devices. Nothing opens or runs by itself.', sw(true)), setting('garden.apk', 'From Home server, chat “Garden” · 2.1 MB · 14:05', '<i class="s-new" title="Not opened yet"></i>', { lead: tile('doc') }), setting('Report.pdf', 'From Mac · 840 KB · 9:12<br>“The version with the new chart”', '', { lead: tile('doc') }), setting('data.csv', '<span class="s-late">Home server doesn’t have enough space. · 310 MB · 8:20</span>', btn('Try Again', 'plain'), { lead: tile('doc') }))}`, { caption: 'Files from other devices', note: 'A tap opens one in the app you have for it, a long press has Save…, Share… and Delete…' }),
+    () => page('This phone', '', `<div class="ph-ask"><b>Install “Garden”?</b><p>Version 1.4, app.example.garden.</p><p>From Home server, chat “Garden” · 2.1 MB.</p><p>Aitvaras hasn’t checked what this app does. Android asks you once more.</p><div class="row">${btn('Cancel', 'plain')}${btn('Install…', 'primary')}</div></div>`, { caption: 'An app package', note: 'Before Android’s own question. Without its permission the button is Open Settings' }),
     () => page('Home server', `<div class="ph-device">${tile('server', 'finished')}<b>Online</b><span>version 0.1.0</span></div>`, `${group('May use Home server', setting('This phone', 'Can sync and read chat copies, but can’t run anything.', sw(false)), `<div class="s-pad"><p>Allow this phone on Mac: Settings → Home server. So a new or hacked device can’t give itself access.</p>${btn('Ask on Mac', 'primary')}</div>`)}`, { caption: 'Not allowed yet', note: 'Names the devices that can say yes' })));
 
   section('phone-problems', 'When something goes wrong', 'A failed start never closes the app: the page says what is wrong and tries again. After a crash the app opens again and says so.', () => set(

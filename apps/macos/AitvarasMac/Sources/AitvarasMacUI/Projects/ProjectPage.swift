@@ -730,8 +730,6 @@ private struct BuildsGroup: View {
     let project: ProjectRow
     /// `nil` where chats have no worktrees.
     let setup: SettingRow?
-    @State private var bytes: UInt64?
-    @State private var clearing = false
 
     var body: some View {
         SettingsGroup(title: "Builds") {
@@ -742,28 +740,57 @@ private struct BuildsGroup: View {
                     }
                 }
             }
-            SettingsRow(label: "Build caches", hint: Self.hint(bytes)) {
-                Button("Clear") {
-                    clearing = true
-                    Task {
-                        await session.clearCaches(of: project.id)
-                        clearing = false
-                    }
+            CacheRow(session: session, project: project.id, place: .mac)
+            ForEach(session.devices.filter { $0.takesChats && $0.details != nil }, id: \.id) { device in
+                if device.needsUpdateForUpkeep {
+                    SettingsRow(label: "Build caches", hint: "\(device.name) needs an update to show this") {}
+                } else {
+                    CacheRow(session: session, project: project.id, place: .device(device.id))
                 }
-                .buttonStyle(.aitvaras(.secondary, size: .sm))
-                .disabled(clearing || (bytes ?? 0) == 0)
-                .help("The next build downloads what it needs again")
             }
         }
-        .task(id: clearing) {
-            guard !clearing else { return }
-            bytes = try? await session.core.projectCacheSize(projectId: project.id)
+    }
+}
+
+/// How much agents' builds downloaded in a project on one device.
+struct CacheRow: View {
+    let session: AppSession
+    let project: String
+    let place: Place
+    @State private var size: Result<UInt64, Error>?
+    @State private var clearing = false
+    @State private var cleared = 0
+
+    var body: some View {
+        SettingsRow(label: "Build caches", hint: Self.hint(size, on: place == .mac ? "this Mac" : session.name(of: place))) {
+            Button("Clear") {
+                clearing = true
+                Task {
+                    await session.clearCaches(of: project, on: place)
+                    clearing = false
+                    cleared += 1
+                }
+            }
+            .buttonStyle(.aitvaras(.secondary, size: .sm))
+            .disabled(clearing || ((try? size?.get()) ?? 0) == 0)
+            .help("The next build downloads what it needs again")
+        }
+        .task(id: cleared) {
+            do {
+                size = .success(try await session.cacheSize(of: project, on: place))
+            } catch {
+                size = .failure(error)
+            }
         }
     }
 
-    static func hint(_ bytes: UInt64?) -> String {
-        guard let bytes else { return "" }
-        guard bytes > 0 else { return "Empty" }
-        return "\(Int64(clamping: bytes).formatted(.byteCount(style: .file))) on this Mac"
+    static func hint(_ size: Result<UInt64, Error>?, on device: String) -> String {
+        switch size {
+        case nil: "On \(device)"
+        case .success(0): "Empty on \(device)"
+        case .success(let bytes):
+            "\(Int64(clamping: bytes).formatted(.byteCount(style: .file))) on \(device)"
+        case .failure(let error): AppSession.describe(error)
+        }
     }
 }

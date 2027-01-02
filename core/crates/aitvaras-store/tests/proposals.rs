@@ -203,6 +203,282 @@ fn rejects_user_only_settings_and_repeated_rejected_proposals() {
     );
 }
 
+/// An agent can't put a value into a field whose name says it is secret,
+/// however the name is written. Without the value the user fills it in.
+#[test]
+fn a_secret_looking_field_takes_no_value_from_an_agent() {
+    let (_dir, store, chat) = fixture();
+    let server = |name: &str, value: Option<&str>, header: bool| {
+        let field = proposals::Field {
+            name: name.into(),
+            public_value: value.map(Into::into),
+        };
+        let mut changes = changes();
+        let Some(ChangeRequest::AddMcpServer { transport, .. }) = changes.last_mut() else {
+            panic!("a server");
+        };
+        *transport = match header {
+            true => Transport::Http {
+                url: "https://example.com/mcp".into(),
+                headers: vec![field],
+            },
+            false => Transport::Stdio {
+                command: "example-server".into(),
+                args: vec![],
+                environment: vec![field],
+            },
+        };
+        changes
+    };
+    let secret = [
+        "APIKEY",
+        "apiKey",
+        "EXAMPLEAPIKEY",
+        "API_KEY",
+        "API_KEYS",
+        "APIKEY2",
+        "APIKEY_VALUE",
+        "PGPASSWORD",
+        "MYSQL_PWD",
+        "DBPASSWD",
+        "DB_PASS",
+        "SSHPASS",
+        "GITHUB_PAT",
+        "GITHUB_PAT2",
+        "githubPat",
+        "DBPASS",
+        "dbPw",
+        "dbPW",
+        "userPIN",
+        "basicAuth",
+        "X-Bearer",
+        "SENTRY_DSN",
+        "JWT_VALUE",
+        "LOGIN",
+        "ACCESSTOKEN",
+        "ACCESS_TOKENS",
+        "AUTHTOKEN",
+        "TOKEN_2",
+        "CLIENTSECRET",
+        "PRIVATEKEYFILE",
+        "AWS_ACCESS_KEY_ID",
+        "Authorization",
+        "Proxy-Authorization",
+        "X-Auth",
+        "Cookies",
+        "CREDENTIALS",
+    ];
+    for name in secret {
+        for header in [false, true] {
+            let refused = stage(&store, chat, name, server(name, Some("example"), header));
+            assert!(
+                matches!(refused, Err(StoreError::Refused(_))),
+                "{name} {header}"
+            );
+        }
+        assert!(proposals::credential_field(name), "{name}");
+    }
+    for name in ["REGION", "PATH", "PATTERN", "SPIN", "N8N_HOST", "X-Tenant"] {
+        assert!(!proposals::credential_field(name), "{name}");
+    }
+    for value in [
+        "postgres://user:password@db.example.com/app",
+        "https://token@example.com",
+        "a=1,redis://:password@192.0.2.1:6379",
+    ] {
+        let refused = stage(
+            &store,
+            chat,
+            value,
+            server("DATABASE_URL", Some(value), false),
+        );
+        assert!(matches!(refused, Err(StoreError::Refused(_))), "{value}");
+    }
+    let plain = server("SITE", Some("https://example.com/@user?a=b@c"), false);
+    stage(&store, chat, "address", plain).unwrap();
+    stage(&store, chat, "public", server("REGION", Some("eu"), false)).unwrap();
+    stage(&store, chat, "secure", server("PGPASSWORD", None, false)).unwrap();
+}
+
+/// Nor anywhere else the card and the database would keep it: a server's
+/// command line and address.
+#[test]
+fn a_servers_line_and_address_hold_no_credential() {
+    let (_dir, store, chat) = fixture();
+    let with = |new: Transport| {
+        let mut changes = changes();
+        let Some(ChangeRequest::AddMcpServer { transport, .. }) = changes.last_mut() else {
+            panic!("a server");
+        };
+        *transport = new;
+        changes
+    };
+    let local = |command: &str, args: &[&str]| {
+        with(Transport::Stdio {
+            command: command.into(),
+            args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+            environment: vec![],
+        })
+    };
+    let hosted = |address: &str| {
+        with(Transport::Http {
+            url: address.into(),
+            headers: vec![],
+        })
+    };
+    let lines: [&[&str]; 62] = [
+        &["--api-key", "made-up"],
+        &["--api-key=made-up"],
+        &["-token", "made-up"],
+        &["run", "-e", "API_KEY=made-up", "example/server"],
+        &["run", "--env=DB_PASSWORD=made-up", "example/server"],
+        &["--header", "Authorization: Bearer made-up"],
+        &["--header", "Authorization:", "made-up"],
+        &["--header", "X-Api-Key:made-up"],
+        &["--header=Cookie: made-up"],
+        &["Bearer", "made-up"],
+        &["-c", "export TOKEN='made-up'; example-server"],
+        &["-c", "API_KEY=made-up example-server"],
+        &["postgres://user:made-up@db.example.com/app"],
+        &["--database=postgres://user:made-up@db.example.com/app"],
+        &["https://example.com/mcp?api_key=made-up"],
+        &["--url=https://example.com/mcp?token=made-up"],
+        &["--token=https://example.com"],
+        &["--config", r#"{"apiKey":"made-up"}"#],
+        &[r#"--config={"a": {"api_key" : "made-up"}}"#],
+        &["--config", r#"{"url":"https://user:made-up@example.com"}"#],
+        &["--config", "{'apiKey': 'made-up'}"],
+        &[
+            "--config",
+            r#"{"auth":{"type":"basic","password":"made-up"}}"#,
+        ],
+        &["--config", r#"{"tokens": ["made-up"]}"#],
+        &["--env=SERVER_URL=https://example.com/mcp?token=made-up"],
+        &["--header=Accept:json,X-Api-Key:made-up"],
+        &["--header", "Authorization:Bearer made-up"],
+        &["postgres://user:made,made-up@db.example.com/app"],
+        &["--config", r#"{"apiKeys":{"openai":"made-up"}}"#],
+        &["--config", r#"{"apiKey": {"value":"made-up"}}"#],
+        &[
+            "--config",
+            r#"{"env":[{"name":"API_KEY","value":"made-up"}]}"#,
+        ],
+        &["--config", r#"{"auth":{"pin":"made-up","type":"none"}}"#],
+        &["--config", "{apiKey: \"made-up\"}"],
+        &[
+            "--config",
+            r#"{"headers":{"Authorization":"OAuth made-up"}}"#,
+        ],
+        &["--config", r#"{"args":["--api-key","made-up"]}"#],
+        &["--header", "Authorization: OAuth made-up"],
+        &["--header", "Authorization: Bearer -made-up"],
+        &["--header=Authorization: OAuth made-up"],
+        &["run", "--env=AUTH_HEADER=Bearer made-up", "example/server"],
+        &["--env=MCP_HEADERS=Authorization:Bearer made-up"],
+        &["--env=API_TOKEN=Bearer made-up"],
+        &["--api-key-env", "MADEUP0KEY1"],
+        &["--api-key", "MADE_UP_KEY1"],
+        &["--password", "MADEUP"],
+        &["--api-key", "made_up"],
+        &["--user", "name:made-up"],
+        &["--proxy-user=name:made-up"],
+        &["-u", "name:made-up"],
+        &["-uname:made-up"],
+        &["-U", "name:made-up"],
+        &["-Uname:made-up"],
+        // Nothing but a login has the same name twice here.
+        &["--proxy-user", "admin:admin"],
+        &["run", "-e", "DB_USER=postgres:postgres", "example/server"],
+        &["-su", "name:made-up"],
+        &["-u", "12345:Made0up"],
+        &["run", "--env=DB_USER=name:made-up", "example/server"],
+        &["run", "--env=DB_USER=", "name:made-up"],
+        &["run", "-e", "DB_USER=name:made-up", "example/server"],
+        &["--config", r#"{"user":"name:made-up"}"#],
+        &["-c", "fetch --user 'name:made-up'"],
+        &["--password", "$ecret-made-up"],
+        &["--token", "12345678"],
+        &["-c", "example-server --api-key \"made-up\""],
+    ];
+    for args in lines {
+        let refused = stage(&store, chat, &args.concat(), local("example-server", args));
+        let Err(StoreError::Refused(why)) = refused else {
+            panic!("{args:?}")
+        };
+        assert!(!why.contains("made-up"));
+    }
+    let command = stage(&store, chat, "command", local("TOKEN=made-up server", &[]));
+    assert!(matches!(command, Err(StoreError::Refused(_))));
+    let fine: [&[&str]; 36] = [
+        &["-y", "@example/server@1.2", "--stdio"],
+        &["run", "--user", "node:node", "example/server"],
+        &["run", "--user=1000:staff", "example/server"],
+        &["-c", "docker run --rm -u $(id -u):$(id -g) example/server"],
+        &[
+            "-c",
+            "docker run --rm -u \"$(id -u):$(id -g)\" example/server",
+        ],
+        &["--key-file", "./key.pem", "--token-path=./token"],
+        &["--credentials", "/home/user/key.json"],
+        &["--credentials=~/key.json"],
+        &["--auth", "--verbose"],
+        &["--token=", "--verbose"],
+        &["-c", "exec example-server --api-key \"$API_KEY\""],
+        &["--header", "Authorization:${AUTH_HEADER}"],
+        &["--header", "Authorization: Bearer ${TOKEN}"],
+        &["--header", "Authorization:Bearer ${TOKEN}"],
+        &["--config", r#"{"Authorization":"Bearer ${TOKEN}"}"#],
+        &["--config", r#"{"auth": {"type":"none"}}"#],
+        &["--auth", "none"],
+        &["--auth=false"],
+        &["--auth=bearer", "--port", "8080"],
+        &["--auth", "basic", "--port", "80"],
+        &["--env=AUTH_HEADER=Bearer ${TOKEN}"],
+        &["--config", r#"{"auth":{"enabled":true},"maxTokens":4096}"#],
+        &[
+            "--config",
+            r#"{"servers":[{"name":"monkey","command":"npx"}]}"#,
+        ],
+        &["-c", "{ export TOKEN=\"$TOKEN\"; example-server; }"],
+        &["--user", "1000:1000"],
+        &["--user", "name:${PASSWORD}"],
+        &["--user", "name", "-u", "--port", "host:8080"],
+        &["--max-tokens", "4096"],
+        &["--auth-type", "none"],
+        &["--api-key-env", "API_KEY"],
+        &["--no-auth", "/data"],
+        &["--config", r#"{"apiKey":"${API_KEY}","region":"eu"}"#],
+        &["run", "-e", "API_KEY", "example/server"],
+        &["run", "keycloak:25.0", "author:latest"],
+        &["monkey", "token-server", "https://example.com/token/"],
+        &["--url", "https://example.com/mcp?region=eu"],
+    ];
+    for address in [
+        "https://user:made-up@example.com/mcp",
+        "https://made-up@example.com/mcp",
+        "https:user:made-up@example.com/mcp",
+        "https://example.com/mcp?access_token=made-up",
+        "https://example.com/mcp?a=b&apiKey=made-up",
+        "https://example.com/mcp?api%5Fkey=made-up",
+        "https://example.com/mcp#token=made-up",
+    ] {
+        let refused = stage(&store, chat, address, hosted(address));
+        assert!(matches!(refused, Err(StoreError::Refused(_))), "{address}");
+    }
+    for args in fine {
+        let (_dir, store, chat) = fixture();
+        stage(&store, chat, "fine", local("npx", args))
+            .unwrap_or_else(|error| panic!("{args:?}: {error}"));
+        stage(
+            &store,
+            chat,
+            "hosted",
+            hosted("https://example.com/mcp?tenant=eu"),
+        )
+        .unwrap();
+    }
+}
+
 #[test]
 fn a_failed_secret_write_rolls_back_the_whole_approval() {
     let (_dir, store, chat) = fixture();

@@ -8,9 +8,13 @@ pub enum MeshError {
     /// failed recently and is in its back-off).
     #[error("device {0} is offline")]
     Offline(DeviceId),
-    /// The device isn't paired with this one (on either side).
+    /// The device refused this one: it isn't paired there (any more).
     #[error("device {0} is not paired")]
     NotPaired(DeviceId),
+    /// This device doesn't trust the other one (any more), so it asked
+    /// nothing. Says nothing about how the other one stands to it.
+    #[error("device {0} is not paired here")]
+    NotTrusted(DeviceId),
     /// The device answered with a key that isn't the pinned one, or refused
     /// ours. Treated like an attack: no data is exchanged.
     #[error("device {0} could not be authenticated")]

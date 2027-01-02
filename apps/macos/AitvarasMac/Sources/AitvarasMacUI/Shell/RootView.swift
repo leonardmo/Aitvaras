@@ -1,5 +1,6 @@
 import AitvarasCore
 import AitvarasTokens
+import QuickLook
 import SwiftUI
 
 /// The window: the sidebar, and beside it a chat, the activity log, the
@@ -40,6 +41,7 @@ public struct RootView: View {
             }
         }
         .overlay(alignment: .bottom) { ErrorBanner(session: session) }
+        .quickLookPreview($session.filePreview)
         .overlay {
             if session.search.presented {
                 QuickSearch(finder: session.search, model: sidebar.model) { session.openMatch($0, seq: $1) }

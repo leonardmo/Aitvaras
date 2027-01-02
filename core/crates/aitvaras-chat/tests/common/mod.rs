@@ -397,6 +397,8 @@ pub struct FakeLauncher {
     pub model_reads: std::sync::atomic::AtomicUsize,
     /// The model and effort each chat launch got.
     pub chat_models: Mutex<Vec<(String, String)>>,
+    /// Whether each chat launch can propose changes (D16).
+    pub proposes: Mutex<Vec<bool>>,
     /// The account each chat launch got (#344).
     pub accounts: Mutex<Vec<Option<String>>>,
     /// The agent each launch started.
@@ -520,6 +522,7 @@ impl Launcher for FakeLauncher {
         }
         self.accounts.lock().unwrap().push(chat.account.clone());
         self.hosts.lock().unwrap().push(chat.hosts.clone());
+        self.proposes.lock().unwrap().push(chat.proposes);
         self.chat_models
             .lock()
             .unwrap()
@@ -528,6 +531,7 @@ impl Launcher for FakeLauncher {
             agent: self.launch(kind, cwd, start, mode).await?,
             connection: None,
             missing_tools: None,
+            told_tools: true,
             local: kind == AgentKind::Pi && !self.early.load(Ordering::SeqCst),
         })
     }
@@ -744,6 +748,7 @@ impl Launcher for GatedLauncher {
             agent: self.launch(kind, cwd, start, mode).await?,
             connection: None,
             missing_tools: None,
+            told_tools: true,
             local: kind == AgentKind::Pi && !self.inner.early.load(Ordering::SeqCst),
         })
     }

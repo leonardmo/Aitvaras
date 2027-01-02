@@ -38,10 +38,25 @@ public final class MacNotifier: NSObject, NotificationSink, UNUserNotificationCe
         if let open { open(target) } else { pressed = (target, ()) }
     }
 
+    /// The same for a file that arrived.
+    @MainActor var openFile: ((FileNotice) -> Void)? {
+        didSet {
+            guard let openFile, let file = pressedFile else { return }
+            pressedFile = nil
+            openFile(file)
+        }
+    }
+    @MainActor private var pressedFile: FileNotice?
+
+    @MainActor func press(_ file: FileNotice) {
+        if let openFile { openFile(file) } else { pressedFile = file }
+    }
+
     public func userNotificationCenter(
         _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse
     ) async {
         guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else { return }
+        if let file = FileNotice(id: response.notification.request.identifier) { return await press(file) }
         let target = NoticeTarget.read(response.notification.request.content.userInfo)
         await press(target)
     }
@@ -91,6 +106,8 @@ public final class MacNotifier: NSObject, NotificationSink, UNUserNotificationCe
         guard isNews(notification) else { return }
         post(notification, opening: NoticeTarget.of(notification))
     }
+
+    public func takeDown(id: String) { withdraw([id]) }
 
     /// For tests, which have no Notification Center.
     @MainActor var posted: ((NotificationRequest, SidebarSelection) -> Void)?

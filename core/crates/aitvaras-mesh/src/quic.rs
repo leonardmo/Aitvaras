@@ -5,7 +5,7 @@
 //! the same connection. Each request is one bidirectional stream: a kind
 //! byte and the body, then the reply, delimited by the stream's end.
 
-use aitvaras_contain::lock;
+use aitvaras_contain::{lock, supervised};
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use std::net::{IpAddr, SocketAddr};
@@ -270,6 +270,9 @@ impl Drop for Unanswered {
 }
 
 struct Inner {
+    /// The accept loop panics at the next device that connects.
+    #[cfg(test)]
+    panics: std::sync::atomic::AtomicBool,
     endpoint: Endpoint,
     /// Replaced when this device gets a new key ([`QuicMesh::replace_identity`]).
     identity: RwLock<Arc<DeviceIdentity>>,
@@ -431,6 +434,8 @@ impl QuicMesh {
 
         let (tx, rx) = mpsc::channel(INBOX);
         let inner = Arc::new(Inner {
+            #[cfg(test)]
+            panics: Default::default(),
             endpoint: endpoint.clone(),
             fixed_port: config.fixed_port,
             added: Mutex::default(),
@@ -458,7 +463,7 @@ impl QuicMesh {
             counters: Counters::default(),
         });
         if config.listen || config.on_demand {
-            tokio::spawn(accept_loop(endpoint, Arc::downgrade(&inner)));
+            accept(endpoint, Arc::downgrade(&inner));
         }
         Ok((Self { inner }, rx))
     }
@@ -598,7 +603,7 @@ impl QuicMesh {
         let ip = inner.endpoint.local_addr().map_err(setup_err)?.ip();
         let endpoint = port::endpoint(None, SocketAddr::new(ip, port)).map_err(setup_err)?;
         endpoint.set_server_config(server);
-        tokio::spawn(accept_loop(endpoint.clone(), Arc::downgrade(inner)));
+        accept(endpoint.clone(), Arc::downgrade(inner));
         added.push(endpoint);
         Ok(())
     }
@@ -781,7 +786,7 @@ impl QuicMesh {
                 inner
                     .register(listener, conn, me, me, false)
                     .map(|_| ())
-                    .ok_or(MeshError::NotPaired(listener))
+                    .ok_or(MeshError::NotTrusted(listener))
             }
             Ok(Err(e)) => {
                 conn.close(VarInt::from_u32(CLOSE_PAIRING_FAILED), b"");
@@ -810,7 +815,7 @@ impl QuicMesh {
         check_size(&body)?;
         let inner = &self.inner;
         if !inner.trust.may_connect(&to) {
-            return Err(MeshError::NotPaired(to));
+            return Err(MeshError::NotTrusted(to));
         }
         // A device that's offline fails at once, unless it connected in
         // since: `connection` checks for that first.
@@ -952,12 +957,24 @@ impl Mesh for QuicMesh {
     }
 }
 
+/// Answers what connects to `endpoint` until it closes, also after a panic
+/// in one of the rounds: nobody could reach this device any more otherwise.
+fn accept(endpoint: Endpoint, inner: std::sync::Weak<Inner>) {
+    tokio::spawn(supervised(move || {
+        accept_loop(endpoint.clone(), inner.clone())
+    }));
+}
+
 async fn accept_loop(endpoint: Endpoint, weak: std::sync::Weak<Inner>) {
     while let Some(incoming) = endpoint.accept().await {
         let Some(inner) = weak.upgrade() else {
             incoming.refuse();
             break;
         };
+        #[cfg(test)]
+        if inner.panics.swap(false, Ordering::SeqCst) {
+            panic!("as a test asked");
+        }
         // Not an address the user chose: no answer, as if nothing listened.
         if !inner.answers_on(incoming.local_ip()) {
             incoming.ignore();
@@ -1175,7 +1192,7 @@ impl Inner {
             // was revoked meanwhile.
             Ok(conn) => self
                 .register(to, conn, me, me, true)
-                .ok_or(MeshError::NotPaired(to)),
+                .ok_or(MeshError::NotTrusted(to)),
             // It connected in while we dialed (it was just starting up,
             // say): that connection counts, the failed dial doesn't.
             Err(_) if let Some(link) = self.cached(&to) => Ok(link),
@@ -1769,6 +1786,38 @@ mod tests {
         assert!(server.inner.cached(&phone.local_id()).is_none());
     }
 
+    /// A panic while a device connects doesn't end listening, on the first
+    /// port or on one added later.
+    #[tokio::test]
+    async fn devices_still_get_in_after_a_panic_while_one_connected() {
+        let any: SocketAddr = ([127, 0, 0, 1], 0).into();
+        let start = |config| {
+            let id = DeviceIdentity::generate().expect("identity");
+            QuicMesh::start(id, TrustStore::new(), config)
+        };
+        let (server, _rx) = start(QuicConfig::listener(any)).await.expect("server");
+        let free = std::net::UdpSocket::bind(any).expect("port");
+        let port = free.local_addr().expect("addr").port();
+        drop(free);
+        server.set_port(port).expect("second port");
+        let first = server.local_addr().expect("addr");
+        for at in [first, SocketAddr::new(first.ip(), port)] {
+            let (phone, _rx_p) = start(QuicConfig::outgoing_only(any)).await.expect("phone");
+            server.inner.panics.store(true, Ordering::SeqCst);
+            let link = server.open_pairing(vec![at]);
+            phone.pair(&link).await.expect_err("lost to the panic");
+            assert!(!server.inner.panics.load(Ordering::SeqCst), "it panicked");
+            tokio::time::timeout(Duration::from_secs(20), async {
+                while phone.pair(&link).await.is_err() {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .expect("listens again");
+            assert!(server.trust().is_pinned(&phone.local_id()));
+        }
+    }
+
     /// A claim to rest that isn't exactly one is refused and changes
     /// nothing, and a claim over a connection that ended isn't kept.
     #[tokio::test]
@@ -1991,7 +2040,7 @@ mod tests {
         let peer = b.local_id();
         a.remove(&peer);
         let link = b.open_pairing(vec![b.local_addr().expect("addr")]);
-        assert_eq!(a.pair(&link).await, Err(MeshError::NotPaired(peer)));
+        assert_eq!(a.pair(&link).await, Err(MeshError::NotTrusted(peer)));
         assert!(a.inner.cached(&peer).is_none());
         assert!(a.inner.open.lock().expect("open").is_empty());
         a.close().await;

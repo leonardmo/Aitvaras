@@ -25,6 +25,7 @@ fn wait<T>(future: impl Future<Output = T>) -> T {
 
 struct Silent;
 impl NotificationSink for Silent {
+    fn take_down(&self, _: String) {}
     fn post(&self, _: NotificationRequest) {}
 }
 

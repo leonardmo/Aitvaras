@@ -32,6 +32,12 @@ Mac…", or "Opening the chat…" for one that is on this device, over the flowi
 bar of the launch window. If nothing comes, it says why and the bar goes: the
 device can't be reached, doesn't allow this one, or one side needs an update.
 
+**A newer version sends something this app can't read.** It asks three times, then
+stops and says so: "Update this Mac to see this chat." in place of the loading line,
+without the bar. When a part is there already, it stays, and "Update this Mac to see
+all of this chat." stands above the message box in secondary text. Both go by
+themselves once the chat can be read. A phone says "this phone".
+
 ## Cards
 
 All cards are glass on the transcript: `surface.card`, `radius.lg`, a rim light
@@ -135,7 +141,7 @@ A **well** is `surface.cardWell`, `radius.sm`.
 | Memory: one quiet line in the turn's details (Saved, Changed, Moved to trash) with Undo; in Ask an approval card first; the full card shows the fact and where it came from | Forget (plain), Edit (secondary) |
 | Result: what changed, then file chips | none |
 | Start a subchat: the reason as the secondary line, then the brief as the well itself, editable, and chips for device, agent with model and effort (the composer's picker), permissions and Own worktree | Don't start (secondary), Start (primary) |
-| Catch-up over budget, below the waiting message: "Codex hasn't seen 212 messages (about 80k tokens), more than the 50k it takes at once." | Cancel (plain; the message goes back into the editor), Shorten (secondary), Send everything (secondary; only when it fits), Summarize with Claude Code (primary; greyed with its reason when that agent can't run) |
+| Catch-up over budget, below the waiting message: "Codex hasn't seen 212 messages (about 80k tokens), more than the 50k it takes at once." | Cancel (plain; the message goes back into the editor, with its files when the chat runs on this device; else a line says: "The message's 2 files stayed on Home server. Add them again to send them."), Shorten (secondary), Send everything (secondary; only when it fits), Summarize with Claude Code (primary; greyed with its reason when that agent can't run) |
 
 **An outdated agent.** A quiet card (neutral tile with the update glyph, no
 count) below the other cards of a chat whose device has an outdated Claude Code
@@ -202,7 +208,7 @@ Once decided, a card collapses into a quiet **resolved line**: a check glyph and
 
 | Line begins with | When | Glyph |
 |---|---|---|
-| Allowed, Answered, Approved (a plan) | the user said yes or answered | check |
+| Allowed, Answered, Approved (a plan) | the user said yes or answered; "Allowed" also when the chat's mode, the reviewer or an Always allow let it run without asking | check |
 | Denied, Not approved (a plan) | the user said no | cross |
 | No longer waiting | the agent went on or stopped before an answer | clock |
 
@@ -241,6 +247,39 @@ command in its terminal, cut like any other, and what it does as the risk strip:
 Deny, Allow once. A server's identity is always a card of its own. Its two labels come from the
 core. None of these cards has an explanation by a small model yet.
 The cases are in `design/turns.json`, "servers".
+
+### What a chat may do
+
+*D49, designed and not built. Behavior and pictures: `docs/features/chat-permissions.md`.*
+
+| Card | Actions |
+|---|---|
+| Things to use: "Let this chat use these?", then one well each: glyph, name, what becomes possible, and a checkbox; a server has its menu instead. Then the agent's reason, and a line that says how long Once and For this chat last | Don't allow (secondary), Once (secondary), For this chat (primary); the last two greyed while nothing is picked |
+| A program, or a port of this device, which have the user's rights; and whatever the reviewer stopped and the agent found no other way for. Risk color | For this chat (plain), Deny (secondary), Once (primary); as one row among several it has the risk strip, and Once is the card's primary. A program in a folder the agent can write has no For this chat |
+| An approval that has Always allow today | For this chat (plain; the line above it says for what), Deny (secondary), Once (primary) |
+
+- **A card says the goal and the effect, never the steps.** Title: what the user says yes to, a verb first, at most 9 words, "Turn off the server's firewall?". One sentence on what is different afterwards and what
+  can't be undone. "Why you're asked:" and one sentence. "Written by a model." No path, option or name from the code. The command is folded under "Show command".
+- What is listed under "Ask every time" below keeps Deny and its one yes, and never gets For this chat, except a program outside the sandbox and what the reviewer stopped, which the table has. Allow once is
+  called Once then; a yes with words of its own, such as Allow in this chat for sensitive memories, keeps them.
+- **Files a command may run** stand under "Show command", one row each: name and lines, to open. After a review the card says "Not checked: installed packages, files Git ignores and files
+  outside the project."; without one "May run 3 files this chat changed. Nobody has checked them.", or "May run files in ~/Notes that aren't shown here. Nobody has checked them." If one changed while the
+  card waited, the card comes again with "convert.py changed since you were asked".
+- **A stop without a card** is a row: "Stopped: would delete your photos. The agent found another way." It opens to the reason and the command, with **Allow next time** (plain).
+- **A command that changed the project** has **Undo** (plain) on its row, and so has the turn.
+- **After For this chat:** one quiet line in the transcript, "This chat may now use …", with **Undo** (plain).
+  Once undone or ended it says "Ended" and has no button.
+- **The view "This chat may also …"** is the lower part of the Mode chip's menu, on the phone of the sheet with the chat's
+  settings. Nothing else opens it, except in a copy whose device is away: there the chip "May also use 2 things" stands under the title, where
+  "Outside the sandbox" does, and opens the list alone as a popover (phone: a sheet). On a chat of another device its title names that device. Two groups: what this chat got, and "All chats of Website may". The
+  menu shows five rows and then scrolls. A row has glyph, what it may do, when it was last used, and **End** (plain). A program and a port
+  of this device are in `risk.text`. What was stopped is the last group. Below: Settings… (plain) and **End All** (secondary). Ending asks nothing.
+- **The dot** on the Mode chip's glyph, 6 pt in the chip's text color, says that there is something. Its room is always kept, and a screen reader hears "Auto,
+  may also use 4 things". Dot and title are the same in every mode, Full access included.
+- An ended row keeps its place and says "Ended" until the menu closes. A row that is ending says "Ending"; one on a device that doesn't answer says "Ends when Home server answers", and a public host
+  "Ends with the next message". In a chat that became restricted the rows say "Paused" and keep End.
+- The words come from the core, so every device says the same. `design/turns.json` gets a case for each card, the line and the
+  ended line before an app draws them.
 
 **Ask every time** (no Always allow): outside the sandbox, a comment or review, push, opening a pull
 request, deleting a chat, anything the Auto reviewer stopped, sensitive memories

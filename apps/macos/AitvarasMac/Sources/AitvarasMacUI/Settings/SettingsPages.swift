@@ -7,10 +7,20 @@ import SwiftUI
 struct McpServersPage: View {
     let model: SettingsModel
     var projects: [ProjectRow] = []
-    @State private var removing: McpServerRow?
+    var devices: [PairedDevice] = []
+    @State private var opened: String?
     @State private var adding = false
 
     var body: some View {
+        if let server = model.mcpServers.rows.first(where: { $0.id == opened }) {
+            ServerPage(server: server, model: model, devices: devices) { opened = $0 }
+                .id(server.id)
+        } else {
+            list
+        }
+    }
+
+    private var list: some View {
         VStack(alignment: .leading, spacing: AitvarasTokens.Space.xl) {
             HStack {
                 PageTitle("MCP servers")
@@ -21,54 +31,33 @@ struct McpServersPage: View {
             if model.mcpServers.rows.isEmpty {
                 Text("No servers yet. Add one, or ask an agent to connect one.")
                     .foregroundStyle(AitvarasTokens.Color.Text.secondary)
-            }
-            ForEach(model.mcpServers.rows, id: \.id) { server in
-                SettingsGroup(title: server.name) {
-                    SettingsRow(label: server.target, hint: kind(server)) {
-                        Button("Remove…") { removing = server }
-                            .buttonStyle(.plain)
-                            .foregroundStyle(AitvarasTokens.Color.Text.link)
-                    }
-                    if server.kind == .http { HostedServerRow(server: server, model: model) }
-                    ForEach(server.projects, id: \.projectId) { project in
-                        SettingsRow(label: project.projectName) {
-                            Toggle(project.projectName, isOn: Binding(
-                                get: { project.on },
-                                set: { model.setServer(server, on: $0, in: project.projectId) }))
-                                .toggleStyle(.aitvaras)
-                                .labelsHidden()
+            } else {
+                SettingsGroup(title: "Set up once, for every agent on every device") {
+                    ForEach(model.mcpServers.rows, id: \.id) { server in
+                        Button { opened = server.id } label: {
+                            SettingsRow(label: server.name, hint: "\(server.target)\n\(ServerWords.places(server))") {
+                                Image(systemName: "chevron.right")
+                                    .foregroundStyle(AitvarasTokens.Color.Text.secondary)
+                                    .accessibilityHidden(true)
+                            }
+                            .contentShape(.rect)
                         }
+                        .buttonStyle(.plain)
                     }
                 }
             }
         }
-        .sheet(isPresented: $adding) { AddServerSheet(model: model, projects: projects) }
-        .confirmationDialog(
-            "Remove \(removing?.name ?? "")?",
-            isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
-            presenting: removing
-        ) { server in
-            Button("Remove", role: .destructive) { model.deleteServer(server) }
-        } message: { _ in
-            Text("Agents can no longer use it on any of your devices.")
-        }
-    }
-
-    private func kind(_ server: McpServerRow) -> String {
-        var parts = [server.kind == .http ? "URL" : "Command"]
-        if server.unencrypted { parts.append("not encrypted") }
-        if server.runsLocallyOnly { parts.append("this device only") }
-        if !server.secretSettings.isEmpty { parts.append("secrets: \(server.secretSettings.joined(separator: ", "))") }
-        return parts.joined(separator: ", ")
+        .sheet(isPresented: $adding) { AddServerSheet(model: model, projects: projects) { opened = $0 } }
     }
 }
 
 /// All devices > Permissions: what was allowed for good, per project, each
 /// with Remove.
 struct PermissionsPage: View {
-    let model: SettingsModel
-    var projects: [ProjectRow] = []
+    let session: AppSession
     @State private var adding = false
+
+    private var model: SettingsModel { session.settings }
 
     var body: some View {
         VStack(alignment: .leading, spacing: AitvarasTokens.Space.xl) {
@@ -100,7 +89,7 @@ struct PermissionsPage: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .sheet(isPresented: $adding) { AllowCommandSheet(model: model, projects: projects) }
+        .sheet(isPresented: $adding) { AllowCommandSheet(session: session) }
     }
 
     private var allowedIn: [String] {
@@ -153,8 +142,14 @@ struct ThisMacPage: View {
             WebSearchGroup(session: session, place: .mac)
             DictationGroup(dictation: session.dictation)
             AccessGroup(session: session, place: .mac, rows: access) { Task { await reload() } }
+            DeviceFilesGroup(
+                session: session, place: .mac, receive: rows.first { $0.id == SettingIds.receiveFiles },
+                highlighted: session.settings.highlighted == SettingIds.receiveFiles
+            ) { session.settings.set($0, $1) }
             RegistryGroups(
-                model: session.settings, rows: rows.filter { $0.id != SettingIds.name }, notifications: notifications)
+                model: session.settings,
+                rows: rows.filter { $0.id != SettingIds.name && $0.id != SettingIds.receiveFiles },
+                notifications: notifications)
             if let network {
                 NetworkGroup(network: network, rows: rows, highlighted: session.settings.highlighted) { id, json in
                     session.settings.set(id, json)
@@ -398,8 +393,15 @@ struct DevicePage: View {
                 }
                 AccessGroup(session: session, place: .device(device.id), rows: details.access)
             }
+            DeviceFilesGroup(
+                session: session, place: .device(device.id),
+                receive: device.settings.rows.first { $0.id == SettingIds.receiveFiles },
+                disabled: !device.isOnline, change: change)
             // Appearance belongs to the screen in front of you (G1).
-            let rows = device.settings.rows.filter { $0.control != .action && $0.page != .appearance && $0.id != SettingIds.name }
+            let rows = device.settings.rows.filter {
+                $0.control != .action && $0.page != .appearance && $0.id != SettingIds.name
+                    && $0.id != SettingIds.receiveFiles
+            }
             if !rows.isEmpty {
                 if !device.isOnline {
                     Label(device.row.outOfReach, systemImage: "wifi.slash")
@@ -438,16 +440,25 @@ extension GrantRow {
     var hint: String? { folder.map { "For chats on Pi, in \($0)" } }
 }
 
-/// Allow Command: one exact command for a project's folder on this Mac, so
-/// that chats on Pi stop asking for it.
+/// Allow Command: one exact command for a project's folder on one device, so
+/// that chats on Pi there stop asking for it.
 struct AllowCommandSheet: View {
-    let model: SettingsModel
-    let projects: [ProjectRow]
+    let session: AppSession
     @Environment(\.dismiss) private var dismiss
     @State private var project = ""
+    @State private var chosen: Place?
     @State private var command = ""
     @State private var adding = false
     @State private var error: String?
+
+    private var projects: [ProjectRow] { session.projects.rows }
+    private var places: [Place] { session.placesForCommands(in: project) }
+    /// It stays the one that was shown: out of reach, no other takes its
+    /// place by itself.
+    private var place: Place? {
+        guard let chosen else { return places.first }
+        return places.contains(chosen) ? chosen : nil
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: AitvarasTokens.Space.lg) {
@@ -460,6 +471,17 @@ struct AllowCommandSheet: View {
             }
             Picker("Project", selection: $project) {
                 ForEach(projects, id: \.id) { Text(verbatim: $0.name).tag($0.id) }
+            }
+            if places.count > 1 || (place == nil && !places.isEmpty) {
+                Picker("Device", selection: Binding(get: { place }, set: { chosen = $0 })) {
+                    if place == nil { Text("Choose a device").tag(Place?.none) }
+                    ForEach(places, id: \.self) { Text(verbatim: session.name(of: $0)).tag(Place?.some($0)) }
+                }
+            } else {
+                Text(verbatim: place.map { "For its folder on \($0 == .mac ? "this Mac" : session.name(of: $0))." }
+                    ?? "No device that can be reached has a folder for this project.")
+                    .font(.aitvaras(.footnote))
+                    .foregroundStyle(AitvarasTokens.Color.Text.secondary)
             }
             TextField("npm test", text: $command)
                 .font(.system(size: AitvarasTokens.Text.body, design: .monospaced))
@@ -485,20 +507,22 @@ struct AllowCommandSheet: View {
         .padding(AitvarasTokens.Space.xl)
         .frame(width: AitvarasTokens.Layout.sheetWidth)
         .onAppear { project = projects.first(where: { !$0.isGeneral })?.id ?? projects.first?.id ?? "" }
+        .onChange(of: project) { if place == nil { chosen = nil } }
+        .onChange(of: place, initial: true) { _, place in if let place { chosen = place } }
     }
 
     private var canAdd: Bool {
-        !adding && !project.isEmpty && !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !adding && place != nil && !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private func add() {
-        guard canAdd else { return }
+        guard canAdd, let place else { return }
         adding = true
         error = nil
         Task {
             defer { adding = false }
             do {
-                try await model.allowCommand(command, in: project)
+                try await session.allowCommand(command, in: project, on: place)
                 dismiss()
             } catch {
                 self.error = AppSession.describe(error)

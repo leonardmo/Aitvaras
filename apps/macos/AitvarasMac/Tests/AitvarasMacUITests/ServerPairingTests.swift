@@ -210,6 +210,47 @@ final class ServerPairingTests: XCTestCase {
         }
         XCTAssertEqual(session.places(for: garden), [.mac], "no folder anywhere yet")
 
+        // A key given to the server goes there and nowhere else.
+        let tracker = try await session.core.addMcpServer(input: McpServerInput(
+            name: "tracker", kind: .http, target: "https://127.0.0.1:9/mcp", args: [],
+            settings: [McpSettingInput(name: "Authorization", value: nil)], runsLocallyOnly: false, allProjects: true))
+        let settings = session.settings
+        try await until("the MCP server") { settings.mcpServers.rows.contains { $0.id == tracker } }
+        let mcp = try XCTUnwrap(settings.mcpServers.rows.first { $0.id == tracker })
+        var given = false
+        for _ in 0..<100 where !given {
+            given = (try? await settings.replaceSecret(
+                "Authorization", of: mcp, with: "example-key", on: server.id, among: session.devices)) != nil
+            // Not synced there yet.
+            if !given { try await Task.sleep(for: .milliseconds(50)) }
+        }
+        XCTAssertTrue(given)
+        XCTAssertTrue(settings.connecting.isEmpty, "this Mac tries nothing with it")
+        try await session.core.deleteMcpServer(serverId: tracker)
+
+        // So does its first one: the server asks the MCP server itself, and
+        // without an answer no key is kept and no device names one.
+        let keyless = try await session.core.addMcpServer(input: McpServerInput(
+            name: "wiki", kind: .http, target: "https://127.0.0.1:9/mcp", args: [],
+            settings: [], runsLocallyOnly: false, allProjects: true))
+        try await until("the server without a key") { settings.mcpServers.rows.contains { $0.id == keyless } }
+        let wiki = try XCTUnwrap(settings.mcpServers.rows.first { $0.id == keyless })
+        XCTAssertTrue(settings.takesFirstKey(wiki))
+        var said = ""
+        for _ in 0..<100 where !said.contains("couldn't find out") {
+            do {
+                try await settings.replaceSecret(
+                    nil, of: wiki, with: "example-key", on: server.id, among: session.devices)
+                return XCTFail("nobody knows whether it has a sign-in")
+            } catch { said = AppSession.describe(error) }
+            // Not synced there yet.
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertTrue(said.contains("couldn't find out"), said)
+        XCTAssertTrue(settings.connecting.isEmpty, "this Mac tries nothing with it")
+        XCTAssertEqual(settings.mcpServers.rows.first { $0.id == keyless }?.secretSettings, [])
+        try await session.core.deleteMcpServer(serverId: keyless)
+
         // The server's folder picker starts in its (temporary) home.
         let home = await session.listFolder(nil, on: .device(server.id), hidden: false)
         XCTAssertEqual(
@@ -269,6 +310,162 @@ final class ServerPairingTests: XCTestCase {
         session.createDefaultFolder(for: garden, on: server)
         try await until("the folder") { server.folder(for: garden) != nil }
         return (session, server, garden)
+    }
+
+    /// The server's log, build caches and allowed commands from this Mac
+    /// (pages.md, "Activity" and "Builds"), and what they say once it is away.
+    func testTheServerIsLookedAfterFromHere() async throws {
+        let (session, server, garden) = try await gardenOnTheServer()
+        let place = Place.device(server.id)
+        XCTAssertEqual(session.devicesWithLog.map(\.id), [server.id])
+        XCTAssertNil(server.logNote)
+        XCTAssertTrue(server.takesUpkeep)
+
+        // An allowed command belongs to the server's folder, and syncs back.
+        XCTAssertEqual(session.placesForCommands(in: garden), [place], "this Mac has no folder for it")
+        do {
+            try await session.allowCommand("npm test && id", in: garden, on: place)
+            XCTFail("a compound command was added")
+        } catch {}
+        try await session.allowCommand("npm test", in: garden, on: place)
+        try await until("the entry here") { session.settings.grants.rows.contains { $0.tool == "npm test" } }
+
+        // Its log has that, and this Mac's stays its own.
+        session.showLog(of: server.id)
+        let log = try XCTUnwrap(session.deviceLog)
+        try await until("the server's log") {
+            log.list.window.rows.contains { $0.summary.contains("npm test") }
+        }
+        XCTAssertFalse(session.activity.window.rows.contains { $0.summary.contains("npm test") })
+        let found = await session.search("npm", on: server)
+        XCTAssertGreaterThan(found?.total ?? 0, 0)
+
+        let caches = directory.appendingPathComponent("state/caches/\(garden)")
+        try FileManager.default.createDirectory(at: caches, withIntermediateDirectories: true)
+        try Data(count: 50_000).write(to: caches.appendingPathComponent("package"))
+        let size = try await session.cacheSize(of: garden, on: place)
+        XCTAssertGreaterThanOrEqual(size, 50_000)
+        await session.clearCaches(of: garden, on: place)
+        XCTAssertNil(session.lastError)
+        let empty = try await session.cacheSize(of: garden, on: place)
+        XCTAssertEqual(empty, 0)
+
+        self.server?.terminate()
+        self.server?.waitUntilExit()
+        try await until("the server away") { !server.isOnline }
+        XCTAssertEqual(server.logNote, "\(server.name) is offline.")
+        XCTAssertEqual(session.placesForCommands(in: garden), [])
+        do {
+            try await session.allowCommand("npm run lint", in: garden, on: place)
+            XCTFail("an offline server took a command")
+        } catch {}
+
+        session.unpair(server)
+        try await until("the server gone") { session.devices.isEmpty }
+        XCTAssertNil(session.deviceLog, "its log closes with it")
+    }
+
+    /// The Changes view of a chat on the server: read, committed, and
+    /// discarded after its card there, and what it says once it is away
+    /// (changes-and-worktrees.md, "Changes").
+    func testTheChangesOfTheServersChats() async throws {
+        let (session, server, garden) = try await gardenOnTheServer()
+        let place = Place.device(server.id)
+        let folder = URL(fileURLWithPath: try XCTUnwrap(server.folder(for: garden)))
+        for arguments in [
+            ["init", "-q", "-b", "main"], ["config", "user.name", "Test"], ["config", "user.email", "test@example.org"],
+            ["commit", "-q", "--allow-empty", "-m", "Start"],
+        ] { try git(arguments, in: folder) }
+        try await session.core.setProjectStorage(projectId: garden, storage: .git)
+        try await until("git on the server") { server.projects.rows.first { $0.id == garden }?.storage == .git }
+        let started = await session.startChat(in: garden, on: place, agent: .claudeCode, text: "Add notes")
+        XCTAssertTrue(started, session.lastError ?? "")
+        let chat = try XCTUnwrap(session.openChat)
+        try Data("hello\n".utf8).write(to: folder.appendingPathComponent("notes.txt"))
+
+        session.showsChanges = true
+        let model = try XCTUnwrap(session.changes)
+        await model.refresh()
+        XCTAssertEqual(model.files.map(\.path), ["notes.txt"], model.notice ?? "")
+        XCTAssertEqual(model.diff.filter { $0.kind == .added }.map(\.text), ["hello"])
+        model.message = "Add notes"
+        await model.commit()
+        XCTAssertFalse(model.failed, model.notice ?? "")
+        XCTAssertEqual(try git(["log", "-1", "--format=%s|%an"], in: folder), "Add notes|Test")
+
+        // Discard waits for the card on the server, answered from here.
+        try Data("oops\n".utf8).write(to: folder.appendingPathComponent("notes.txt"))
+        await model.refresh()
+        let discard = Task { await model.discard() }
+        try await until("its card") { session.allApprovals.contains { $0.place == place && $0.card.chat == chat.id } }
+        let card = try XCTUnwrap(session.allApprovals.first { $0.card.chat == chat.id })
+        session.approve(card, forProject: false)
+        await discard.value
+        XCTAssertFalse(model.failed, model.notice ?? "")
+        XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("notes.txt"), encoding: .utf8), "hello\n")
+
+        // The server goes away while a card waits. The
+        // view, its step and the message stay for when it is back.
+        try Data("more\n".utf8).write(to: folder.appendingPathComponent("notes.txt"))
+        await model.refresh()
+        model.message = "Half written"
+        let waiting = Task { await model.discard() }
+        try await until("its card") { session.allApprovals.contains { $0.place == place && $0.card.chat == chat.id } }
+        // By now the server has said that it started. Before that, the same
+        // start goes out again and asks anew.
+        try await Task.sleep(for: .seconds(7))
+        self.server?.terminate()
+        self.server?.waitUntilExit()
+        try await until("the copy") { session.selection == .mirror(chat.id) }
+        XCTAssertTrue(session.changes === model)
+        XCTAssertEqual(model.step, .waitingForCard("Discard waits for your answer…"))
+        let late = ChangesModel(chat: chat.id, place: place, core: server.remote)
+        await late.refresh()
+        XCTAssertNotNil(late.unavailable)
+        XCTAssertFalse(late.hasBar)
+
+        try startServer()
+        try await until("the chat again", timeout: .seconds(60)) { session.selection == .chat(chat.id, on: place) }
+        XCTAssertTrue(session.changes === model && session.showsChanges)
+        await waiting.value
+        XCTAssertTrue(model.failed, "it restarted before the card was answered")
+        XCTAssertEqual(model.notice?.contains("Aitvaras restarted there"), true, model.notice ?? "")
+        XCTAssertEqual(model.message, "Half written")
+        XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("notes.txt"), encoding: .utf8), "more\n")
+        session.select(.newChat(project: nil))
+        XCTAssertNil(session.changes, "another page closes it")
+    }
+
+    /// The offer to look at the MCP servers of a project's own `.mcp.json`,
+    /// for a chat on the server (mcp-servers.md, "A project's own list").
+    func testTheServersProjectOffersItsOwnList() async throws {
+        let (session, server, garden) = try await gardenOnTheServer()
+        let folder = URL(fileURLWithPath: try XCTUnwrap(server.folder(for: garden)))
+        try Data(#"{"mcpServers": {"tracker": {"type": "http", "url": "http://127.0.0.1:9/mcp"}}}"#.utf8)
+            .write(to: folder.appendingPathComponent(".mcp.json"))
+        let started = await session.startChat(in: garden, on: .device(server.id), agent: .claudeCode, text: "Hello")
+        XCTAssertTrue(started, session.lastError ?? "")
+        let chat = try XCTUnwrap(session.openChat)
+        let offered = try await chat.target.listedServers(chat: chat.id)
+        XCTAssertEqual(offered, ["tracker"])
+        try await chat.target.answerListedServers(chat: chat.id, review: true)
+        try await until("its card") { chat.transcript.window.live.proposals.count == 1 }
+        let after = try await chat.target.listedServers(chat: chat.id)
+        XCTAssertEqual(after, [])
+    }
+
+    @discardableResult
+    private func git(_ arguments: [String], in folder: URL) throws -> String {
+        let process = Process()
+        let pipe = Pipe()
+        process.executableURL = URL(filePath: "/usr/bin/git")
+        process.arguments = ["-C", folder.path] + arguments
+        process.standardOutput = pipe
+        try process.run()
+        let out = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        XCTAssertEqual(process.terminationStatus, 0, "git \(arguments.joined(separator: " "))")
+        return String(decoding: out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// A picture an agent names in a chat on the server shows here, as the

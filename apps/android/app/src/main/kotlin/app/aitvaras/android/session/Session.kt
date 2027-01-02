@@ -82,9 +82,11 @@ import uniffi.aitvaras_viewmodels.PairingOffer
 import uniffi.aitvaras_viewmodels.PermissionsListener
 import uniffi.aitvaras_viewmodels.PermissionsPatch
 import uniffi.aitvaras_viewmodels.ProjectRow
+import uniffi.aitvaras_viewmodels.ProjectStorage
 import uniffi.aitvaras_viewmodels.ProjectStatus
 import uniffi.aitvaras_viewmodels.ProjectsListener
 import uniffi.aitvaras_viewmodels.ProjectsPatch
+import uniffi.aitvaras_viewmodels.QueuedMessage
 import uniffi.aitvaras_viewmodels.SettingRow
 import uniffi.aitvaras_viewmodels.SettingsListener
 import uniffi.aitvaras_viewmodels.SettingsPatch
@@ -111,6 +113,8 @@ class Session(
     val projectStatus: (List<ChatSignal>) -> ProjectStatus? = ::projectStatus,
     /** What the models' contexts hold, for the picker. */
     val contextSizes: ContextSizes = ContextSizes(),
+    /** This copy's version, and what it updates itself with. */
+    version: String = "", updateParts: UpdateParts? = null,
 ) {
     /** Cards of other chats over the open one. */
     val waiting = Waiting(main, cardDesk)
@@ -140,6 +144,7 @@ class Session(
         private set
 
     fun show(place: Place) {
+        wanted = null
         closeChat()
         endSearch()
         projectActions.close()
@@ -192,12 +197,14 @@ class Session(
     val sending = mutableStateMapOf<String, Unit>()
     var startingChat by mutableStateOf(false)
 
-    /** Answers "Catch-up over budget". Cancel puts the waiting message back into the editor. */
+    /** Answers "Catch-up over budget". Cancel puts the waiting message back into the editor; its files stay on the device (#356). */
     fun answerHandover(device: PairedDevice, chat: String, live: TranscriptLive, choice: HandoverChoice) {
-        val waiting = waitingText(live)
+        val waiting = waitingMessage(live)
         act {
             device.core.turnAction(chat, TurnAction.Handover(choice))
-            if (choice == HandoverChoice.CANCEL && waiting != null) drafts[DraftPlace.Chat(chat)].prepend(waiting)
+            if (choice != HandoverChoice.CANCEL || waiting == null) return@act
+            if (waiting.text.isNotEmpty()) drafts[DraftPlace.Chat(chat)].prepend(waiting.text)
+            filesStayed(waiting.files, device.row.name)?.let { lastError = it }
         }
     }
 
@@ -227,6 +234,28 @@ class Session(
             val commands = chat.commands ?: return null
             return commands.panels[chat.id]?.let { Triple(commands, chat.id, it) }
         }
+
+    /** The Changes page that was opened last. */
+    private var lastChanges by mutableStateOf<Changes?>(null)
+    private var showsChanges by mutableStateOf(false)
+
+    /** The Changes page of the open chat, while it shows. */
+    val changes: Changes? get() = lastChanges?.takeIf { showsChanges && it.chat == chat?.id }
+
+    /** Git projects' chats have changes. A copy has none. */
+    fun hasChanges(chat: OpenChat) =
+        chat.device != null && projects.rows.firstOrNull { it.id == chat.summary?.projectId }?.storage == ProjectStorage.Git
+
+    /** The same chat's page goes on where it was. */
+    fun openChanges(chat: OpenChat) {
+        val device = chat.device ?: return
+        if (lastChanges?.let { it.chat == chat.id && it.device === device } != true) lastChanges = Changes(chat.id, device, this)
+        showsChanges = true
+    }
+
+    fun closeChanges() {
+        showsChanges = false
+    }
 
     /** Every chat this phone can show, newest first. */
     val allChats: List<ChatOnDevice>
@@ -271,6 +300,7 @@ class Session(
     fun closeChat() {
         val closing = chat ?: return
         chat = null
+        closeChanges()
         drafts.flush()
         main.launch { closing.close() }
     }
@@ -284,6 +314,14 @@ class Session(
     val servers = KeyedList<McpServerRow>()
     val projectActions = ProjectActions(this, main)
     val activityClearing = ActivityClearing(this)
+    val updates = Updates(this, version, updateParts)
+
+    /** From a device that runs a newer version: to the button that ends it. */
+    fun updateThisPhone(page: String) {
+        show(Place.Settings)
+        settingsPage = page
+        updates.check()
+    }
 
     /** A chat the user is about to move to another device. */
     var moving by mutableStateOf<MoveRequest?>(null)
@@ -304,6 +342,18 @@ class Session(
     val memories = Memories(core, main)
     private var activitySubscription: WindowScreenSubscription? = null
     val activity = ActivityLog { activitySubscription?.setWindow(it) }
+
+    /** The log of another device, while the Activity page shows it. */
+    var deviceLog by mutableStateOf<DeviceLog?>(null)
+        private set
+
+    /** Shows the log of [device], or with null only this phone's. */
+    fun showLog(device: PairedDevice?) {
+        val old = deviceLog
+        if (old?.device === device) return
+        deviceLog = device?.let { DeviceLog(it, ::deliver) }
+        if (old != null) main.launch { old.close() }
+    }
 
     /** What waits for the user on any device, with the device that asks. */
     val approvals: List<WaitingCard> get() = devices.flatMap { device -> device.waitingCards.map { WaitingCard(device, it) } }
@@ -369,6 +419,7 @@ class Session(
 
     /** Without a [project] it goes on with what is written already, or starts on the project used last. */
     fun startNewChat(project: String? = null) {
+        wanted = null
         val rows = byUse(projects.rows, allChats)
         val row = rows.firstOrNull { it.id == project } ?: rows.firstOrNull { it.newChatPlace == newPlace && drafts.waits(it.newChatPlace) }
             ?: rows.firstOrNull { drafts.waits(it.newChatPlace) } ?: rows.firstOrNull() ?: return
@@ -430,7 +481,18 @@ class Session(
 
     private val subscriptions = mutableListOf<ScreenSubscription>()
 
+    /** This phone's files from and for the other devices. */
+    val ownFiles = DeviceFiles({ work -> deliver { work() } }, notifier::fileArrives)
+    val fileActions = FileActions(this, files)
+
+    fun showThisPhone() {
+        leaveNewChat()
+        show(Place.Settings)
+        settingsPage = PHONE_PAGE
+    }
+
     init {
+        subscriptions += core.subscribeFiles(ownFiles)
         subscriptions += core.subscribeSettings(null, object : SettingsListener {
             override fun onPatches(patches: List<SettingsPatch>) = deliver { settings.apply(patches.map { it.edit() }) }
         })
@@ -610,6 +672,7 @@ class Session(
         devicesLoaded = true
         openWanted()
         if (chat?.device?.row?.id in gone) closeChat()
+        if (deviceLog?.device?.id in gone) showLog(null)
         chat?.followSubchats()
         waiting.chats.follow(devices)
         followChat()
@@ -666,12 +729,16 @@ class Session(
         drafts.close()
         memories.close()
         activitySubscription?.end()
+        deviceLog?.close()
         for (device in devices) device.close()
         for (subscription in subscriptions) subscription.end()
         core.shutdown()
     }
 
     companion object {
+        /** Settings > This phone. */
+        const val PHONE_PAGE = "phone"
+
         private const val AWAY_MS = 4_000L
         private const val HERE_EVERY_MS = 5_000L
         /** Not a setting: the page opens with "Add an agent" on it. */
@@ -686,22 +753,32 @@ class Session(
             else -> devices.dropLast(1).joinToString(", ") + ", and ${devices.last()}"
         }?.let { "Couldn't reach $it. Subchats there may still run." }
 
-        /** The text of the message the card is about. */
-        fun waitingText(live: TranscriptLive): String? =
-            live.handover?.card?.queued?.let { id -> live.queue.firstOrNull { it.id == id }?.text }?.takeIf { it.isNotEmpty() }
+        /** The message the card is about. */
+        fun waitingMessage(live: TranscriptLive): QueuedMessage? =
+            live.handover?.card?.queued?.let { id -> live.queue.firstOrNull { it.id == id } }
+
+        /** The editor got a message back from [device], but not its files. */
+        fun filesStayed(files: UInt, device: String): String? = when (files) {
+            0u -> null
+            1u -> "The message's file stayed on $device. Add it again to send it."
+            else -> "The message's $files files stayed on $device. Add them again to send them."
+        }
 
         /** What was typed since stays, below. */
         fun putBack(text: String, draft: String) = if (text.isEmpty() || draft.isEmpty()) text + draft else "$text\n$draft"
 
         /** Opens the core. It blocks while the database migrates, so it runs off the main thread. */
-        suspend fun open(database: File, notifier: PhoneNotifier, files: SharedFiles, microphone: Microphone, speechEngine: File?, contextSizes: ContextSizes, main: CoroutineScope): Session {
+        suspend fun open(
+            database: File, notifier: PhoneNotifier, files: SharedFiles, microphone: Microphone, speechEngine: File?, contextSizes: ContextSizes, main: CoroutineScope,
+            version: String, updateParts: UpdateParts,
+        ): Session {
             val core = withContext(Dispatchers.IO) {
                 database.parentFile?.mkdirs()
                 files.clear()
                 // No agents on the phone until the Android spike (#110).
                 AitvarasCore.open(CoreOptions(database.path, null, agentsEnabled = false, speechEngine = speechEngine?.path), notifier)
             }
-            return over(core) { Session(core, notifier, files, main, microphone = microphone, contextSizes = contextSizes) }.also { it.drafts.begin() }
+            return over(core) { Session(core, notifier, files, main, microphone = microphone, contextSizes = contextSizes, version = version, updateParts = updateParts) }.also { it.drafts.begin() }
         }
 
         /** Whatever fails once the core is open closes it: else the next try finds the data in use. */
@@ -808,7 +885,11 @@ class PairedDevice(
     /** Its waiting cards, as far as this phone may see them. */
     val waitingCards: List<ApprovalCardView> get() = Reach.waiting(approvals.rows, row.mayUse ?: details?.mayUse)
 
+    /** What waits there and what arrived there, if this phone may use it. */
+    val files = DeviceFiles({ work -> main.launch { work() } })
+
     private val subscriptions = listOf(
+        core.subscribeFiles(files),
         core.subscribeDevice(object : DeviceListener {
             override fun onPatches(patches: List<DevicePatch>) {
                 main.launch {

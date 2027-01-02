@@ -70,6 +70,11 @@ public final class AppController: NSObject, NSApplicationDelegate {
             self?.window?.makeKeyAndOrderFront(nil)
             session?.open(notice: target)
         }
+        notifier.openFile = { [weak self, weak session] file in
+            NSApp.activate()
+            self?.window?.makeKeyAndOrderFront(nil)
+            session?.open(file: file)
+        }
         launch.close()
         await sayIfItCrashed(session, directory: directory)
         await connectDevices(session, directory: directory)

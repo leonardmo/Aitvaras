@@ -86,8 +86,12 @@ import app.aitvaras.android.ui.horizontal
 import app.aitvaras.android.ui.rememberField
 import app.aitvaras.android.ui.typing
 import app.aitvaras.tokens.AitvarasTokens as T
-import java.text.DateFormat
-import java.util.Date
+import android.text.format.DateFormat as AndroidDateFormat
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import uniffi.aitvaras_viewmodels.ChatAgent
@@ -136,6 +140,8 @@ fun Composer(session: Session, chat: OpenChat) {
                 { session.act { device.core.keepChatModel(chat.id) } },
             )
         }
+        // Before its first rows, the screen says it.
+        if (chat.id in device.row.unreadChats && chat.transcript.hasLoaded) UnreadNote()
         Notes(session, chat, device)
         DictationLines(session.dictation, chat.written.place)
         val subchats = chat.subchats.rows
@@ -289,6 +295,13 @@ internal fun ServerLine(server: ServerView, stop: () -> Unit) {
         LineButton("Stop", Modifier.semantics { contentDescription = "Stop ${server.title}" }, stop)
     }
 }
+
+/** A newer version on the chat's device sends something this phone can't read. */
+@Composable
+internal fun UnreadNote() = Text(
+    "Update this phone to see all of this chat.", Modifier.fillMaxWidth().padding(start = T.Space.lg, end = T.Space.sm, top = T.Space.md),
+    color = T.Color.Text.secondary(), style = TypeRole.Footnote.style(),
+)
 
 /** What waits or stands still in this chat, above the field. */
 @Composable
@@ -538,9 +551,15 @@ class LimitWays(val server: String? = null, val mac: String? = null, val move: (
     }
 }
 
-/** "Weekly limit reached. It resets at 16:00." */
-fun limitTitle(limit: UsageLimitOptions, reason: String): String {
+/** "5-hour limit reached. It resets at 20:01.", with the day when that isn't today. The cases are in design/turns.json, "limits". */
+fun limitTitle(
+    limit: UsageLimitOptions, reason: String,
+    now: Instant = Instant.now(), zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault(),
+): String {
     val reached = reason.ifEmpty { "Usage limit reached" }
-    val at = limit.continuesAtMs ?: return "$reached."
-    return "$reached. It resets at ${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(at.toLong()))}."
+    val at = limit.continuesAtMs?.let { Instant.ofEpochMilli(it.toLong()).atZone(zone) } ?: return "$reached. It isn't known when it resets."
+    val time = at.format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale))
+    if (at.toLocalDate() == now.atZone(zone).toLocalDate()) return "$reached. It resets at $time."
+    val day = at.format(DateTimeFormatter.ofPattern(AndroidDateFormat.getBestDateTimePattern(locale, "EEEEMMMMd"), locale))
+    return "$reached. It resets on $day at $time."
 }
