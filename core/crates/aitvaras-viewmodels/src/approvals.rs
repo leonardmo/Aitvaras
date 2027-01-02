@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::diff::{Edit, keyed_diff};
 use crate::subscription::Screen;
 
-/// A post on GitHub or a push (#686), to be shown whole: what stands here is
+/// A post on GitHub or GitLab, or a push (#686), to be shown whole: what stands here is
 /// what is sent.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
@@ -136,7 +136,7 @@ pub struct ApprovalCardView {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ffi", uniffi(default))]
     pub command: bool,
-    /// For a post on GitHub or a push: shown in place of `detail`, with
+    /// For a post on GitHub or GitLab, or a push: shown in place of `detail`, with
     /// `title` saying what happens ("Comment on pull request 12").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ffi", uniffi(default))]

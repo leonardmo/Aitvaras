@@ -1698,12 +1698,12 @@ and server and updates them itself.
   asks every time. A CLI's own updates are off whenever Aitvaras runs it.
   → [features/agents.md](features/agents.md), "Aitvaras's own copies of the CLIs"
 
-### D38: Agents read and write GitHub with the user's own login ✅
+### D38: Agents read and write GitHub and GitLab with the user's own login ✅
 Inside the sandbox `gh` finds no login, so agents asked to leave it for every
 look at a pull request. Aitvaras reads GitHub for them instead, and fetches from
 the project's remote (D31, "Git that needs more than the sandbox").
-- **Through the user's own `gh` and git login (D13).** Neither Aitvaras nor the
-  agent sees the token. Without `gh` or a sign-in the agent gets a plain message;
+- **Through the user's own `gh` or `glab` and git login (D13).** Neither Aitvaras nor the
+  agent sees the token. Without the CLI or a sign-in the agent gets a plain message;
   there is no other way in.
 - **The project's own repository needs no card.** Both tools only read (D14).
   Aitvaras notes the project's remote before the first agent runs there. If the
@@ -1715,20 +1715,24 @@ the project's remote (D31, "Git that needs more than the sandbox").
   isn't logged.
 - **Another repository asks once per chat.**
 - **All of it is outside text (D19),** also what the user wrote on GitHub.
-- **GitHub only for now.** Other forges come through the same tools later.
+- **GitHub and GitLab, through the same tools** (GitLab since January 2027, #687, #688).
+  Which one it is, the host's name says, so a company's own server needs a name with
+  `github` or `gitlab` in it. Other forges come through the same tools later.
 - **They also comment, review, push the chat's own branch and bring it up to date
   with the main branch.** Ask shows a card; in Auto the reviewer decides by the
   user's own messages (D33), and without one the user does; Full access asks
   nothing. What was shown is what is sent, or nothing.
 - **These ask in every mode:** another repository, also one allowed for reading; a
   text that may give a bot an order, such as `/merge`; a push that changes what
-  GitHub Actions runs; a push to a branch whose protection Aitvaras can't check.
+  GitHub Actions or GitLab CI runs; a push to a branch whose protection Aitvaras can't check.
   This covers only Aitvaras's own GitHub tools. A `gh` or `git push` that an agent
   runs itself is a command like any other (D14, D30, D31). Inside the sandbox it finds
   no login, and leaving the sandbox for one command asks in every mode. Where Full
   access has turned the sandbox off (D31), it asks nothing.
 - **A chat whose task an agent wrote asks below Full access,** since that task has
   none of the user's words for the reviewer to go by (D19).
+- **On GitLab, a line it would carry out itself is never posted,** such as `/merge`: with a
+  bot it may be an order, here it is one.
 - **Left out:** approving, requesting changes, merging, closing, deleting, releases,
   repository settings, secrets and starting workflows. There is no tool for them.
   Never a force push, nor one to the default or a protected branch.

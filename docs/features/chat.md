@@ -1462,7 +1462,7 @@ are deferred.
     Without `origin/HEAD` the core asks origin for its default branch, and
     refuses when origin can't say.
   - Push only ever pushes the chat's own branch when the chat has a worktree.
-- **Agents read GitHub and fetch** through Aitvaras, without a card in the
+- **Agents read GitHub or GitLab and fetch** through Aitvaras, without a card in the
   project's own repository (D38;
   [agents.md](agents.md#mcp-gateway), "GitHub and the remote"). They comment, review
   and push the chat's branch there, too, when the user asked for it.

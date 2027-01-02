@@ -70,6 +70,9 @@ import uniffi.aitvaras_viewmodels.SignInCli
 import uniffi.aitvaras_viewmodels.SignInState
 import uniffi.aitvaras_viewmodels.ToolRow
 
+/** The code servers' CLIs, which run no chats. */
+private val forges = setOf(SignInCli.GIT_HUB, SignInCli.GIT_LAB)
+
 val ChatAgent.cli get() = if (this == ChatAgent.CODEX) SignInCli.CODEX else SignInCli.CLAUDE_CODE
 
 /** The agents of a device: each account with its sign-in, then Add agent (agents.md, "Account profiles"). */
@@ -85,8 +88,9 @@ fun AgentRows(session: Session, device: PairedDevice) {
         for (account in details.accounts) AccountRow(
             session, device, signIns, account.title, SignInSpot(account.agent.cli, account.id), account.id, account.state, account.problem, account.modelsProblem,
         ) { options = account }
-        details.clis.firstOrNull { it.cli == SignInCli.GIT_HUB && it.state != SignInState.MISSING }?.let { gitHub ->
-            AccountRow(session, device, signIns, gitHub.title, SignInSpot(SignInCli.GIT_HUB, null), null, gitHub.state, gitHub.problem, null, R.drawable.sym_commit, "For pull requests and private repositories")
+        for (forge in details.clis.filter { it.cli in forges && it.state != SignInState.MISSING }) {
+            val requests = if (forge.cli == SignInCli.GIT_LAB) "merge" else "pull"
+            AccountRow(session, device, signIns, forge.title, SignInSpot(forge.cli, null), null, forge.state, forge.problem, null, R.drawable.sym_commit, "For $requests requests and private repositories")
         }
         details.pi?.let { pi ->
             ListRow("Pi", if (pi.found) "Version ${pi.version}. Comes with Aitvaras, for local models." else "Missing from Aitvaras on ${device.row.name}, so local models can't run there.", symbol = R.drawable.sym_extension)
