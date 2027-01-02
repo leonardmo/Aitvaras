@@ -40,6 +40,9 @@ jumps to its setting.
   then "Small model" (for local models "The chat's own model", so none is loaded for
   it), then the models the agent has here. A model picked on another device that this
   one doesn't list shows by its id. Local models start off.
+  **While a chat runs** also has "Suggest next messages" (on). A project's page has the group
+  **Review** with "Reviewer" (the same menus as its New chats; "Same as the chat" until one is
+  chosen) and "Always review changes" (off).
 - **This device** has the group **Dictation** with one row, the speech model:
   "Parakeet v3" with "669 MB, by NVIDIA (CC BY 4.0). Speech becomes text on this
   device only." as the hint, and at its end **Licenses…** (the model's and the

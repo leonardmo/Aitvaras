@@ -935,6 +935,85 @@ that of the project used last.
   - A wake-up's delay is clamped to between 1 minute and 1 hour, as the CLIs
     do.
 
+## Suggested next messages
+
+Below the last answer stand up to three short messages the user could send next.
+A tap puts one into the message box. It is never sent by itself.
+
+- **They come from the agent's own answer.** It may end its reply with a list
+  after "Suggested next messages:", and the core cuts that out of the answer. So
+  there is no extra model call, and the cost is the few tokens of the list. It
+  works the same with local models, and in a reply without tools. Nothing runs
+  when the agent writes none, and Aitvaras adds none of its own.
+- **None is fine.** The agent is told to write one only when it is likely the
+  user's next wish, and no filler. More than three, or anything but a list after
+  the marker, is an ordinary part of the answer.
+- **They go** when the user types, sends something or a new turn starts. They don't
+  come back in that chat until the next answer.
+- **They are never an approval.** The agent may have read a web page, a mail or a
+  file that wants one (D19), so:
+  - none shows while something in the chat waits for the user (a card, a proposal,
+    a subchat to start, a message in the queue), after a turn that stopped or
+    failed, or when the answer ends with a question: a question gets the user's own
+    words;
+  - one shorter than four words, longer than 120 characters, with a link, with
+    Markdown or hidden characters, or that starts like a command is left out;
+  - **a suggested message that is sent doesn't count as the user's words** for the
+    Auto reviewer (D33), on its own or as part of a longer message. The core finds
+    it by comparing with the answers before it, whatever the app says. What the
+    user changed or added counts as theirs. So an action only a suggestion asked
+    for can still get a card.
+- **Off** in Settings, Chats: "Suggest next messages" (on by default). New chats are
+  then not asked for any, and none shows anywhere.
+- A subchat, a copy of a chat and a review show none.
+
+How they look: [transcript-and-cards.md](../../design/components/transcript-and-cards.md),
+"Below the last answer".
+
+## Review with fresh eyes
+
+A second agent looks at what a chat changed, without having seen how it was done.
+
+- **One click starts it:** **Review** in the box of the last answer that changed
+  files, or **Review This** in the chat's menu. The click is the approval, so there is no
+  card. It is there while nothing in the chat runs or waits.
+- **Aitvaras writes the task, no model does:** what the user asked for in their own
+  words (the last ten messages, without what other agents or Aitvaras wrote), the
+  files the chat's edits changed since the last review, and "Find what is wrong". The
+  first agent's answer isn't in it, so its opinion doesn't color the review.
+- **It is a subchat** ("Subchats") on the same device and in the same folder, also in
+  the chat's worktree. It opens like any other. What differs:
+  - **It changes nothing, for good.** The project is read-only in its sandbox
+    (agents.md, "Sandbox"), so that holds whatever the agent tries. It gets a temp
+    folder and the package caches, so it can build and test there. Edits, commands
+    with a warning and everything else that would ask are refused, never shown as a
+    card: nobody has to sit by a review. It gets none of Aitvaras's tools, no MCP server
+    and no web access. Its mode can't be changed, and a message sent to it later
+    runs under the same limits. The click allows its commands also where the parent asks.
+  - **Its result goes to the user, not to the first agent.** No report is sent and
+    nothing wakes.
+- **The findings** show as a card in the chat they are about: must fix, should fix,
+  questions. They are the reviewer's words and data (D19). An answer that doesn't
+  keep to the three groups shows as it is, never as "nothing to fix".
+  - **Fix These** sends them to the first agent as a message that says where they
+    come from. It doesn't count as the user's words, for the Auto reviewer either.
+  - **Dismiss** takes the card away. The review stays in the chat list. A card with
+    nothing to fix goes with the next message, and a new review replaces the old card.
+  - A review that failed or was stopped says so, with **Review Again**.
+- **Who reviews** is chosen once per project: Settings of the project, "Reviewer".
+  Without a choice it is the chat's own agent and model. Another model usually finds
+  more, as it doesn't repeat the same mistakes.
+- **A chat with sensitive information** ([local-models.md](local-models.md)) is reviewed
+  by a local model only. With another reviewer the button is greyed and says why.
+- **"Always review changes"** (per project, off by default) starts a review by itself
+  after a turn that changed files, only with a local model, which costs nothing. At
+  most one round: what the agent changes after **Fix These** isn't reviewed by itself.
+
+Known limits: tests that need a network port or write into the project folder fail in
+a review. The reviewer is told to copy the project to its temp folder for the latter.
+What a command changed without the agent's edit tool isn't on the list of files; in a
+git project the reviewer is told to look for it itself.
+
 ## Running a suggested command
 
 An agent often ends with a command the user should run: with `sudo`, with a

@@ -282,6 +282,37 @@ review or push in Auto where no reviewer runs, as on Pi.
 A command longer than the fixed warnings read (64 KB) shows the same note in every
 mode, since a warning could be missing.
 
+**The review card** (chat.md, "Review with fresh eyes") stands at the chat's end
+like a subchat to start. Never amber: nothing waits for the user.
+
+| State | Tile | Headline | Body | Foot |
+|---|---|---|---|---|
+| Runs | neutral, with the review glyph | "Reviewing the changes" | | Open |
+| Findings | neutral | "2 must fix, 1 question" | up to three groups, "Must fix", "Should fix", "Questions", each finding a line with its formatting (activity-panel.md, "Formatting") | Dismiss, Open, **Fix These** |
+| In another form | neutral | "The review" | the reviewer's answer, formatted the same way | Dismiss, Open, **Fix These** |
+| Nothing | finished gradient | "Nothing to fix" | | Dismiss, Open |
+| Failed or stopped | neutral | "The review failed", "The review was stopped" | why, if known | Dismiss, Open, **Review Again** |
+
+The secondary line says who reviews: "By Claude Code, Opus". Above the findings stands
+in `text.footnote`, secondary: "In the reviewer's words, not checked". While it runs,
+the strip above the composer shows the review as any subchat.
+
+## Below the last answer
+
+**Suggested messages** (chat.md, "Suggested next messages"): up to three glass
+capsules (`surface.card`, `radius.lg`, hairline, at least `control.heightMd`), from the
+left, wrapping onto more lines, 8 pt apart, 10 pt below the answer or its box. Each
+has the "insert" glyph (an arrow down into a line), then the whole text in
+`text.footnote`, never cut. They scroll with the transcript.
+
+- A press puts the text into the empty message box, with the cursor at its end, and
+  sends nothing. The phone doesn't open its keyboard for it.
+- They fade out (`duration.quick`; under Reduce Motion at once) when there is text or an
+  attachment in the message box. Emptying it again brings them back, until a message is sent.
+- A screen reader reads "Suggested message: Run the tests on the phone too", with the
+  hint "Puts it into the message box".
+- They take no keyboard focus by themselves and have no shortcut.
+
 ## From any chat
 
 A chat that needs the user can be answered without leaving the open one (#700).

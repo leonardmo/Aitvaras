@@ -133,7 +133,10 @@ sentences, Aitvaras adds what it knows from the calls.
 - **Head:** state dot, title, the number of commands, the working time, and
   **Details**. The title is "In short", or "Stopped" or "Failed" for a turn that
   ended so. When there is nothing more to say, the head is all, and its title is
-  "Finished".
+  "Finished". The last answer's box has **Review** (plain, small) before Details when
+  the chat changed files (chat.md, "Review with fresh eyes"). It is greyed with its
+  reason while no review can start: the tooltip on the Mac, a line of text after a
+  press on the phone. It is gone while one runs.
 - **The agent's two or three sentences** (the paragraph that starts with "In
   short:" or "Still open:"), in full, selectable, and with its formatting
   ("Formatting", below). "In short:" is the title already and left out; "Still
@@ -172,7 +175,8 @@ the neutral fill (`color.surface.cardWell`).
 **Two replies with such words**, when only a memory was saved or the steps were
 updated in between: the box has the newest one that says something is open,
 unless the user answered a card after it, otherwise the newest. The other one
-stays in the chat in full.
+stays in the chat in full. A card for saving, changing or trashing a memory doesn't
+count: the user's answer to it settles nothing else.
 
 **Older chats** have a "Finished:" paragraph at the start of the answer. It shows
 in the box the same way, and the rest is the answer.

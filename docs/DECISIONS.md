@@ -665,6 +665,7 @@ command comes with something they can judge.
   |---|---|---|
   | Ask, Auto, Plan; Full access in a chat Aitvaras started, in a subchat (D34) or with Pi | project folders and worktrees, the CLI's own home, a temp folder per launch, the project's package caches | `github.com`, `api.github.com`, the package registries, hosts the user allowed in the project; single ports of this device for one command (below) |
   | The Aitvaras chat (Lockdown), background jobs | the CLI's own home, the temp folder | none |
+  | A review (D34) | the CLI's own home, the temp folder, the project's package caches | as in Ask and Auto |
   | Full access in a chat the user started, not in a subchat; with Pi only after a separate choice | no sandbox | everything |
 
   - **Package registries** on a fixed list: npm, PyPI, crates.io, the Go
@@ -1138,7 +1139,9 @@ reviewer judges intent, and a short fixed list (D30) always asks.
   and the call itself (for a command, with its warnings, D30). It never
   sees the agent's own text, tool results or files in the project: those
   can carry injected text (D19). It judges what the user asked for, not
-  what the agent argues.
+  what the agent argues. A message the agent suggested and the user only sent
+  (chat.md, "Suggested next messages") is the agent's text too, so it learns
+  only that there was one.
 - **What it looks for:** actions the user didn't ask for that destroy work
   or data, send data out, run downloaded code, weaken security or
   settings, or leave something behind that runs later (git hooks, startup
@@ -1583,6 +1586,12 @@ background process, or a job that runs on a schedule or a trigger.
     the parent, where the user can answer them, never its model. A
     configuration proposal can be turned down by the parent, not approved. What
     a subchat reports or asks is data (D19).
+  - **A review is a subchat that only reads.** The user's click on Review starts
+    it, or the project's "Always review changes", which is a standing yes for local
+    models only and for one round. Aitvaras writes its task. Its project is
+    read-only in the sandbox, what would ask is refused, and it has none of
+    Aitvaras's tools, so it may run commands also where its parent asks. Its
+    findings go to the user, who passes them on.
 - Stop suspends that chat's automation until Resume or a manual send. Its
   subchats go on; Stop all is a separate action that also
   cancels waiting starts. Deleting a parent keeps its
