@@ -118,6 +118,12 @@ async fn a_launch_says_how_large_the_context_is() {
         (meter(s, chat).window == Some(32_000)).then_some(())
     })
     .await;
+    // That it is empty is only assumed, and not kept once more was said.
+    let mut later = s.chat(chat);
+    assert_eq!(meter(&s, chat).used, Some(0));
+    later.rows = 5;
+    let used = s.store.read(|c| meters::get(c, &later)).unwrap().used;
+    assert_eq!(used, None);
 }
 
 /// A local model can work for an hour in one turn: its figures don't wait for

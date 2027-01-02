@@ -60,8 +60,8 @@ pub fn report(
     Ok(())
 }
 
-/// The chat's agent runs on `model` from now on, with `window` where the
-/// launch knows it.
+/// The chat's agent runs on `model` from now on: a turn begins, or its
+/// process started, with `window` where the launch knows it.
 pub fn launched(
     ctx: &mut WriteCtx<'_>,
     chat: ChatId,

@@ -9,6 +9,7 @@ use aitvaras_model::{ChatId, Mode, ProjectId, handed};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::error::StoreError;
+use crate::meters;
 use crate::restricted::Mark;
 use crate::store::{Change, WriteCtx};
 use crate::subchats::{self, Parent, ParentState};
@@ -1200,7 +1201,12 @@ pub fn set_status(
     status: ChatStatus,
     unseen: Option<bool>,
 ) -> Result<(), StoreError> {
-    require(ctx, id)?;
+    let before = get(ctx.conn(), id)?.ok_or(StoreError::NotFound("chat"))?;
+    if status.is_active() && !before.status.is_active() {
+        // What is picked from here on is for the next turn.
+        let (model, _) = before.running_model();
+        meters::launched(ctx, id, (before.running_agent(), &model), None)?;
+    }
     let now = ctx.now_ms() as i64;
     ctx.conn().execute(
         "UPDATE chats SET status = ?2, unseen = coalesce(?3, unseen), updated_ms = ?4, \

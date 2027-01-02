@@ -356,6 +356,20 @@ fn a_chats_figures_belong_to_the_model_that_said_them() {
     };
     peer.store.write_blocking(launched).unwrap();
     assert_eq!(shown(), (Some(45), Some(600), None), "the next one runs");
+
+    // Picked between turns, it runs from the turn's first moment.
+    status(ChatStatus::Idle);
+    pick("opus-x");
+    status(ChatStatus::Running);
+    assert_eq!(shown(), (Some(45), Some(120), None));
+    // A launch that doesn't know its size still says what runs.
+    pick("small");
+    assert_eq!(shown(), (Some(45), Some(120), None));
+    let launched = move |ctx: &mut aitvaras_store::WriteCtx<'_>| {
+        meters::launched(ctx, chat, ("claude", "small"), None)
+    };
+    peer.store.write_blocking(launched).unwrap();
+    assert_eq!(shown(), (Some(45), Some(50), None));
 }
 
 #[test]
