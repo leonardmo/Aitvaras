@@ -9,6 +9,7 @@ use aitvaras_model::{ChatId, ProjectId};
 use aitvaras_store::StoreError;
 use aitvaras_store::backends;
 use aitvaras_store::chats::{self, ChatStatus, NewChat};
+use aitvaras_store::meters;
 use common::{Peer, open};
 
 fn new_chat(peer: &Peer) -> ChatId {
@@ -268,6 +269,53 @@ fn windows_are_remembered_per_agent_and_model() {
     assert_eq!(window("codex", "gpt-x"), Some(272_000));
     assert_eq!(window("claude", "gpt-x"), None);
     assert_eq!(window("codex", ""), None);
+}
+
+/// The chat's figures last, and another model starts with its own.
+#[test]
+fn a_chats_figures_belong_to_the_model_that_said_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = open(dir.path(), 1);
+    let chat = new_chat(&peer);
+    let shown = || {
+        let read = |c: &rusqlite::Connection| meters::get(c, &chats::get(c, chat)?.unwrap());
+        let meter = peer.store.read(read).unwrap();
+        (meter.used, meter.window, meter.speed)
+    };
+    let report = |model: &'static str, context, speed| {
+        let write = move |ctx: &mut aitvaras_store::WriteCtx<'_>| {
+            meters::report(ctx, chat, ("claude", model), context, speed)
+        };
+        peer.store.write_blocking(write).unwrap();
+    };
+    let pick = |model: &'static str| {
+        let write = move |ctx: &mut aitvaras_store::WriteCtx<'_>| {
+            backends::pick(ctx, chat, "claude", model, "").map(|_| ())
+        };
+        peer.store.write_blocking(write).unwrap();
+    };
+    assert_eq!(shown(), (None, None, None), "rows, and no report");
+    report("opus-x", Some((70, 100)), Some(42));
+    report("opus-x", None, None);
+    report("opus-x", Some((80, 100)), None);
+    assert_eq!(shown(), (Some(80), Some(100), Some(42)));
+
+    let save = |ctx: &mut aitvaras_store::WriteCtx<'_>| {
+        backends::save_window(ctx, "claude", "large", 500)?;
+        backends::save_window(ctx, "claude", "small", 50)
+    };
+    peer.store.write_blocking(save).unwrap();
+    pick("large");
+    assert_eq!(shown(), (Some(80), Some(500), None));
+    pick("small");
+    assert_eq!(shown(), (None, Some(50), None), "more than it has room for");
+    report("small", Some((40, 50)), None);
+    assert_eq!(shown(), (Some(40), Some(50), None));
+
+    peer.store
+        .write_blocking(move |ctx| meters::compacted(ctx, chat))
+        .unwrap();
+    assert_eq!(shown(), (None, Some(50), None));
 }
 
 #[test]

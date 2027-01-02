@@ -118,6 +118,7 @@ impl Launcher for ToolLauncher {
             connection,
             missing_tools,
             local: false,
+            window: None,
         })
     }
 

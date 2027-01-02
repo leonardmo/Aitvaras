@@ -532,6 +532,7 @@ impl Launcher for FakeLauncher {
             connection: None,
             missing_tools: None,
             local: kind == AgentKind::Pi && !self.early.load(Ordering::SeqCst),
+            window: None,
         })
     }
 
@@ -748,6 +749,7 @@ impl Launcher for GatedLauncher {
             connection: None,
             missing_tools: None,
             local: kind == AgentKind::Pi && !self.inner.early.load(Ordering::SeqCst),
+            window: None,
         })
     }
 

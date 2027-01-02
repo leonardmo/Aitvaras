@@ -814,6 +814,12 @@ that of the project used last.
   - **Not silence:** a running command (from 10 seconds on, its running time
     shows beside its name), a card that waits for the user, the Auto reviewer,
     a compaction, and the time the device sleeps.
+  - **A local model that loads or reads a long chat** can say nothing for many
+    minutes, and that is no silence either: while its request is open, Aitvaras
+    asks the server every 20 seconds whether it is still there. Any answer
+    counts, so it works with every server. That holds for a chat that waits behind
+    another one's request, too. A server that doesn't answer for 2 minutes is
+    silence, and a broken connection ends the request with an error.
   - **What the agent's CLI knows shows at once:** "No network. Waiting to
     reconnect" and "Anthropic isn't responding, retrying" (or OpenAI). Both
     CLIs report each retry (Claude Code as `api_retry`, Codex as an `error`

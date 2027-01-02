@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
@@ -21,6 +22,9 @@ use crate::trust::{Trust, confirmation};
 
 /// A list this fresh isn't read again.
 const FRESH: Duration = Duration::from_secs(5);
+/// Well below the silence after which a chat counts as stuck, so that one
+/// answer that got lost doesn't make it look so.
+const LOOK_EVERY: Duration = Duration::from_secs(20);
 
 /// What a server answered last.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -90,6 +94,8 @@ pub struct ModelServers {
     /// One line per model, wherever its server is listed.
     queues: std::sync::Mutex<HashMap<(SocketAddr, String), Queue>>,
     sizes: Sizes,
+    /// See [`ModelServers::set_look_every`].
+    look_every_ms: AtomicU64,
 }
 
 impl ModelServers {
@@ -101,7 +107,19 @@ impl ModelServers {
             round: Mutex::new(None),
             queues: std::sync::Mutex::default(),
             sizes: Sizes::default(),
+            look_every_ms: AtomicU64::new(LOOK_EVERY.as_millis() as u64),
         })
+    }
+
+    /// How often a server with an open request is asked whether it is still
+    /// there, for tests.
+    pub fn set_look_every(&self, every: Duration) {
+        self.look_every_ms
+            .store(every.as_millis() as u64, Ordering::Relaxed);
+    }
+
+    pub(crate) fn look_every(&self) -> Duration {
+        Duration::from_millis(self.look_every_ms.load(Ordering::Relaxed))
     }
 
     /// Changes when a server answered something new.

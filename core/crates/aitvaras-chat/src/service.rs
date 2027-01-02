@@ -25,7 +25,7 @@ use aitvaras_store::chats::{self, ChatRecord, ChatStatus, NewChat};
 use aitvaras_store::restricted::Mark;
 use aitvaras_store::subchats::{ParentState, lower};
 use aitvaras_store::turns::{self, AttemptKind, TriggerKind};
-use aitvaras_store::{Change, Store, StoreError, approvals, drafts, moves, ops, usage};
+use aitvaras_store::{Change, Store, StoreError, approvals, drafts, meters, moves, ops, usage};
 use aitvaras_tools::{CallState, LaunchConnection};
 use tokio::runtime::Handle;
 use tokio::sync::{broadcast, watch};
@@ -195,10 +195,6 @@ pub struct Live {
     pub reviewing_tools: Vec<ToolReview>,
     /// The servers its agent started that run now (`run_with_ports`, D31).
     pub servers: Vec<aitvaras_tools::ports::RunningServer>,
-    /// Last completed turn's usable CLI report (tokens used, context window).
-    pub context: Option<(u64, u64)>,
-    /// Tokens per second of the last answer on a local model.
-    pub speed: Option<u32>,
     /// Prompt text sent by Aitvaras since the last compaction, in UTF-8 bytes.
     pub added_context_bytes: u64,
     pub compact_queued: bool,
@@ -610,8 +606,6 @@ struct SessionState {
     edit_turn: Option<EditAudit>,
     /// Finished rollups are retried with any pending transcript writes.
     unsaved_activity: Option<PendingEditLog>,
-    pending_context: Option<(u64, u64)>,
-    pending_speed: Option<u32>,
 }
 
 impl SessionState {
@@ -3303,6 +3297,7 @@ impl ChatService {
             connection,
             missing_tools,
             local,
+            window,
         } = self
             .launcher
             .launch_chat(session.kind, &launch_cwd, start, mode, &launch)
@@ -3339,6 +3334,9 @@ impl ChatService {
         lock(&session.own_wakeups).clear();
         session.launched_local.store(local, Ordering::SeqCst);
         *lock(&session.launched_model) = Some(record.running_model());
+        if let Some(window) = window {
+            self.remember_window(session, window).await;
+        }
         *lock(&session.launched) = Some(mode);
         // After what it runs on: a waiting message is checked against that.
         *lock(&session.agent) = Some(agent.clone());
@@ -3731,9 +3729,16 @@ impl ChatService {
                 return false;
             }
             AgentEvent::Usage(usage) => {
-                let mut state = session.state.lock().await;
-                state.pending_context = usage.context();
-                state.pending_speed = usage.tokens_per_second.or(state.pending_speed);
+                let (context, speed) = (usage.context(), usage.tokens_per_second);
+                if context.is_some() || speed.is_some() {
+                    let (agent, model) = (session.backend.name(), session.model());
+                    let _ = self
+                        .store
+                        .write(move |ctx| {
+                            meters::report(ctx, chat, (&agent, &model), context, speed)
+                        })
+                        .await;
+                }
                 return false;
             }
             AgentEvent::ContextAdded { bytes } => {
@@ -3744,12 +3749,12 @@ impl ChatService {
                 return false;
             }
             AgentEvent::Compacted { .. } => {
-                let mut state = session.state.lock().await;
-                state.pending_context = None;
-                state.transcript.apply(&event);
-                let mut live = lock(&session.live);
-                live.context = None;
-                live.added_context_bytes = 0;
+                session.state.lock().await.transcript.apply(&event);
+                lock(&session.live).added_context_bytes = 0;
+                let _ = self
+                    .store
+                    .write(move |ctx| meters::compacted(ctx, chat))
+                    .await;
                 return true;
             }
             AgentEvent::Setup(report) => {
@@ -4078,15 +4083,11 @@ impl ChatService {
                 let hooks = self.hooks_notices(session).await;
                 let lost = self.may_hold(session, outcome);
                 let opened;
-                let reported;
                 let (queued, last_seq) = {
                     let mut state = session.state.lock().await;
                     opened = state.edit_turn.as_ref().map(|turn| turn.first_seq);
                     let queued = {
                         let mut live = lock(&session.live);
-                        live.context = state.pending_context.take();
-                        live.speed = state.pending_speed.take().or(live.speed);
-                        reported = live.context.map(|(_, window)| window);
                         live.compacting = false;
                         live.compact_queued &= status == ChatStatus::Idle;
                         live.compact_queued
@@ -4101,9 +4102,6 @@ impl ChatService {
                 };
                 if lost {
                     self.hold_failed(session, opened).await;
-                }
-                if let Some(window) = reported {
-                    self.remember_window(session, window).await;
                 }
                 // Full access ended during this turn: its process, outside
                 // the sandbox, ends before anything else runs.
@@ -4787,11 +4785,9 @@ impl ChatService {
         let hooks = self.hooks_notices(session).await;
         {
             let mut state = session.state.lock().await;
-            state.pending_context = None;
             {
                 let mut live = lock(&session.live);
                 live.thinking.clear();
-                live.context = None;
                 live.compact_queued = false;
                 live.compacting = false;
             }
@@ -5063,8 +5059,6 @@ impl ChatService {
                 private_thinking: false,
                 edit_turn: None,
                 unsaved_activity: None,
-                pending_context: None,
-                pending_speed: None,
             }),
             pulse: Mutex::default(),
             began: tokio::sync::Notify::new(),

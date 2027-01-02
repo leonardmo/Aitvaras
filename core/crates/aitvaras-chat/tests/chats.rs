@@ -22,6 +22,7 @@ use aitvaras_model::{
 };
 use aitvaras_store::approvals;
 use aitvaras_store::chats::ChatStatus;
+use aitvaras_store::meters::{self, Meter};
 use aitvaras_testkit::agent::turn_ended;
 use common::{
     FakeLauncher, FakeNetwork, GatedLauncher, Missing, ReplayLauncher, Says, Setup, WINDOW, poll,
@@ -79,6 +80,62 @@ async fn codex_answers_and_the_transcript_is_stored() {
     plain(CODEX).await;
 }
 
+fn meter(s: &Setup, chat: ChatId) -> Meter {
+    let record = s.chat(chat);
+    s.store.read(|conn| meters::get(conn, &record)).unwrap()
+}
+
+/// The tokens in use and the window, once both are known.
+fn context(s: &Setup, chat: ChatId) -> Option<(u64, u64)> {
+    let meter = meter(s, chat);
+    meter.used.zip(meter.window)
+}
+
+/// A local model can work for an hour in one turn: its figures don't wait for
+/// the end, and a step that says nothing keeps them.
+#[tokio::test]
+async fn context_and_speed_follow_every_step() {
+    let launcher = Arc::new(FakeLauncher::default());
+    let s = setup(launcher.clone()).await;
+    let chat = s
+        .service
+        .start_chat(ProjectId::GENERAL, AgentKind::Pi, "Hello")
+        .await
+        .unwrap();
+    s.wait_until("the first input", |s| {
+        matches!(s.rows(chat).first(), Some(Row::User { accepted: true, .. })).then_some(())
+    })
+    .await;
+    assert_eq!(meter(&s, chat).used, Some(0), "before the first answer");
+    let agent = launcher.latest();
+    let step = |used, speed| {
+        AgentEvent::Usage(Usage {
+            context_tokens: used,
+            context_window: Some(40_000),
+            tokens_per_second: speed,
+            ..Usage::default()
+        })
+    };
+    for (used, speed, shown) in [
+        (Some(1_000), Some(42), (1_000, 42)),
+        (Some(2_500), None, (2_500, 42)),
+        (None, None, (2_500, 42)),
+        (Some(3_000), Some(17), (3_000, 17)),
+    ] {
+        agent.emit(step(used, speed));
+        s.wait_until("the step's figures", |s| {
+            let meter = meter(s, chat);
+            (meter.used.zip(meter.speed) == Some(shown)).then_some(())
+        })
+        .await;
+        assert_eq!(s.chat(chat).status, ChatStatus::Running);
+    }
+    agent.end_turn();
+    s.finish_turn(chat, None).await;
+    assert_eq!(context(&s, chat), Some((3_000, 40_000)));
+    assert_eq!(meter(&s, chat).speed, Some(17));
+}
+
 async fn recorded_context(
     kind: AgentKind,
     expected: (u64, u64),
@@ -92,11 +149,11 @@ async fn recorded_context(
         .await
         .unwrap();
     assert_eq!(s.finish_turn(chat, None).await.status, ChatStatus::Idle);
-    assert_eq!(s.service.live(chat).context, Some(expected));
+    assert_eq!(context(&s, chat), Some(expected));
 
     s.service.send(chat, "/compact").await.unwrap();
     assert_eq!(s.finish_turn(chat, None).await.status, ChatStatus::Idle);
-    assert_eq!(s.service.live(chat).context, after_compaction);
+    assert_eq!(context(&s, chat), after_compaction);
     assert_eq!(
         s.rows(chat)
             .iter()
@@ -218,7 +275,7 @@ async fn garbage_and_missing_context_reports_leave_the_gauge_empty() {
                 .await
                 .unwrap();
             assert_eq!(s.finish_turn(chat, None).await.status, ChatStatus::Idle);
-            assert_eq!(s.service.live(chat).context, None);
+            assert_eq!(context(&s, chat), None);
             assert!(launcher.problems().is_empty(), "{:?}", launcher.problems());
         }
     }
@@ -262,7 +319,7 @@ async fn compact_waits_for_the_turn_and_resets_the_report_and_additions() {
     })
     .await;
     assert_eq!(agent.sent(), ["Hello", "/compact"]);
-    assert_eq!(s.service.live(chat).context, Some((80, 100)));
+    assert_eq!(context(&s, chat), Some((80, 100)));
     assert_eq!(s.service.live(chat).added_context_bytes, 42);
 
     agent.emit(AgentEvent::Compacted {
@@ -272,7 +329,7 @@ async fn compact_waits_for_the_turn_and_resets_the_report_and_additions() {
     agent.emit(AgentEvent::ContextAdded { bytes: 13 });
     agent.end_turn();
     s.finish_turn(chat, None).await;
-    assert_eq!(s.service.live(chat).context, None);
+    assert_eq!(context(&s, chat), None);
     assert_eq!(s.service.live(chat).added_context_bytes, 13);
     assert!(!s.service.live(chat).compact_queued);
 }
@@ -556,7 +613,7 @@ async fn codex_legacy_compaction_preserves_fresh_usage_and_ignores_stale_usage()
     s.finish_turn(chat, None).await;
     s.service.send(chat, "/compact").await.unwrap();
     assert_eq!(s.finish_turn(chat, None).await.status, ChatStatus::Idle);
-    assert_eq!(s.service.live(chat).context, Some((16_916, 258_400)));
+    assert_eq!(context(&s, chat), Some((16_916, 258_400)));
     assert_eq!(
         s.rows(chat)
             .iter()

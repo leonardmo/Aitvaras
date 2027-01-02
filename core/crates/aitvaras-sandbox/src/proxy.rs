@@ -57,6 +57,12 @@ pub trait Answers: std::fmt::Debug + Send + Sync {
     /// Dropped with the proxy.
     fn answer(&self, stream: TcpStream, start: Vec<u8>)
     -> Pin<Box<dyn Future<Output = ()> + Send>>;
+
+    /// When the model's server last answered while a request to the model was
+    /// open. `None`: nobody looked.
+    fn last_sign(&self) -> Option<tokio::time::Instant> {
+        None
+    }
 }
 
 /// Which hosts a launch may reach. An entry is a host name (`github.com`)

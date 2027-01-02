@@ -95,6 +95,8 @@ pub struct Launched {
     /// Its model counted as local when it started. Only then does the model's
     /// address stop answering once that changes.
     pub local: bool,
+    /// The context its model runs with, where the launch already knows it.
+    pub window: Option<u64>,
 }
 
 impl std::fmt::Debug for Launched {
@@ -132,6 +134,7 @@ pub trait Launcher: Send + Sync + std::fmt::Debug {
             connection: None,
             missing_tools: None,
             local: false,
+            window: None,
         })
     }
 
@@ -1174,6 +1177,7 @@ impl CliLauncher {
         }
         self.add_memories(&mut spec, chat, resumed_codex).await;
         let local = spec.model_access.as_ref().is_some_and(|m| m.local);
+        let window = spec.model_access.as_ref().map(|m| m.context_tokens);
         // Nothing of a restricted chat is started on a cloud model.
         if let Some(chat) = chat {
             restricted::may_run(chat.mark, local)
@@ -1303,6 +1307,7 @@ impl CliLauncher {
             connection,
             missing_tools,
             local,
+            window,
         })
     }
 }
