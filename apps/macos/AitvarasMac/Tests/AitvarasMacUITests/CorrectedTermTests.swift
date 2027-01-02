@@ -78,6 +78,8 @@ final class CorrectedTermTests: XCTestCase {
 
         view.undoManager?.undo()
         XCTAssertEqual(draft.text, "the UniFFI part")
+        host.layoutSubtreeIfNeeded()
+        XCTAssertEqual(underlined(view), [], "the user's own text now, and a click does nothing")
         view.undoManager?.redo()
         XCTAssertEqual(draft.text, "the Uni FFI part", "what the field shows is what Send takes")
     }

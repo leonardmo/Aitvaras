@@ -94,6 +94,8 @@ struct ComposerEditor: NSViewRepresentable {
         var focusRequest = -1
 
         private var underlined: [CorrectedTerm] = []
+        /// ⌘Z put back a word with the underline it had then.
+        private var restored = false
         private weak var field: NSTextView?
 
         /// The field's own, not the window's: Undo stays within this text.
@@ -117,14 +119,17 @@ struct ComposerEditor: NSViewRepresentable {
         }
 
         @objc private func undone() {
-            if let field, parent.text != field.string { parent.text = field.string }
+            guard let field, parent.text != field.string else { return }
+            restored = true
+            parent.text = field.string
         }
 
         func underline(in view: NSTextView) {
             // While a letter is being composed the field has marks of its own.
             guard let storage = view.textStorage, !view.hasMarkedText() else { return }
             let all = parent.corrected.filter { NSMaxRange($0.range) <= storage.length }
-            guard all != underlined || !all.isEmpty else { return }
+            guard restored || all != underlined || !all.isEmpty else { return }
+            restored = false
             underlined = all
             storage.beginEditing()
             let whole = NSRange(location: 0, length: storage.length)

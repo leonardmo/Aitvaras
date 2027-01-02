@@ -84,8 +84,9 @@ of the message's chat (`core/crates/aitvaras-dictation/src/terms.rs`).
   "Dictation", and the project's page), a few names Aitvaras brings along, the
   project's name, and what the user and the agent wrote in the chat's last 400
   messages, with the names of attached files and of the files in the project's
-  folder on this device. A new subchat has its parent's. At most 200 come from
-  the chat and the files.
+  folder on this device. A new subchat has its parent's. The chat and
+  the files give at most 200 identifiers and 200 names each. A home folder's files
+  aren't read.
 - **What counts as one:** a word whose shape no ordinary word has (`loadSession`,
   `max_tokens`, `main.cpp`, `Zephyr-7B`), and a word that has a capital everywhere
   in the chat, also within a sentence. Plain lowercase words never, and there is no
@@ -95,13 +96,17 @@ of the message's chat (`core/crates/aitvaras-dictation/src/terms.rs`).
   how sure it is of each part of a word, and it is sure of nearly all ordinary
   ones. Two kinds need no doubt if they sound the same: a term with such a shape,
   and the user's own words, because the user said how they are written. Otherwise
-  the text stays as it was heard.
+  the text stays as it was heard. A word of the user's own that is too short to go by
+  its sound ("KI", "Kai") only gets its capitals.
+- **Of terms that sound the same** the longest counts, then the user's own word, also
+  against one the chat spells another way.
 - **Terms are data (D19).** They change how a dictated word is written and nothing
   else. Words with letters that only look like ours aren't terms.
 - **A chat's terms stay in that chat,** those of a restricted one (D20) too. Nothing
   is collected or stored: they are read when the recording becomes text.
 - **Nothing leaves the device and it works offline.** A chat on another device has
-  its terms from its copy here. That device's files aren't asked for.
+  its terms from its copy here. That device's files aren't asked for. An agent can't
+  read the user's words either.
 - **It never costs the text.** Without terms, or if they take longer than two
   seconds, the message comes as it was heard.
 - **A server has no part in it:** nobody dictates into one. It passes the user's

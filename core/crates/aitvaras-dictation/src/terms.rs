@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::engine::{Answer, Part};
 
-/// The most one message is helped by. The most frequent ones win.
+/// The most of each kind that some texts give. The most frequent ones win.
 pub const MOST_TERMS: usize = 200;
 const SHORTEST: usize = 3;
 const LONGEST: usize = 40;
@@ -43,6 +43,17 @@ impl Term {
             text: text.into(),
             kind,
         }
+    }
+
+    /// A name somebody gave, such as a project's: of the kind its shape says.
+    pub fn named(text: impl Into<String>) -> Self {
+        let text = text.into();
+        let kind = if is_specific(&text) {
+            Kind::Specific
+        } else {
+            Kind::Name
+        };
+        Self { text, kind }
     }
 }
 
@@ -92,7 +103,17 @@ pub fn of_texts<'a>(texts: impl IntoIterator<Item = &'a str>) -> Vec<Term> {
         })
         .collect();
     terms.sort_by(|a, b| (a.0 == Kind::Name, b.1, a.2).cmp(&(b.0 == Kind::Name, a.1, b.2)));
-    terms.truncate(MOST_TERMS);
+    // Each kind for itself: many identifiers leave room for the names.
+    let (mut specific, mut names) = (0, 0);
+    terms.retain(|term| {
+        let count = if term.0 == Kind::Name {
+            &mut names
+        } else {
+            &mut specific
+        };
+        *count += 1;
+        *count <= MOST_TERMS
+    });
     terms
         .into_iter()
         .map(|(kind, _, word)| Term::new(word, kind))
@@ -239,16 +260,26 @@ pub fn write(heard: &Answer, terms: &[Term]) -> Text {
     let terms: Vec<(&Term, Vec<char>)> = terms
         .iter()
         .map(|term| (term, sound(&term.text)))
-        .filter(|(_, sound)| sound.len() >= SHORTEST)
+        .filter(|(term, sound)| sound.len() >= SHORTEST || term.kind == Kind::Own)
         .collect();
-    // The closest first, so a term never takes a word beside it along.
     let mut found: Vec<Match<'_>> = (0..words.len())
         .flat_map(|first| meant(text, &words, first, &terms))
         .collect();
+    let keep: Vec<bool> = found
+        .iter()
+        .map(|one| !found.iter().any(|other| gives_way(one, other)))
+        .collect();
+    let mut keep = keep.into_iter();
+    found.retain(|_| keep.next().unwrap_or(true));
+    // The closest first, so a term never takes a word beside it along. Of those
+    // that sound the same the longest (`AgentSession`, not `Agent`), then the
+    // user's own, then what is written like this already.
     found.sort_by(|a, b| {
         a.apart
             .total_cmp(&b.apart)
-            .then(a.words.len().cmp(&b.words.len()))
+            .then(b.words.len().cmp(&a.words.len()))
+            .then((b.term.kind == Kind::Own).cmp(&(a.term.kind == Kind::Own)))
+            .then(b.written.cmp(&a.written))
     });
     let mut taken = vec![false; words.len()];
     found.retain(|one| {
@@ -265,7 +296,12 @@ pub fn write(heard: &Answer, terms: &[Term]) -> Text {
         words: of, term, ..
     } in found
     {
-        let (start, end) = (words[of.start].start, words[of.end - 1].end);
+        let (start, mut end) = (words[of.start].start, words[of.end - 1].end);
+        // A term that ends like this itself (`McDonald's`).
+        let genitive = genitive(&text[end..]);
+        if !genitive.is_empty() && term.text.ends_with(genitive) {
+            end += genitive.len();
+        }
         if text[start..end] == term.text {
             continue;
         }
@@ -280,6 +316,18 @@ pub fn write(heard: &Answer, terms: &[Term]) -> Text {
     }
     out.push_str(&text[at..]);
     Text { text: out, changes }
+}
+
+/// The English `'s` that `rest` begins with. It isn't part of a name: only the
+/// name before it is replaced.
+fn genitive(rest: &str) -> &str {
+    ["'s", "’s"]
+        .into_iter()
+        .find(|end| {
+            rest.strip_prefix(end)
+                .is_some_and(|rest| !rest.starts_with(char::is_alphanumeric))
+        })
+        .unwrap_or_default()
 }
 
 fn units(text: &str) -> u32 {
@@ -300,6 +348,10 @@ fn heard_words(text: &str, parts: &[Part]) -> Vec<Word> {
             continue;
         }
         let start = from + (core.as_ptr() as usize - word.as_ptr() as usize);
+        let core = core
+            .find(['\'', '’'])
+            .filter(|&at| at > 0 && genitive(&core[at..]).len() == core.len() - at)
+            .map_or(core, |at| &core[..at]);
         words.push(Word {
             start,
             end: start + core.len(),
@@ -330,10 +382,26 @@ fn heard_words(text: &str, parts: &[Part]) -> Vec<Word> {
 
 /// A term that some words may be.
 struct Match<'a> {
-    /// Below 0 when it is written like this already.
     apart: f32,
+    /// It is written like this already.
+    written: bool,
     words: Range<usize>,
     term: &'a Term,
+}
+
+/// Whether `one` doesn't count because of `other`: the same term without a
+/// word beside it ("the Howalski"), or the user's own word where the chat only
+/// spells it another way.
+fn gives_way(one: &Match<'_>, other: &Match<'_>) -> bool {
+    let (words, fewer) = (&one.words, &other.words);
+    let beside = one.apart > SAME
+        && std::ptr::eq(one.term, other.term)
+        && fewer.len() < words.len()
+        && words.start <= fewer.start
+        && fewer.end <= words.end;
+    let own =
+        one.written && words == fewer && one.term.kind != Kind::Own && other.term.kind == Kind::Own;
+    beside || own
 }
 
 /// The terms that the words from `first` on may be.
@@ -349,6 +417,7 @@ fn meant<'a>(
         // Not over a comma or a sentence's end.
         if end - first > 1 {
             let between = &text[words[end - 2].end..words[end - 1].start];
+            let between = &between[genitive(between).len()..];
             if between.chars().any(|c| !c.is_whitespace()) {
                 break;
             }
@@ -363,14 +432,12 @@ fn meant<'a>(
                 continue;
             }
             #[allow(clippy::cast_precision_loss)]
-            let apart = if heard == term.text {
-                -1.0
-            } else {
-                distance(&heard_sound, term_sound) / longer as f32
-            };
-            if apart < 0.0 || is_meant(heard, &heard_sound, term, term_sound, apart, sure) {
+            let apart = distance(&heard_sound, term_sound) / longer.max(1) as f32;
+            let written = heard == term.text;
+            if written || is_meant(heard, &heard_sound, term, term_sound, apart, sure) {
                 found.push(Match {
                     apart,
+                    written,
                     words: first..end,
                     term,
                 });
@@ -388,6 +455,10 @@ fn is_meant(
     apart: f32,
     sure: f32,
 ) -> bool {
+    // Too short to go by its sound: one of their own gets its capitals.
+    if term_sound.len() < SHORTEST {
+        return heard.to_lowercase() == term.text.to_lowercase();
+    }
     // Only a capital more or less: the wind, or the `Mistral` of this chat.
     // Said well enough to leave it.
     // The same with a word beside it: "the mistral".
@@ -681,6 +752,79 @@ mod tests {
     fn a_word_of_the_users_own_is_always_written_their_way() {
         let sure = heard(&[("the", 1.0), ("next", 1.0), ("test", 1.0), ("runs", 1.0)]);
         assert_eq!(write(&sure, &terms()).text, "the nextest runs");
+    }
+
+    fn written(words: &[(&str, f32)], terms: &[(&str, Kind)]) -> String {
+        let terms: Vec<Term> = (terms.iter())
+            .map(|&(text, kind)| Term::new(text, kind))
+            .collect();
+        write(&heard(words), &terms).text
+    }
+
+    #[test]
+    fn the_users_own_wins_over_what_the_chat_misspelled() {
+        let said = [("ask", 1.0), ("Kovalski", 0.4)];
+        let chat = ("Kovalski", Kind::Name);
+        for terms in [
+            [("Kowalski", Kind::Own), chat],
+            [chat, ("Kowalski", Kind::Own)],
+        ] {
+            assert_eq!(written(&said, &terms), "ask Kowalski");
+        }
+        // Two of their own that sound the same: as it was heard.
+        let both = [("Maier", Kind::Own), ("Meier", Kind::Own)];
+        assert_eq!(written(&[("Meier", 1.0)], &both), "Meier");
+        assert_eq!(written(&[("Maier", 1.0)], &both), "Maier");
+    }
+
+    #[test]
+    fn a_word_beside_it_stays() {
+        let said = [("frag", 1.0), ("the", 1.0), ("Howalski", 0.4)];
+        let text = written(&said, &[("Kowalski", Kind::Name)]);
+        assert_eq!(text, "frag the Kowalski");
+    }
+
+    #[test]
+    fn a_short_term_doesnt_keep_a_longer_one_away() {
+        let terms = [("Agent", Kind::Name), ("AgentSession", Kind::Specific)];
+        let said = [("the", 1.0), ("Agent", 1.0), ("session", 1.0)];
+        assert_eq!(written(&said, &terms), "the AgentSession");
+        assert_eq!(written(&said[..2], &terms), "the Agent");
+    }
+
+    #[test]
+    fn a_names_ending_stays() {
+        let terms = [
+            ("Kowalski", Kind::Name),
+            ("WhatsApp", Kind::Own),
+            ("Wendy's", Kind::Own),
+        ];
+        for (said, text) in [
+            ("Kowalski's", "Kowalski's"),
+            ("Howalski’s", "Kowalski’s"),
+            ("Wendi's", "Wendy's"),
+        ] {
+            let text = format!("the {text} team");
+            let said = [("the", 1.0), (said, 0.4), ("team", 1.0)];
+            assert_eq!(written(&said, &terms), text);
+        }
+        let said = [("on", 1.0), ("What's", 1.0), ("app", 1.0)];
+        assert_eq!(written(&said, &terms), "on WhatsApp");
+    }
+
+    #[test]
+    fn a_short_word_of_the_users_own_only_gets_its_capitals() {
+        let terms = [("Kai", Kind::Own), ("KI", Kind::Own)];
+        let said = [("kai", 1.0), ("mag", 1.0), ("ki", 1.0), ("key", 0.1)];
+        assert_eq!(written(&said, &terms), "Kai mag KI key");
+    }
+
+    #[test]
+    fn many_identifiers_leave_room_for_the_names() {
+        let mut text: String = (0..1000).map(|n| format!("name{n}x ")).collect();
+        text.push_str("and ask Kowalski.");
+        let found = of_texts([text.as_str()]);
+        assert!(found.contains(&Term::new("Kowalski", Kind::Name)));
     }
 
     #[test]

@@ -12,16 +12,9 @@ use aitvaras_store::{Store, StoreError, chats, dictation, ops, settings};
 
 use crate::DraftPlace;
 
-/// Names that Aitvaras itself brings into every chat.
-const BUILT_IN: &[&str] = &[
-    "Aitvaras",
-    "Anthropic",
-    "Claude",
-    "Codex",
-    "GitHub",
-    "OpenAI",
-    "Ollama",
-];
+/// Names that Aitvaras itself brings into every chat. Not `Claude` or
+/// `Ollama`: so short a name is too much like an ordinary word.
+const BUILT_IN: &[&str] = &["Aitvaras", "Anthropic", "GitHub", "OpenAI"];
 
 /// The last messages say what the chat is about now.
 const MESSAGES: u32 = 400;
@@ -98,14 +91,16 @@ impl Known {
     /// The user's own first: of two that sound the same, the first counts.
     fn terms(self) -> Vec<Term> {
         let files = self.folder.map(files).unwrap_or_default();
-        let said = of_texts(self.texts.iter().chain(&files).map(String::as_str));
-        let named = |text: String| Term::new(text, Kind::Name);
+        let of = |texts: &[String]| of_texts(texts.iter().map(String::as_str));
+        // For themselves: a folder full of files leaves room for the chat's.
+        let (said, files) = (of(&self.texts), of(&files));
         self.own
             .into_iter()
             .map(|text| Term::new(text, Kind::Own))
-            .chain(BUILT_IN.iter().map(|&text| named(text.to_owned())))
-            .chain(self.project.map(named))
+            .chain(BUILT_IN.iter().map(|&text| Term::named(text)))
+            .chain(self.project.map(Term::named))
             .chain(said)
+            .chain(files)
             .collect()
     }
 }
@@ -114,6 +109,11 @@ impl Known {
 /// links, so it stays in there.
 fn files(root: PathBuf) -> Vec<String> {
     let mut names = Vec::new();
+    // Of a home folder nothing: those aren't a project's, and the system asks
+    // the user about some of its folders.
+    if crate::folders::home_from_environment().starts_with(&root) {
+        return names;
+    }
     let mut folders = VecDeque::from([(root, 1)]);
     while let Some((folder, depth)) = folders.pop_front() {
         for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
@@ -330,6 +330,32 @@ mod tests {
             desk.words(&DraftPlace::NewChat { project: None }),
             ["nextest"]
         );
+    }
+
+    #[test]
+    fn many_files_leave_room_for_what_the_chat_says() {
+        let desk = desk();
+        let root = desk.dir.path().join("files");
+        std::fs::create_dir(&root).unwrap();
+        for n in 0..250 {
+            std::fs::write(root.join(format!("module_{n}.rs")), "").unwrap();
+        }
+        let (project, path) = (desk.project, root.to_str().unwrap().to_owned());
+        desk.store
+            .write_blocking(move |ctx| chats::set_folder(ctx, project, Some(&path)))
+            .unwrap();
+        let words = desk.words(&chat(desk.chat));
+        for word in ["Kowalski", "loadSession"] {
+            assert!(words.iter().any(|one| one == word), "{word}");
+        }
+        assert!(words.len() > 100, "the files' too");
+    }
+
+    #[test]
+    fn a_home_folder_is_not_read() {
+        let home = crate::folders::home_from_environment();
+        assert_eq!(files(home.clone()), [""; 0]);
+        assert_eq!(files(home.parent().unwrap().to_path_buf()), [""; 0]);
     }
 
     #[test]
