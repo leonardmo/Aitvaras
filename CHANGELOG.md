@@ -51,6 +51,9 @@ Notable changes per release. The format follows
 
 ### Fixed
 
+- **Aitvaras on the Mac no longer quits at midnight.** It ended when the day changed,
+  once its activity list had been opened. On the phone, "Today" in an open Activity page
+  now becomes "Yesterday" at midnight, too.
 - **A subchat runs on its parent's account.** Until now it took the oldest account of
   its agent, also when the chat ran on another one. Where the parent's account isn't
   available, the card says which one is used instead.

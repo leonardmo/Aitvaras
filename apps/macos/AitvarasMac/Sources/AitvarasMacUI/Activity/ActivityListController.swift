@@ -192,7 +192,9 @@ public final class ActivityListController: NSObject {
         return .init(top: isDay(index - 1), bottom: isDay(index + 1))
     }
 
-    @objc private func dayChanged(_ note: Notification) {
+    /// macOS sends this on a background thread. Bound to the main one, the
+    /// method would end the app before its first line.
+    @objc private nonisolated func dayChanged(_ note: Notification) {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             let anchor = state.isFollowing ? nil : captureAnchor()
