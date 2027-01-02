@@ -238,6 +238,38 @@ runs", "Aitvaras can't tell whether this branch is protected"; or, below Full
 access, "An agent wrote this chat's task, not you". The title of an issue or pull
 request is not shown: somebody else wrote it. The cases are in `design/turns.json`, "publishes".
 
+**Mail** (`docs/features/accounts.md`, "Mail in a chat"; designed, not built). Glyph: an
+envelope. The core writes every word except the agent's reason.
+
+| Card | Actions |
+|---|---|
+| Cloud model: "Let Claude read 12 emails?", below it "Anthropic gets their content. From Apple Mail on MacBook", then the wells "Why, in the agent’s words, not checked" and "Searched for", and the line "Only these emails, with their 9 attachments. For more, it asks again. Other agents can read what it writes into the project." | Show emails (plain, alone on the left), Don't allow (secondary), Allow 12 (primary) |
+| Free search: "Let Claude search your mail freely?", below it "Apple Mail on MacBook", the reason, one row per account with a checkbox, a row for the period with a menu, then the checkbox "Keep web access" with "GitHub and servers too. Off otherwise: a hidden instruction in an email could pass something on" (off; only where the chat has it, with the risk strip once it is on), and "About 900 emails with their attachments, and new ones. For this chat, until you end it or don’t use it for a day. Other agents can read what it writes into the project." In a chat without the sandbox the text below "Keep web access" ends "Commands can still use the web". With Codex the text below "Keep web access" ends "Codex’s own search stays on while it runs". When it asks again, the line below the headline starts "Not used for a day, so it asks again." | Only selected emails (plain, alone on the left), Don't allow (secondary), Continue… (primary); with a local model For this chat in place of Continue… |
+| After Continue…, in its place, risk color: "Let Claude read all emails in Work?", "From 2026 on, without asking again. Anthropic gets their content and attachments, and that can’t be undone." | Allow (secondary, alone on the left), Back (secondary), Don't allow (primary) |
+| A new receiver, risk color: "Let OpenAI see what this chat read from your mail?", "This chat read 84 emails. Its messages may repeat them. This can’t be undone." | the same: Allow on the left, Don't allow (primary) |
+| An MCP server: "Let Issue tracker get text from this chat?", "This chat has read your mail, and what Claude writes into a call goes to that server." | Don't allow (secondary), For this chat (primary) |
+
+- **Show emails** opens the list inside the card, and the button says Hide emails. One well per email: a
+  checkbox, the sender (semibold), the subject, below it a paperclip with the names of attachments, and the date at the end. Five rows
+  show, then the list scrolls. Opening an email's text isn't part of it.
+- **Taking one out** changes the headline and the button at once ("11 emails", "Allow 11"). With none left the
+  button is greyed.
+- **Senders and subjects are somebody else's words:** plain text on one line each, hidden characters spelled out,
+  never a link.
+- **While the list loads** from another device the rows are quiet bars; if it can't be reached, "The Mac with your
+  mail isn't reachable", and Allow is greyed, because nobody can check what is allowed.
+- **The line in the chat** afterwards is a row like other tools': an envelope, "Read 12 emails", opened with the
+  reason and the same list without checkboxes. Nothing found: "Looked for emails, found none".
+- **In free search** each search is such a row: "Searched your mail for “rent”, read 14 emails". After the yes one quiet line says "Claude may now search Work
+  freely, from 2026 on" with **Undo** (plain).
+- **In the list of what the chat may do** selected emails are "Read 12 emails again" with End, and below it "What Anthropic got stays there"
+  (not with a local model).
+  Free search is "Search your mail freely: Work, from 2026 on. Read 84 emails" with its End, and after a day without use "Asks again, not used for a day".
+- **It never gets** Always allow or an explanation by a small model.
+- **No answer by accident:** every mail card takes none for 0.8 seconds after it appears or changes, wherever it shows. No button is the default one.
+- A chat that has read mail says who may see it where a restricted chat shows its lock: "This chat has read your mail. Only Claude and
+  local models may see it".
+
 **One of the user's servers** (`docs/features/areas.md`): the core writes the card
 from what it looked up. The glyph is a server. The agent's reason is a well under
 "Why, in the agent's words, not checked", never the headline: what the yes means
@@ -277,7 +309,7 @@ The cases are in `design/turns.json`, "servers".
 - **The dot** on the Mode chip's glyph, 6 pt in the chip's text color, says that there is something. Its room is always kept, and a screen reader hears "Auto,
   may also use 4 things". Dot and title are the same in every mode, Full access included.
 - An ended row keeps its place and says "Ended" until the menu closes. A row that is ending says "Ending"; one on a device that doesn't answer says "Ends when Home server answers", and a public host
-  "Ends with the next message". In a chat that became restricted the rows say "Paused" and keep End.
+  "Ends with the next message". In a chat that became restricted the rows say "Paused" and keep End. Having read mail alone pauses none; while free search has web access off, a server's row says "Off with web access".
 - The words come from the core, so every device says the same. `design/turns.json` gets a case for each card, the line and the
   ended line before an app draws them.
 

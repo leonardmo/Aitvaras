@@ -1951,6 +1951,32 @@ differ between programs and systems and grow old. So approvals rest on limits, a
 - Changing it is security-relevant (AGENTS.md).
   → [features/chat-permissions.md](features/chat-permissions.md), [the comparison](research/2027-01-02-approvals-compared.md)
 
+### D50: An agent gets only the mail the user allowed ✅
+*Designed, not built (#757). The maintainer approved it on 2027-01-02, after seeing the cards.*
+- **The search runs where the mail is.** Before the user's yes an agent learns nothing of what
+  was found: no subject, no sender, no number. It does learn whether there is anything, since only then a card
+  comes; five empty searches in a row are the limit.
+- **Two ways, and the user picks.** Selected emails: one card, exactly those. Free search: the agent searches and
+  reads by itself in the accounts and the period the user allowed, for this chat, until they end it or don't use it
+  for a day. The agent may propose either. Free search turns web access off in the chat, with Aitvaras's GitHub and server
+  tools, unless the user keeps it.
+- **A cloud model needs a second yes for free search.** It names the company and says that it can't be undone.
+- **It asks in every mode,** Full access included, and nothing allows it for good (D14).
+  This is about project chats. The Aitvaras chat can't get mail this way yet, and what D2 says about it stays.
+- **Who may see it stays known.** A chat that read mail remembers its receivers, and the core checks them before any model,
+  helper models included, gets its text. A new receiver asks, also from one company to another.
+  This widens the mark of restricted chats (D20) and doesn't add a second one. A yes for mail never opens a chat with sensitive memories.
+- **Otherwise emails are an ordinary result,** like a file the agent read: no new start, no other sandbox. What the agent writes into
+  the project isn't held back; the mail card says so.
+- **The limit is in the core** of the device that has the mail, for every source and every
+  asking device (D7).
+- **Mail text isn't kept** in the history, its copies or the activity log, except what the agent itself writes, its search words included.
+- **Only a device with a screen answers** a mail card, never a server (as in D43).
+- **Attachments belong to their email:** no card of their own.
+- **Apple Mail is read from its files.** Scripting is only the backup for the day Apple changes the files: it needs Mail
+  open, can't search texts in useful time, and its permission would also allow sending and deleting.
+  → [features/accounts.md](features/accounts.md), "Mail in a chat"
+
 ### D51: Any file can go to one of the user's own devices 🔍
 "Send the PDF to my phone", "put the new build on my phone": one way for every
 kind of file, sent by the user or by an agent.
