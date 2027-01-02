@@ -11,6 +11,7 @@
 
 pub(crate) mod activity;
 pub(crate) mod attachments;
+pub(crate) mod changes;
 pub mod client;
 pub(crate) mod commands;
 pub mod devices;

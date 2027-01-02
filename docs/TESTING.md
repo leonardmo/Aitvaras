@@ -103,7 +103,8 @@ Jobs run in parallel. The rules for `main` require each of them, by the list in
 **Speed rules:**
 - `rust-cache` / `sccache` is keyed on `Cargo.lock`. PRs only read caches;
   pushes to `main` refresh them.
-- nextest's per-test timeout is 60 s. The slow-test report runs on every run,
+- nextest's per-test timeout is 60 s, and 3 minutes for the sandbox's escape suite,
+  which starts about a hundred processes per test and runs two tests at a time. The slow-test report runs on every run,
   and a test over 10 s needs a reason in its name or attribute.
 - The gate's duration is tracked. When the median goes over 10 minutes, a
   test moves to weekly or gets faster; the gate never grows silently.

@@ -35,6 +35,12 @@ Notable changes per release. The format follows
   downloaded on each device, with Clear, on the Mac and on the phone.
 - **Allow Command for a server's folder:** a command for chats on Pi can be allowed for
   a project whose folder is only on another device, now also from the phone.
+- **Changes of chats on other devices:** the Changes view with diff, Commit, Discard,
+  Push and pull requests now works for chats on a server or another Mac, and on the
+  phone, which also shows the branch of a chat's own worktree.
+- **A project's own MCP servers on other devices:** the offer to review the servers in
+  a project's `.mcp.json` now also comes in chats on a server or another Mac, on the
+  Mac and on the phone.
 - **Activity names the chat** an action happened in.
 - **Notifications on the Mac** also come for chats on your other devices, and a click
   opens the chat.
@@ -107,6 +113,12 @@ Notable changes per release. The format follows
   shows the device as removed, a device you unpair while it lets this one in isn't
   removed for all your devices, and when Stop Waiting can't be stored, the device says
   so and goes on waiting.
+- **"No sign of life" leaves the Notification Center** once the chat goes on or you
+  stop it.
+- **Quitting while an agent starts** ends that agent too.
+- **With a local model picked for the next message,** a chat in Full access says that
+  the next turn runs in the sandbox, and leaves Full access when the turn ends.
+- **Local models that can't call tools** are no longer told to use Aitvaras's tools.
 
 ### Security
 

@@ -1279,3 +1279,41 @@ async fn the_chats_own_early_turn_is_no_subagent() {
     assert_eq!(replay.problems(), Vec::<String>::new());
     assert!(!agent.works_in_background());
 }
+
+/// Codex counts its requests from the start again in each process. An answer
+/// to a question of the process before names nothing in this one (#708).
+#[tokio::test(start_paused = true)]
+async fn an_answer_for_an_earlier_codex_process_reaches_no_question() {
+    let mut asked = Vec::new();
+    for _ in 0..2 {
+        let sink = codex_sink();
+        let agent = CodexAdapter::new(sink.clone(), codex_spec(PermissionPolicy::Auto));
+        agent.start(SessionStart::New).await.unwrap();
+        agent
+            .send(TurnInput::text(input_id(1), "go"))
+            .await
+            .unwrap();
+        sink.push(json!({
+            "id": 0, "method": "item/tool/requestUserInput",
+            "params": { "threadId": "t1", "turnId": "turn", "itemId": "i", "questions": [{
+                "id": "q", "header": "Which", "question": "Which one?",
+                "options": [{ "label": "A", "description": "" }]
+            }] }
+        }));
+        let request = loop {
+            if let AgentEvent::Request { id, .. } = agent.next_event().await.unwrap() {
+                break id;
+            }
+        };
+        asked.push((agent, sink, request));
+    }
+    let (_, _, earlier) = &asked[0];
+    let (agent, sink, now) = &asked[1];
+    assert_ne!(earlier, now);
+    let answer =
+        || aitvaras_agents::Answer::Answers([("q".to_owned(), vec!["A".to_owned()])].into());
+    assert!(agent.answer(earlier, answer()).await.is_err());
+    agent.answer(now, answer()).await.unwrap();
+    let answered = sink.sent().pop().unwrap();
+    assert_eq!(answered["id"], 0, "under Codex's own number");
+}

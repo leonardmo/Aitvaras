@@ -13,6 +13,13 @@ shells = { max-threads = 2 }
 filter = 'package(aitvaras-commands) & binary(shells)'
 test-group = "shells"
 
+# Each starts about a hundred sandboxed processes. Side by side, or next to
+# another build, they take longer than the limit without being stuck.
+[[profile.default.overrides]]
+filter = 'package(aitvaras-agents) & binary(sandbox) & test(/_holds_in_/)'
+test-group = "shells"
+slow-timeout = { period = "30s", terminate-after = 6 }
+
 [profile.ci]
 slow-timeout = { period = "10s", terminate-after = 6 }
 fail-fast = false

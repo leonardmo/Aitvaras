@@ -811,7 +811,9 @@ that of the project used last.
     message the agent never took is sent again instead, and a handover
     summary is asked for again. The user's own Stop in between wins.
   - Anything the CLI sends is a sign of life, also what the chat doesn't show.
-    The next one turns the panel back to normal by itself.
+    The next one turns the panel back to normal by itself. The notification goes
+    then too, or when the turn is stopped; about a chat that failed it stays
+    until the user goes on with it.
   - **Not silence:** a running command (from 10 seconds on, its running time
     shows beside its name), a card that waits for the user, the Auto reviewer,
     a compaction, and the time the device sleeps.
@@ -1413,7 +1415,12 @@ are deferred.
     worktree after the Move commits and keeps the branch; a worktree with
     ignored files only it has (they never move) stays, listed among the
     worktrees no chat owns.
-- **The Changes view** shows status and diffs.
+- **The Changes view** shows status and diffs, on the Mac and on the phone,
+  for chats on any device (`design/components/changes-and-worktrees.md`). Git,
+  its hooks, the policy and the card are on the device that runs the chat; the
+  activity log there says which device asked. Only a device with a screen can
+  ask. An action is started once under an ID, so a broken connection neither
+  ends nor repeats it, and the app asks for its result until there is one.
   - **Commit** uses the user's identity and native hooks, with no attribution.
     The protected default Git hooks can run. For custom hooks, Commit and
     Push check the repository's worktrees, all registered chat worktrees,

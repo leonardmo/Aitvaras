@@ -92,6 +92,8 @@ public final class MacNotifier: NSObject, NotificationSink, UNUserNotificationCe
         post(notification, opening: NoticeTarget.of(notification))
     }
 
+    public func takeDown(id: String) { withdraw([id]) }
+
     /// For tests, which have no Notification Center.
     @MainActor var posted: ((NotificationRequest, SidebarSelection) -> Void)?
 

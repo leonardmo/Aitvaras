@@ -41,7 +41,7 @@ expression: snapshot(&run)
     {
       "call": "exec-00000000-0000-4000-8000-000000000005",
       "event": "request",
-      "id": "0",
+      "id": "00000000-0000-0000-0000-000000000000:0",
       "kind": {
         "approval": {
           "input": {
@@ -55,7 +55,7 @@ expression: snapshot(&run)
     },
     {
       "event": "request_resolved",
-      "id": "0"
+      "id": "00000000-0000-0000-0000-000000000000:0"
     },
     {
       "call": "exec-00000000-0000-4000-8000-000000000005",
@@ -117,7 +117,7 @@ expression: snapshot(&run)
     {
       "call": "exec-00000000-0000-4000-8000-000000000006",
       "event": "request",
-      "id": "1",
+      "id": "00000000-0000-0000-0000-000000000000:1",
       "kind": {
         "approval": {
           "input": {
@@ -131,7 +131,7 @@ expression: snapshot(&run)
     },
     {
       "event": "request_resolved",
-      "id": "1"
+      "id": "00000000-0000-0000-0000-000000000000:1"
     },
     {
       "call": "exec-00000000-0000-4000-8000-000000000006",
@@ -276,7 +276,7 @@ expression: snapshot(&run)
           "tool": "shell"
         }
       },
-      "request": "0",
+      "request": "00000000-0000-0000-0000-000000000000:0",
       "row": "card"
     },
     {
@@ -303,7 +303,7 @@ expression: snapshot(&run)
           "tool": "shell"
         }
       },
-      "request": "1",
+      "request": "00000000-0000-0000-0000-000000000000:1",
       "row": "card"
     },
     {

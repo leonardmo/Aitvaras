@@ -33,6 +33,9 @@ class Transcript(private val request: (WindowRequest) -> Unit) {
         private set
     val hasLoaded get() = live != null
 
+    /** The servers the project's `.mcp.json` lists, while nobody answered the offer to look at them. */
+    var listedServers by mutableStateOf<List<String>>(emptyList())
+
     /** Set when a patch didn't fit; the next reset repairs it. */
     var outOfSync = false
         private set
