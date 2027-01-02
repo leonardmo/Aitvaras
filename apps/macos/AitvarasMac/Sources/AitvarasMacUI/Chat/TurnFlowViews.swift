@@ -540,19 +540,46 @@ extension ChatAgent {
     }
 }
 
-/// A paused chat still accepts messages. Only the user can resume it.
-struct AutomationPauseRow: View {
+/// What starts a chat by itself next, or that nothing does (composer.md,
+/// "Starts by itself"). The core decides which.
+extension NextStart {
+    func text(now: Date, calendar: Calendar = .current, locale: Locale = .current) -> String {
+        switch self {
+        case .wakeUp(let dueMs):
+            let due = Date(timeIntervalSince1970: Double(dueMs) / 1000)
+            // Due, and it waits for the chat.
+            guard due > now else { return "Continues by itself soon" }
+            return "Continues by itself \(UsageReading.when(due, at: "at", now: now, calendar: calendar, locale: locale))"
+        case .subchats(1): return "Waiting for a subchat"
+        case .subchats(let count): return "Waiting for \(count) subchats"
+        case .never: return "This chat doesn't start by itself."
+        }
+    }
+}
+
+struct NextStartRow: View {
+    let start: NextStart
+    let now: Date
     let resume: () -> Void
+    let stop: () -> Void
 
     var body: some View {
         HStack(spacing: AitvarasTokens.Space.sm) {
-            Text("Automation paused until you resume or send a message.")
+            Text(start.text(now: now))
                 .font(.system(size: AitvarasTokens.Text.footnote))
+                .monospacedDigit()
                 .foregroundStyle(AitvarasTokens.Color.Text.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
-            Button("Resume", action: resume)
-                .buttonStyle(.aitvaras(.plain, size: .sm))
+            if start == .never {
+                Button("Resume", action: resume)
+                    .buttonStyle(.aitvaras(.plain, size: .sm))
+                    .help("Let this chat start by itself again")
+            } else {
+                Button("Don't Continue", action: stop)
+                    .buttonStyle(.aitvaras(.plain, size: .sm))
+                    .help("This chat starts only when you resume it or send a message")
+            }
         }
     }
 }

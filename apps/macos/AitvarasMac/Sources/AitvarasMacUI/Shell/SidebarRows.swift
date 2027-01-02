@@ -256,6 +256,9 @@ struct InlineName: View {
     let dropsOnBlur: Bool
     let commit: (String) -> Void
     let cancel: () -> Void
+    /// The name when the field opened. The agent may give another one
+    /// meanwhile: Return on the old name changes nothing.
+    @State private var opened: String
     @State private var text: String
     @FocusState private var focused: Bool
     @Environment(\.nestedRadius) private var radius
@@ -268,6 +271,7 @@ struct InlineName: View {
         self.dropsOnBlur = dropsOnBlur
         self.commit = commit
         self.cancel = cancel
+        _opened = State(initialValue: text)
         _text = State(initialValue: text)
     }
 
@@ -291,7 +295,7 @@ struct InlineName: View {
             }
             .onSubmit {
                 let name = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                if name.isEmpty { cancel() } else { commit(name) }
+                if name.isEmpty || name == opened { cancel() } else { commit(name) }
             }
             .onExitCommand(perform: cancel)
     }

@@ -184,7 +184,7 @@ const contextPill = (ctx) => h`<span class="context-pill" style="--fill:${ctx}%"
 const modeChip = (mode) => ({
   ask: `<span class="chip" title="Ask: asks before every change">${icon('shield', { size: 13, cls: 'dim' })}Ask${icon('chevronsUpDown', { size: 12, cls: 'dim' })}</span>`,
   auto: `<span class="chip" title="Auto: works on its own in the project, asks when it's risky">${icon('sparkle', { size: 13, cls: 'dim' })}Auto${icon('chevronsUpDown', { size: 12, cls: 'dim' })}</span>`,
-  open: `<span class="chip risk" title="Full access until you turn it off: runs anything without asking, outside the sandbox.">${icon('shieldAlert', { size: 13 })}Full access, no time limit${icon('chevronsUpDown', { size: 12 })}<button class="btn plain icon-only sm" title="End Full access">${icon('x', { size: 12 })}</button></span>`,
+  open: `<span class="chip risk" title="Full access until you turn it off: runs anything without asking, outside the sandbox.">${icon('shieldAlert', { size: 13 })}Full access <span class="num">∞</span>${icon('chevronsUpDown', { size: 12 })}</span>`,
   full: `<span class="chip risk" title="Full access: runs anything without asking, outside the sandbox. Ends in 42 minutes.">${icon('shieldAlert', { size: 13 })}Full access <span class="num">42m</span>${icon('chevronsUpDown', { size: 12 })}</span>`,
 })[mode];
 // Dictation: what stands in the editor's place (composer.md, "Dictation").
@@ -199,16 +199,16 @@ const composer = ({ text = '', focused = false, running = false, narrow = false,
     <div class="grip"></div>
     ${strip}${files}${voice ? dictationStrip(voice) : `<div class="editor">${text || `<span class="placeholder">${placeholder}</span>`}</div>`}
     <div class="controls-row">
-      <button class="btn plain icon-only sm" title="Attach files">${icon('paperclip', { size: 15 })}</button>
-      ${chips ? h`${device ? `<span class="chip" title="Runs on ${device}">${icon(deviceIcon, { size: 13, cls: 'dim' })}<span class="t chip-name">${device}</span>${icon('chevronsUpDown', { size: 12, cls: 'dim' })}</span>` : ''}
+      <button class="btn plain icon-only" title="Attach files">${icon('paperclip', { size: 15 })}</button>
+      ${chips ? h`${device ? `<span class="chip" title="Runs on ${device}">${icon(deviceIcon, { size: 13, cls: 'dim' })}${device === 'This Mac' ? '' : `<span class="t chip-name">${device}</span>`}${icon('chevronsUpDown', { size: 12, cls: 'dim' })}</span>` : ''}
       <span class="chip" title="${local ? 'Local, Qwen 3' : `Claude Code${account ? ` (${account})` : ''}, ${model}, medium effort`}"><span class="agent-mark">${icon(local ? 'chip' : 'cloud', { stroke: 2.25 })}</span><span class="t chip-name">${local ? 'Qwen 3' : model}</span>${account ? `<span class="chip-account">· ${account}</span>` : ''}${local ? '' : '<span class="chip-effort"> Medium</span>'}${icon('chevronsUpDown', { size: 12, cls: 'dim' })}</span>
       ${modeChip(mode)}
       ${how ? `<span class="chip" title="Plan: the agent plans first and changes nothing">${icon('plan', { size: 13, cls: 'dim' })}Plan${icon('chevronsUpDown', { size: 12, cls: 'dim' })}</span>` : ''}
       ${worktree !== null ? `<span class="chip toggle-chip ${worktree ? 'on' : ''}" title="Work in a worktree: another chat is running in this checkout">${icon('branch', { size: 13, cls: 'dim' })}Own worktree</span>` : ''}` : ''}
       <span class="grow"></span>
       ${contextPill(35)}${local ? '<span class="chip num" title="42 tokens per second">42 tok/s</span>' : usage(five, week, own) + usageMini(five, week, 35)}
-      <button class="btn ${voice === 'recording' ? 'secondary' : 'plain'} icon-only sm" title="${voice === 'recording' ? 'Stop and insert text' : 'Dictate'} (⇧⌘D)" ${voice === 'transcribing' ? 'disabled' : ''}>${icon('mic', { size: 15 })}</button>
-      ${running && !text && !files && voice !== 'recording' ? '<span class="send-room"></span>' : ''}${running ? `<button class="btn secondary send" title="Stop (⌘.)">${icon('stop', { size: 16 })}</button>` : ''}${!running || text || files || voice === 'recording' ? `<button class="btn primary send" title="Send" ${text || files || voice === 'recording' ? '' : 'disabled'}>${icon('arrowUp', { size: 20, stroke: 2.25 })}</button>` : ''}
+      ${running && !text && !files && voice !== 'recording' ? '<span class="send-room"></span>' : ''}<button class="btn ${voice === 'recording' ? 'secondary' : 'plain'} icon-only" title="${voice === 'recording' ? 'Stop and insert text' : 'Dictate'} (⇧⌘D)" ${voice === 'transcribing' ? 'disabled' : ''}>${icon('mic', { size: 15 })}</button>
+      ${!running || text || files || voice === 'recording' ? `<button class="btn primary send" title="Send" ${text || files || voice === 'recording' ? '' : 'disabled'}>${icon('arrowUp', { size: 20, stroke: 2.25 })}</button>` : ''}${running ? `<button class="btn secondary send" title="Stop (⌘.)">${icon('stop', { size: 16 })}</button>` : ''}
     </div>
   </div>`;
 
@@ -241,7 +241,7 @@ const appWindow = () => h`
     <div class="backdrop"></div>
     <div class="sidebar-area">${sidebar({ first: true })}</div>
     <div class="content">
-      <div class="header">${glyph('bug', 'running')}Fix flaky sync test <span class="sub">Website</span></div>
+      <div class="header">${glyph('bug', 'running')}Fix flaky sync test <span class="sub">Website</span><button class="btn plain icon-only sm" title="Settings of Website">${icon('settings', { size: 14 })}</button></div>
       <div class="transcript"><div class="scroller"><div class="column">${transcriptBody()}</div></div>${composer()}</div>
     </div>
   </div>`;

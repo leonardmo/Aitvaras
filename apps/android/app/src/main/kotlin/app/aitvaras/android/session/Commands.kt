@@ -73,6 +73,9 @@ class Commands(
     /** The terminal's size in characters, for the next command's start. */
     private var size: Pair<UShort, UShort> = 48.toUShort() to 24.toUShort()
     private val starting = mutableSetOf<SuggestedCommand>()
+
+    /** The runs whose output is on its way to the chat. */
+    private val sending = mutableSetOf<String>()
     private val changed = mutableMapOf<String, Long>()
 
     private val subscription = core.subscribeCommands(object : CommandsListener {
@@ -224,9 +227,14 @@ class Commands(
 
     /** The output stays between the user and the device until this press. One meant for Stop sends nothing. */
     fun send(row: CommandRow, sent: () -> Unit) {
-        if (settled(row.chat)) attempt {
-            core.sendCommandOutput(row.id)
-            sent()
+        // One press sends it once, however fast the next one comes.
+        if (settled(row.chat) && sending.add(row.id)) attempt {
+            try {
+                core.sendCommandOutput(row.id)
+                sent()
+            } finally {
+                sending -= row.id
+            }
         }
     }
 

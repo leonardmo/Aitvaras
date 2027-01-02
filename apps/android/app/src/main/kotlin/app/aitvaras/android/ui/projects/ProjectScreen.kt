@@ -87,7 +87,7 @@ fun ProjectScreen(session: Session, id: String) {
     DisposableEffect(own) { onDispose { own.close() } }
     var renaming by remember { mutableStateOf(false) }
     SubPage(
-        project?.name ?: "Project", session.projectActions::close,
+        project?.name ?: "Project", session.projectActions::back,
         { if (project != null && !project.isGeneral) IconAction(R.drawable.sym_edit, "Rename") { renaming = true } },
     ) {
         if (project == null) item { EmptyState("This project is gone.") } else groups(session, project, own)

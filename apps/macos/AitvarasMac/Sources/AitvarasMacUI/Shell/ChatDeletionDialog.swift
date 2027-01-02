@@ -15,7 +15,8 @@ struct ChatDeletion: Equatable {
     let possible: Bool
 
     /// `away`: why its device can't be reached. `device`: "this Mac" or its name.
-    init(name: String, state: ChatState, device: String, away: String?, subchats: Bool) {
+    /// `command`: one the user started still runs in the chat.
+    init(name: String, state: ChatState, device: String, away: String?, subchats: Bool, command: Bool = false) {
         title = "Delete “\(name)”?"
         let kept = subchats ? " Its subchats stay." : ""
         lost = "Its messages and attached files are deleted on \(device), and every copy with them.\(kept)"
@@ -26,8 +27,10 @@ struct ChatDeletion: Equatable {
             note = "\(away), so the chat can't be deleted now."
         } else if state == .moving {
             note = "It is moving to another device. You can delete it once it has moved."
-        } else if stops {
-            note = "It is still working and is stopped first."
+        } else {
+            let ends = (stops ? ["It is still working and is stopped first."] : [])
+                + (command ? ["The command that still runs in it is stopped too."] : [])
+            note = ends.isEmpty ? nil : ends.joined(separator: " ")
         }
     }
 }
@@ -73,7 +76,8 @@ extension AppSession {
         return ChatDeletion(
             name: now.title, state: now.state,
             device: chat.place.deviceId.map(ownerName(ofDevice:)) ?? nameInSentence(of: chat.place), away: away,
-            subchats: chats(in: now.projectId).contains { $0.chat.parent == id })
+            subchats: chats(in: now.projectId).contains { $0.chat.parent == id },
+            command: commands(on: chat.place)?.running(in: id) != nil)
     }
 
     /// The user's answer in the dialog: the chat's device deletes it, with its

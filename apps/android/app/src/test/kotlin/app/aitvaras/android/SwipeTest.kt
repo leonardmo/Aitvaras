@@ -46,7 +46,10 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import uniffi.aitvaras_viewmodels.ChatMode
 import uniffi.aitvaras_viewmodels.ChatState
+import uniffi.aitvaras_viewmodels.ChatSummary
+import uniffi.aitvaras_viewmodels.ChatsPatch
 import uniffi.aitvaras_viewmodels.ColumnAlignment
 import uniffi.aitvaras_viewmodels.DeviceLink
 import uniffi.aitvaras_viewmodels.DeviceRow
@@ -55,6 +58,8 @@ import uniffi.aitvaras_viewmodels.Markdown
 import uniffi.aitvaras_viewmodels.MdBlock
 import uniffi.aitvaras_viewmodels.MdBlockKind
 import uniffi.aitvaras_viewmodels.MdSpan
+import uniffi.aitvaras_viewmodels.MirroredChat
+import uniffi.aitvaras_viewmodels.MirrorsPatch
 import uniffi.aitvaras_viewmodels.ProjectRow
 import uniffi.aitvaras_viewmodels.ProjectsPatch
 import uniffi.aitvaras_viewmodels.QuestionView
@@ -91,7 +96,7 @@ class SwipeTest {
     private fun open(vararg items: TranscriptItem) {
         val context = RuntimeEnvironment.getApplication()
         shadowOf(context).grantPermissions("android.permission.ACCESS_LOCAL_NETWORK", "android.permission.NEARBY_WIFI_DEVICES", "android.permission.POST_NOTIFICATIONS")
-        session = Session(phone, PhoneNotifier(context), SharedFiles(context), CoroutineScope(Dispatchers.Unconfined), foldedStatus = { _, _ -> null })
+        session = Session(phone, PhoneNotifier(context), SharedFiles(context), CoroutineScope(Dispatchers.Unconfined), foldedStatus = { _, _ -> null }, nextStart = { _, _ -> null })
         runBlocking { session.connect(NoKeys, java.io.File("peers"), "Phone", "0") }
         phone.devices.onPatches(listOf(DevicesPatch.Reset(listOf(DeviceRow("mac", "Mac", true, DeviceLink.ONLINE, null, false, null, true)))))
         phone.projects.onPatches(listOf(ProjectsPatch.Reset(listOf(ProjectRow("p", "Garden", true, null, null, null, null, null)))))
@@ -141,6 +146,59 @@ class SwipeTest {
         assertNull(why, session.chat)
         compose.onNodeWithContentDescription("Find in chat").assertDoesNotExist()
         compose.onNodeWithText("Garden").assertExists()
+    }
+
+    /** The chat would cover the page. */
+    @Test
+    fun theCogwheelOpensTheProjectsSettingsAndBackLeadsToTheChat() {
+        open(answer(text("Done")))
+        val row = ChatSummary(
+            id = "a", projectId = "p", title = "Chat", glyph = "chat", archived = true, agentTitle = "Claude Code", state = ChatState.SEEN,
+            unseen = false, updatedMs = 1uL, mode = ChatMode.ASK, sandboxed = true, continuedFrom = null, continuedAs = emptyList(), worktree = null,
+        )
+        change { phone.remote.chats!!.onPatches(listOf(ChatsPatch.Reset(listOf(row)))) }
+        fun settings() {
+            settle()
+            compose.onNodeWithContentDescription("Settings of Garden").performTouchInput { down(center); up() }
+            settle()
+            left("covered by the chat")
+            assertEquals("p", session.projectActions.page)
+        }
+        settings()
+        change { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        settle()
+        stays("back from its settings")
+        assertNull(session.projectActions.page)
+
+        // Another way in has no chat to go back to, and neither has one that was deleted.
+        change {
+            session.closeChat()
+            session.projectActions.open("p")
+            session.projectActions.back()
+        }
+        settle()
+        left("opened from the list")
+        change { reopen() }
+        settings()
+        change {
+            phone.remote.chats!!.onPatches(listOf(ChatsPatch.Reset(emptyList())))
+            session.projectActions.back()
+        }
+        settle()
+        assertNull("deleted meanwhile", session.chat)
+        assertNull(session.projectActions.page)
+
+        // Its device went away: the copy on this phone.
+        change {
+            phone.mirrors!!.onPatches(listOf(MirrorsPatch.Reset(listOf(MirroredChat(row, "mac", "Mac", null)))))
+            reopen()
+            session.projectActions.open("p", session.chat)
+            phone.devices.onPatches(listOf(DevicesPatch.Reset(listOf(DeviceRow("mac", "Mac", true, DeviceLink.OFFLINE, null, false, null, true)))))
+            session.projectActions.back()
+        }
+        settle()
+        stays("its copy")
+        assertNull(session.chat!!.device)
     }
 
     @Test

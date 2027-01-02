@@ -217,6 +217,10 @@
 .ph-screen .chip { border-radius: var(--radius-full); padding: 0 12px !important; background: var(--color-fill-secondary); font-size: var(--text-footnote); font-weight: var(--font-weight-medium); }
 .ph-screen .chip.risk { background: var(--color-risk-fill); color: var(--color-risk-text); }
 .ph-screen .ph-mode { padding: 0 10px !important; }
+.ph-screen[data-compose] .ph-mode { display: none; }
+.ph-screen .ph-model { overflow: hidden; padding-right: 0 !important; }
+.ph-mode-in { align-self: stretch; display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; padding: 0 12px 0 6px; }
+.ph-mode-in.risk { color: var(--color-risk-text); background: var(--color-risk-fill); }
 .ph-screen .usage-mini { width: 46px; flex: none; height: 26px; }
 .ph-mic { flex: none; width: 48px; height: 48px; margin-left: -4px; margin-right: -8px; border-radius: var(--radius-full); display: grid; place-items: center; }
 .ph-mic.on { background: var(--color-fill-secondary); } .ph-mic:disabled { opacity: 0.4; }
@@ -290,7 +294,7 @@
 .ph-mode-icon { flex: none; width: 24px; display: grid !important; place-items: center; }
 .ph-screen .ask-option.is-risk.on { background: var(--color-risk-fill); box-shadow: none; color: var(--color-risk-text); } .ph-screen .ask-option.is-risk.on span { color: inherit; }
 .ph-ends { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; padding-left: 14px; }
-.ph-limit { padding: 0 10px 20px; display: grid; gap: 8px; } .ph-limit > div:first-child { display: flex; justify-content: space-between; } .ph-limit > span { font-size: var(--text-footnote); line-height: 18px; color: var(--color-text-secondary); } .ph-limit em { font-style: normal; color: var(--color-text-primary); }
+.ph-limit { padding: 0 10px 20px; display: grid; gap: 8px; } .ph-limit > div:first-child { display: flex; justify-content: space-between; } .ph-limit > span { font-size: var(--text-footnote); line-height: 18px; color: var(--color-text-secondary); }
 .ph-meter { position: relative; height: 14px; border-radius: var(--radius-full); background: var(--color-fill-secondary); } .ph-meter > i { position: absolute; inset: 0 auto 0 0; border-radius: inherit; } .ph-meter .tick { top: -3px; bottom: -3px; width: 2px; background: var(--color-text-primary); }
 .ph-meter .ph-ctx { background: linear-gradient(90deg, var(--gradient-dusk)); }
 .ph-actions3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding-top: 6px; } .ph-actions3 button { height: 104px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; border-radius: calc(var(--radius-sheet-touch) - 14px); background: var(--color-surface-card-well); font-weight: var(--font-weight-medium); }

@@ -147,15 +147,21 @@ Mac….
 
 **Menus.** A chat: New Subchat (not in a subchat), Stop All (while a subchat runs),
 Rename, Choose Glyph…, Move to, Allow Cloud Models… (only in a restricted chat),
-Archive, Delete… (a dialog asks, [launch-and-notices.md](launch-and-notices.md),
+Don't Start by Itself (not in an archived chat), Archive, Delete… (a dialog asks, [launch-and-notices.md](launch-and-notices.md),
 "Before something can't be undone"). A copy: Continue Here, Delete…. A project, from its "…" on hover: New
-Chat, Rename, Choose Icon…, Project Settings…, Show in Finder; its + starts a chat. Archived
+Chat, Rename, Choose Icon…, Project Settings…, Show in Finder; its + starts a chat, and the cogwheel next to it, on hover too, opens
+Project Settings in one click. Archived
 chats are the collapsed "Archived (n)" row at the end of their project.
+
+**Don't Start by Itself** has a check mark while it is on. Then no wake-up, no finished
+subchat and no message from another chat starts a turn, until the user resumes the chat
+or sends it a message (`composer.md`, "Starts by itself"). It is greyed while a turn runs,
+because Stop does the same then.
 
 ## Chat header
 
 One line: glyph, title, then in secondary text what differs from the usual
-(agent, project, "on Home server", "continued from …"). A subchat has its parent's
+(agent, project with a cogwheel for its settings, "on Home server", "continued from …"). A subchat has its parent's
 title there as a link, "in Fix flaky sync test". A chat with its own
 worktree shows its branch as a neutral chip. **Outside the sandbox** is a chip
 in the risk color, shown as long as it applies. A chat of a git project has the

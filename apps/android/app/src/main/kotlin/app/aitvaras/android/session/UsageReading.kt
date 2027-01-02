@@ -69,7 +69,7 @@ data class UsageReading(
         }
 
         /** "at 16:00", or "on Friday at 16:00" when that isn't today. */
-        private fun moment(at: Instant, word: String, now: Instant, zone: ZoneId, locale: Locale): String {
+        internal fun moment(at: Instant, word: String, now: Instant, zone: ZoneId, locale: Locale): String {
             val local = at.atZone(zone)
             val time = "$word ${local.format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale))}"
             if (local.toLocalDate() == now.atZone(zone).toLocalDate()) return time

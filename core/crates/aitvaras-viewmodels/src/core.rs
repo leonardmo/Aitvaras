@@ -4741,7 +4741,7 @@ async move {
         Ok(self.chats.set_full_access(chat_id(chat)?, open).await?)
     }
 
-    /// End Now: the chat goes back to the mode it had before Full access.
+    /// End Full access: the chat goes back to the mode it had before Full access.
     pub async fn end_full_access(&self, chat: &str) -> Result<(), CoreError> {
         Ok(self.chats.end_full_access(chat_id(chat)?).await?)
     }

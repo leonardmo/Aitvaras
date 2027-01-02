@@ -72,9 +72,25 @@ Notable changes per release. The format follows
   model and checks.
 - **The phone catches up with the Mac:** a chat has Compact Now, Copy message, drawn
   formulas and the ways out of a usage limit.
+- **A chat says when it continues by itself:** "Continues by itself at 14:30" or
+  "Waiting for a subchat" above the message field, with Don't Continue. "Don't Start by
+  Itself" in the chat's menu turns it off. New on the phone.
+- **Commands on your servers are explained** in one sentence too, like any other command.
+- **A project's settings in one click:** a cogwheel beside the project in the Mac's
+  sidebar and at the top of an open chat, on the phone too.
 
 ### Changed
 
+- **The row under the message field is calmer.** Full access is one red button with ∞ or
+  the minutes left, and its menu starts with End Full access. The Mac shows its own name
+  only as an icon, mic, Send and Stop sit together, and the pause button is gone. On the
+  phone one button opens the chat's settings, not two.
+- The activity panel is as flat as the other cards.
+- Usage no longer has a sentence about the pace: the tick on the bar says it, and on the
+  Mac its tooltip has the words.
+- On the Mac, the bar that says another chat waits for you also shows while you look at a
+  chat's changes.
+- The dialog that deletes a chat says when a command still runs in it.
 - **Context and speed of a local model** are there from the start of a chat and change
   after every step, not only when the whole answer is done. They also last through a
   restart.
@@ -99,6 +115,8 @@ Notable changes per release. The format follows
 
 ### Fixed
 
+- The Mac app no longer quits when the box at the end of a turn gets fewer lines while it
+  is on the screen.
 - **A memory saved after an answer** no longer makes the chat say that the turn ended
   without one (#683).
 - **Aitvaras on the Mac no longer quits at midnight.** On the phone, "Today" in an open
@@ -109,6 +127,15 @@ Notable changes per release. The format follows
   say which limit it is and when it resets, with the day when that isn't today.
 - **Steps keep up with the work:** in long tasks the agent is reminded to update its
   list of steps, without an extra request and without a line in the chat.
+- A command you approved shows its live output in the activity panel again, and the
+  time the agent thinks starts when the command ends.
+- Renaming a chat on the Mac and keeping the old name no longer replaces the one its
+  agent gave it meanwhile.
+- **A new chat keeps what you wrote it for** on the phone: text for a local model never
+  goes to a cloud agent when the model's server disappears, a device is chosen as soon as
+  one is known, and "Own worktree" isn't taken along to another project.
+- Ask comes back when Full access for a new chat ends because you changed the device.
+- A double tap on Send to Chat sends a command's output once.
 - A card that nobody answered before its agent crashed no longer turns into "Answered"
   when the agent asks again.
 - On the phone, a pressed notification that waited for its device no longer takes you
