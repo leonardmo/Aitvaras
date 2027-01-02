@@ -411,8 +411,9 @@ fn admits(all: &[(Accepted, bool)], records: &[Signed]) -> Option<(DeviceRole, S
     None
 }
 
-/// Whether the one who signed `record` took it back
-/// ([`WriteCtx::set_forgotten`]), as far as this device's log says. The key
+/// Whether `record` was taken back, as far as this device's log says: by the
+/// one who signed it ([`WriteCtx::set_forgotten`]), or by a hacked device,
+/// which can make a key wait for a new introduction that way (D9). The key
 /// it's about may still have a copy.
 pub fn taken_back(conn: &Connection, record: &Signed) -> Result<bool, StoreError> {
     let value: Option<String> = conn
@@ -423,6 +424,17 @@ pub fn taken_back(conn: &Connection, record: &Signed) -> Result<bool, StoreError
         )
         .optional()?;
     Ok(value.as_deref() == Some("null"))
+}
+
+/// Whether `record` no longer counts on this device (`me`), since it was
+/// taken back. Not for a key that is in, and not for what this device signed
+/// itself: any device can write into the log, so only its own
+/// [`WriteCtx::set_forgotten`] ends that.
+fn ended(conn: &Connection, record: &Signed, me: Option<&str>) -> Result<bool, StoreError> {
+    Ok(record.kind != RecordKind::Role
+        && me != Some(record.signer.as_str())
+        && taken_back(conn, record)?
+        && devices::standing(conn, &record.key)? != Standing::Paired)
 }
 
 /// The entity ID of a signed record in the op log: what it says about
@@ -812,14 +824,18 @@ impl WriteCtx<'_> {
         let mut candidates = Vec::new();
         for (entity, record) in all {
             if me.as_deref() != Some(record.signer.as_str()) || !forgotten.contains(&record.key) {
-                candidates.push(record);
+                // Another copy in the log doesn't bring back what ended:
+                // it would be kept and dropped again in every round.
+                if !ended(self.conn(), &record, me.as_deref())? {
+                    candidates.push(record);
+                }
             } else if devices::standing(self.conn(), &record.key)? != Standing::Paired {
                 // What this device took back, written again by one that
                 // hadn't heard of that: it ends again, for every device.
                 self.local_op(EntityKind::ToolMark, entity, field::SIGNED, Value::Null)?;
             }
         }
-        self.drop_taken_back()?;
+        self.drop_ended(me.as_deref())?;
         let mut accepted_now = Vec::new();
         loop {
             // Only what an accepted device signed is checked and kept.
@@ -840,14 +856,10 @@ impl WriteCtx<'_> {
         }
     }
 
-    /// Ends the copies kept here of what its signer took back since, for
-    /// keys that aren't in.
-    fn drop_taken_back(&mut self) -> Result<(), StoreError> {
+    /// Drops the records kept here that [`ended`].
+    fn drop_ended(&mut self, me: Option<&str>) -> Result<(), StoreError> {
         for record in proofs(self.conn(), None)? {
-            if record.kind == RecordKind::Role
-                || !taken_back(self.conn(), &record)?
-                || devices::standing(self.conn(), &record.key)? == Standing::Paired
-            {
+            if !ended(self.conn(), &record, me)? {
                 continue;
             }
             self.conn().execute(

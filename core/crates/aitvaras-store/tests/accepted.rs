@@ -761,11 +761,8 @@ fn a_forgotten_key_stays_out() {
         assert!(!accepts(&later, NEW));
 
         // Nor does the old record count here when it is written again.
-        // The server takes it back again, for the others too.
         let old = record(Introduce, NEW, Screen, SERVER, 5);
-        let again = old.clone();
         assert!(arrive(&server, &[old]).is_empty());
-        assert!(server.store.read(|c| taken_back(c, &again)).unwrap());
 
         // Paired here again, it counts again.
         let again = record(Introduce, NEW, Screen, SERVER, 9);
@@ -829,6 +826,106 @@ fn a_kept_introduction_ends_when_it_is_taken_back() {
     assert!(mac.store.read(waiting).unwrap().is_empty());
     assert!(arrive(&mac, &[record(Approve, NEW, Screen, MAC, 6)]).is_empty());
     assert!(!accepts(&mac, NEW));
+}
+
+/// Gives `to` every op `from` has.
+fn sync(from: &Peer, to: &Peer) {
+    let ops = from.store.read(all_ops).unwrap();
+    to.store
+        .write_blocking(move |ctx| ctx.merge_remote(&ops).map(drop))
+        .unwrap();
+}
+
+fn record_signed(peer: &Peer, record: &Signed) {
+    let record = record.clone();
+    peer.store
+        .write_blocking(move |ctx| ctx.record_signed(&record))
+        .unwrap();
+}
+
+/// Empties a record's place in the log, as any device that syncs can.
+fn overwrite(peer: &Peer, record: &Signed) {
+    let record = serde_json::to_value(record).unwrap();
+    peer.store
+        .write_blocking(move |ctx| {
+            let entity = all_ops(ctx.conn())?
+                .iter()
+                .find(|op| op.value == record)
+                .unwrap()
+                .entity;
+            ctx.local_op(
+                EntityKind::ToolMark,
+                entity,
+                "signed",
+                serde_json::Value::Null,
+            )
+        })
+        .unwrap();
+}
+
+/// Another device that hasn't heard that the server took it back writes the
+/// introduction again: the server takes it back once more, and only once.
+#[test]
+fn a_record_written_again_is_taken_back_again() {
+    let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let server = device(&one, 61, (SERVER, Server), &[(MAC, Screen)]);
+    let phone = device(&two, 62, (PHONE, Screen), &[(SERVER, Server)]);
+    let old = record(Introduce, NEW, Screen, SERVER, 5);
+    record_signed(&server, &old);
+    server
+        .store
+        .write_blocking(|ctx| ctx.set_forgotten(&id(NEW), true))
+        .unwrap();
+    // Only so that what the phone writes is the newer entry.
+    sync(&server, &phone);
+    record_signed(&phone, &old);
+    sync(&phone, &server);
+    assert!(!server.store.read(|c| taken_back(c, &old)).unwrap());
+    assert!(arrive(&server, &[]).is_empty());
+    assert!(server.store.read(|c| taken_back(c, &old)).unwrap());
+    let ops = server.store.read(all_ops).unwrap().len();
+    arrive(&server, &[]);
+    assert_eq!(server.store.read(all_ops).unwrap().len(), ops);
+
+    sync(&server, &phone);
+    arrive(&phone, &[]);
+    assert!(phone.store.read(waiting).unwrap().is_empty());
+}
+
+/// A hacked device empties a record's place and writes the record elsewhere:
+/// it stays ended, and the rounds after it change nothing.
+#[test]
+fn a_copy_elsewhere_in_the_log_starts_no_endless_rounds() {
+    let dir = tempfile::tempdir().unwrap();
+    let mac = device(&dir, 63, (MAC, Screen), &[(SERVER, Server)]);
+    let said = record(Introduce, NEW, Screen, SERVER, 5);
+    record_signed(&mac, &said);
+    overwrite(&mac, &said);
+    arrive(&mac, std::slice::from_ref(&said));
+    let mut changes = mac.store.subscribe();
+    arrive(&mac, &[]);
+    assert!(changes.try_recv().is_err(), "a round changed something");
+    assert!(mac.store.read(waiting).unwrap().is_empty());
+}
+
+/// What this device signed itself ends only by its own word.
+#[test]
+fn another_device_cant_take_back_what_this_one_signed() {
+    let dir = tempfile::tempdir().unwrap();
+    let mac = device(
+        &dir,
+        64,
+        (MAC, Screen),
+        &[(SERVER, Server), (PHONE, Screen)],
+    );
+    let mine = record(Introduce, NEW, Screen, MAC, 5);
+    record_signed(&mac, &mine);
+    overwrite(&mac, &mine);
+    arrive(&mac, &[]);
+    assert_eq!(
+        mac.store.read(|c| proofs_about(c, &id(NEW))).unwrap().len(),
+        1
+    );
 }
 
 /// A new key starts with nothing forgotten: what the old one forgot is
