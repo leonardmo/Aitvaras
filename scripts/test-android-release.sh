@@ -227,7 +227,12 @@ typed() { PATH="$tmp/asks:$PATH" JAVA_TOOL_OPTIONS=-Duser.language=en TYPED="$TH
 expect pass "a typed password of a new key is never shown" "none shown" typed 3 "$root/scripts/android-key.sh" create
 expect pass "nor that of a backup" "none shown" typed 1 "$root/scripts/android-key.sh" backup "$tmp/drive2"
 expect fail "nor by a pipe behind it" "without a pipe" typed 1 bash -c "'$root/scripts/android-key.sh' backup '$tmp/drive2' | cat; exit \${PIPESTATUS[0]}"
-expect pass "nor when it is pasted too soon" "none shown" env EARLY='to check the copy' PATH="$tmp/asks:$PATH" JAVA_TOOL_OPTIONS=-Duser.language=en TYPED="$THROWAWAY" AITVARAS_ANDROID_KEYSTORE="$tmp/typed/android.p12" "$root/scripts/test-hidden-input.py" 1 "$root/scripts/android-key.sh" backup "$tmp/drive2"
+# keytool takes a moment longer here, so the second paste comes while the script still runs.
+mkdir "$tmp/slow"
+printf '#!/bin/sh\n"%s" "$@"; code=$?; sleep 2; exit $code\n' "$real" > "$tmp/slow/keytool"; chmod +x "$tmp/slow/keytool"
+pasted() { PATH="$tmp/slow:$tmp/asks:$PATH" EARLY='to check the copy' TYPED="$THROWAWAY" AITVARAS_ANDROID_KEYSTORE="$tmp/typed/android.p12" "$root/scripts/test-hidden-input.py" 1 "$@"; }
+expect pass "nor when it is pasted too soon, and the shell gets none of it" "none shown" pasted bash -c "'$root/scripts/android-key.sh' backup '$tmp/drive2' || exit; ! read -r -t 2 rest || exit 7"
+expect pass "typing is shown again afterwards" "none shown" pasted bash -c "'$root/scripts/android-key.sh' backup '$tmp/drive2' || exit; stty -a | grep -q '[^-]echo '"
 expect fail "nor by a pipe behind make install-android" "without a pipe" typed 0 env -u ANDROID_SIGNING_PASSWORD_VARIABLE bash -c "'$root/scripts/install-android.sh' | cat; exit \${PIPESTATUS[0]}"
 expect fail "nor by one behind signing" "without a pipe" typed 1 env -u ANDROID_SIGNING_PASSWORD_VARIABLE bash -c "'$root/scripts/android-sign.sh' '$tmp/unsigned.apk' '$tmp/typed.apk' '$tmp/typed/android.p12' | cat; exit \${PIPESTATUS[0]}"
 expect pass "nor when signing at the cable" "none shown" typed 1 env -u ANDROID_SIGNING_PASSWORD_VARIABLE "$root/scripts/android-sign.sh" "$tmp/unsigned.apk" "$tmp/typed.apk" "$tmp/typed/android.p12"

@@ -37,7 +37,8 @@ adb=${ADB:-$ANDROID_HOME/platform-tools/adb}
 # keytool, apksigner, openssl and gh hide it only from their own prompt on, and
 # somebody may paste it a moment earlier.
 hide() { [ ! -t 0 ] || stty -echo; }
-show() { [ ! -t 0 ] || stty echo; }
+# A password pasted twice must not reach the shell: what nobody read is dropped.
+show() { [ ! -t 0 ] || { perl -MPOSIX -e 'tcflush(0, TCIFLUSH)'; stty echo; }; }
 say() { printf '\n== %s\n' "$*"; }
 die() { echo "✗ $*" >&2; exit 1; }
 

@@ -35,7 +35,8 @@ in_environment() { gh secret list --env "$environment" --json name --jq '.[].nam
 # keytool, apksigner, openssl and gh hide it only from their own prompt on, and
 # somebody may paste it a moment earlier.
 hide() { [ ! -t 0 ] || stty -echo; }
-show() { [ ! -t 0 ] || stty echo; }
+# A password pasted twice must not reach the shell: what nobody read is dropped.
+show() { [ ! -t 0 ] || { perl -MPOSIX -e 'tcflush(0, TCIFLUSH)'; stty echo; }; }
 trap show EXIT
 signing_only() { grep -E "$signing" || true; }
 agreed() {

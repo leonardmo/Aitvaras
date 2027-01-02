@@ -5,8 +5,9 @@ stopped showing what is typed. Fails when a prompt never hides it.
 
     TYPED=throwaway scripts/test-hidden-input.py <prompts> <command>...
 
-<prompts> is how many there must be. With $EARLY the password is typed once more,
-without waiting, when the output matches it: somebody who pastes it too soon.
+<prompts> is how many there must be. With $EARLY the password is typed twice,
+without waiting, when the output matches it: somebody who pastes it too soon,
+sees nothing and pastes again.
 Then the prompt after it isn't answered again.
 """
 import os
@@ -35,6 +36,8 @@ while time.time() < end:
             break
         seen += data.decode(errors="replace")
     if early and re.search(early, seen):
+        os.write(terminal, (typed + "\n").encode())
+        time.sleep(0.7)
         os.write(terminal, (typed + "\n").encode())
         answered += 1
         early = None
