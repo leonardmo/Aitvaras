@@ -11,7 +11,7 @@ use std::convert::Infallible;
 use std::future::Future;
 use std::io;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -28,6 +28,8 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::TcpStream;
 use tokio::sync::Semaphore;
+use tokio::task::AbortHandle;
+use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::place::{self, Place, Reached};
@@ -45,6 +47,8 @@ const MAX_REQUEST: usize = 64 * 1024 * 1024;
 const SILENCE: Duration = Duration::from_secs(30 * 60);
 /// How long a model may take to load.
 const LOADING: Duration = Duration::from_secs(10 * 60);
+/// How long a server may take to say that it is still there.
+const STILL_THERE: Duration = Duration::from_secs(10);
 /// How often a model is loaded for one request before it is given up.
 const LOADS: usize = 3;
 /// How long a request may take to arrive.
@@ -150,6 +154,17 @@ struct Route {
     tools: bool,
     queue: Queue,
     at_once: Semaphore,
+    /// When the server last answered while a request was open.
+    sign: Mutex<Option<Instant>>,
+}
+
+/// Looks after the server while one request is open.
+struct Looking(AbortHandle);
+
+impl Drop for Looking {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 impl std::fmt::Debug for ModelRoute {
@@ -373,6 +388,7 @@ impl ModelServers {
             tools: found.model.tools != Some(false),
             queue,
             at_once: Semaphore::new(MAX_AT_ONCE),
+            sign: Mutex::default(),
             wanted,
         })))
     }
@@ -431,6 +447,10 @@ impl Answers for ModelRoute {
     ) -> Pin<Box<dyn Future<Output = ()> + Send>> {
         Box::pin(self.clone().connection(stream, start))
     }
+
+    fn last_sign(&self) -> Option<Instant> {
+        *self.0.sign.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 type Reply = Response<ReplyBody>;
@@ -488,7 +508,46 @@ impl Route {
         }
     }
 
-    async fn chat(&self, request: Request<Incoming>) -> Reply {
+    /// A model can be silent for many minutes while it loads or reads a long
+    /// chat, and few servers say how far it is. Whether one is still there,
+    /// every one can say.
+    fn look_after(self: &Arc<Self>) -> Looking {
+        let route = Arc::clone(self);
+        let task = tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(route.servers.look_every()).await;
+                let asked = Instant::now();
+                let there = tokio::time::timeout(STILL_THERE, route.still_there()).await;
+                if there == Ok(true) {
+                    *route.sign.lock().unwrap_or_else(PoisonError::into_inner) = Some(asked);
+                }
+            }
+        });
+        Looking(task.abort_handle())
+    }
+
+    /// Whether the server of this launch answers, whatever it says.
+    async fn still_there(&self) -> bool {
+        let servers = self.servers.stored().await.unwrap_or_default();
+        let Some(server) = servers.into_iter().find(|s| s.id == self.wanted.server) else {
+            return false;
+        };
+        let Ok(reached) = place::reach(self.servers.network(), &server.address).await else {
+            return false;
+        };
+        if reached.place != self.place {
+            return false;
+        }
+        match probe::client(&server.address, &reached, STILL_THERE).await {
+            Ok(client) => {
+                let list = client.get(server.address.at("/v1/models"));
+                list.send().await.is_ok()
+            }
+            Err(_) => false,
+        }
+    }
+
+    async fn chat(self: &Arc<Self>, request: Request<Incoming>) -> Reply {
         let Ok(_one) = self.at_once.try_acquire() else {
             return refused(
                 StatusCode::TOO_MANY_REQUESTS,
@@ -506,6 +565,9 @@ impl Route {
             Ok(body) => body,
             Err(why) => return refused(StatusCode::BAD_REQUEST, why),
         };
+        // Also while it waits behind another chat's request: that one is at the
+        // same server.
+        let looking = self.look_after();
         let turn = self.queue.turn(self.wanted.priority).await;
         // After the wait: the device may be in another network by now.
         let checked = match self.still().await {
@@ -520,7 +582,7 @@ impl Route {
             Ok(answer) if !answer.status().is_redirection() => {
                 let status = answer.status();
                 let kind = answer.headers().get(CONTENT_TYPE).cloned();
-                let mut reply = Response::new(ReplyBody::Theirs(answer.into(), turn));
+                let mut reply = Response::new(ReplyBody::Theirs(answer.into(), (turn, looking)));
                 *reply.status_mut() = status;
                 if let Some(kind) = kind {
                     reply.headers_mut().insert(CONTENT_TYPE, kind);
@@ -644,10 +706,10 @@ fn message(given: &Value) -> Option<Value> {
 }
 
 /// An answer: ours, or the server's as it comes, which holds the model
-/// until it ends.
+/// and looks after the server until it ends.
 enum ReplyBody {
     Ours(Full<Bytes>),
-    Theirs(reqwest::Body, #[allow(dead_code)] Permit),
+    Theirs(reqwest::Body, #[allow(dead_code)] (Permit, Looking)),
 }
 
 impl Body for ReplyBody {

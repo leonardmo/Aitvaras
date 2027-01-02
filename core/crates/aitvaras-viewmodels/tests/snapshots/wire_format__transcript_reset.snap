@@ -267,6 +267,13 @@ expression: fresh.patches()
     "newer": 0,
     "live": {
       "state": "needsYou",
+      "context": {
+        "usedTokens": null,
+        "windowTokens": null,
+        "addedBytes": 0,
+        "canCompact": false,
+        "compactQueued": false
+      },
       "queue": [],
       "queuePaused": false,
       "stop": null,

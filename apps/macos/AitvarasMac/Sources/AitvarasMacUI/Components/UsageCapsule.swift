@@ -200,12 +200,13 @@ struct MiniUsageCapsule: View {
     }
 }
 
-/// How fast a local model answered last, where the others have limits.
+/// How fast a local model answered last, where the others have limits. It
+/// keeps its place while nothing was measured yet.
 struct SpeedPill: View {
-    let tokensPerSecond: UInt32
+    let tokensPerSecond: UInt32?
 
     var body: some View {
-        Text("\(tokensPerSecond) tok/s")
+        Text("\(tokensPerSecond.map(String.init) ?? "–") tok/s")
             .font(.system(size: AitvarasTokens.Text.footnote, weight: AitvarasTokens.FontWeight.medium))
             .monospacedDigit()
             .foregroundStyle(AitvarasTokens.Color.Text.secondary)
@@ -218,8 +219,9 @@ struct SpeedPill: View {
             .accessibilityLabel(Self.spoken(tokensPerSecond))
     }
 
-    static func spoken(_ speed: UInt32) -> String {
-        speed == 1 ? "1 token per second" : "\(speed) tokens per second"
+    static func spoken(_ speed: UInt32?) -> String {
+        guard let speed else { return "Speed: not measured yet" }
+        return speed == 1 ? "1 token per second" : "\(speed) tokens per second"
     }
 }
 

@@ -246,6 +246,22 @@ class ChatGapsTest {
         compose.onNodeWithText("Compact Now").assertDoesNotExist()
     }
 
+    /** From the first second, and then after every step. */
+    @Test
+    fun aLocalModelsFiguresAreThereFromTheStart() {
+        var context by mutableStateOf(ContextGauge(0uL, 128_000uL, 0uL, canCompact = false, compactQueued = false))
+        var local by mutableStateOf(true)
+        compose.setContent { AitvarasTheme(dark = false) { Column { UsageBody(emptyList<UsageReading>(), context, Instant.now(), local) } } }
+        compose.onNodeWithText("0 of 128k tokens", substring = true).assertExists()
+        compose.onNodeWithText("Speed: not measured yet").assertExists()
+        compose.runOnIdle { context = context.copy(usedTokens = 64_000uL, tokensPerSecond = 42u) }
+        compose.onNodeWithText("64k of 128k tokens", substring = true).assertExists()
+        compose.onNodeWithText("Last answer: 42 tokens per second").assertExists()
+        // A model that isn't local has limits instead.
+        compose.runOnIdle { context = context.copy(tokensPerSecond = null); local = false }
+        compose.onNodeWithText("Speed", substring = true).assertDoesNotExist()
+    }
+
     private fun limited(limit: UsageLimitOptions) = TranscriptLive(state = ChatState.STOPPED, queue = emptyList(), stop = StopActions(afterSeq = 7uL, reason = "Weekly limit reached", canRetry = false, usageLimit = limit), nextWakeupMs = null)
 
     @Test

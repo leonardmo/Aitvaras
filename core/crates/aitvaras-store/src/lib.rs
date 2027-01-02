@@ -50,6 +50,7 @@ pub mod history;
 pub mod links;
 pub mod mcp;
 pub mod memory;
+pub mod meters;
 mod migrate;
 pub mod mirrors;
 pub mod model_servers;

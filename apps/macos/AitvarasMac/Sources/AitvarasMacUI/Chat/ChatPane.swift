@@ -1181,14 +1181,14 @@ struct Composer: View {
         let usage = usageSource.flatMap { session.usage(of: $0.agent, account: $0.account, on: $0.place) }
         let readings = usage.map { UsageReading.capsule($0, model: usageModel, now: now) } ?? []
         // A local model has no limits; how fast it is stands in their place.
-        let speed = usageSource?.agent == .pi ? gauge?.tokensPerSecond : nil
+        let isLocal = session.openChat != nil && usageSource?.agent == .pi
         HStack(spacing: AitvarasTokens.Space.s) {
             if fold.hasWholeUsage {
                 if let chat = session.openChat, let gauge { contextControls(gauge, for: chat) }
                 if let usage, !readings.isEmpty {
                     usageButton(usage, readings, now: now) { UsageCapsule(readings: readings) }
                 }
-                if let speed { SpeedPill(tokensPerSecond: speed) }
+                if isLocal { SpeedPill(tokensPerSecond: gauge?.tokensPerSecond) }
             } else if gauge != nil || !readings.isEmpty {
                 usageButton(usage, readings, now: now, context: gauge) {
                     MiniUsageCapsule(readings: readings, context: gauge.map { Self.share($0) ?? 0 })
@@ -1203,7 +1203,7 @@ struct Composer: View {
         @ViewBuilder label: () -> some View
     ) -> some View {
         let limits = readings.map { "\($0.name): \($0.percent.map { "\($0)% used" } ?? "not known")" }
-        let spoken = (limits + (context.map { [Self.summary($0)] } ?? [])).joined(separator: ", ")
+        let spoken = (limits + (context.map { [Self.summary($0), speed($0)].compactMap(\.self) } ?? [])).joined(separator: ", ")
         return Button { showingUsage.toggle() } label: { label() }
             .buttonStyle(.plain)
             .help(spoken)
@@ -1237,8 +1237,15 @@ struct Composer: View {
     }
 
     /// "42 tokens per second", for a local model.
-    private static func speed(_ gauge: ContextGauge) -> String? {
-        gauge.tokensPerSecond.map { SpeedPill.spoken($0) }
+    private func speed(_ gauge: ContextGauge) -> String? {
+        usageSource?.agent == .pi ? SpeedPill.spoken(gauge.tokensPerSecond) : nil
+    }
+
+    /// "50k of 200k tokens. Aitvaras added 12 KB since the last reset".
+    static func contextNote(_ gauge: ContextGauge) -> String {
+        let added = "Aitvaras added \(gauge.addedBytes.formatted(.byteCount(style: .file))) since the last reset"
+        guard let used = gauge.usedTokens, let window = gauge.windowTokens else { return added }
+        return "\(CatchUpLine.tokens(used)) of \(CatchUpLine.tokens(window)) tokens. \(added)"
     }
 
     private func compactButton(_ gauge: ContextGauge, for chat: OpenChat) -> some View {
@@ -1538,7 +1545,7 @@ struct Composer: View {
 
     /// The context pill; it opens how much is used and Compact Now.
     private func contextControls(_ gauge: ContextGauge, for chat: OpenChat) -> some View {
-        let summary = Self.summary(gauge) + (Self.speed(gauge).map { ", \($0)" } ?? "")
+        let summary = Self.summary(gauge) + (speed(gauge).map { ", \($0)" } ?? "")
         return Button { showingContext.toggle() } label: { ContextPill(used: Self.share(gauge) ?? 0) }
             .buttonStyle(.plain)
             .help(summary)
@@ -1554,9 +1561,9 @@ struct Composer: View {
         MeterRow(
             name: "Context", value: Self.share(gauge).map(Self.percent) ?? "–",
             fraction: Self.share(gauge) ?? 0, gradient: AitvarasTokens.Gradient.dusk,
-            note: "Aitvaras added \(gauge.addedBytes.formatted(.byteCount(style: .file))) since the last reset")
-        if let speed = Self.speed(gauge) {
-            Text("Last answer: \(speed)")
+            note: Self.contextNote(gauge))
+        if let speed = speed(gauge) {
+            Text(gauge.tokensPerSecond == nil ? speed : "Last answer: \(speed)")
                 .font(.system(size: AitvarasTokens.Text.footnote))
                 .foregroundStyle(AitvarasTokens.Color.Text.secondary)
         }

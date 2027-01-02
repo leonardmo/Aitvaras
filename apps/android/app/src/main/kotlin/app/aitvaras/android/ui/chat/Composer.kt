@@ -161,7 +161,7 @@ fun Composer(session: Session, chat: OpenChat) {
             chat.draft, { chat.draft = it }, if (chat.working) "Message for after this turn" else "Message", chat.attachments, { AttachButton(session, chat.attachments) },
             { settings?.let { ModelChip(it, withMode = true) { choosing = true } } }, rememberVoice(session.dictation, chat.written, !chat.sending),
         ) { writes ->
-            UsagePill(remember(device.details?.usage, summary?.agent, summary?.account, summary?.model) { Usage.of(device, summary?.agent, summary?.account, summary?.model.orEmpty()) }, live?.context, { chat.compact() }.takeIf { summary?.state != ChatState.MOVING })
+            UsagePill(remember(device.details?.usage, summary?.agent, summary?.account, summary?.model) { Usage.of(device, summary?.agent, summary?.account, summary?.model.orEmpty()) }, live?.context, summary?.agent == ChatAgent.PI, { chat.compact() }.takeIf { summary?.state != ChatState.MOVING })
             // While the user writes it is part of the model's button, which opens the same sheet.
             if (!writes) settings?.let { ModeChip(it) { choosing = true } }
         }

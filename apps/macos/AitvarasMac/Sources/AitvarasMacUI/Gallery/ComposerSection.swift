@@ -73,6 +73,7 @@ struct ComposerSection: View {
             HStack(spacing: AitvarasTokens.Space.sm) {
                 ContextPill(used: 0.35)
                 SpeedPill(tokensPerSecond: 42)
+                SpeedPill(tokensPerSecond: nil)
                 MiniUsageCapsule(readings: [], context: 0.35)
             }
         }

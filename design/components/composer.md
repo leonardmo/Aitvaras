@@ -77,10 +77,11 @@ until new numbers arrive. With no numbers yet there is no capsule.
 
 **A local model has no limits.** In the capsule's place stands how fast it
 answered last, in a pill of the same height: "42 tok/s", tabular digits, no
-gauge. It comes with the end of the first answer; before that there is nothing.
-Where the row folds, the mini capsule shows the context alone, and the speed is
-in its tooltip and in the details ("42 tokens per second"). An answer too short
-to measure keeps the last figure.
+gauge. Until something was measured it says "– tok/s", so the pill keeps its
+place. Where the row folds, the mini capsule shows the context alone, and the
+speed is in its tooltip and in the details ("42 tokens per second", "Speed: not
+measured yet"). On the phone it is in the details only. An answer too short to
+measure keeps the last figure.
 
 Pressing it opens **usage details**: every limit of the account, the account's
 windows first, each with the share used, a bar in its gauge gradient and when it
@@ -104,8 +105,21 @@ every minute while they are open.
 - The capsules themselves have no tick.
 
 The **context pill** (44 pt) fills from the left with the share of the context
-window used. The **mini capsule** (64 × 28 pt, the chip height) shows both in
-one: the capsule's limits on top, the context fill below.
+window used. Every open chat has it from the start, empty at first.
+
+**Both change after every step of a turn,** not only at its end: a local model can
+work for an hour in one. They keep their last figures between turns, through a
+restart and when a step reports none. Another model keeps the tokens in use,
+with its own window, and starts with no speed; where more is in use than it has
+room for, the context is unknown until it reports. Another agent has a session
+of its own: its size shows at once, and the tokens with its first report. While a
+turn runs, the figures are of the model it runs on, also when another was picked. After a compaction the tokens
+in use are unknown until the next answer. How large a local model's context is
+shows as soon as its server said it. Claude Code reports its context only when
+its turn ends. The details say it in tokens, too: "2k of 128k tokens".
+
+The **mini capsule** (64 × 28 pt, the chip height) shows both in one: the
+capsule's limits on top, the context fill below.
 
 ## When the row runs out of room
 

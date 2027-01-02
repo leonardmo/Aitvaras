@@ -112,6 +112,11 @@ impl FakeModelServer {
         routes.insert(path.to_owned(), (status, body.into()));
     }
 
+    /// `path` is asked and never answers from now on.
+    pub fn hangs(&self, path: &str) {
+        self.answer(path, NEVER, "");
+    }
+
     pub fn answer_json(&self, path: &str, body: &Value) {
         self.answer(path, 200, body.to_string());
     }
