@@ -88,8 +88,16 @@ class DeviceFilesTest {
         assertEquals(Intent.FLAG_GRANT_READ_URI_PERMISSION, opened.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION))
         assertNull(session.fileActions.question)
         // One of no known kind may go to any app.
-        files.view(files.forApps(kept.path, "Makefile"), files.type("Makefile"))
+        session.fileActions.show(kept.path, "Makefile", "From Server")
         assertEquals("*/*", shadowOf(app).nextStartedActivity.type)
+
+        // Attack: an app package whose name doesn't say so, which Android's installer would take.
+        for (name in listOf("Garden", "garden.apk.", "garden.build")) {
+            session.fileActions.show(app.packageResourcePath, name, "From Server")
+            assertNull(name, shadowOf(app).nextStartedActivity)
+            assertEquals(name, app.packageName, session.fileActions.question?.app?.id)
+            session.fileActions.dismiss()
+        }
     }
 
     /** Attack: a device sends an app package. Nothing starts before the user's click, nor without Android's permission. */

@@ -518,14 +518,16 @@ internal class Actions(private val session: Session, private val chat: String, p
         ) { path ->
             // The core names the copy, always like a picture.
             val name = path.substringAfterLast('/')
-            session.act { if (!session.files.open(path, name, session.files.type(name))) session.lastError = "No app on this phone opens $name." }
+            session.act { session.fileActions.show(path, name, FROM_CHAT) }
         }
     }
 
     override fun openFile(seq: ULong, file: AttachmentView) = ask {
         val path = it.openAttachment(chat, seq, file.id)
-        if (!session.files.open(path, file.name, file.mediaType)) session.lastError = "No app on this phone opens ${file.name}."
+        session.fileActions.show(path, file.name, FROM_CHAT, file.mediaType)
     }
 }
+
+private const val FROM_CHAT = "From a chat"
 
 val ChatState.runs get() = this == ChatState.RUNNING || this == ChatState.NEEDS_YOU

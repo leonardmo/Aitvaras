@@ -70,10 +70,12 @@ class FileActions(private val session: Session, private val files: SharedFiles) 
     }
 
     /** The copy is what the user is told about and what goes on, so nothing can be exchanged in between. */
-    suspend fun show(path: String, name: String, from: String) {
+    suspend fun show(path: String, name: String, from: String, type: String = files.type(name)) {
         val copy = files.forApps(path, name)
-        if (files.type(name) == SharedFiles.APP) question = PackageQuestion(copy, name, from, files.app(copy))
-        else if (!files.view(copy, files.type(name))) session.lastError = "No app on this phone opens “$name”. You can save it or share it."
+        // One of unknown kind is shown to every app, the installer too, and its name may hide what it is.
+        val app = if (type == SharedFiles.APP || type == SharedFiles.UNKNOWN) files.app(copy) else null
+        if (type == SharedFiles.APP || app != null) question = PackageQuestion(copy, name, from, app)
+        else if (!files.view(copy, type)) session.lastError = "No app on this phone opens “$name”. You can save it or share it."
     }
 
     /** Android asks the user next, in its own window. */

@@ -341,10 +341,12 @@ pub(crate) fn private_folder(folder: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Copies `from` to `to` and says what was copied. Blocks.
-fn copy(mut from: impl Read, to: &Path) -> Result<PartInfo, CoreError> {
-    let folder = to.parent().ok_or_else(|| invalid("Missing folder."))?;
-    private_folder(folder).map_err(file_error)?;
+/// Copies `from` to `to`, where `free` bytes are free, and says what was
+/// copied. Blocks.
+fn copy(mut from: std::fs::File, to: &Path, free: Option<u64>) -> Result<PartInfo, CoreError> {
+    if !has_room(free, from.metadata().map_err(file_error)?.len()) {
+        return Err(invalid("There isn't enough space here to send this file."));
+    }
     let mut out = std::fs::File::create_new(to).map_err(file_error)?;
     let info = hash_to(&mut from, &mut out)?;
     out.sync_all().map_err(file_error)?;
@@ -459,35 +461,32 @@ impl Core {
             reference: format!("file for device {}", to.to_hex()),
         };
         let (folder, store) = (self.files.clone(), self.store().clone());
-        let id = audited(self, what, async move {
-            let id = Uuid::new_v4();
+        let id = Uuid::new_v4();
+        let awaited = Awaited::new(self.remote_client()?.clone(), id);
+        audited(self, what, async move {
             let origin = Origin {
                 chat_title: None,
                 agent: None,
             };
             let open = move || open_picked(&path);
-            keep(&folder, &store, (id, to, name), open, None, origin, None).await?;
-            Ok(id)
+            keep(&folder, &store, (id, to, name), open, None, origin, None).await
         })
         .await?;
-        self.sent(to, id).await
+        self.sent(to, awaited).await
     }
 
     /// Sends what waits and says how it stands after a short while.
-    async fn sent(&self, to: DeviceId, id: Uuid) -> Result<FileSent, CoreError> {
-        let client = self.remote_client()?;
-        lock(&client.awaited_files).insert(id, false);
-        let sending = client.clone().send_files_now(to);
+    async fn sent(&self, to: DeviceId, file: Awaited) -> Result<FileSent, CoreError> {
+        let sending = file.client.clone().send_files_now(to);
         let _ = tokio::time::timeout(ARRIVES_WITHIN, sending).await;
-        let arrived = lock(&client.awaited_files).remove(&id).unwrap_or(false);
+        let id = file.id;
         let left = self
             .read_blocking(move |conn| device_files::sent_one(conn, id))
             .await?;
         let device = plain_name(&self.device_name(&to));
         Ok(match left {
-            // A round that runs now may have sent it in this moment, so this
-            // doesn't say that it stayed here.
-            None if !arrived => {
+            // Only asked now: it is noted before the row goes.
+            None if !file.arrived() => {
                 return Err(invalid("The file was deleted here while it was sent."));
             }
             None => FileSent {
@@ -734,6 +733,30 @@ impl Core {
     }
 }
 
+/// A file whose sender waits for it, from before it is in line: a round that
+/// runs already may send it at once.
+struct Awaited {
+    client: Arc<crate::remote::client::RemoteClient>,
+    id: Uuid,
+}
+
+impl Awaited {
+    fn new(client: Arc<crate::remote::client::RemoteClient>, id: Uuid) -> Self {
+        lock(&client.awaited_files).insert(id, false);
+        Self { client, id }
+    }
+
+    fn arrived(&self) -> bool {
+        lock(&self.client.awaited_files).get(&self.id) == Some(&true)
+    }
+}
+
+impl Drop for Awaited {
+    fn drop(&mut self) {
+        lock(&self.client.awaited_files).remove(&self.id);
+    }
+}
+
 /// Copies a file into the folder and puts it in line. `expected`: what was
 /// shown before the yes.
 async fn keep(
@@ -751,13 +774,9 @@ async fn keep(
     let result = async {
         let info = on_disk(move || {
             let file = open()?;
-            let bytes = file.metadata().map_err(file_error)?.len();
             let place = target.parent().ok_or_else(|| invalid("Missing folder."))?;
             private_folder(place).map_err(file_error)?;
-            if !has_room(free_space(place), bytes) {
-                return Err(invalid("There isn't enough space here to send this file."));
-            }
-            copy(file, &target)
+            copy(file, &target, free_space(place))
         })
         .await?;
         if expected.is_some_and(|expected| expected != info) {
@@ -1067,6 +1086,8 @@ impl Tool for FixedSend {
             .map_err(failed)?
             .map(|chat| chat.title);
         let id = Uuid::new_v4();
+        let client = core.remote_client().map_err(failed)?.clone();
+        let awaited = Awaited::new(client, id);
         let origin = Origin {
             chat_title: words(title.as_deref(), 120),
             agent: Some(self.call.agent.clone()),
@@ -1082,7 +1103,7 @@ impl Tool for FixedSend {
         )
         .await
         .map_err(failed)?;
-        let sent = core.sent(self.to, id).await.map_err(failed)?;
+        let sent = core.sent(self.to, awaited).await.map_err(failed)?;
         Ok(ToolOutput {
             summary: sent.line,
             detail: None,
@@ -1115,6 +1136,18 @@ mod tests {
         assert!(long.len() <= 255, "{}", long.len());
         let emoji = file_name(&format!("{}.pdf", "🐉".repeat(110)));
         assert!(emoji.len() <= 200 && emoji.ends_with(".pdf"), "{emoji}");
+    }
+
+    #[test]
+    fn a_nearly_full_disk_gets_no_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let (from, to) = (dir.path().join("a"), dir.path().join("b"));
+        std::fs::write(&from, b"hi").unwrap();
+        let open = || std::fs::File::open(&from).unwrap();
+        let error = copy(open(), &to, Some((1 << 30) + 1)).unwrap_err();
+        assert!(error.to_string().contains("enough space"), "{error}");
+        assert!(!to.exists());
+        assert!(copy(open(), &to, Some((1 << 30) + 2)).is_ok());
     }
 
     #[test]

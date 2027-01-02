@@ -183,8 +183,8 @@ core's, the same in both apps.
     Finder** (Mac), **Save…** or **Share…** (phone), **Delete**, which asks first.
   - On another device's page the rows have only Delete: the file is there.
 - **What waits for that device** is above it, on the page of the receiving device: "Waits
-  for Phone", and when it can't arrive why, in the warning color: "Phone doesn't take
-  files.", "Phone doesn't have enough space.", "Update Aitvaras on Phone first." Then
+  for Phone", and when it can't arrive why, in the warning color: "“Receive files”
+  is off on Phone.", "Phone doesn't have enough space.", "Update Aitvaras on Phone first." Then
   the button is **Try Again**. Menu: Delete.
 - More than five rows: the rest behind **Show All**.
 - **The notification** is "“Report.pdf” from Home server", with the sender's note or else the chat's name. Pressing

@@ -99,9 +99,6 @@ class SharedFiles(private val context: Context) {
         return uri(file)
     }
 
-    /** Shows a copy of the file at [path] in the app the user has for it. False when there is none. */
-    suspend fun open(path: String, name: String, type: String): Boolean = view(forApps(path, name), type)
-
     /** A copy of the file at [path] that other apps may be given. */
     suspend fun forApps(path: String, name: String): File = withContext(Dispatchers.IO) {
         val folder = File(opened, UUID.randomUUID().toString()).apply { mkdirs() }
@@ -161,7 +158,7 @@ class SharedFiles(private val context: Context) {
 
     companion object {
         /** No app says it opens this, so Android is asked for every app. */
-        private const val UNKNOWN = "application/octet-stream"
+        const val UNKNOWN = "application/octet-stream"
 
         /** The core's own limit for a file. */
         const val MAX_BYTES = 100L * 1024 * 1024

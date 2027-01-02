@@ -110,7 +110,8 @@ struct DeviceFilesGroup: View {
     @State private var all = false
     @State private var deleting: PlacedFile?
     @State private var busy = false
-    @State private var said: String?
+    /// What came of sending, and to which device: the page can change under it.
+    @State private var said: (to: String, line: String)?
 
     private static let shown = 5
     private var device: PairedDevice? { session.devices.first { $0.id == place.deviceId } }
@@ -127,7 +128,7 @@ struct DeviceFilesGroup: View {
                         .disabled(disabled)
                 }
                 if let device {
-                    SettingsRow(label: said ?? "Send a file to \(device.name)") {
+                    SettingsRow(label: said.flatMap { $0.to == device.id ? $0.line : nil } ?? "Send a file to \(device.name)") {
                         Button("Send File…") { send(to: device) }
                             .disabled(busy)
                     }
@@ -168,7 +169,7 @@ struct DeviceFilesGroup: View {
         busy = true
         Task {
             defer { busy = false }
-            if let line = await session.sendFile(to: device) { said = line }
+            if let line = await session.sendFile(to: device) { said = (device.id, line) }
         }
     }
 

@@ -315,7 +315,8 @@ Within D51. Any file, from any of the user's devices to any other one.
 - **Opening** is the user's click: Quick Look on the Mac, the app the user has for it on
   the phone. A server shows nothing: `aitvarasd files` lists what it got with the
   path, and `aitvarasd files --delete <id>` deletes one.
-- **An app package on the phone** goes to Android's installer. Aitvaras first says what
+- **An app package on the phone,** whatever its name says and also one from a chat, goes
+  to Android's installer. Aitvaras first says what
   it is: the app's name, its package name, the version and who sent it. Android then asks
   once more, says whether it replaces an installed one (only Android knows, without a
   permission to list every app), and refuses a package that is
