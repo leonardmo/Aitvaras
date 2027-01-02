@@ -444,6 +444,13 @@
     {"name": "Started, and not in the list yet", "state": "started", "title": "Started a subchat", "button": "Open", "waits": false},
     {"name": "It couldn't start", "state": "failed", "title": "Couldn't start. Its device, account or model may no longer be available", "button": "Dismiss", "waits": false}
   ],
+  "limits": [
+    {"name": "Today: the time alone", "reason": "5-hour limit reached", "now": "2027-01-01T18:10:00Z", "resets": "2027-01-01T20:01:30Z", "title": "5-hour limit reached. It resets at 8:01 PM."},
+    {"name": "Another day: the day too", "reason": "Weekly limit reached", "now": "2027-01-01T18:10:00Z", "resets": "2027-01-08T15:01:30Z", "title": "Weekly limit reached. It resets on Friday, January 8 at 3:01 PM."},
+    {"name": "A few hours on, but after midnight", "reason": "5-hour limit reached", "now": "2027-01-01T22:10:00Z", "resets": "2027-01-02T01:05:30Z", "title": "5-hour limit reached. It resets on Saturday, January 2 at 1:05 AM."},
+    {"name": "Nobody knows when", "reason": "Usage limit reached", "now": "2027-01-01T18:10:00Z", "resets": null, "title": "Usage limit reached. It isn't known when it resets."},
+    {"name": "From an older device", "reason": "", "now": "2027-01-01T18:10:00Z", "resets": null, "title": "Usage limit reached. It isn't known when it resets."}
+  ],
   "waiting": [
     {"name": "Sent while the agent works", "working": true, "message": {"fitsTurn": true}, "note": "Sends when the turn is done", "buttons": ["Send in between", "Interrupt now"]},
     {"name": "One the running turn can't take", "working": true, "message": {}, "note": "Sends when the turn is done", "buttons": ["Interrupt now"]},

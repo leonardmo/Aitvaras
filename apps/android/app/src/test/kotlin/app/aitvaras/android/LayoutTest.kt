@@ -87,12 +87,10 @@ import app.aitvaras.android.ui.chat.LocalTiles
 import app.aitvaras.android.ui.chat.ModeChip
 import app.aitvaras.android.ui.chat.LocalModelNotice
 import app.aitvaras.android.ui.chat.AccountChoice
-import app.aitvaras.android.ui.chat.limitTitle
 import app.aitvaras.android.ui.chat.partsShown
 import uniffi.aitvaras_viewmodels.AgentAccount
 import uniffi.aitvaras_viewmodels.SignInState
 import uniffi.aitvaras_viewmodels.SwitchNote
-import uniffi.aitvaras_viewmodels.UsageLimitOptions
 import app.aitvaras.android.ui.chat.ModelChip
 import app.aitvaras.android.ui.chat.QuestionBody
 import app.aitvaras.android.ui.chat.ExplainBlock
@@ -607,13 +605,6 @@ class LayoutTest {
 
     @Test
     fun theEffortGoesBeforeTheAccount() = assertEquals(listOf(2, 1, 1, 0), listOf(100, 99, 80, 79).map { partsShown(it, 50, 30, 20) })
-
-    @Test
-    fun aStopNamesItsLimit() {
-        val limit = UsageLimitOptions(false, null, false, emptyList())
-        assertEquals("Weekly limit reached.", limitTitle(limit, "Weekly limit reached"))
-        assertEquals("Usage limit reached.", limitTitle(limit, ""))
-    }
 
     @Test
     fun fullAccessWithoutALimitEndsWithOneTap() {

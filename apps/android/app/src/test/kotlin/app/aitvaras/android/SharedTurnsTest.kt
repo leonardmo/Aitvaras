@@ -34,7 +34,11 @@ import app.aitvaras.android.session.note
 import app.aitvaras.android.session.waits
 import app.aitvaras.android.session.ways
 import app.aitvaras.android.ui.chat.countedBelow
+import app.aitvaras.android.ui.chat.limitTitle
 import java.io.File
+import java.time.Instant
+import java.time.ZoneOffset
+import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.json.JSONArray
@@ -66,6 +70,7 @@ import uniffi.aitvaras_viewmodels.TranscriptRow
 import uniffi.aitvaras_viewmodels.TurnActivity
 import uniffi.aitvaras_viewmodels.TurnPhase
 import uniffi.aitvaras_viewmodels.TurnStuck
+import uniffi.aitvaras_viewmodels.UsageLimitOptions
 import app.aitvaras.android.session.ServerAnswer
 import app.aitvaras.android.session.ServerAnswers
 import app.aitvaras.android.ui.ButtonKind
@@ -411,6 +416,17 @@ class SharedTurnsTest {
             val card = case.text("card")?.let { HandoverCardView("a", null, it == "summarizing", null) }
             assertEquals(name, case.text("note"), message.note(working, case.optBoolean("paused"), card))
             assertEquals(name, case.getJSONArray("buttons").map { it as String }, message.ways(working, card).map { it.title })
+        }
+    }
+
+    @Test
+    fun aUsageLimitSaysWhichAndWhen() {
+        val limits = cases.getJSONArray("limits").map { it as JSONObject }
+        assertTrue(limits.isNotEmpty())
+        for (case in limits) {
+            val resets = case.text("resets")?.let { Instant.parse(it).toEpochMilli().toULong() }
+            val title = limitTitle(UsageLimitOptions(true, resets, false, emptyList()), case.getString("reason"), Instant.parse(case.getString("now")), ZoneOffset.UTC, Locale.US)
+            assertEquals(case.getString("name"), case.getString("title"), title.replace('\u202f', ' '))
         }
     }
 

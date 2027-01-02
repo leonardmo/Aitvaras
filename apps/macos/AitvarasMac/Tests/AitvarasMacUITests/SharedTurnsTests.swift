@@ -23,6 +23,7 @@ final class SharedTurnsTests: XCTestCase {
         let subchatList: [SubchatList]
         let strip: [Strip]
         let starts: [Start]
+        let limits: [Limit]
         let waiting: [Waiting]
         let handed: [Handed]
     }
@@ -43,6 +44,14 @@ final class SharedTurnsTests: XCTestCase {
         let note: String?
         let open: [[String]]
         let opens: String?
+    }
+
+    private struct Limit: Decodable {
+        let name: String
+        let reason: String
+        let now: String
+        let resets: String?
+        let title: String
     }
 
     private struct Waiting: Decodable {
@@ -611,6 +620,21 @@ final class SharedTurnsTests: XCTestCase {
         }
         XCTAssertEqual(WaitingWay.inBetween.action("a"), .sendQueuedIntoTurn(id: "a"))
         XCTAssertEqual(WaitingWay.interrupt.action("a"), .sendQueuedNow(id: "a"))
+    }
+
+    func testAUsageLimitSaysWhichAndWhen() throws {
+        let limits = try cases().limits
+        XCTAssertFalse(limits.isEmpty)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "UTC"))
+        for one in limits {
+            let resets = try one.resets.map { try UInt64(Date($0, strategy: .iso8601).timeIntervalSince1970 * 1000) }
+            let limit = UsageLimitOptions(autoContinue: true, continuesAtMs: resets, keepAwake: false, continueWith: [])
+            let title = StopRow.limitTitle(
+                limit, reason: one.reason, now: try Date(one.now, strategy: .iso8601), calendar: calendar,
+                locale: Locale(identifier: "en_US"))
+            XCTAssertEqual(title.replacingOccurrences(of: "\u{202F}", with: " "), one.title, one.name)
+        }
     }
 
     private func line(_ fact: TurnSummary.Fact) -> String {

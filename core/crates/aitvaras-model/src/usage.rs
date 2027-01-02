@@ -11,6 +11,9 @@ pub const WEEK: u64 = 7 * DAY;
 /// How long a name from a CLI may be, in characters.
 const NAME: usize = 40;
 const SHORT_NAME: usize = 12;
+/// From here on, a limit can be the one a turn stopped at although newer
+/// figures don't say it is used up.
+const NEARLY_FULL: u8 = 90;
 /// More limits than any subscription has.
 pub const MOST_LIMITS: usize = 20;
 
@@ -152,6 +155,19 @@ impl UsageLimit {
             name: Some(name),
             ..limit
         })
+    }
+
+    /// Whether it limits `model`, or all of the account.
+    fn counts_for(&self, model: Option<&str>) -> bool {
+        match (&self.model, model) {
+            (Some(name), Some(model)) => names_model(name, model),
+            _ => true,
+        }
+    }
+
+    /// Whether it hasn't reset at `now` (Unix seconds).
+    fn runs(&self, now: u64) -> bool {
+        self.resets_at.is_none_or(|resets| resets > now)
     }
 
     /// Whether it is a window of the whole account.
@@ -361,19 +377,87 @@ impl UsageLimits {
         model: Option<&str>,
         now: u64,
     ) -> Option<&UsageLimit> {
-        let counts = |limit: &UsageLimit| match (&limit.model, model) {
-            (Some(name), Some(model)) => names_model(name, model),
-            _ => true,
-        };
         let mut found = self.limits.iter().filter(|limit| match resets_at {
             Some(at) => limit.resets_at == Some(at),
-            None => {
-                limit.used_percent >= 100
-                    && counts(limit)
-                    && limit.resets_at.is_none_or(|resets| resets > now)
-            }
+            None => limit.used_percent >= 100 && limit.counts_for(model) && limit.runs(now),
         });
         found.next().filter(|_| found.next().is_none())
+    }
+
+    /// The limit called `name` ([`UsageLimit::stop_name`]) that hasn't reset
+    /// at `now` (Unix seconds).
+    pub fn called(&self, name: &str, now: u64) -> Option<&UsageLimit> {
+        self.limits
+            .iter()
+            .find(|limit| limit.stop_name() == name && limit.runs(now))
+    }
+
+    /// The limit a turn most likely stopped at when nobody says which: the
+    /// fullest of those for `model` that haven't reset at `now` (Unix
+    /// seconds). Of several that are used up it is the last to reset, because
+    /// nothing goes on before. Of others that are as full it is the first.
+    pub fn fullest(&self, model: Option<&str>, now: u64) -> Option<&UsageLimit> {
+        let counting = || {
+            self.limits
+                .iter()
+                .filter(|limit| limit.counts_for(model) && limit.runs(now))
+        };
+        let most = counting().map(|limit| limit.used_percent).max()?;
+        let mut of_these = counting().filter(|limit| limit.used_percent == most);
+        let first = of_these.next()?;
+        Some(of_these.fold(first, |best, limit| {
+            let later = limit.resets_at > best.resets_at;
+            if later == (most >= 100) { limit } else { best }
+        }))
+    }
+
+    /// The limit a turn stopped at without saying when it resets: the one
+    /// it named, or else the fullest, if that is as good as used up. A wrong
+    /// guess could mean days.
+    pub fn stopped_at(
+        &self,
+        named: Option<&str>,
+        model: Option<&str>,
+        now: u64,
+    ) -> Option<&UsageLimit> {
+        match named {
+            Some(name) => self.called(name, now),
+            None => self
+                .fullest(model, now)
+                .filter(|limit| limit.used_percent >= NEARLY_FULL),
+        }
+    }
+
+    /// The limit a chat that waits for the one called `planned` waits for by
+    /// these newer figures, if they say anything about it. Another or a
+    /// later one counts only when it is used up, or a right plan would turn
+    /// into days: after a reset the figures start from nothing and say
+    /// nothing about the stop.
+    pub fn replanned(
+        &self,
+        planned: Option<&str>,
+        timed: bool,
+        model: Option<&str>,
+        now: u64,
+    ) -> Option<&UsageLimit> {
+        let nearly_full = |limit: &&UsageLimit| limit.used_percent >= NEARLY_FULL;
+        let limit = self.fullest(model, now).filter(nearly_full)?;
+        // Another model's limit, for all anyone knows.
+        let unsure = model.is_none() && !limit.is_account_window();
+        let known = planned.and_then(|name| self.called(name, now));
+        if limit.used_percent >= 100 && !(unsure && (timed || planned.is_some())) {
+            return Some(limit);
+        }
+        if !timed {
+            return match planned {
+                Some(_) => known.filter(nearly_full),
+                None => Some(limit),
+            };
+        }
+        known
+            .is_some_and(|planned| !nearly_full(&planned) && limit.resets_at < planned.resets_at)
+            .then_some(limit)
+            .filter(|_| !unsure)
     }
 }
 
@@ -491,6 +575,71 @@ mod tests {
             serde_json::from_str::<UsageLimits>(&stored).unwrap(),
             limits
         );
+    }
+
+    #[test]
+    fn without_a_name_it_is_the_fullest_limit_for_the_model() {
+        let of = |five_hours: f64, week: f64| -> UsageLimits {
+            [
+                UsageLimit::window(FIVE_HOURS, five_hours, Some(50)).unwrap(),
+                UsageLimit::window(WEEK, week, Some(900)).unwrap(),
+                UsageLimit::of_model("Spark", 99.0, Some(700), None).unwrap(),
+            ]
+            .into_iter()
+            .collect()
+        };
+        let name = |limits: UsageLimits, now| {
+            limits
+                .fullest(Some("gpt-6.2-sol"), now)
+                .map(UsageLimit::stop_name)
+        };
+        assert_eq!(name(of(98.0, 15.0), 1).unwrap(), "5-hour limit");
+        assert_eq!(name(of(20.0, 97.0), 1).unwrap(), "Weekly limit");
+        assert_eq!(name(of(100.0, 100.0), 1).unwrap(), "Weekly limit");
+        assert_eq!(name(of(97.0, 97.0), 1).unwrap(), "5-hour limit");
+        assert_eq!(name(of(98.0, 15.0), 50).unwrap(), "Weekly limit");
+        assert_eq!(name(of(98.0, 15.0), 900), None, "all have reset");
+        let spark = of(98.0, 15.0);
+        let spark = spark.fullest(Some("gpt-5.3-spark"), 1).unwrap();
+        assert_eq!(spark.stop_name(), "Spark limit");
+    }
+
+    #[test]
+    fn newer_figures_change_a_plan_only_when_they_say_something_about_it() {
+        let of = |five_hours: f64, week: f64| -> UsageLimits {
+            [(FIVE_HOURS, five_hours, 50), (WEEK, week, 900)]
+                .into_iter()
+                .filter_map(|(length, used, resets)| UsageLimit::window(length, used, Some(resets)))
+                .collect()
+        };
+        let to = |limits: UsageLimits, planned, timed| {
+            limits
+                .replanned(planned, timed, None, 1)
+                .map(UsageLimit::stop_name)
+        };
+        let (five, week) = ("5-hour limit", "Weekly limit");
+        assert_eq!(to(of(99.0, 80.0), Some(week), true).unwrap(), five);
+        assert_eq!(to(of(100.0, 15.0), Some("Opus limit"), true).unwrap(), five);
+        assert_eq!(to(of(100.0, 100.0), Some(five), true).unwrap(), week);
+        assert_eq!(to(of(98.0, 15.0), None, false).unwrap(), five);
+        assert_eq!(to(of(20.0, 60.0), None, false), None, "no guess");
+        assert_eq!(to(of(2.0, 95.0), Some(five), false), None, "not that one");
+        assert_eq!(to(of(95.0, 97.0), Some(five), false).unwrap(), five);
+        assert_eq!(to(of(2.0, 100.0), Some(five), false).unwrap(), week);
+        assert_eq!(to(of(2.0, 15.0), Some(five), true), None, "reset early");
+        assert_eq!(to(of(95.0, 15.0), Some("Opus limit"), true), None);
+        assert_eq!(to(of(2.0, 92.0), Some(five), true), None, "reset, week on");
+        assert_eq!(to(of(94.0, 96.0), Some(five), true), None, "older figures");
+        // Nobody knows which model the chat runs on.
+        let mut limits = of(100.0, 15.0).limits;
+        limits.extend(UsageLimit::of_model("Opus", 100.0, Some(900), None));
+        let all: UsageLimits = limits.into_iter().collect();
+        assert_eq!(to(all.clone(), Some(five), true), None);
+        assert_eq!(to(all, None, true), None, "the agent said when");
+        let mut limits = of(5.0, 20.0).limits;
+        limits.extend(UsageLimit::of_model("Opus", 95.0, Some(20), None));
+        let all: UsageLimits = limits.into_iter().collect();
+        assert_eq!(to(all, Some(week), true), None);
     }
 
     #[test]

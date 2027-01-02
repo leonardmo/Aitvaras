@@ -365,3 +365,21 @@ async fn claude_gives_a_message_back_late() {
     let events = events(&agent).await;
     assert_eq!(end(&events), (vec![], TurnOutcome::Completed));
 }
+
+/// Claude Code is asked to call back after its tools only where the agent has
+/// Aitvaras's step list.
+#[tokio::test(start_paused = true)]
+async fn claude_hears_of_the_step_reminder_at_the_start() {
+    for offered in [true, false] {
+        let sink = Arc::new(Sink::new(|frame| {
+            vec![json!({ "type": "control_response", "response": {
+                "subtype": "success", "request_id": frame["request_id"],
+                "response": { "commands": [] }
+            }})]
+        }));
+        let agent = ClaudeAdapter::new(sink.clone(), CWD, None).with_steps(offered);
+        agent.start(SessionStart::New).await.unwrap();
+        let hooks = &sink.sent()[0]["request"]["hooks"]["PostToolUse"];
+        assert_eq!(hooks.is_array(), offered, "{hooks}");
+    }
+}

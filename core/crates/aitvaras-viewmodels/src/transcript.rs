@@ -1384,6 +1384,11 @@ fn caught_up(count: u64, how: &aitvaras_agents::transcript::Handover) -> String 
     }
 }
 
+/// "5-hour limit reached".
+pub(crate) fn limit_reached(limit: Option<&str>) -> String {
+    format!("{} reached", limit.unwrap_or("Usage limit"))
+}
+
 pub(crate) fn describe(marker: &Marker) -> (String, MarkerTone) {
     match marker {
         Marker::CaughtUp { count, how, .. } => (caught_up(*count, how), MarkerTone::Info),
@@ -1406,10 +1411,9 @@ pub(crate) fn describe(marker: &Marker) -> (String, MarkerTone) {
         Marker::Stopped(outcome) => match outcome {
             TurnOutcome::Completed => ("Done".into(), MarkerTone::Info),
             TurnOutcome::Interrupted => ("Stopped by you".into(), MarkerTone::Warning),
-            TurnOutcome::UsageLimit { limit, .. } => (
-                format!("{} reached", limit.as_deref().unwrap_or("Usage limit")),
-                MarkerTone::Warning,
-            ),
+            TurnOutcome::UsageLimit { limit, .. } => {
+                (limit_reached(limit.as_deref()), MarkerTone::Warning)
+            }
             TurnOutcome::Failed(kind) => (
                 match kind {
                     FailureKind::SignedOut => "Signed out of the agent",

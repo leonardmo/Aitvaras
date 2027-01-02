@@ -17,7 +17,7 @@
 8 core/crates/aitvaras-agents/src/login.rs fixed: flags of the sign-in command
 8 core/crates/aitvaras-agents/src/pi.rs fixed: flags Pi is started with
 16 core/crates/aitvaras-agents/src/registries.rs old: hosts of package registries
-36 core/crates/aitvaras-agents/src/sandbox.rs guard: paths of keys and logins agents may not read
+40 core/crates/aitvaras-agents/src/sandbox.rs guard: paths of keys and logins agents may not read
 8 core/crates/aitvaras-agents/src/transport.rs fixed: the proxy variables
 17 core/crates/aitvaras-agents/src/user_shell.rs old: variables of build tools taken from the user's shell
 8 core/crates/aitvaras-chat/src/attachments.rs fixed: picture formats

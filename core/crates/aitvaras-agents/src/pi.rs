@@ -1465,6 +1465,13 @@ impl PiProtocol {
         {
             parts.remove(0);
         }
+        if let Some(parts) = output.as_array_mut()
+            && parts
+                .last()
+                .is_some_and(|part| part["text"] == steps::REMINDER)
+        {
+            parts.pop();
+        }
         out.events.push(AgentEvent::ToolFinished {
             call: shown_as,
             status,
@@ -1830,6 +1837,8 @@ mod tests {
             std::fs::read_to_string(gate.join("aitvaras-gate.ts")).unwrap(),
             GATE
         );
+        assert!(GATE.contains(steps::REMINDER));
+        assert!(GATE.contains(&format!("const REMIND_AFTER = {};", steps::REMIND_AFTER)));
         let settings = std::fs::read_to_string(pi.join("settings.json")).unwrap();
         let settings: Value = serde_json::from_str(&settings).unwrap();
         assert_eq!(settings["compaction"]["reserveTokens"], 8_192);

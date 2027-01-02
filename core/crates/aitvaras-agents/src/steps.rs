@@ -5,6 +5,8 @@
 //! plan is. So a list always belongs to the chat whose agent wrote it, and a
 //! call has no side effect that would need the policy (D14).
 
+use std::cell::Cell;
+
 use aitvaras_model::is_memory_write;
 use aitvaras_model::usage::plain_name;
 use serde_json::Value;
@@ -15,6 +17,49 @@ use crate::launch::{GATEWAY_SERVER, SET_STEPS_TOOL};
 /// The most steps of one list, and the most characters of one step.
 pub const MOST_STEPS: usize = 30;
 pub const STEP_LENGTH: usize = 200;
+
+/// After this many actions without a new list, the agent is reminded of it.
+pub const REMIND_AFTER: u32 = 10;
+
+/// What the agent gets then, along with something it reads anyway: no turn
+/// and no request of its own, and no row in the chat.
+pub const REMINDER: &str = "[Aitvaras] Your step list is behind your work. Update it with your \
+next tool calls, without a word about it to the user. Check it once more before your final reply: \
+mark what you did as done, and leave open only what isn't.";
+
+/// Whether the list of a turn fell behind the agent's own actions.
+#[derive(Clone, Debug, Default)]
+pub struct Watch {
+    /// It has a list with a step that isn't done.
+    open: bool,
+    actions: u32,
+    due: Cell<bool>,
+}
+
+impl Watch {
+    /// The agent sent its list.
+    pub fn listed(&mut self, steps: &[PlanStep]) {
+        *self = Watch {
+            open: steps
+                .iter()
+                .any(|step| step.status != StepStatus::Completed),
+            ..Watch::default()
+        };
+    }
+
+    /// The agent called another tool.
+    pub fn acted(&mut self) {
+        self.actions += 1;
+        if self.open && self.actions.is_multiple_of(REMIND_AFTER) {
+            self.due.set(true);
+        }
+    }
+
+    /// Whether to remind the agent now. Yes once each time.
+    pub fn take(&self) -> bool {
+        self.due.take()
+    }
+}
 
 /// Whether `tool`, as the CLI names it, is the gateway's step list.
 pub fn is_call(tool: &str) -> bool {
@@ -91,6 +136,34 @@ mod tests {
         ] {
             assert!(!is_call(other), "{other}");
         }
+    }
+
+    #[test]
+    fn a_list_that_falls_behind_is_reminded_of_every_ten_actions() {
+        let list = |status| {
+            vec![PlanStep {
+                text: "Read".into(),
+                status,
+            }]
+        };
+        let reminded = |watch: &mut Watch, actions: u32| {
+            (1..=actions)
+                .filter(|_| {
+                    watch.acted();
+                    watch.take()
+                })
+                .count()
+        };
+        let mut watch = Watch::default();
+        assert_eq!(reminded(&mut watch, 50), 0, "no list, nothing to remind of");
+        watch.listed(&list(StepStatus::InProgress));
+        assert_eq!(reminded(&mut watch, 9), 0);
+        watch.listed(&list(StepStatus::Pending));
+        assert_eq!(reminded(&mut watch, 9), 0, "a new list starts again");
+        assert_eq!(reminded(&mut watch, 1), 1);
+        assert_eq!(reminded(&mut watch, 20), 2);
+        watch.listed(&list(StepStatus::Completed));
+        assert_eq!(reminded(&mut watch, 50), 0, "all is done");
     }
 
     #[test]

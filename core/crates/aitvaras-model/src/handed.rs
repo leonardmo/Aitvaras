@@ -13,7 +13,8 @@ use crate::ChatId;
 /// Sent by Continue, and by Aitvaras when a chat goes on by itself.
 pub const CONTINUE: &str = "Continue where you stopped.";
 
-const START: &str = "[Aitvaras] You are a subchat of the chat ";
+/// How a subchat's task starts.
+pub const START: &str = "[Aitvaras] You are a subchat of the chat ";
 const TASK: &str = ", which gave you the task below";
 const EDITED: &str = ", as the user changed it";
 

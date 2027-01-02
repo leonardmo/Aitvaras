@@ -895,9 +895,16 @@ that of the project used last.
     nothing switches back when the limit resets. Until
     profiles and models exist in the core, the choices are the other agent
     CLIs.
-  - Auto-continue fires at the reset time the agent reported, plus 30
-    seconds. Without one it waits for the user. It stays with the device
-    where the limit was hit: a Move doesn't take it along.
+  - Auto-continue fires at the limit's reset, plus 30 seconds and never
+    sooner than a minute. When the agent doesn't say which limit it was,
+    Aitvaras asks it for new figures and takes the fullest limit that counts
+    for the model, if at least 90% of it is used; of several that are used
+    up, the last to reset. A limit the agent named isn't swapped for a guess. Newer
+    figures correct the limit and the time while the chat waits, to a later
+    one only when that limit is used up. A reset that
+    has passed is never used, and without a known one the chat waits for the
+    user and says so. It stays with the device where the limit was hit: a
+    Move doesn't take it along.
 - **Turns the agent starts itself** (a wake-up, a finished background task, a
   monitor) get a compact marker instead of a user bubble, and are recorded as
   autonomous with their reason.
@@ -1024,7 +1031,10 @@ above; the Mac or the phone in the user's hand only shows it.
   answers, tool calls with their arguments, tool output (the up to 16 KB a
   row shows), thinking and attachment names. Matching ignores case and
   accents. Each word matches a prefix, and all words must match the same
-  row. The index updates with stored rows and rebuilds on open if missing.
+  row. The index updates with stored rows. When an update reads them differently,
+  or the index is missing, the writer makes it again bit by bit while it has
+  nothing else to do, also across restarts; the app never waits for that at the
+  start, and what was found before is found meanwhile.
   A partial answer stays live until it becomes a row. New rows keep the
   activity panel's thinking summary (up to 1,200 bytes) alongside the
   following tool, plan, request or answer. Memory, project history,

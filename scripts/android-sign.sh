@@ -22,6 +22,9 @@ zipalign=$("$scripts/android-sdk.sh" zipalign)
 password=()
 if [ -n "${ANDROID_SIGNING_PASSWORD_VARIABLE:-}" ]; then
     password=(--ks-pass "env:$ANDROID_SIGNING_PASSWORD_VARIABLE")
+elif [ -t 0 ] && [ ! -t 1 ]; then
+    echo "✗ Run this without a pipe or a file behind it: the password would be shown while you type." >&2
+    exit 1
 fi
 rm -f "$signed"
 "$apksigner" sign --ks "$keystore" --ks-type PKCS12 ${password[@]+"${password[@]}"} \

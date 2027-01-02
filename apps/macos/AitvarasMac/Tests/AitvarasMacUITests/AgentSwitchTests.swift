@@ -40,12 +40,6 @@ final class AgentSwitchTests: XCTestCase {
             "Claude Code (Work), Sonnet, High")
     }
 
-    func testAStopNamesItsLimit() {
-        let limit = UsageLimitOptions(autoContinue: false, continuesAtMs: nil, keepAwake: false, continueWith: [])
-        XCTAssertEqual(StopRow.limitTitle(limit, reason: "Weekly limit reached"), "Weekly limit reached.")
-        XCTAssertEqual(StopRow.limitTitle(limit, reason: ""), "Usage limit reached.")
-    }
-
     func testTheCatchUpLineAndCardNameTheCount() {
         XCTAssertEqual(
             CatchUpLine.text(handover(over: false)),
