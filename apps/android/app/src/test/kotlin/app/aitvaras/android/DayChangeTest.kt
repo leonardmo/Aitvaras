@@ -99,5 +99,16 @@ class DayChangeTest {
         compose.onNodeWithText("Today").assertExists()
     }
 
+    @Test
+    fun anEntryOfTheSameDayShowsTheNewZonesTime() {
+        session.activity.apply(listOf(ActivityPatch.Reset(listOf(row(1uL, ms(14, 5))), 1uL, 0uL)))
+        compose.setContent { AitvarasTheme(dark = false) { ActivityScreen(session) { ms(15, 0) } } }
+        compose.onNodeWithText("2:05", substring = true).assertExists()
+
+        TimeZone.setDefault(TimeZone.getTimeZone("Europe/London"))
+        system(Intent.ACTION_TIMEZONE_CHANGED)
+        compose.onNodeWithText("1:05", substring = true).assertExists()
+    }
+
     private fun row(seq: ULong, at: Long, detail: String? = null) = ActivityRow(seq, "id-$seq", "Bash", "Entry $seq", detail, emptyList(), ActivityOutcome.SUCCEEDED, "Ran", null, null, at.toULong())
 }

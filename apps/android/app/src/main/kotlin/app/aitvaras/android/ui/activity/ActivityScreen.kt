@@ -77,6 +77,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 import kotlinx.coroutines.delay
 import uniffi.aitvaras_viewmodels.ActivityOutcome
 import uniffi.aitvaras_viewmodels.ActivityRow
@@ -207,7 +208,7 @@ fun ActivityScreen(session: Session, clock: () -> Long = System::currentTimeMill
                 }
             }
             for ((day, inside) in days) group("day $day", ActivityWords.day(day, today.day), inside, { it.seq.toLong() }) { entry ->
-                Entry(entry, entry.seq == target, theirs?.explaining(entry.seq), theirs?.let { session.explain(it.device, entry) })
+                Entry(entry, today.zone, entry.seq == target, theirs?.explaining(entry.seq), theirs?.let { session.explain(it.device, entry) })
             }
         }
     }
@@ -237,7 +238,7 @@ fun ActivityScreen(session: Session, clock: () -> Long = System::currentTimeMill
 private const val EDGE = 20uL
 
 @Composable
-private fun Entry(row: ActivityRow, found: Boolean, explaining: Explaining?, explain: Explain?) {
+private fun Entry(row: ActivityRow, zone: ZoneId, found: Boolean, explaining: Explaining?, explain: Explain?) {
     var open by remember { mutableStateOf(false) }
     val context = LocalContext.current
     Column(Modifier.background(if (found) T.Color.Surface.selection() else Color.Transparent).clickable(onClickLabel = if (open) "Hide details" else "Show details") { open = !open }) {
@@ -251,7 +252,8 @@ private fun Entry(row: ActivityRow, found: Boolean, explaining: Explaining?, exp
                 if (open && explaining != null && explain != null) ExplainBlock(explaining, explain)
             },
         ) {
-            Text(DateFormat.getTimeFormat(context).format(Date(row.createdMs.toLong())), color = T.Color.Text.secondary(), style = TypeRole.Footnote.style().copy(fontFeatureSettings = "tnum"))
+            val time = DateFormat.getTimeFormat(context).apply { timeZone = TimeZone.getTimeZone(zone) }
+            Text(time.format(Date(row.createdMs.toLong())), color = T.Color.Text.secondary(), style = TypeRole.Footnote.style().copy(fontFeatureSettings = "tnum"))
         }
     }
 }
