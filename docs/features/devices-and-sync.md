@@ -253,10 +253,74 @@ Decisions: D1, D5, D7, D8, D9, D11.
     clear "device offline" result: connecting gives up after 3 seconds, and
     for 1 second after that (longer each time it fails again, up to 10
     seconds), calls fail at once. It never hangs a turn.
+- **Files** go to another device by themselves, see "Sending a file to a device".
 - **Phones in the background.** Android keeps a lightweight connection while
   allowed. iOS (later) is woken by Apple push for a request and answers within
   its background window. Some capabilities, like file access, may need the app
   open, and the result says so.
+
+## Sending a file to a device
+
+Within D51. Any file, from any of the user's devices to any other one.
+
+- **Who sends.** An agent, with the tool `aitvaras_send_file`: a path in its chat's
+  folder, the device as `aitvaras_devices` names it, and a short note if it likes.
+  Or the user, with **Send to Device…** on a file of a chat or a project and on an
+  attachment.
+- **The tool** is offered in chats that work in a folder, subchats included, and not
+  in the Aitvaras chat or to background jobs. Its card says "Send “Report.pdf”
+  (2.1 MB) to “Phone”". The device is fixed when the card shows; two devices with the
+  same name are refused with both codes, and the agent names the code.
+- **Which files.** A regular file inside the chat's folder, after following links, up
+  to 400 MB. Folders, devices, files with a second hard link and everything agents may
+  not read (keys, logins, browser data) are refused as in "Attachments". The file is
+  copied once the call is allowed, from the same open file that was checked, and the
+  copy is what is sent.
+- **The way.** The sender stores the file and a row in its own database, then offers
+  it: a random id, the name, size, SHA-256, the note, and which chat and agent sent
+  it. The receiver answers only a device that belongs to the user's devices, checks
+  its switch, the size and its free space, and fetches the file in pieces of 512 KB.
+  Only what arrived whole and with the right hash is kept. It then answers, and the
+  sender deletes its copy.
+  - The same offer again, after a lost answer, is answered with "I have it" and
+    stored once.
+  - Broken off in the middle, nothing is left there, and the next try starts over.
+  - A piece is served only to the device the file is for, and only while the file
+    waits.
+- **Away.** The tool answers at once: sent, or "waits until Phone is reachable".
+  The sender tries again each time it reaches that device, a resting phone included:
+  a file is something the phone tells the user about (D9). A phone with "Stay
+  connected" off gets it when Aitvaras is opened.
+- **When it can't arrive:** the device doesn't take files, hasn't enough space, or runs a
+  version that doesn't know this. The row then says so and isn't tried again by itself,
+  except after an update of that device. The user can try again or delete it.
+- **Limits,** so a hacked device can't fill another: one file at a time from each
+  device, at least 1 GB stays free, and at most 50 files of one device wait to be
+  opened; more are refused until the user opened or deleted some.
+- **What the receiver keeps.** The file in `received/` in its state folder, readable by the
+  user only and never by agents, until the user deletes it. The name is the sender's
+  word: its last part only, without control characters and those that turn the reading
+  direction, so "fdp.exe" can't look like "exe.pdf". On a Mac the file is marked as
+  downloaded (quarantine), so macOS checks what the user opens from it.
+- **Telling the user.** One notification for each file, "“Report.pdf” from Home server",
+  with the chat's name below it. It never waits for another device that is in use (D41): the
+  file is on this one. On a locked phone it says only "A file arrived".
+- **Opening** is the user's click: Quick Look on the Mac, the app the user has for it on
+  the phone. A server shows nothing: `aitvarasd files` lists what it got with the
+  path, and `aitvarasd files delete <id>` deletes one.
+- **An app package on the phone** goes to Android's installer. Aitvaras first says what
+  it is: the app's name, its package name, the version, whether it replaces an installed
+  one, and who sent it. Android then asks once more, and refuses a package that is
+  signed differently from the installed one. Each build of an own app must therefore be signed
+  with the same key.
+  - **The permission.** Android lets an app hand over packages only after the user
+    allowed it in Android's settings ("Install unknown apps"). Aitvaras asks for it only
+    when the user opens an app package and it is missing, never at the start and never because a
+    file arrived. It is the same permission its own updates need. Android may close
+    Aitvaras when the answer changes; the file is still there afterwards.
+- **Unpaired:** files that wait for that device are deleted. What came from it stays.
+- **The log.** On the sender `device.file.send`, on the receiver `device.file.receive`,
+  each with file name, size, the other device, chat and agent; a refused one too.
 
 ## Updates
 

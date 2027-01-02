@@ -222,7 +222,8 @@ Confirmed by the #108 spike (`core/crates/aitvaras-mesh`).
   device checks, about every two minutes (a sleeping phone's own timers
   stand still), and it sends only what can become a notification, and at
   once what changes about the user's devices: one waits for a yes, asks to
-  use another one (D35), was let in or removed, or is reached elsewhere. The rest waits until the phone is
+  use another one (D35), was let in or removed, or is reached elsewhere. A file for
+  the phone (D51) comes too. The rest waits until the phone is
   in use again or asks by itself, about every 15 minutes. A device can say
   this only of itself, over its own connection. It opens nothing and keeps
   nothing open: removing a resting device cuts it off at once. A device on
@@ -1600,7 +1601,8 @@ background process, or a job that runs on a schedule or a trigger.
   default is Never. A device nobody may use is a client: it controls others
   and can't be used itself.
 - **Servers and Macs can be used, phones never.** A phone refuses every use,
-  also a chat moved to it, whatever its list says.
+  also a chat moved to it, whatever its list says. A file the user gets there
+  (D51) is no use.
 - **It opens the device.** A Mac with such a yes listens for connections, also
   when the user has a server (D9), on the addresses chosen in "Reachable on".
   Only paired devices get past the handshake. Beside a server and without any
@@ -1910,3 +1912,35 @@ subchat's text, so it is never chosen without a word.
   agent's oldest account, and the card says that it can't name it.
 - Changing this is security-relevant (AGENTS.md).
   → [features/chat.md](features/chat.md), "Subchats"
+
+### D51: Any file can go to one of the user's own devices 🔍
+"Send the PDF to my phone", "put the new build on my phone": one way for every
+kind of file, sent by the user or by an agent.
+- **A file is delivered, not pushed in.** The sending device offers it. The
+  receiving device decides, fetches it, checks its size and SHA-256 and keeps it
+  in a folder of its own. It never opens, runs, unpacks or installs a file by
+  itself, and no agent there is told about it (D19). The user opens it.
+- **Phones take files too.** That is no use of the device (D35): nothing runs, no
+  chat starts, nothing of the phone's is read. So it needs no "May use this device",
+  only that both devices belong to the user's devices. It is the one
+  thing a phone accepts that another device starts.
+- **The receiving device's policy decides** (D14). Each device has a switch,
+  **Receive files**, on by default, and only the user can change it, at the device or
+  on one that may use it. What arrives, and what is turned down, is in that device's
+  activity log with the sending device, chat and agent.
+- **Sending is a change** (`reversibleWrite`): Ask shows a card with the file, its
+  size and the device; Auto asks the reviewer; an exact grant is possible. The
+  sending device copies the file when it is approved, so what arrives is what
+  was approved. An agent can send only files its chat may read, out of the chat's
+  folder.
+- **A device that is away gets it later.** The sending device keeps the copy until it
+  is delivered, or until the user deletes it. Unpairing deletes it.
+- **Apps go to the system's own installer.** On Android, Open on an app package hands
+  it to Android, which asks the user. That is the only place where the kind of a file
+  decides something. Aitvaras needs Android's permission to install apps for it,
+  which it already has for its own updates (D32), and asks for it only when the user
+  opens such a file.
+- **Not done:** sending a folder (the agent packs it), sending to somebody else's
+  device, an agent that reads what arrived.
+- Changing it is security-relevant (AGENTS.md).
+  → [features/devices-and-sync.md](features/devices-and-sync.md), "Sending a file to a device"

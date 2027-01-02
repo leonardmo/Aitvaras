@@ -27,8 +27,10 @@ Groups, top to bottom, each only where it applies:
 5. **Notifications.**
 6. **May use “Home server”** ("May use this Mac" there): see below. Then where it
    is reachable.
-7. **Activity:** how long entries are kept, Clear….
-8. **Unpair…** (destructive, asks first); not on this Mac.
+7. **Files:** what waits for that device, what it got, and its switch: see
+   "Files between devices".
+8. **Activity:** how long entries are kept, Clear….
+9. **Unpair…** (destructive, asks first); not on this Mac.
 
 Offline: a bar says since when, and its settings are greyed.
 
@@ -163,6 +165,50 @@ The sheet, **Set up web search**:
 - The phone shows the group on the page of each device it may use. Without a
   service its row is "Set up web search" and opens the sheet; otherwise a tap
   opens a sheet with what the Mac has in the menu. The services are a list.
+
+## Files between devices
+
+Any file the user or an agent sends from one device to another (D51;
+`docs/features/devices-and-sync.md`, "Sending a file to a device"). The words are the
+core's, the same in both apps.
+
+- **Group Files** on a device's page. First row: **Receive files**, a switch. Its hint:
+  "From your other devices. Nothing opens or runs by itself."
+- **What arrived,** newest first, one row each: the file's icon and name; below it
+  who sent it, its size and when: "From Home server, chat “Garden” · 2.1 MB ·
+  14:05". One that wasn't opened has the blue dot of an unread chat. The note of the
+  sender is a second line in quotation marks.
+  - **Open** is the row's button, on the phone a tap on the row. Menu (•••), on the phone a sheet: **Show in
+    Finder** (Mac), **Save…** or **Share…** (phone), **Delete**, which asks first.
+  - On another device's page the rows have only Delete: the file is there.
+- **What waits for that device** is above it, on the page of the receiving device: "Waits
+  for Phone", and when it can't arrive why, in the warning color: "Phone doesn't take
+  files.", "Phone doesn't have enough space.", "Update Aitvaras on Phone first." Then
+  the button is **Try Again**. Menu: Delete.
+- More than five rows: the rest behind **Show All**.
+- **The notification** is "“Report.pdf” from Home server", with the chat's name. Pressing
+  it opens the file, as Open does. Pressing it for a file that is gone opens the
+  device's page.
+- **Open on the Mac** shows Quick Look, which has the system's own "Open with". It never
+  starts a program from a click in Aitvaras.
+- **Open on the phone** hands a copy to the app the user has for it. Without one: "No app
+  on this phone opens this file." with Save….
+- **Send to Device…** is in the menu of a file (chat files, project files, attachments).
+  It opens a menu with the user's other devices, on the phone a sheet. A device that isn't
+  reachable can be picked too: "Away, gets it later". Afterwards the notice says
+  "Sent to Phone." or "Phone gets it when it is reachable."
+
+**An app package on the phone.** Open shows a dialog before Android's own:
+
+- **Title:** "Install “Garden”?" with the app's name from the package.
+- **Below it:** "Version 1.4, app.example.garden. Sent from Home server, chat “Garden”."
+  and one of: "New on this phone." or "Replaces version 1.3."
+- **When it can't be read as an app:** "This file isn't an app that Android can read." and
+  only Close.
+- **Without Android's permission** one more sentence, "Android first asks whether Aitvaras
+  may install apps.", and the button is **Open Settings**. Back in Aitvaras the dialog is
+  still there, or Open brings it again.
+- **Foot:** Cancel and **Install…**. Android asks after it.
 
 ## Add device
 

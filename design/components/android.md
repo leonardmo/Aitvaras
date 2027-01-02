@@ -505,6 +505,9 @@ own: beside the chat there is no room.
   `devices-and-sign-in.md`, "May use this device"; the card is on top of
   Settings, where a waiting device's card is, and a line above the chats leads
   there.
+- **Files** (`devices-and-sign-in.md`, "Files between devices") is a group on This phone
+  and on each device's page. A tap on a row opens the file, its ••• the sheet with the
+  rest.
 - **This phone** starts with its name; empty, it is the phone's name in Android's
   settings. Then **Version**, as on the Mac's page (`devices-and-sign-in.md`).
 
@@ -585,8 +588,10 @@ As in [launch-and-notices.md](launch-and-notices.md), except for this:
 
 ## Notifications
 
-- Two channels: **Needs you** (approvals, questions, plans, waiting devices)
-  and **Chats** (finished, failed, stopped).
+- Three channels: **Needs you** (approvals, questions, plans, waiting devices),
+  **Chats** (finished, failed, stopped) and **Files** (one that arrived from another
+  device). Pressing one about a file opens the file; an app package shows its dialog
+  first.
 - **The number on the icon** (`launch-and-notices.md`) shows where the launcher
   supports it; others show a dot. Launchers take it from a notification, so while
   anything waits a silent one, "2 answers needed", is in the list, in a channel of its
