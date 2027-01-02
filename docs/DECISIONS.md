@@ -289,8 +289,8 @@ Confirmed by the #108 spike (`core/crates/aitvaras-mesh`).
     screen first, it is that only one. A hacked server that removes every
     device with a screen can let in one of its own. It can also give a
     device that pairs with it a wrong first set of keys, overwrite records
-    in the log that others haven't read yet (the new device then waits and
-    is approved again), lie about who removed a device, and, if it was
+    in the log, also those others read already, for a device that isn't in
+    yet (it then waits and is approved again, or has to be paired again), lie about who removed a device, and, if it was
     trusted before the upgrade, claim then to have a screen. It can tell
     another device that it was removed without removing it: that device
     then shows "Removed" and its own removals stay on it, while every other
@@ -482,8 +482,9 @@ format (UUIDv7) and ownership and version fields from the start.
     When it ends, also in the middle of a turn, the chat goes back to the
     mode it had before, or to the project's default if it started in Full
     access. Without a time limit it outlives a restart, holds for that one
-    chat only (no new chat starts with it), and the chat always says so,
-    with one click to end it. Only the user picks it, on this
+    chat only (no new chat starts with it), and the chat always says so, in
+    red. Ending it is the first entry in the menu of that button, so two
+    clicks at every width. Only the user picks it, on this
     device or on one they allowed to control it. With Pi, the harness for
     local models, it stops the questions but keeps the sandbox (D31).
   - Plan is not a mode but a separate toggle (#133).

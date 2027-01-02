@@ -411,6 +411,32 @@ fn admits(all: &[(Accepted, bool)], records: &[Signed]) -> Option<(DeviceRole, S
     None
 }
 
+/// Whether `record` was taken back, as far as this device's log says: by the
+/// one who signed it ([`WriteCtx::set_forgotten`]), or by a hacked device,
+/// which can make a key wait for a new introduction that way (D9). The key
+/// it's about may still have a copy.
+pub fn taken_back(conn: &Connection, record: &Signed) -> Result<bool, StoreError> {
+    let value: Option<String> = conn
+        .query_row(
+            "SELECT value FROM registers WHERE kind = 'toolMark' AND entity = ?1 AND field = ?2",
+            params![record_entity(record).as_bytes().as_slice(), field::SIGNED],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(value.as_deref() == Some("null"))
+}
+
+/// Whether `record` no longer counts on this device (`me`), since it was
+/// taken back. Not for a key that is in, and not for what this device signed
+/// itself: any device can write into the log, so only its own
+/// [`WriteCtx::set_forgotten`] ends that.
+fn ended(conn: &Connection, record: &Signed, me: Option<&str>) -> Result<bool, StoreError> {
+    Ok(record.kind != RecordKind::Role
+        && me != Some(record.signer.as_str())
+        && taken_back(conn, record)?
+        && devices::standing(conn, &record.key)? != Standing::Paired)
+}
+
 /// The entity ID of a signed record in the op log: what it says about
 /// which key, and who signed it.
 fn record_entity(record: &Signed) -> Uuid {
@@ -545,9 +571,15 @@ impl WriteCtx<'_> {
 
     /// Notes that this device forgot `device` (or no longer does, once it
     /// pairs with it again): a key that waits here isn't offered then. Only
-    /// on this device; nothing goes into the log.
+    /// on this device; the log hears of no removal. Of a key that isn't in,
+    /// this device also takes back what it signed.
     pub fn set_forgotten(&mut self, device: &str, forgotten: bool) -> Result<(), StoreError> {
         let device = device.to_ascii_lowercase();
+        if forgotten {
+            self.take_back(&device)?;
+        } else {
+            self.make_way(&device)?;
+        }
         let mut all = self::forgotten(self.conn())?;
         if all.contains(&device) == forgotten {
             return Ok(());
@@ -562,6 +594,58 @@ impl WriteCtx<'_> {
         }
         let json = serde_json::to_string(&all).map_err(|_| StoreError::Refused("can't encode"))?;
         self.set_meta(FORGOTTEN, Some(&json))
+    }
+
+    /// Lets this device sign anew for `key` when it pairs with it again: its
+    /// kept record would stand in the way, though the log no longer has it.
+    fn make_way(&mut self, key: &str) -> Result<(), StoreError> {
+        let me = meta(self.conn(), OWN)?;
+        for record in proofs_about(self.conn(), key)? {
+            if me.as_deref() == Some(record.signer.as_str()) && ended(self.conn(), &record, None)? {
+                self.drop_proof(&record)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn drop_proof(&mut self, record: &Signed) -> Result<(), StoreError> {
+        self.conn().execute(
+            "DELETE FROM device_proofs \
+             WHERE kind = ?1 AND mesh_id = ?2 AND role = ?3 AND signer = ?4",
+            params![
+                record.kind.as_str(),
+                record.key,
+                record.role.as_str(),
+                record.signer
+            ],
+        )?;
+        self.changed(Change::Devices);
+        Ok(())
+    }
+
+    /// Ends what this device signed for `key`, which isn't in: on a server
+    /// without a screen left, its old introduction alone would let the key
+    /// in. Also in the log, where it ends for the other devices, those that
+    /// join later too ([`WriteCtx::settle_devices`]).
+    fn take_back(&mut self, key: &str) -> Result<(), StoreError> {
+        if devices::standing(self.conn(), key)? == Standing::Paired {
+            return Ok(());
+        }
+        let Some(me) = meta(self.conn(), OWN)? else {
+            return Ok(());
+        };
+        for record in proofs_about(self.conn(), key)? {
+            if record.signer == me {
+                let entity = record_entity(&record);
+                self.local_op(EntityKind::ToolMark, entity, field::SIGNED, Value::Null)?;
+            }
+        }
+        self.conn().execute(
+            "DELETE FROM device_proofs WHERE mesh_id = ?1 AND signer = ?2",
+            params![key, me],
+        )?;
+        self.changed(Change::Devices);
+        Ok(())
     }
 
     fn set_meta(&mut self, key: &str, value: Option<&str>) -> Result<(), StoreError> {
@@ -747,21 +831,40 @@ impl WriteCtx<'_> {
     /// device signed, and accepts every key they let in, oldest first.
     /// Returns the newly accepted ones.
     pub fn settle_devices(&mut self, verify: &Verify<'_>) -> Result<Vec<String>, StoreError> {
-        let mut candidates: Vec<Signed> = {
+        let all: Vec<(Uuid, Signed)> = {
             let mut statement = self.conn().prepare_cached(
-                "SELECT value FROM registers WHERE kind = 'toolMark' AND field = ?1",
+                "SELECT entity, value FROM registers WHERE kind = 'toolMark' AND field = ?1",
             )?;
-            let rows = statement.query_map([field::SIGNED], |row| row.get::<_, String>(0))?;
+            let rows = statement.query_map([field::SIGNED], |row| {
+                Ok((row.get::<_, [u8; 16]>(0)?, row.get::<_, String>(1)?))
+            })?;
             let mut out = Vec::new();
             for row in rows {
                 // Any syncing device can write here: what isn't a record is
                 // skipped.
-                if let Ok(record) = serde_json::from_str::<Signed>(&row?) {
-                    out.push(record);
+                let (entity, value) = row?;
+                if let Ok(record) = serde_json::from_str::<Signed>(&value) {
+                    out.push((Uuid::from_bytes(entity), record));
                 }
             }
             out
         };
+        let (me, forgotten) = (meta(self.conn(), OWN)?, forgotten(self.conn())?);
+        let mut candidates = Vec::new();
+        for (entity, record) in all {
+            if me.as_deref() != Some(record.signer.as_str()) || !forgotten.contains(&record.key) {
+                // Another copy in the log doesn't bring back what ended:
+                // it would be kept and dropped again in every round.
+                if !ended(self.conn(), &record, me.as_deref())? {
+                    candidates.push(record);
+                }
+            } else if devices::standing(self.conn(), &record.key)? != Standing::Paired {
+                // What this device took back, written again by one that
+                // hadn't heard of that: it ends again, for every device.
+                self.local_op(EntityKind::ToolMark, entity, field::SIGNED, Value::Null)?;
+            }
+        }
+        self.drop_ended(me.as_deref())?;
         let mut accepted_now = Vec::new();
         loop {
             // Only what an accepted device signed is checked and kept.
@@ -780,6 +883,16 @@ impl WriteCtx<'_> {
             };
             accepted_now.push(key);
         }
+    }
+
+    /// Drops the records kept here that [`ended`].
+    fn drop_ended(&mut self, me: Option<&str>) -> Result<(), StoreError> {
+        for record in proofs(self.conn(), None)? {
+            if ended(self.conn(), &record, me)? {
+                self.drop_proof(&record)?;
+            }
+        }
+        Ok(())
     }
 
     /// A device trusted before approvals says once what it is, and every

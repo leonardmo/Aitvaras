@@ -115,6 +115,28 @@ final class ChatTitleTests: XCTestCase {
         XCTAssertEqual(renamed, [])
     }
 
+    /// The sidebar's rows use the field by itself: Return on the name it
+    /// opened with is no rename there either.
+    func testAFieldInARowKeepsTheNameTheAgentGaveMeanwhile() throws {
+        var cancelled = 0
+        func row(_ name: String) -> AnyView {
+            AnyView(InlineName("Title", text: name) { [unowned self] in renamed.append($0) } cancel: { cancelled += 1 }
+                .frame(width: 500, height: 40))
+        }
+        let hosting = NSHostingView(rootView: row("New chat"))
+        window.contentView = hosting
+        window.orderBack(nil)
+        settle(until: { self.field != nil }, for: 3)
+        let field = try XCTUnwrap(field)
+        hosting.rootView = row("Beds and paths")
+        settle()
+        XCTAssertEqual(field.string, "New chat")
+        field.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        settle()
+        XCTAssertEqual(renamed, [])
+        XCTAssertEqual(cancelled, 1)
+    }
+
     func testAClickOnAButtonBesideTheFieldArrives() throws {
         var pressed = 0
         window.contentView = NSHostingView(rootView: HStack {

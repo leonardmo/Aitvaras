@@ -36,6 +36,8 @@
 ^scripts/(check|test)-workflows\.sh$
 ^\.github/workflows/review\.yml$
 ^scripts/(check|test)-reviewed\.sh$
+# Says which merges git calls clean, and those need no new review
+(^|/)\.gitattributes$
 # Defines the branch rules and required checks
 ^scripts/configure-github\.sh$
 # Release signing, publishing, and the versions updates compare (D32)

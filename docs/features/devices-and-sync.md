@@ -31,7 +31,7 @@ Decisions: D1, D5, D7, D8, D9, D11.
     it, and keeps waiting until the user stops the waiting there.
   - **Every app, on every platform:** a device that waits always offers
     Stop Waiting, with a confirmation. It forgets the devices it paired with,
-    on itself only: nothing goes into the log, the user's other devices
+    on itself only: the log hears of no removal, the user's other devices
     aren't told and still list it as waiting until it is turned down there,
     and it can pair again. On a Mac it is the Stop Waiting button under
     "Waiting for your OK"; on the server, `aitvarasd stop-waiting`. Where
@@ -91,9 +91,15 @@ Decisions: D1, D5, D7, D8, D9, D11.
     devices (see "Mirrors"), so a removed device's new chats reach no one.
   - Only a device that belongs to the user's devices can remove one. A
     device that waits for the OK, or has none yet, that removes a device
-    only forgets it on itself: nothing goes into the log, so nothing counts
+    only forgets it on itself: the log hears of no removal, so nothing counts
     for the others, also after it's let in, and it can pair with that
-    device again later. What counts is how the device stands when the
+    device again later. It takes back its own introduction of a device that
+    isn't in yet, here and in the log, so that one stays out until the user
+    pairs it again. Copies of that introduction end wherever the log
+    arrives, except on a device that let the key in already.
+    A device that hasn't heard of it yet may still take one from the unpaired
+    device and write it again; the one that took it back then does so once
+    more. What counts is how the device stands when the
     removal is stored. One that is let in at that moment keeps the other
     device and says so, and the user can remove it again for all devices.
   - Nothing a removed device signed counts for a key that isn't in yet: a

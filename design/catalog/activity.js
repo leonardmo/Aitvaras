@@ -374,7 +374,7 @@ export function toggleHistory(button) {
 
 // Collapse and expand: one shape changes width, height and corner radius
 // together, so its corner travels in a single diagonal, and it carries the
-// shadow, which shrinks and fades with it. The panel inside keeps its size
+// shadow, which shrinks with it. The panel inside keeps its size
 // and is clipped by the shape; its content fades out first (or in last) and
 // the pill fades in (or out). Everything is one layout animation on one
 // thread, so it can't split into two movements, running or finished; the
@@ -396,13 +396,11 @@ export async function toggleCompact(el) {
   const to = collapsing ? { width: pillR.width, height: pillR.height } : { width: fullW, height: panel.getBoundingClientRect().height };
   const rPanel = parseFloat(getComputedStyle(panel).borderTopLeftRadius);
   const rPill = pillR.height / 2;
-  const shadow = getComputedStyle(document.documentElement).getPropertyValue('--shadow-floating').trim();
-  const noShadow = '0px 0px 0px 0px rgba(0, 0, 0, 0)';
   const kids = [...panel.children];
   const off = motionOff();
   const t = timing({ spring: 'snappy' });
-  const a = { width: `${from.width}px`, height: `${from.height}px`, borderRadius: `${collapsing ? rPanel : rPill}px`, boxShadow: collapsing ? shadow : noShadow };
-  const b = { width: `${to.width}px`, height: `${to.height}px`, borderRadius: `${collapsing ? rPill : rPanel}px`, boxShadow: collapsing ? noShadow : shadow };
+  const a = { width: `${from.width}px`, height: `${from.height}px`, borderRadius: `${collapsing ? rPanel : rPill}px` };
+  const b = { width: `${to.width}px`, height: `${to.height}px`, borderRadius: `${collapsing ? rPill : rPanel}px` };
   const fade = (node, from0, to1, start, len) => node.animate([{ opacity: from0 }, { opacity: to1 }], { duration: off ? 1 : t.duration * len, delay: off ? 0 : t.duration * start, easing: 'ease-out', fill: 'both' });
   if (collapsing) {
     kids.forEach((k) => fade(k, 1, 0, 0, 0.25));

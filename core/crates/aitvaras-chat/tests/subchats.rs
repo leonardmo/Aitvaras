@@ -959,3 +959,75 @@ async fn a_parent_as_fast_as_can_be_finds_the_question() {
         .await;
     }
 }
+
+/// "Waiting for a subchat" counts only a running turn whose end wakes the
+/// parent, by the rule its report goes by.
+#[tokio::test]
+async fn only_the_parents_own_turn_wakes_it() {
+    use aitvaras_agents::WakeReason;
+    use aitvaras_agents::transcript::{Marker, Row};
+    use aitvaras_store::chats;
+
+    let p = pair(Mode::Ask).await;
+    let child = p.child;
+    let wakes = || {
+        let read = |c: &_| aitvaras_chat::wakes_parent(c, &chats::get(c, child)?.unwrap());
+        p.s.store.read(read).unwrap()
+    };
+    assert!(wakes(), "the parent's brief");
+    let audit = p.s.store.read(|c| chats::edit_audit(c, child)).unwrap();
+    let audit: serde_json::Value = serde_json::from_str(&audit.unwrap()).unwrap();
+
+    let user_started = async |on: u8| {
+        let id = child.to_string().replace('-', "");
+        let sql = format!("UPDATE chats SET user_started = {on} WHERE id = x'{id}'");
+        p.s.store
+            .write(move |ctx| Ok(ctx.conn().execute(&sql, ())?))
+            .await
+            .unwrap();
+    };
+    user_started(1).await;
+    assert!(!wakes(), "the user wrote the first message");
+    user_started(0).await;
+
+    // A later turn that begins with `row`.
+    let begins_with = async |row: Row| {
+        let row = serde_json::to_string(&row).unwrap();
+        let mut audit = audit.clone();
+        p.s.store
+            .write(move |ctx| {
+                let first = chats::get(ctx.conn(), child)?.unwrap().rows + 1;
+                audit["first_seq"] = json!(first);
+                chats::write_rows(ctx, child, &[(first, row)])?;
+                chats::set_edit_audit(ctx, child, Some(&audit.to_string()))
+            })
+            .await
+            .unwrap();
+    };
+    begins_with(Row::Marker(Marker::Notice("A notice".into()))).await;
+    assert!(!wakes(), "a turn that began with a notice");
+    begins_with(Row::Marker(Marker::Autonomous(WakeReason::Wakeup))).await;
+    assert!(wakes(), "a turn it started by itself");
+
+    // One that goes on belongs to whoever the turn before belonged to.
+    for own in [true, false] {
+        let mut audit = audit.clone();
+        audit["goes_on"] = json!(true);
+        p.s.store
+            .write(move |ctx| {
+                subchats::parents_turn(ctx, child, Some(own))?;
+                chats::set_edit_audit(ctx, child, Some(&audit.to_string()))
+            })
+            .await
+            .unwrap();
+        assert_eq!(wakes(), own, "goes on after the parent's turn: {own}");
+    }
+
+    p.ends(TurnOutcome::Completed).await;
+    let again = audit.to_string();
+    p.s.store
+        .write(move |ctx| chats::set_edit_audit(ctx, child, Some(&again)))
+        .await
+        .unwrap();
+    assert!(!wakes(), "nothing runs");
+}

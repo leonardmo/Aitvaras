@@ -1113,7 +1113,7 @@ public protocol AitvarasCoreProtocol: AnyObject, Sendable {
     func editMemory(memoryId: String, input: MemoryEditInput) async throws 
     
     /**
-     * End Now: the chat goes back to the mode it had before Full access.
+     * End Full access: the chat goes back to the mode it had before Full access.
      */
     func endFullAccess(chatId: String) async throws 
     
@@ -2890,7 +2890,7 @@ open func editMemory(memoryId: String, input: MemoryEditInput)async throws   {
 }
     
     /**
-     * End Now: the chat goes back to the mode it had before Full access.
+     * End Full access: the chat goes back to the mode it had before Full access.
      */
 open func endFullAccess(chatId: String)async throws   {
     return
@@ -7013,7 +7013,7 @@ public protocol RemoteCoreProtocol: AnyObject, Sendable {
     func discardChanges(chatId: String, paths: [String]) async throws 
     
     /**
-     * End Now, on the device that runs the chat.
+     * End Full access, on the device that runs the chat.
      */
     func endFullAccess(chatId: String) async throws 
     
@@ -7984,7 +7984,7 @@ open func discardChanges(chatId: String, paths: [String])async throws   {
 }
     
     /**
-     * End Now, on the device that runs the chat.
+     * End Full access, on the device that runs the chat.
      */
 open func endFullAccess(chatId: String)async throws   {
     return
@@ -10772,7 +10772,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_edit_memory() != 41384) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_end_full_access() != 54311) {
+    if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_end_full_access() != 43161) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_aitvarascore_end_server() != 9748) {
@@ -11336,7 +11336,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_discard_changes() != 29836) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_aitvaras_ffi_checksum_method_remotecore_end_full_access() != 26968) {
+    if (uniffi_aitvaras_ffi_checksum_method_remotecore_end_full_access() != 62419) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_aitvaras_ffi_checksum_method_remotecore_end_server() != 20789) {

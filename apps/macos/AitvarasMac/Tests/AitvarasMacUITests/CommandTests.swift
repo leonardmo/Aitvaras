@@ -26,7 +26,11 @@ private final class Runner: CommandRunner, @unchecked Sendable {
         return stop
     }
     func forgetCommand(runId: String) throws { forgotten.append(runId) }
-    @MainActor func sendCommandOutput(runId: String) async throws { sent.append(runId) }
+    var refusesOutput = false
+    @MainActor func sendCommandOutput(runId: String) async throws {
+        sent.append(runId)
+        if refusesOutput { throw CoreError.NotFound(message: "Gone.") }
+    }
     func resizeCommand(runId: String, columns: UInt16, rows: UInt16) throws { sizes.append([columns, rows]) }
     func typeIntoCommand(runId: String, input: TerminalInput) throws { typed.append(input) }
     func subscribeCommandOutput(runId: String, listener: any TerminalListener) throws -> ScreenSubscription {
@@ -40,13 +44,19 @@ final class CommandTests: XCTestCase {
     private var runner = Runner()
     private var commands: AitvarasMacUI.Commands!
     private var time = ContinuousClock.now
+    private var reported: [Error] = []
 
     override func setUp() async throws {
         _ = NSApplication.shared
         runner = Runner()
-        commands = AitvarasMacUI.Commands(core: runner) { _ in XCTFail("nothing to report") }
+        commands = AitvarasMacUI.Commands(core: runner) { [unowned self] in reported.append($0) }
+        reported = []
         time = .now
         commands.now = { [unowned self] in time }
+    }
+
+    override func tearDown() async throws {
+        XCTAssertTrue(reported.isEmpty, "nothing to report")
     }
 
     private func row(_ id: String = "r1", _ state: CommandState = .running, running: Bool = true) -> CommandRow {
@@ -174,6 +184,25 @@ final class CommandTests: XCTestCase {
         commands.send(ended) { told += 1 }
         await settle()
         XCTAssertEqual(runner.sent, ["r1"])
+        XCTAssertEqual(told, 1)
+    }
+
+    func testADoublePressSendsTheOutputOnce() async {
+        commands.show([row()])
+        time += .seconds(9)
+        runner.refusesOutput = true
+        var told = 0
+        for _ in 0..<2 { commands.send(row()) { told += 1 } }
+        await settle()
+        XCTAssertEqual(runner.sent, ["r1"])
+        XCTAssertEqual(told, 0, "it didn't get there")
+        XCTAssertEqual(reported.count, 1)
+        reported = []
+        // So the button sends again.
+        runner.refusesOutput = false
+        commands.send(row()) { told += 1 }
+        await settle()
+        XCTAssertEqual(runner.sent, ["r1", "r1"])
         XCTAssertEqual(told, 1)
     }
 

@@ -194,8 +194,10 @@ data class RequestContent(
             )
         }
 
+        private val gatewayCommands = setOf("mcp__aitvaras__run_with_hosts", "mcp__aitvaras__run_with_ports", "mcp__aitvaras__aitvaras_server")
+
         /** Whether [tool] runs a command, as an agent calls it. */
-        fun runsCommand(tool: String) = tool.lowercase() in shells || tool in outsideTools || tool == "mcp__aitvaras__run_with_hosts" || tool == "mcp__aitvaras__run_with_ports"
+        fun runsCommand(tool: String) = tool.lowercase() in shells || tool in outsideTools || tool in gatewayCommands
 
         /** The Activity screen's titles say who asks: "Bash (Claude Code)". */
         private fun withoutAgent(title: String) = title.removeSuffix(" (Claude Code)").removeSuffix(" (Codex)")
