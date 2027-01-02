@@ -1850,6 +1850,7 @@ mod tests {
             [
                 SignInState::SignedOut,
                 SignInState::Unknown,
+                SignInState::SignedOut,
                 SignInState::SignedOut
             ]
         );
