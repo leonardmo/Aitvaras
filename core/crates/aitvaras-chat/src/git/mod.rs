@@ -26,6 +26,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use aitvaras_sandbox::disclaim::{Environment, disclaim};
+use aitvaras_sandbox::spawn::default_signals;
 use tokio::process::Command;
 use tokio::sync::OwnedMutexGuard;
 
@@ -277,10 +278,11 @@ async fn output(mut command: Command, what: &str) -> Result<std::process::Output
         .map_err(|error| not_started(what, &error))
 }
 
-/// Git (or a `gh` or `glab`) without Aitvaras's macOS privacy grants, right
-/// before it starts: a hook, a filter or a credential helper is somebody
-/// else's code.
+/// Git (or a `gh` or `glab`) without Aitvaras's macOS privacy grants and with
+/// no signal ignored or blocked, right before it starts: a hook, a filter or
+/// a credential helper is somebody else's code.
 pub fn disclaimed(command: &mut Command) -> std::io::Result<()> {
+    default_signals(command.as_std_mut());
     disclaim(command.as_std_mut(), Environment::Inherited)
 }
 

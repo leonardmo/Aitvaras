@@ -398,6 +398,7 @@ impl Repo {
                 Ok(_) => {}
             }
         }
+        let tip = self.commit_of(dir, &format!("refs/heads/{branch}")).await;
         let refspec = format!("refs/heads/{branch}:refs/heads/{branch}");
         let hooks = self.hooks_policy(registered).await;
         let mut command = hooks.command(self, dir);
@@ -419,6 +420,16 @@ impl Repo {
         let out = output(command, "push").await?;
         if !out.status.success() {
             return Err(failed("push", &out));
+        }
+        // A clone that fetches only one branch notes nothing of another one's
+        // push, so it would count as not pushed (`branch_state`).
+        if let Some(tip) = tip {
+            let noted = format!("refs/remotes/origin/{branch}");
+            if self.commit_of(dir, &noted).await.as_ref() != Some(&tip) {
+                let _ = self
+                    .read(dir, &["update-ref", &noted, &tip], "update-ref")
+                    .await;
+            }
         }
         let report = String::from_utf8_lossy(&out.stdout).trim_end().to_owned();
         Ok((report, hooks))

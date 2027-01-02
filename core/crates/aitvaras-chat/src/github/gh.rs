@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use aitvaras_agents::login::{LoginCli, locate};
 use aitvaras_sandbox::disclaim::{Environment, disclaim};
+use aitvaras_sandbox::spawn::default_signals;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 
@@ -302,6 +303,7 @@ impl Gh {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
+        default_signals(command.as_std_mut());
         let mut child = disclaim(command.as_std_mut(), Environment::Cleared)
             .and_then(|()| command.spawn())
             .map_err(|_| {
